@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "model/sync_types.h"
+#include "model/track_tags.h"
+
+namespace iput::core {
+
+enum class DatabaseMode { ReadOnly, ReadWrite, CreateNew };
+
+struct DatabaseTrack : DeviceTrack {
+    quint64 dbid = 0;
+    TrackTags tags;
+    quint32 mediaType = 0; // Preserve the raw value for device content outside M2's write scope.
+    qint64 durationMs = 0;
+    qint64 sizeBytes = 0;
+    bool hasArtwork = false;
+};
+
+struct DatabasePlaylist {
+    quint64 id = 0;
+    QString name;
+    QList<quint64> trackIds;
+    bool master = false;
+    bool special = false; // Smart or podcasts; never owned by staging.
+};
+
+struct PlaylistChange {
+    quint64 id = 0;
+    QString error;
+};
+
+struct TrackInput {
+    TrackTags tags;
+    qint64 durationMs = 0;
+    QString mediaFile;   // Required for add; empty on update keeps the existing media.
+    QString artworkFile; // Empty on update keeps the existing art.
+};
+
+struct TrackChange {
+    quint64 dbid = 0;
+    QString retiredMediaPath; // Candidate only; never unlinked by the database.
+    QString error;
+};
+
+class DeviceDatabase {
+public:
+    virtual ~DeviceDatabase() = default;
+
+    // Empty error strings mean success. Writable open requires the probed GUID.
+    virtual QString open(const QString &mountPoint, DatabaseMode mode = DatabaseMode::ReadOnly,
+                         const QString &expectedGuid = {}) = 0;
+    virtual QList<DatabaseTrack> tracks() const = 0;
+    virtual QList<DatabasePlaylist> playlists() const = 0;
+    virtual TrackChange addTrack(const TrackInput &input) = 0;
+    virtual TrackChange updateTrack(quint64 dbid, const TrackInput &input) = 0;
+    virtual TrackChange removeTrack(quint64 dbid) = 0;
+    // id == 0 creates a new ordinary playlist. Nonzero addresses an existing ID.
+    virtual PlaylistChange setPlaylist(quint64 id, const QString &name,
+                                       const QList<quint64> &trackIds) = 0;
+    virtual QString removePlaylist(quint64 id) = 0;
+    // The caller creates the backup before any device changes, and verifies after write.
+    // Delete retired media only after verification and only if no live row refers to it.
+    virtual QString write() = 0;
+    virtual void close() = 0;
+};
+
+} // namespace iput::core

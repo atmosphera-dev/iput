@@ -1,6 +1,13 @@
+# Arch's libgpod-1.0.pc lists these as private, but the adapter calls GLib directly.
+pkg_check_modules(GOBJECT REQUIRED IMPORTED_TARGET gobject-2.0)
+
 add_library(iput-core STATIC
+    backup/backup.cpp
+    device/device_identity.cpp
     device/device_look.cpp
+    device/gpod_database.cpp
     device/plug_action.cpp
+    device/scsi_sysinfo.cpp
     library/m3u8.cpp
     media/artwork.cpp
     media/compatibility.cpp
@@ -15,4 +22,5 @@ add_library(iput-core STATIC
 target_include_directories(iput-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(iput-core
     PUBLIC Qt6::Core
+    PRIVATE PkgConfig::GPOD PkgConfig::GOBJECT
 )

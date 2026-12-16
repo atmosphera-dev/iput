@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "device/device_identity.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHash>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
+#include <QXmlStreamReader>
+
+#include <algorithm>
+#include <optional>
+#include <utility>
+
+namespace iput::core {
+namespace {
+
+using namespace Qt::StringLiterals;
+
+QString normalizeGuid(QString value) {
+    if (value.startsWith(u"0x"_s, Qt::CaseInsensitive))
+        value.remove(0, 2);
+    static const QRegularExpression hex(u"\\A[0-9a-fA-F]{16}\\z"_s);
+    return hex.match(value).hasMatch() ? value.toUpper() : QString{};
+}
+
+QString usbGuid(const QString &usbSerial) {
+    static const QRegularExpression byId(
+        u"\\A(?:/dev/disk/by-id/)?usb-Apple_iPod_([0-9a-fA-F]{16})(?:-0:0(?:-part[0-9]+)?)?\\z"_s);
+    const auto match = byId.match(usbSerial);
+    return normalizeGuid(match.hasMatch() ? match.captured(1) : usbSerial);
+}
+
+bool readArtworkFormats(QXmlStreamReader &xml) {
+    if (xml.name() != u"array") {
+        xml.skipCurrentElement();
+        return false;
+    }
+    QSet<int> found;
+    bool valid = true;
+    while (xml.readNextStartElement()) {
+        if (xml.name() != u"dict") {
+            xml.skipCurrentElement(); // Includes the malformed stray <key> entries.
+            continue;
+        }
+        QHash<QString, QString> fields;
+        while (xml.readNextStartElement()) {
+            if (xml.name() != u"key") {
+                xml.skipCurrentElement();
+                valid = false;
+                continue;
+            }
+            const auto key = xml.readElementText();
+            if (!xml.readNextStartElement())
+                break;
+            const bool wanted = key == u"FormatId"_s || key == u"RenderWidth"_s ||
+                                key == u"RenderHeight"_s || key == u"RowBytesAlignment"_s ||
+                                key == u"AlignRowBytes"_s || key == u"PixelFormat"_s;
+            if (!wanted) {
+                xml.skipCurrentElement();
+            } else if (key == u"AlignRowBytes"_s) {
+                fields.insert(key, xml.name().toString());
+                xml.skipCurrentElement();
+            } else if (xml.name() == (key == u"PixelFormat"_s ? u"string" : u"integer")) {
+                fields.insert(key, xml.readElementText());
+            } else {
+                xml.skipCurrentElement();
+                valid = false;
+            }
+        }
+        const int id = fields.value(u"FormatId"_s).toInt();
+        const auto format = std::ranges::find(classicArtworkFormats, id, &ClassicArtworkFormat::id);
+        if (format == classicArtworkFormats.end())
+            continue;
+        const auto pixel = fields.value(u"PixelFormat"_s);
+        int alignment = fields.value(u"RowBytesAlignment"_s).toInt();
+        if (alignment == 0 && fields.value(u"AlignRowBytes"_s) == u"true"_s)
+            alignment = 4;
+        if (found.contains(id) || fields.value(u"RenderWidth"_s).toInt() != format->side ||
+            fields.value(u"RenderHeight"_s).toInt() != format->side ||
+            (pixel != u"4C353635"_s && pixel != u"42353635"_s) || (id == 1061 && alignment != 4))
+            valid = false;
+        found.insert(id);
+    }
+    return valid && found.size() == qsizetype(classicArtworkFormats.size());
+}
+
+QHash<QString, QString> identityFields(const QByteArray &raw) {
+    // Apple puts stray <key> tags inside arrays. Read only selected scalars in
+    // the outer dict, not the plist schema, and never touch the original bytes.
+    QXmlStreamReader xml(raw);
+    QHash<QString, QString> fields;
+    QSet<QString> seen;
+    if (!xml.readNextStartElement() || xml.name() != u"plist" || !xml.readNextStartElement() ||
+        xml.name() != u"dict")
+        return {};
+
+    while (xml.readNextStartElement()) {
+        if (xml.name() != u"key")
+            return {};
+        const QString key = xml.readElementText().trimmed();
+        if (!xml.readNextStartElement())
+            return {};
+        const bool version = key == u"DBVersion"_s;
+        const bool albumArt = key == u"AlbumArt"_s || key == u"AlbumArt2"_s;
+        const bool sqlite = key == u"SQLiteDB"_s;
+        if (!version && key != u"FireWireGUID"_s && key != u"SerialNumber"_s &&
+            key != u"ModelNumStr"_s && key != u"ModelNumber"_s && !albumArt && !sqlite) {
+            xml.skipCurrentElement();
+            continue;
+        }
+        // Do not choose between duplicate identity keys.
+        if (seen.contains(key))
+            return {};
+        seen.insert(key);
+        if (albumArt) {
+            fields.insert(key, readArtworkFormats(xml) ? u"yes"_s : u"no"_s);
+        } else if (sqlite) {
+            fields.insert(key, xml.name().toString());
+            xml.skipCurrentElement();
+        } else if (xml.name() == (version ? u"integer" : u"string")) {
+            const QString text = xml.readElementText();
+            fields.insert(key, version ? text.trimmed() : text);
+        } else {
+            xml.skipCurrentElement();
+        }
+    }
+    if (!xml.readNextStartElement() && xml.name() == u"plist") {
+        while (!xml.atEnd())
+            xml.readNext();
+    } else {
+        return {};
+    }
+    return xml.hasError() ? QHash<QString, QString>{} : fields;
+}
+
+QString classicModel(QString value, const QString &serial) {
+    if (serial.endsWith(u"9ZS", Qt::CaseInsensitive))
+        return u"MC293"_s;
+    if (serial.endsWith(u"9ZU", Qt::CaseInsensitive))
+        return u"MC297"_s;
+    value = value.trimmed().toUpper();
+    if (value.startsWith(u"XM"_s))
+        value.remove(0, 1);
+    if (value == u"C293"_s || value == u"C297"_s)
+        value.prepend(u'M');
+    return value;
+}
+
+QString ensureIdentityBytes(const QString &path, const QByteArray &bytes) {
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        return u"Cannot write %1: %2"_s.arg(path, file.errorString());
+    return {};
+}
+
+std::optional<QByteArray> existingBytes(const QString &path) {
+    const QFileInfo info(path);
+    if (info.isSymLink() || (info.exists() && !info.isFile()))
+        return std::nullopt;
+    if (!info.exists())
+        return QByteArray{};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const QByteArray bytes = file.readAll();
+    return file.error() == QFileDevice::NoError ? std::optional{bytes} : std::nullopt;
+}
+
+QByteArray seedSysInfo(const QByteArray &existing, const DeviceIdentity &identity) {
+    const QList<std::pair<QByteArray, QByteArray>> keys{
+        {"ModelNumStr", identity.modelNumber.toLatin1()},
+        {"FirewireGuid", "0x" + identity.fireWireGuid.toLatin1()},
+        {"pszSerialNumber", identity.serial.toLatin1()},
+    };
+    QList<QByteArray> lines = existing.split('\n');
+    if (!lines.isEmpty() && lines.last().isEmpty())
+        lines.removeLast();
+    bool changed = false;
+    for (const auto &[key, value] : keys) {
+        bool found = false;
+        for (auto &line : lines) {
+            const auto colon = line.indexOf(':');
+            if (colon < 0 || line.left(colon).trimmed() != key)
+                continue;
+            found = true;
+            const auto old = line.mid(colon + 1).trimmed();
+            if (old != value) {
+                line = key + ": " + value + (line.endsWith('\r') ? "\r" : "");
+                changed = true;
+            }
+        }
+        if (!found) {
+            lines.append(key + ": " + value);
+            changed = true;
+        }
+    }
+    return changed ? lines.join('\n') + '\n' : existing;
+}
+
+} // namespace
+
+bool DeviceIdentity::hasFireWireGuid() const {
+    return !fireWireGuid.isEmpty() && normalizeGuid(fireWireGuid) == guid;
+}
+
+DeviceIdentity parseIdentity(const QByteArray &rawSysInfoExtended, const QString &usbSerial) {
+    // Libgpod's helper used C strings; allow trailing NUL padding for parsing only.
+    auto xml = QByteArrayView(rawSysInfoExtended);
+    while (!xml.isEmpty() && xml.back() == '\0')
+        xml.chop(1);
+    const auto fields = identityFields(xml.toByteArray());
+    DeviceIdentity result;
+    result.fireWireGuid = normalizeGuid(fields.value(u"FireWireGUID"_s));
+    result.guid = usbSerial.isEmpty() ? result.fireWireGuid : usbGuid(usbSerial.trimmed());
+    result.serial = fields.value(u"SerialNumber"_s).trimmed();
+    result.modelNumber =
+        classicModel(fields.value(u"ModelNumStr"_s, fields.value(u"ModelNumber"_s)), result.serial);
+    result.databaseVersion = fields.value(u"DBVersion"_s).toInt();
+    result.hasNativeArtwork = fields.value(u"AlbumArt"_s, fields.value(u"AlbumArt2"_s)) == u"yes"_s;
+    result.usesSqlite = fields.value(u"SQLiteDB"_s) == u"true"_s;
+    return result;
+}
+
+QString writeIdentityFiles(const QString &mountPoint, const QByteArray &rawSysInfoExtended,
+                           const DeviceIdentity &identity) {
+    // Recheck the supplied bytes against the probed identity before touching the mount.
+    const auto parsed = parseIdentity(rawSysInfoExtended, identity.guid);
+    if (!identity.hasFireWireGuid() || !parsed.hasFireWireGuid() ||
+        parsed.serial != identity.serial || parsed.modelNumber != identity.modelNumber)
+        return u"Missing or mismatched FireWire GUID or device identity"_s;
+    static const QRegularExpression serial(u"\\A[0-9a-zA-Z]+\\z"_s);
+    if ((parsed.modelNumber != u"MC293"_s && parsed.modelNumber != u"MC297"_s) ||
+        !serial.match(parsed.serial).hasMatch() || parsed.databaseVersion != 3)
+        return u"Incomplete Classic 7G identity (model, serial or DBVersion)"_s;
+
+    const QString control = QDir(mountPoint).filePath(u"iPod_Control"_s);
+    const QString device = QDir(control).filePath(u"Device"_s);
+    if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0') ||
+        !QFileInfo(control).isDir() || QFileInfo(control).isSymLink() ||
+        QFileInfo(device).isSymLink() || !QDir(control).mkpath(u"Device"_s))
+        return u"Cannot access device identity directory: %1"_s.arg(device);
+    const QString extendedPath = QDir(device).filePath(u"SysInfoExtended"_s);
+    const QString plainPath = QDir(device).filePath(u"SysInfo"_s);
+    const auto extended = existingBytes(extendedPath);
+    const auto plain = existingBytes(plainPath);
+    if (!extended || !plain)
+        return u"Cannot read existing identity files in %1"_s.arg(device);
+
+    if (*extended != rawSysInfoExtended) {
+        const QString error = ensureIdentityBytes(extendedPath, rawSysInfoExtended);
+        if (!error.isEmpty())
+            return error;
+    }
+    const auto seeded = seedSysInfo(*plain, parsed);
+    return seeded == *plain ? QString{} : ensureIdentityBytes(plainPath, seeded);
+}
+
+} // namespace iput::core

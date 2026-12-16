@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "backup/backup.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace iput::core;
+
+namespace {
+
+using namespace Qt::StringLiterals;
+const QString db = u"iPod_Control/iTunes/iTunesDB"_s;
+const QString artwork = u"iPod_Control/Artwork/ArtworkDB"_s;
+const QString thumb = u"iPod_Control/Artwork/F1061_1.ithmb"_s;
+const QString otherThumb = u"iPod_Control/Artwork/Other/F1069_2.ITHMB"_s;
+const QString device = u"iPod_Control/Device"_s;
+const QString media = u"iPod_Control/Music/F00/song.mp3"_s;
+
+bool putFile(const QDir &dir, const QString &relative, const QByteArray &data) {
+    const QFileInfo info(dir.filePath(relative));
+    QFile file(info.filePath());
+    return QDir().mkpath(info.path()) && file.open(QIODevice::WriteOnly) &&
+           file.write(data) == data.size() && file.flush();
+}
+
+QByteArray readFile(const QDir &dir, const QString &relative) {
+    QFile file(dir.filePath(relative));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+} // namespace
+
+class BackupTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void smallBackupAndScopedRestore();
+    void initialBackupAndExactRestore();
+    void corruptBackupCannotBeRestored();
+    void refusesPartialCollisionAndNestedBackup();
+    void rejectsLinksAndRestorePathConflict();
+    void guardedBackupIsNotPublishedAfterInterruption();
+    void restoreCanCancelBeforeCommit();
+    void remountStopsRestoreBeforeDatabaseAndDeletion();
+    void remountStopsRestoreBeforeDeletingExtras();
+};
+
+void BackupTest::smallBackupAndScopedRestore() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    QVERIFY(putFile(mount, db, "old db"));
+    QVERIFY(putFile(mount, artwork, "old artwork"));
+    const QByteArray thumbBytes("\0\xff\0", 3);
+    QVERIFY(putFile(mount, thumb, thumbBytes));
+    QVERIFY(putFile(mount, otherThumb, "additional cache"));
+    QVERIFY(putFile(mount, device + u"/Extras/marker"_s, "original device file"));
+    QVERIFY(putFile(mount, media, "old song"));
+    QVERIFY(putFile(mount, u"iPod_Control/iTunes/Play Counts"_s, "counts"));
+
+    const QDir backup(temp.filePath(u"small"_s));
+    QCOMPARE(createSmallBackup(mount.path(), backup.path()), QString{});
+    QCOMPARE(verifyBackup(backup.path()), QString{});
+    QVERIFY(!QFileInfo::exists(backup.path() + u".partial"_s));
+    QCOMPARE(readFile(backup, db), QByteArray("old db"));
+    QCOMPARE(readFile(backup, artwork), QByteArray("old artwork"));
+    QCOMPARE(readFile(backup, thumb), thumbBytes);
+    QCOMPARE(readFile(backup, otherThumb), QByteArray("additional cache"));
+    QCOMPARE(readFile(backup, device + u"/Extras/marker"_s), QByteArray("original device file"));
+    QVERIFY(!backup.exists(media));
+
+    const auto extraThumb = u"iPod_Control/Artwork/F1055_2.ithmb"_s;
+    QVERIFY(putFile(mount, db, "new db"));
+    QVERIFY(putFile(mount, media, "new song"));
+    QVERIFY(putFile(mount, thumb, "new bytes"));
+    QVERIFY(putFile(mount, extraThumb, "late cache"));
+    QVERIFY(putFile(mount, device + u"/SysInfoExtended"_s, "late identity"));
+    QVERIFY(QFile::remove(mount.filePath(u"iPod_Control/iTunes/Play Counts"_s)));
+    QCOMPARE(restoreBackup(backup.path(), mount.path()), QString{});
+    QCOMPARE(readFile(mount, db), QByteArray("old db"));
+    QCOMPARE(readFile(mount, thumb), thumbBytes);
+    QCOMPARE(readFile(mount, media), QByteArray("new song"));
+    QCOMPARE(readFile(mount, u"iPod_Control/iTunes/Play Counts"_s), QByteArray("counts"));
+    QVERIFY(!mount.exists(extraThumb));
+    QVERIFY(!mount.exists(device + u"/SysInfoExtended"_s));
+}
+
+void BackupTest::initialBackupAndExactRestore() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    QVERIFY(putFile(mount, db, "old db"));
+    QVERIFY(putFile(mount, media, "old song"));
+    QVERIFY(mount.mkpath(device + u"/empty"_s));
+    QVERIFY(putFile(mount, u"notes.txt"_s, "outside control"));
+    const QByteArray capture("raw\0xml", 7);
+    const QDir backup(temp.filePath(u"initial"_s));
+    QCOMPARE(createInitialBackup(mount.path(), backup.path(), capture), QString{});
+    QCOMPARE(verifyBackup(backup.path()), QString{});
+    QCOMPARE(readFile(backup, u"SysInfoExtended"_s), capture);
+    QCOMPARE(readFile(backup, media), QByteArray("old song"));
+    QVERIFY(backup.exists(device + u"/empty"_s));
+    QVERIFY(!backup.exists(u"notes.txt"_s));
+
+    QVERIFY(putFile(mount, db, "new db"));
+    QVERIFY(QFile::remove(mount.filePath(media)));
+    QVERIFY(mount.rmdir(device + u"/empty"_s));
+    const auto extra = u"iPod_Control/Music/F99/new.mp3"_s;
+    QVERIFY(putFile(mount, extra, "extra"));
+    QCOMPARE(restoreBackup(backup.path(), mount.path()), QString{});
+    QCOMPARE(readFile(mount, db), QByteArray("old db"));
+    QCOMPARE(readFile(mount, media), QByteArray("old song"));
+    QCOMPARE(readFile(mount, u"notes.txt"_s), QByteArray("outside control"));
+    QVERIFY(mount.exists(device + u"/empty"_s));
+    QVERIFY(!mount.exists(extra));
+    QVERIFY(!mount.exists(u"iPod_Control/Music/F99"_s));
+    QVERIFY(!mount.exists(device + u"/SysInfoExtended"_s));
+}
+
+void BackupTest::corruptBackupCannotBeRestored() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    QVERIFY(putFile(mount, db, "old"));
+    const QDir backup(temp.filePath(u"backup"_s));
+    QCOMPARE(createInitialBackup(mount.path(), backup.path()), QString{});
+    QVERIFY(putFile(backup, db, "bad")); // Same byte count, different digest.
+    QVERIFY(!verifyBackup(backup.path()).isEmpty());
+    QVERIFY(putFile(mount, db, "live"));
+    QVERIFY(!restoreBackup(backup.path(), mount.path()).isEmpty());
+    QCOMPARE(readFile(mount, db), QByteArray("live"));
+}
+
+void BackupTest::refusesPartialCollisionAndNestedBackup() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    QVERIFY(putFile(mount, db, "db"));
+    const auto dest = temp.filePath(u"backup"_s);
+    QVERIFY(putFile(QDir(dest + u".partial"_s), u"keep"_s, "interrupted"));
+    QVERIFY(!createSmallBackup(mount.path(), dest).isEmpty());
+    QVERIFY(!QFileInfo::exists(dest));
+    QCOMPARE(readFile(QDir(dest + u".partial"_s), u"keep"_s), QByteArray("interrupted"));
+    QVERIFY(!createSmallBackup(mount.path(), mount.filePath(u"backup"_s)).isEmpty());
+    QVERIFY(!mount.exists(u"backup.partial"_s));
+}
+
+void BackupTest::rejectsLinksAndRestorePathConflict() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    QVERIFY(putFile(mount, db, "db"));
+    const auto link = mount.filePath(u"iPod_Control/link"_s);
+    QVERIFY(QFile::link(mount.filePath(db), link));
+    const auto dest = temp.filePath(u"backup"_s);
+    QVERIFY(!createInitialBackup(mount.path(), dest).isEmpty());
+    QVERIFY(QFile::remove(link));
+    QCOMPARE(createInitialBackup(mount.path(), dest), QString{});
+    QVERIFY(QFile::remove(mount.filePath(db)));
+    QVERIFY(mount.mkdir(db));
+    QVERIFY(!restoreBackup(dest, mount.path()).isEmpty());
+    QVERIFY(QFileInfo(mount.filePath(db)).isDir());
+}
+
+void BackupTest::guardedBackupIsNotPublishedAfterInterruption() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"device"_s));
+    QVERIFY(putFile(mount, db, "old database"));
+    const auto destination = temp.filePath(u"backup"_s);
+    for (const auto &reason : {u"Cancelled"_s, u"Mount changed"_s}) {
+        const auto result = createInitialBackup(mount.path(), destination, "raw", [&] {
+            return QFileInfo::exists(destination + u".partial/iPod_Control"_s) ? reason : QString();
+        });
+        QCOMPARE(result, reason);
+        QVERIFY(!QFileInfo::exists(destination));
+        QVERIFY(QDir(destination + u".partial"_s).removeRecursively());
+        QCOMPARE(readFile(mount, db), QByteArray("old database"));
+    }
+}
+
+void BackupTest::restoreCanCancelBeforeCommit() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"device"_s));
+    QVERIFY(putFile(mount, db, "old database"));
+    const auto backup = temp.filePath(u"backup"_s);
+    QCOMPARE(createInitialBackup(mount.path(), backup), QString{});
+    QVERIFY(putFile(mount, db, "current database"));
+    QVERIFY(putFile(mount, media, "keep"));
+    QCOMPARE(restoreBackup(backup, mount.path(), {}, [] { return u"Cancelled"_s; }),
+             u"Cancelled"_s);
+    QCOMPARE(readFile(mount, db), QByteArray("current database"));
+    QCOMPARE(readFile(mount, media), QByteArray("keep"));
+    // A request received after commit began must not interrupt device writes.
+    bool committing = false;
+    QCOMPARE(restoreBackup(
+                 backup, mount.path(), {},
+                 [&] {
+                     committing = true;
+                     return QString();
+                 },
+                 [&] { return committing ? u"Cancelled"_s : QString(); }),
+             QString{});
+    QVERIFY(committing);
+    QCOMPARE(readFile(mount, db), QByteArray("old database"));
+    QVERIFY(!mount.exists(media));
+}
+
+void BackupTest::remountStopsRestoreBeforeDatabaseAndDeletion() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"device"_s));
+    QVERIFY(putFile(mount, db, "old database"));
+    QVERIFY(putFile(mount, media, "old song"));
+    const auto backup = temp.filePath(u"backup"_s);
+    QCOMPARE(createInitialBackup(mount.path(), backup), QString{});
+    QVERIFY(putFile(mount, db, "current database"));
+    QVERIFY(putFile(mount, media, "current song"));
+    const auto extra = u"iPod_Control/extra"_s;
+    QVERIFY(putFile(mount, extra, "keep"));
+    QCOMPARE(restoreBackup(backup, mount.path(),
+                           [&] {
+                               return readFile(mount, media) == "old song" ? u"Mount changed"_s
+                                                                           : QString();
+                           }),
+             u"Mount changed"_s);
+    QCOMPARE(readFile(mount, db), QByteArray("current database"));
+    QCOMPARE(readFile(mount, extra), QByteArray("keep"));
+}
+
+void BackupTest::remountStopsRestoreBeforeDeletingExtras() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"device"_s));
+    QVERIFY(putFile(mount, db, "old database"));
+    const auto backup = temp.filePath(u"backup"_s);
+    QCOMPARE(createInitialBackup(mount.path(), backup), QString{});
+    QVERIFY(putFile(mount, db, "current database"));
+    QVERIFY(putFile(mount, media, "keep"));
+    QCOMPARE(restoreBackup(backup, mount.path(),
+                           [&] {
+                               return readFile(mount, db) == "old database" ? u"Mount changed"_s
+                                                                            : QString();
+                           }),
+             u"Mount changed"_s);
+    QCOMPARE(readFile(mount, media), QByteArray("keep"));
+}
+
+QTEST_GUILESS_MAIN(BackupTest)
+#include "tst_backup.moc"

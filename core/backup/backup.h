@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QByteArray>
+#include <QMap>
+#include <QString>
+#include <functional>
+
+namespace iput::core {
+
+// Return an error to stop at the next safe boundary. With an anchored mount path,
+// the guard checks the public mount point while I/O uses the anchored path.
+using BackupGuard = std::function<QString()>;
+
+// Empty string means success. Serialize these operations with sync on the same mount.
+QString createSmallBackup(const QString &mountPoint, const QString &dest,
+                          const BackupGuard &guard = {});
+QString createInitialBackup(const QString &mountPoint, const QString &dest,
+                            const QByteArray &rawSysInfoExtended = {},
+                            const BackupGuard &guard = {});
+QString verifyBackup(const QString &dest, const BackupGuard &guard = {});
+using BackupSizes = QMap<QString, qint64>; // -1 denotes a directory.
+QString verifyInitialBackup(const QString &dest, const BackupGuard &guard = {},
+                            BackupSizes *sizes = nullptr);
+QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
+                                const BackupGuard &guard = {});
+
+// The caller confirms the target device and obtains authorization to replace its data.
+// Recovery capture beside iPod_Control is verified but never installed by restore.
+// Preflight may cancel. After beginCommit succeeds, only the mount guard can stop writes.
+QString restoreBackup(const QString &backup, const QString &mountPoint,
+                      const BackupGuard &guard = {}, const BackupGuard &beginCommit = {},
+                      const BackupGuard &preflight = {});
+
+} // namespace iput::core

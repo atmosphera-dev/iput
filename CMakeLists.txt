@@ -12,6 +12,8 @@ if(BUILD_TESTING)
     list(APPEND qt_components Test)
 endif()
 find_package(Qt6 6.8 REQUIRED COMPONENTS ${qt_components})
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GPOD REQUIRED IMPORTED_TARGET libgpod-1.0)
 
 add_subdirectory(core)
 
