@@ -39,6 +39,7 @@ if(DBUS_RUN_SESSION AND IPUT_DBUS_QML_IMPORT_DIR)
                 $<TARGET_FILE:iput-app> $<TARGET_FILE:fake-iputd> --state ${state})
         set_tests_properties(iput-app-cold-load-${state} PROPERTIES TIMEOUT 30)
     endforeach()
+    set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 endif()
 
 add_subdirectory(media)

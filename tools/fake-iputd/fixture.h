@@ -47,12 +47,14 @@ private:
     };
     void updateSettings();
     void updateDisplay();
+    void seedStaging(const QString &state);
     void changedStaging();
     void syncTick(JobObject *job, const QStringList &paths, uint done);
     void finishSync(JobObject *job, const Result &result);
     Rows stagingPlaylists(const Rows &tracks) const;
     Rows stagingView(const QString &view, const QVariantMap &query, bool browse);
-    QDBusObjectPath mutation(const QString &kind, std::function<Result(JobObject *)> run, bool eject = false);
+    QDBusObjectPath mutation(const QString &kind, std::function<Result(JobObject *)> run,
+                             bool eject = false);
     void drainQueue();
     Result stageItems(const QStringList &ids);
     Result unstageItems(const QStringList &ids, JobObject *job);
@@ -79,7 +81,8 @@ private:
 class FakeService : public iput::daemon::ManagedRoot {
     Q_OBJECT
 public:
-    explicit FakeService(const QDBusConnection &bus, int retentionMs = iput::daemon::jobRetentionMs);
+    explicit FakeService(const QDBusConnection &bus,
+                         int retentionMs = iput::daemon::jobRetentionMs);
     bool start(const QString &state);
     JobObject *startJob(const QString &kind, const QDBusObjectPath &device);
     void finishJob(JobObject *job, const Result &result = {});

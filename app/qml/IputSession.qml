@@ -11,11 +11,12 @@ Item {
     required property string owner
     readonly property bool current: !retired && Bus.SessionBus.connected
     readonly property bool ready: current && inventory.ready && root.status === Bus.DBus.Ready
-                                  && Number(root["apiVersion"]) > 0
+                                  && Number(rootSnapshot?.ApiVersion ?? 0) > 0
     readonly property Bus.DBus endpoint: root
-    readonly property string librarySummary: ready ? root["librarySummary"] ?? "" : ""
-    readonly property string appIconStyle: ready ? root["appIconStyle"] ?? "" : ""
-    readonly property string settingsRevision: ready ? root["settingsRevision"] ?? "" : ""
+    readonly property string librarySummary: ready ? rootSnapshot.LibrarySummary ?? "" : ""
+    readonly property string appIconStyle: ready ? rootSnapshot.AppIconStyle ?? "" : ""
+    readonly property string settingsRevision: ready ? rootSnapshot.SettingsRevision ?? "" : ""
+    property var rootSnapshot: null
     property var devicePaths: []
     property var deviceInstances: ({})
     property var jobInstances: ({})
@@ -82,12 +83,25 @@ Item {
         if (!current)
             return
         if (target === null) {
+            refreshRoot()
             for (const device of Object.values(deviceInstances))
                 device.refresh()
         } else if (target && deviceInstances[target.objectPath] === target) {
             target.refresh()
         }
         listReloadRequested()
+    }
+
+    function refreshRoot() {
+        if (!current || root.status !== Bus.DBus.Ready)
+            return
+        const reply = Bus.SessionBus.asyncCall({ service: owner, path: App.BusNames.root,
+            iface: App.BusNames.properties, member: "GetAll", arguments: [App.BusNames.rootInterface],
+            autoStart: false })
+        reply.finished.connect(() => {
+            if (session?.current && !reply.isError)
+                session.rootSnapshot = reply.value
+        })
     }
 
     function unknown(operation) {
@@ -186,6 +200,16 @@ Item {
         service: session.owner
         path: App.BusNames.root
         iface: App.BusNames.rootInterface
+        propertiesEnabled: false
+    }
+    Connections {
+        target: root
+        function onStatusChanged() { session.refreshRoot() }
+        function onSignalReceived(name, args) {
+            if (session.current && session.rootSnapshot && name === "PropertiesChanged"
+                    && args[0] === App.BusNames.rootInterface)
+                session.rootSnapshot = Object.assign({}, session.rootSnapshot, args[1])
+        }
     }
     ListModel { id: deviceModel }
     Instantiator {

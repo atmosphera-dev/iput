@@ -23,7 +23,7 @@ RowLayout {
         required property color sample
         property string material
         readonly property bool selected: sample === picker.value
-        implicitWidth: Theme.swatchOption
+        implicitWidth: Math.max(Theme.swatchOption, swatchName.implicitWidth + Theme.tinyGap)
         implicitHeight: contentItem.implicitHeight + Theme.smallGap
         contentItem: ColumnLayout {
             spacing: Theme.hairGap
@@ -48,6 +48,7 @@ RowLayout {
                 }
             }
             Text {
+                id: swatchName
                 Layout.fillWidth: true
                 text: option.text
                 horizontalAlignment: Text.AlignHCenter

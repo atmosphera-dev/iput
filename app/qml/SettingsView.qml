@@ -24,12 +24,13 @@ ColumnLayout {
         required property string label
         property bool alignTop: false
         property bool divider: true
+        property int verticalPadding: Theme.buttonPadding
         property alias controls: values.data
         spacing: Theme.zero
         RowLayout {
             Layout.fillWidth: true
-            Layout.topMargin: Theme.buttonPadding
-            Layout.bottomMargin: Theme.buttonPadding
+            Layout.topMargin: field.verticalPadding
+            Layout.bottomMargin: field.verticalPadding
             spacing: Theme.pageBottom
             Text {
                 Layout.preferredWidth: Theme.settingsLabelWidth
@@ -87,41 +88,42 @@ ColumnLayout {
         Layout.fillWidth: true
         color: Theme.canvas
         implicitHeight: settingsHead.implicitHeight + Theme.bandTop + Theme.pageBottom
-        ColumnLayout {
+        RowLayout {
             id: settingsHead
             anchors.fill: parent
             anchors.leftMargin: Theme.contentInset
             anchors.rightMargin: Theme.contentInset
             anchors.topMargin: Theme.bandTop
             anchors.bottomMargin: Theme.pageBottom
-            spacing: Theme.tinyGap
-            Text {
-                text: "Settings"
-                color: Theme.ink
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.titleSize
-                font.letterSpacing: Theme.titleTracking
-                font.bold: true
+            spacing: Theme.bandGap
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.tinyGap
+                Text {
+                    text: "Settings"
+                    color: Theme.ink
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.titleSize
+                    font.letterSpacing: Theme.titleTracking
+                    font.bold: true
+                }
+                Text { text: "Changes save as you make them."; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
             }
-            Text { text: "Changes save as you make them."; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
+            IconChoice {}
         }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
 
-    FormRow {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.contentInset
-        Layout.rightMargin: Theme.contentInset
-        label: "App icon"
-        divider: false
-        controls: Repeater {
+    component IconChoice: RowLayout {
+        spacing: Theme.gap
+        Text { text: "App icon"; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize; font.bold: true }
+        Repeater {
             model: [{ key: "plastic", label: "Plastic" }, { key: "neon", label: "Neon" },
                     { key: "drawing", label: "Drawing" }]
             delegate: ActionButton {
                 id: choice
                 required property var modelData
                 text: modelData.label
-                implicitHeight: contentItem.implicitHeight + Theme.rowPadding
                 checkable: false
                 checked: IputBus.appIconStyle === modelData.key
                 enabled: IputBus.appSettingsReady
@@ -139,7 +141,6 @@ ColumnLayout {
             }
         }
     }
-    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
 
     RowLayout {
         Layout.fillWidth: true
@@ -282,6 +283,7 @@ ColumnLayout {
                 FormRow {
                     Layout.fillWidth: true
                     label: "Body color"
+                    verticalPadding: Theme.gap
                     controls: ColorPicker {
                         device: screen.device
                         part: "body"; title: "Body color"; defaultName: "iPut Sky"
@@ -292,6 +294,7 @@ ColumnLayout {
                 FormRow {
                     Layout.fillWidth: true
                     label: "Wheel color"
+                    verticalPadding: Theme.gap
                     controls: ColorPicker {
                         device: screen.device
                         part: "wheel"; title: "Wheel color"; defaultName: "iPut White"
@@ -355,7 +358,6 @@ ColumnLayout {
                                 checkable: false
                                 enabled: screen.device?.settingsReady ?? false
                                 checked: screen.device !== null && screen.device.videoFraming === modelData.key
-                                implicitHeight: contentItem.implicitHeight + Theme.rowPadding
                                 topPadding: Theme.mediumGap
                                 bottomPadding: Theme.tinyGap
                                 contentItem: ColumnLayout {
@@ -373,7 +375,12 @@ ColumnLayout {
                                             clip: true
                                         }
                                     }
-                                    Text { text: frame.text; color: Theme.ink; font: frame.font }
+                                    Radio {
+                                        text: frame.text
+                                        checked: frame.checked
+                                        enabled: false
+                                        focusPolicy: Qt.NoFocus
+                                    }
                                 }
                                 onClicked: screen.device?.setSetting("videoFraming", modelData.key)
                             }

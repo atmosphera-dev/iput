@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -73,7 +74,7 @@ ColumnLayout {
                             border.color: screen.disconnected ? Theme.ruleStrong : Theme.accentRing
                         }
                         Text {
-                            Layout.fillWidth: true
+                            Layout.maximumWidth: implicitWidth
                             text: screen.device ? screen.device.status : "No iPods yet."
                             elide: Text.ElideRight
                             color: Theme.ink
@@ -86,6 +87,7 @@ ColumnLayout {
                                 ? screen.device.syncProgress : screen.device?.conversionProgress ?? -1
                             accent: screen.accent
                         }
+                        Item { Layout.fillWidth: true }
                     }
                     Rectangle {
                         id: meter
@@ -136,13 +138,14 @@ ColumnLayout {
                 ColumnLayout {
                     visible: screen.device !== null
                     Layout.preferredWidth: Theme.toolWidth
+                    Layout.maximumWidth: Theme.toolWidth
                     Layout.bottomMargin: Theme.bandTop
                     spacing: Theme.mediumGap
                     ActionButton {
                         Layout.fillWidth: true
                         large: true
                         text: "Sync"
-                        icon.source: Theme.assets + "h-sync.svg"
+                        glyph: Theme.assets + "h-sync.svg"
                         surface: screen.accent
                         foreground: screen.accent === Theme.sky ? Theme.skyInk
                             : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
@@ -155,7 +158,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         large: true
                         text: "Eject"
-                        icon.source: Theme.assets + "h-eject.svg"
+                        glyph: Theme.assets + "h-eject.svg"
                         enabled: screen.device !== null && screen.device.canEject
                         onClicked: stagingItems.eject()
                     }
@@ -212,6 +215,12 @@ ColumnLayout {
             anchors.topMargin: Theme.undoPadding
             anchors.bottomMargin: Theme.undoPadding
             spacing: Theme.largeGap
+            Impl.IconImage {
+                Layout.preferredWidth: Theme.tabIcon
+                Layout.preferredHeight: Theme.tabIcon
+                source: Theme.assets + "i-trash.svg"
+                color: Theme.page
+            }
             Text {
                 Layout.fillWidth: true
                 text: stagingItems.undoMessage
@@ -229,7 +238,7 @@ ColumnLayout {
             ActionButton {
                 text: "Close"
                 display: AbstractButton.IconOnly
-                icon.source: Theme.assets + "i-close.svg"
+                glyph: Theme.assets + "i-close.svg"
                 surface: Theme.clear; foreground: Theme.page; edge: Theme.clear
                 onClicked: stagingItems.dismissUndo()
             }

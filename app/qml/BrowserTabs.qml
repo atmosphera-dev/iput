@@ -14,6 +14,7 @@ ColumnLayout {
     property bool offlineVideos: false
     signal picked(string key)
     spacing: Theme.zero
+    Layout.fillHeight: false
 
     RowLayout {
         Layout.leftMargin: Theme.contentInset
@@ -34,7 +35,7 @@ ColumnLayout {
                 delegate: TabButton {
                     id: tab
                     required property var modelData
-                    Layout.fillHeight: true
+                    Layout.fillHeight: false
                     text: modelData.title
                     checkable: false
                     opacity: bar.offlineVideos && modelData.key === "music-videos" ? Theme.offlineOpacity : 1

@@ -3,6 +3,7 @@
 
 #include <QDBusMetaType>
 #include <QtTest>
+#include <algorithm>
 
 using namespace iput::daemon;
 using namespace Qt::StringLiterals;
@@ -37,9 +38,13 @@ private slots:
         QVERIFY(device);
         QString summary;
         const auto lists = device->BrowseStaging(u"playlists"_s, {}, summary);
-        QCOMPARE(summary, u"1 playlist"_s);
-        QCOMPARE(lists.size(), 1);
-        const auto id = lists.first().value(u"id"_s).toString();
+        QCOMPARE(summary, u"3 playlists"_s);
+        QCOMPARE(lists.size(), 3);
+        const auto playlist = std::find_if(lists.cbegin(), lists.cend(), [](const auto &list) {
+            return list.value(u"title"_s) == u"for Athena"_s;
+        });
+        QVERIFY(playlist != lists.cend());
+        const auto id = playlist->value(u"id"_s).toString();
         QVERIFY(id.startsWith(u"Playlists/"_s));
         const auto members = device->BrowseStaging(u"members"_s, {{u"parent"_s, id}}, summary);
         QCOMPARE(summary, u"4 items"_s);
@@ -58,10 +63,41 @@ private slots:
         QVERIFY(device->BrowseStaging(u"members"_s, {}, summary).isEmpty());
         const auto saved = device->SaveToLibrary({u"unknown"_s}, u"/home/demo/Music"_s);
         QCOMPARE(jobProperties(service, saved).value(u"ErrorCode"_s).toString(), u"NotFound"_s);
-        const auto removed = device->Unstage(lists.first().value(u"memberIds"_s).toStringList());
-        QVERIFY(!jobProperties(service, removed).value(u"UndoToken"_s).toString().isEmpty());
+        const auto removed = device->Unstage(playlist->value(u"memberIds"_s).toStringList());
+        const auto undo = jobProperties(service, removed).value(u"UndoToken"_s).toString();
+        QVERIFY(!undo.isEmpty());
         QCOMPARE(device->ListStaging(u"songs"_s, {}).size(), 2);
-        QVERIFY(device->ListStaging(u"playlists"_s, {}).isEmpty());
+        const auto stateOfList = [device, &id] {
+            const auto playlists = device->ListStaging(u"playlists"_s, {});
+            for (const auto &row : playlists) {
+                if (row.value(u"id"_s) == id)
+                    return row.value(u"state"_s).toString();
+            }
+            return QString();
+        };
+        QVERIFY(stateOfList().isEmpty());
+        device->UndoUnstage(undo);
+        QCOMPARE(stateOfList(), playlist->value(u"state"_s).toString());
+    }
+
+    void disconnectedPlaylistRemovalIsVisibleAndUndoable() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"disconnected"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        const auto removedState = [device] {
+            for (const auto &row : device->ListStaging(u"playlists"_s, {})) {
+                if (row.value(u"title"_s) == u"Дорожная"_s)
+                    return row.value(u"state"_s).toString();
+            }
+            return QString();
+        };
+        QCOMPARE(removedState(), u"will-be-removed"_s);
+        const auto token = device->property("UndoToken").toString();
+        QVERIFY(!token.isEmpty());
+        device->UndoUnstage(token);
+        QCOMPARE(removedState(), u"none"_s);
+        QVERIFY(device->property("UndoToken").toString().isEmpty());
     }
 
     void startupSyncRunsAndRetires() {

@@ -10,14 +10,18 @@ T.Button {
     property bool large: false
     property bool quiet: false
     property bool keyboardCurrent: false
+    property url glyph
     property color surface: quiet ? Theme.clear : Theme.field
     property color foreground: Theme.ink
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
 
     implicitWidth: implicitContentWidth + leftPadding + rightPadding
-    implicitHeight: large ? Theme.largeButton : Theme.buttonHeight
+    implicitHeight: Math.max(large ? Theme.largeButton : Theme.buttonHeight,
+                             implicitContentHeight + topPadding + bottomPadding)
     leftPadding: large ? Theme.headerPadding : Theme.buttonPadding
     rightPadding: leftPadding
+    topPadding: Theme.tinyGap
+    bottomPadding: topPadding
     hoverEnabled: true
     opacity: enabled ? 1 : Theme.disabledOpacity
     font.family: Theme.fontFamily
@@ -47,11 +51,11 @@ T.Button {
             anchors.centerIn: parent
             spacing: Theme.gap
             Impl.IconImage {
-                source: control.icon.source
+                source: control.glyph
                 color: control.foreground
                 Layout.preferredWidth: control.icon.width
                 Layout.preferredHeight: control.icon.height
-                visible: source.toString() !== "" && control.display !== T.AbstractButton.TextOnly
+                visible: control.glyph.toString() !== "" && control.display !== T.AbstractButton.TextOnly
             }
             Text {
                 text: control.text

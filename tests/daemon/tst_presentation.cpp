@@ -98,6 +98,14 @@ private slots:
     }
 
     void rowPresentation() {
+        const auto playlistMarker = [](uint songs) {
+            return presentRow({{u"state"_s, u"will-be-added"_s}, {u"pendingAdds"_s, songs}})
+                .value(u"marker"_s)
+                .toString();
+        };
+        QCOMPARE(playlistMarker(0), u"Will be added"_s);
+        QCOMPARE(playlistMarker(1), u"1 song will be added"_s);
+        QCOMPARE(playlistMarker(2), u"2 songs will be added"_s);
         const auto video = presentRow({{u"kind"_s, u"music-video"_s},
                                        {u"sizeBytes"_s, 34600000ULL},
                                        {u"durationMs"_s, 203000ULL}});

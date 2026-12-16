@@ -130,7 +130,9 @@ QVariantMap presentRow(const QVariantMap &row) {
     QString marker, icon;
     if (state == u"will-be-added"_s) {
         const auto songs = row.value(u"pendingAdds"_s).toUInt();
-        marker = songs ? u"%1 songs will be added"_s.arg(songs) : u"Will be added"_s;
+        marker = songs == 0   ? u"Will be added"_s
+                 : songs == 1 ? u"1 song will be added"_s
+                              : u"%1 songs will be added"_s.arg(songs);
         icon = u"plus"_s;
     } else if (state == u"will-be-removed"_s) {
         marker = u"Will be removed"_s;

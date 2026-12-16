@@ -21,6 +21,7 @@ Item {
     signal saveRequested(string itemId)
     implicitHeight: layout.implicitHeight
     readonly property bool reveal: hover.hovered || highlighted || activeFocus
+    readonly property bool showDeviceActions: !library && reveal
     readonly property color onAccent: accent === Theme.sky ? Theme.skyInk
         : lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
 
@@ -110,16 +111,17 @@ Item {
         }
         RowLayout {
             spacing: Theme.gap
+            visible: row.showDeviceActions && (row.entry.save || row.entry.remove)
             ActionButton {
                 id: saveButton
-                visible: !row.library && row.reveal && row.entry.save
+                visible: row.entry.save
                 enabled: row.hasTarget && row.hasDestination
                 text: "Save to library..."
                 onClicked: row.saveRequested(row.entry.id)
             }
             ActionButton {
                 id: removeButton
-                visible: !row.library && row.reveal && row.entry.remove
+                visible: row.entry.remove
                 enabled: row.hasTarget
                 text: "Remove"
                 quiet: true
@@ -128,6 +130,7 @@ Item {
         }
         Text {
             Layout.preferredWidth: row.entry.video ? Theme.videoMeasure : Theme.groupMeasure
+            Layout.maximumWidth: Layout.preferredWidth
             text: row.entry.countText || row.entry.durationText
             horizontalAlignment: Text.AlignRight
             color: Theme.muted
@@ -136,6 +139,7 @@ Item {
         }
         RowLayout {
             Layout.preferredWidth: row.entry.video ? Theme.videoSlot : Theme.groupSlot
+            Layout.maximumWidth: Layout.preferredWidth
             Layout.rightMargin: Theme.rowPadding
             spacing: Theme.largeGap
             Item { Layout.fillWidth: true }
