@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+BUILD_DIR="${IPUT_BUILD_DIR:-$PROJECT_DIR/build-dev}"
+cd "$PROJECT_DIR"
+
+pick_qmllint() {
+    local candidates=(
+        qmllint-qt6 qmllint6
+        /usr/lib/x86_64-linux-gnu/qt6/bin/qmllint
+        /usr/lib/qt6/bin/qmllint
+        /usr/lib/qt/qt6/bin/qmllint
+        qmllint
+    )
+    local candidate version
+    for candidate in "${candidates[@]}"; do
+        if version="$("$candidate" --version 2>&1)" &&
+            [[ "$version" =~ (^|[[:space:]])6\.[0-9]+(\.[0-9]+)?($|[[:space:]]) ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+shopt -s nullglob globstar
+files=({app,client}/**/*.qml)
+if [[ ${#files[@]} -eq 0 ]]; then
+    echo "No QML files, skipping qmllint." >&2
+    exit 0
+fi
+
+QMLLINT="$(pick_qmllint)" || {
+    echo "WARNING: No Qt 6 qmllint found. Skipping." >&2
+    exit 0
+}
+if [[ ! -f "$BUILD_DIR/CMakeCache.txt" ]]; then
+    echo "Run scripts/build-dev first." >&2
+    exit 2
+fi
+# Use Qt's module resource map so singleton declarations and generated QML
+# resolve exactly as they do when the app loads.
+exec "$QMLLINT" --max-warnings 0 @"$BUILD_DIR/app/.rcc/qmllint/iput-app.rsp"

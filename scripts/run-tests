@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+BUILD_DIR="$PROJECT_DIR/build-dev"
+
+if [[ $# -gt 1 ]]; then
+    echo "Usage: scripts/run-tests [test-regex]" >&2
+    exit 2
+fi
+if [[ ! -f "$BUILD_DIR/CTestTestfile.cmake" ]]; then
+    echo "Run scripts/build-dev first." >&2
+    exit 2
+fi
+
+args=(--test-dir "$BUILD_DIR" --output-on-failure --no-tests=error)
+if [[ $# -eq 1 ]]; then
+    args+=(-R "$1")
+fi
+exec ctest "${args[@]}"

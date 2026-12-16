@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+cd "$PROJECT_DIR"
+
+shopt -s nullglob globstar
+files=(./*.{cpp,cc,cxx,h,hh,hpp,hxx} {app,cli,client,core,daemon,dbus,tests}/**/*.{cpp,cc,cxx,h,hh,hpp,hxx})
+for file in "${files[@]}"; do
+    if [[ ! -f "$file" || ! "$file" =~ \.(cpp|cc|cxx|h|hh|hpp|hxx)$ ]]; then
+        printf 'ERROR: unexpected C++ source path: %s\n' "$file" >&2
+        exit 2
+    fi
+done
+
+if [[ ${#files[@]} -eq 0 ]]; then
+    echo "No C++ files, skipping clang-format." >&2
+    exit 0
+fi
+exec clang-format --dry-run --Werror "${files[@]}"

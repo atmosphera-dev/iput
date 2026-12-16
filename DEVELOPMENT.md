@@ -1,0 +1,60 @@
+# Development
+
+All builds and tests run inside the project VM, never on the host. Run the
+commands below from the repository root in the VM's disk-backed workspace.
+
+## Build and test
+
+Arch Linux VM packages:
+
+```text
+base-devel cmake ninja qt6-base qt6-declarative qt6-svg qt6-tools libgpod taglib sqlite ffmpeg clang
+```
+
+M1 uses only QtCore and Qt Test and needs no additional packages. The media
+recipe tests check arguments without running `ffmpeg` or `ffprobe`.
+
+The VM needs CMake 3.28 or newer, a C++20 compiler, pkg-config, Qt 6.8 or newer
+(Core, DBus, Qml, Quick, Test), libgpod, TagLib 2.0 or newer, and SQLite 3
+development files. For local CI, use clang-format (18 recommended) and Qt 6
+qmllint.
+
+The app also needs dbusqml v1.1.2 or newer (`qt6-dbusqml` from the AUR).
+The VM's QML import path must include that module for linting and launch.
+
+```sh
+mkdir -p build-dev/tmp
+export TMPDIR="$PWD/build-dev/tmp"
+scripts/build-dev
+scripts/run-tests
+scripts/run-ci-local
+```
+
+`scripts/run-ci-local` builds and runs the tests itself. For a filtered test
+run, pass one CTest regular expression to `scripts/run-tests`.
+
+## Packaging
+
+In the Arch project VM, install `base-devel` first. Then run this as your
+regular user from the repository root in the VM's disk-backed workspace:
+
+```sh
+mkdir -p build-arch/tmp build-arch/packages
+export TMPDIR="$PWD/build-arch/tmp"
+export BUILDDIR="$PWD/build-arch" PKGDEST="$PWD/build-arch/packages"
+(cd packaging/arch && makepkg --syncdeps --cleanbuild --check)
+```
+
+This builds and tests the current working tree, including uncommitted changes,
+without fetching iPut from a remote. The package is written to
+`build-arch/packages/`. To rebuild with the same version, add `--force` if
+you intend to overwrite the previous package.
+
+## Pre-commit hook
+
+The hook checks working-tree C++ formatting with clang-format via rootless
+Podman. Set `IPUT_CLANG_FORMAT_IMAGE` to an already available local image that
+provides `/bin/bash` and `clang-format` on `PATH` (prefer the same clang-format
+version as the VM). The hook does not pull the image or run builds or tests.
+
+Install the hook from the repository root with `git config core.hooksPath scripts/hooks`.

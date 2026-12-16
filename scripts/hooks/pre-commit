@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Git runs pre-commit from the root of the working tree.
+: "${IPUT_CLANG_FORMAT_IMAGE:?Set IPUT_CLANG_FORMAT_IMAGE as described in DEVELOPMENT.md}"
+
+exec podman run --rm --pull=never --network=none --userns=keep-id \
+    --volume "$PWD:/src:ro" --workdir /src --entrypoint /bin/bash \
+    "$IPUT_CLANG_FORMAT_IMAGE" scripts/run-clang-format-check
