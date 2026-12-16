@@ -15,6 +15,8 @@ Item {
     readonly property bool ready: available && session?.owner === owner && session.ready
     readonly property Bus.DBus endpoint: ready ? session.endpoint : null
     readonly property string librarySummary: ready ? session.librarySummary : ""
+    readonly property string appIconStyle: ready ? session.appIconStyle : ""
+    readonly property bool appSettingsReady: ready && session.settingsRevision !== "" && appIconStyle !== ""
     readonly property var devices: ready ? session.devicePaths : []
     readonly property ListModel notices: noticesModel
     signal reloadLists()
@@ -66,6 +68,11 @@ Item {
     function send(target, method, args, label, returnsJob) {
         if (ready)
             session.send(target, method, args, label, returnsJob)
+    }
+
+    function setAppIconStyle(style: string) {
+        if (appSettingsReady)
+            session.send(null, "UpdateSettings", [session.settingsRevision, JSON.stringify({appIconStyle: style})], "App icon", false)
     }
 
     Bus.DBusServiceWatcher {

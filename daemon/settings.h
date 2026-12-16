@@ -36,5 +36,7 @@ private:
 bool absolutePath(const QString &path);
 bool validDeviceSettings(const QJsonObject &object);
 bool validAppSettings(const QJsonObject &object);
+QString appIconStyle(const QJsonObject &object);
+QJsonObject effectiveAppSettings(const QJsonObject &object);
 
 } // namespace iput::daemon

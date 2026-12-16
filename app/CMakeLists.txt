@@ -33,11 +33,26 @@ set_source_files_properties(qml/Theme.qml qml/IputBus.qml "${CMAKE_CURRENT_BINAR
 qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/IPut/App"
     IMPORT_PATH "${CMAKE_BINARY_DIR}"
-    QML_FILES ${qml_files})
-file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg" "assets/*.jpg")
+    QML_FILES ${qml_files}
+    SOURCES app-icon.h app-icon.cpp)
+file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork} data/eoe-colors.json)
+target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(iput-app PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::QuickControls2)
+
+set(icon_dir "${PROJECT_SOURCE_DIR}/data/icons")
+foreach(size IN ITEMS 16 32 48 64 128 256 512)
+    foreach(set IN ITEMS plastic-light plastic-dark neon-light neon-dark drawing-light drawing-dark)
+        list(APPEND app_icons "${icon_dir}/${set}/${size}.png")
+    endforeach()
+    install(FILES "${icon_dir}/plastic-light/${size}.png"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps"
+        RENAME "${IPUT_APP_ID}.png")
+endforeach()
+qt_add_resources(iput-app app-icons PREFIX /iput/icons BASE "${icon_dir}" FILES ${app_icons})
+install(FILES "${icon_dir}/plastic-light/1024.png"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/iput/icons" RENAME "${IPUT_APP_ID}.png")
 
 configure_file(org.iput.IPut.desktop "${IPUT_APP_ID}.desktop" @ONLY)
 configure_file(org.iput.IPut.service "${IPUT_APP_ID}.service" @ONLY)
@@ -46,7 +61,3 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${IPUT_APP_ID}.desktop"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${IPUT_APP_ID}.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services")
-install(FILES assets/logo.svg DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
-    RENAME "${IPUT_APP_ID}.svg")
-install(FILES assets/placeholder-app-icon-light.jpg assets/placeholder-app-icon-dark.jpg
-    assets/placeholder-logo-30pin.jpg DESTINATION "${CMAKE_INSTALL_DATADIR}/iput/assets")

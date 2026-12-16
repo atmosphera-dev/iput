@@ -10,6 +10,7 @@ Rectangle {
     required property Device selectedDevice
     required property int page
     required property string folderCount
+    required property url appIconSource
     signal devicePicked(string guid)
     signal libraryPicked()
     signal settingsPicked()
@@ -26,7 +27,7 @@ Rectangle {
             Image {
                 Layout.preferredWidth: Theme.brandIcon
                 Layout.preferredHeight: Theme.brandIcon
-                source: Theme.assets + "rail-logo.svg"
+                source: rail.appIconSource
                 fillMode: Image.PreserveAspectFit
             }
             Text {

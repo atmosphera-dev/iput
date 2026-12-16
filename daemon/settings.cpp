@@ -118,7 +118,25 @@ bool validDeviceSettings(const QJsonObject &object) {
     return true;
 }
 
+static bool validIconStyle(const QString &style) {
+    return style == u"plastic"_s || style == u"neon"_s || style == u"drawing"_s;
+}
+
+QString appIconStyle(const QJsonObject &object) {
+    const auto style = object.value(u"appIconStyle"_s).toString();
+    return validIconStyle(style) ? style : u"plastic"_s;
+}
+
+QJsonObject effectiveAppSettings(const QJsonObject &object) {
+    auto effective = object;
+    effective.insert(u"appIconStyle"_s, appIconStyle(object));
+    return effective;
+}
+
 bool validAppSettings(const QJsonObject &object) {
+    const auto style = object.value(u"appIconStyle"_s);
+    if (!style.isUndefined() && !validIconStyle(style.toString()))
+        return false;
     if ((object.contains(u"stagingRoot"_s) &&
          !absolutePath(object.value(u"stagingRoot"_s).toString())) ||
         (object.contains(u"conversion"_s) && !object.value(u"conversion"_s).isObject()) ||

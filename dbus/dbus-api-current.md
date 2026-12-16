@@ -21,6 +21,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Property | `DiscoveryText` | `s` | - | Daemon display text; empty when discovery is available |
 | Property | `LibrarySummary` | `s` | - | Configured folder count as display text |
 | Property | `SettingsRevision` | `s` | - | Opaque app settings revision |
+| Property | `AppIconStyle` | `s` | - | Effective app icon set (`plastic`, `neon`, `drawing`) |
 | Property | `Devices` | `ao` | - | All known devices, including disconnected devices |
 | Property | `Jobs` | `ao` | - | Queued and running jobs only |
 | Method | `GetSettings` | `-` | `ss` | settings JSON, revision |
@@ -35,6 +36,11 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Signal | `DeviceAdded` | `o` | - | device path |
 | Signal | `DeviceRemoved` | `o` | - | device path |
 | Signal | `JobAdded` | `o` | - | job path |
+
+App settings JSON includes `appIconStyle`. Omission (or deletion via a `null`
+merge-patch value) resolves to `plastic`; other values are rejected. The app
+combines this setting with the desktop color scheme; the scheme is not stored in
+the daemon's settings.
 
 ## org.iput.IPut1.Device1
 

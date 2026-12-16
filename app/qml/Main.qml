@@ -19,7 +19,13 @@ ApplicationWindow {
     readonly property var devices: IputBus.devices
     readonly property Device selectedDevice: IputBus.deviceAt(IputBus.devicePath(selectedGuid))
     readonly property bool appLoaded: IputBus.ready && folderItems.loaded
-                                      && (selectedDevice === null || deviceScreen.loaded)
+                                       && (selectedDevice === null || deviceScreen.loaded)
+
+    AppIcon {
+        id: icons
+        targetWindow: window
+        style: IputBus.appIconStyle
+    }
 
     ItemView {
         id: folderItems
@@ -38,6 +44,7 @@ ApplicationWindow {
             selectedDevice: window.selectedDevice
             page: window.page
             folderCount: IputBus.librarySummary
+            appIconSource: icons.source
             onDevicePicked: guid => {
                 window.selectedGuid = guid
                 window.page = 0
@@ -56,7 +63,7 @@ ApplicationWindow {
                 currentIndex: window.page
                 DeviceView { id: deviceScreen; device: window.selectedDevice; folders: folderItems }
                 LibraryView { devices: window.devices; defaultDevice: window.selectedDevice; folders: folderItems }
-                SettingsView { devices: window.devices; folders: folderItems }
+                SettingsView { devices: window.devices; folders: folderItems; appIcon: icons }
             }
             OperationNotices { Layout.fillWidth: true; modelSource: IputBus.notices }
         }

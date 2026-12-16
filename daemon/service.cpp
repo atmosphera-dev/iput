@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QPointer>
 #include <QtAlgorithms>
 #include <utility>
@@ -252,6 +253,7 @@ void Service::publishSummary() {
              {u"LibrarySummary"_s,
               librarySummary(m_settings.value.value(u"libraryFolders"_s).toArray().size())},
              {u"SettingsRevision"_s, m_settings.revision},
+             {u"AppIconStyle"_s, appIconStyle(m_settings.value)},
              {u"Devices"_s, QVariant::fromValue(devices)},
              {u"Jobs"_s, QVariant::fromValue(jobs)}});
 }
@@ -317,7 +319,8 @@ QString Service::GetSettings(QString &revision) {
     sendError(m_settings.load());
     revision = m_settings.revision;
     publishSummary();
-    return m_settings.json();
+    return QString::fromUtf8(
+        QJsonDocument(effectiveAppSettings(m_settings.value)).toJson(QJsonDocument::Compact));
 }
 
 QString Service::UpdateSettings(const QString &expected, const QString &patch) {

@@ -368,6 +368,16 @@ void LogicTest::deviceSettings() {
 }
 
 void LogicTest::appSettings() {
+    const auto icon = u"appIconStyle"_s;
+    QCOMPARE(effectiveAppSettings({}).value(icon).toString(), u"plastic"_s);
+    for (const auto &style : {u"plastic"_s, u"neon"_s, u"drawing"_s}) {
+        const QJsonObject settings{{icon, style}, {u"stagingRoot"_s, u"/staging"_s}};
+        QVERIFY(validAppSettings(settings));
+        QCOMPARE(effectiveAppSettings(settings), settings);
+    }
+    QVERIFY(!validAppSettings({{icon, u"dark"_s}}));
+    QVERIFY(!validAppSettings({{icon, 5}}));
+    QVERIFY(!validAppSettings({{icon, QJsonValue::Null}}));
     const QJsonObject folder{{u"path"_s, u"/music"_s}, {u"videoKind"_s, u"movies"_s}};
     QVERIFY(validAppSettings(
         {{u"libraryFolders"_s, QJsonArray{folder}}, {u"stagingRoot"_s, u"/songs"_s}}));

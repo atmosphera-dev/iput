@@ -22,6 +22,12 @@ add_iput_core_test(device_identity)
 add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
 
+add_executable(tst_app_icon tst_app_icon.cpp ../app/app-icon.h ../app/app-icon.cpp)
+set_target_properties(tst_app_icon PROPERTIES AUTOMOC ON)
+target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app")
+target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::Quick Qt6::Test)
+add_test(NAME iput-app-icon COMMAND tst_app_icon)
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 

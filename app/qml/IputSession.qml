@@ -14,6 +14,8 @@ Item {
                                   && Number(root["apiVersion"]) > 0
     readonly property Bus.DBus endpoint: root
     readonly property string librarySummary: ready ? root["librarySummary"] ?? "" : ""
+    readonly property string appIconStyle: ready ? root["appIconStyle"] ?? "" : ""
+    readonly property string settingsRevision: ready ? root["settingsRevision"] ?? "" : ""
     property var devicePaths: []
     property var deviceInstances: ({})
     property var jobInstances: ({})

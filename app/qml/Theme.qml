@@ -68,6 +68,7 @@ QtObject {
     readonly property int railWidth: 176 // .win grid-template-columns
     readonly property real railDeviceShare: 0.55 // allow many devices to scroll without hiding Settings
     readonly property int brandIcon: 30 // .brand svg
+    readonly property int appIconPreview: 40 // app icon choice: show artwork at a readable size
     readonly property int railIcon: 26 // .src .ico, .src .mini
     readonly property int railMiniHeight: 42 // .src .mini
     readonly property int brandTop: 26 // .brand

@@ -9,7 +9,6 @@
 #include <QDBusReply>
 #include <QDebug>
 #include <QGuiApplication>
-#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -89,7 +88,6 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     app.setApplicationName(u"iPut"_s);
     app.setDesktopFileName(QString::fromLatin1(iput::dbus::App));
-    app.setWindowIcon(QIcon(u":/iput/assets/placeholder-app-icon-light.jpg"_s));
 
     QCommandLineParser parser;
     parser.addHelpOption();

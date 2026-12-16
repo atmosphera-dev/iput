@@ -11,6 +11,7 @@ ColumnLayout {
     id: screen
     required property var devices
     required property ItemView folders
+    required property AppIcon appIcon
     property string sectionPath: devices[0] ?? ""
     readonly property Device device: IputBus.deviceAt(sectionPath)
     readonly property color bodyColor: device && device.bodyColor ? device.bodyColor : Theme.sky
@@ -107,6 +108,39 @@ ColumnLayout {
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
 
+    FormRow {
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.contentInset
+        Layout.rightMargin: Theme.contentInset
+        label: "App icon"
+        divider: false
+        controls: Repeater {
+            model: [{ key: "plastic", label: "Plastic" }, { key: "neon", label: "Neon" },
+                    { key: "drawing", label: "Drawing" }]
+            delegate: ActionButton {
+                id: choice
+                required property var modelData
+                text: modelData.label
+                implicitHeight: contentItem.implicitHeight + Theme.rowPadding
+                checkable: false
+                checked: IputBus.appIconStyle === modelData.key
+                enabled: IputBus.appSettingsReady
+                onClicked: IputBus.setAppIconStyle(modelData.key)
+                contentItem: RowLayout {
+                    spacing: Theme.gap
+                    Image {
+                        Layout.preferredWidth: Theme.appIconPreview
+                        Layout.preferredHeight: Theme.appIconPreview
+                        source: screen.appIcon.preview(choice.modelData.key, Application.styleHints.colorScheme)
+                        fillMode: Image.PreserveAspectFit
+                    }
+                    Text { text: choice.text; color: Theme.ink; font: choice.font }
+                }
+            }
+        }
+    }
+    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+
     RowLayout {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.contentInset
@@ -171,14 +205,18 @@ ColumnLayout {
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
 
-    ScrollView {
+    Flickable {
         id: deviceScroll
         visible: screen.device !== null
         Layout.fillWidth: true
         Layout.fillHeight: true
-        contentWidth: Math.max(availableWidth, form.implicitWidth)
+        // The viewport is sized by the outer layout, not by its scroll content.
+        contentWidth: Math.max(width, form.implicitWidth)
         contentHeight: form.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
         clip: true
+        ScrollBar.horizontal: ScrollBar {}
+        ScrollBar.vertical: ScrollBar {}
         RowLayout {
             id: form
             width: deviceScroll.contentWidth
