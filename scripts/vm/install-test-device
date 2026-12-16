@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+mock_device_present() {
+    local usb
+    for usb in /sys/bus/usb/devices/*; do
+        if [[ -r "$usb/idVendor" && -r "$usb/idProduct" && -r "$usb/serial" &&
+              $(<"$usb/idVendor") == 46f4 && $(<"$usb/idProduct") == 0001 &&
+              $(<"$usb/serial") == MOCKIPOD0001 ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+if ! systemd-detect-virt --vm --quiet || ! mock_device_present; then
+    printf '%s\n' 'Run this only in the project VM with MOCKIPOD0001 attached.' >&2
+    exit 1
+fi
+
+fixtures=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../tests/vm" && pwd)
+sudo install -Dm644 "$fixtures/90-iput-mockipod.conf" /etc/iput/devices.d/90-iput-mockipod.conf
+sudo install -Dm644 "$fixtures/71-iput-mockipod.rules" /etc/udev/rules.d/71-iput-mockipod.rules
+printf '%s\n' 'Installed VM test-device files. Reload udev rules before triggering the disk.'
