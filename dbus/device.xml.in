@@ -1,0 +1,104 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="@IPUT_DEVICE_INTERFACE@">
+    <property name="Guid" type="s" access="read"/>
+    <property name="Name" type="s" access="read"/>
+    <property name="ModelNumber" type="s" access="read"/>
+    <property name="ModelName" type="s" access="read"/>
+    <property name="Serial" type="s" access="read"/>
+    <property name="State" type="s" access="read"/>
+    <property name="CanSync" type="b" access="read"/>
+    <property name="CanEject" type="b" access="read"/>
+    <property name="StatusText" type="s" access="read"/>
+    <property name="ShortStatusText" type="s" access="read"/>
+    <property name="PlanSummary" type="s" access="read"/>
+    <property name="ConversionProgress" type="d" access="read"/>
+    <property name="UndoText" type="s" access="read"/>
+    <property name="UndoToken" type="s" access="read"/>
+    <property name="CapacityText" type="s" access="read"/>
+    <property name="FreeText" type="s" access="read"/>
+    <property name="MusicText" type="s" access="read"/>
+    <property name="VideoText" type="s" access="read"/>
+    <property name="AccentColor" type="s" access="read"/>
+    <property name="LightAccentText" type="b" access="read"/>
+    <property name="AddText" type="s" access="read"/>
+    <property name="CapacityBytes" type="t" access="read"/>
+    <property name="FreeBytes" type="t" access="read"/>
+    <property name="MusicBytes" type="t" access="read"/>
+    <property name="VideoBytes" type="t" access="read"/>
+    <property name="BodyColor" type="s" access="read"/>
+    <property name="WheelColor" type="s" access="read"/>
+    <property name="Accent" type="s" access="read"/>
+    <property name="PlugAction" type="s" access="read"/>
+    <property name="VideoFraming" type="s" access="read"/>
+    <property name="StagingPath" type="s" access="read"/>
+    <property name="PendingAdds" type="u" access="read"/>
+    <property name="PendingUpdates" type="u" access="read"/>
+    <property name="PendingRemoves" type="u" access="read"/>
+    <property name="Problems" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QVariantMap&gt;"/>
+    </property>
+    <property name="LastSync" type="x" access="read"/>
+    <property name="LastSyncText" type="s" access="read"/>
+    <property name="HasInitialBackup" type="b" access="read"/>
+    <property name="SettingsRevision" type="s" access="read"/>
+    <property name="ActiveJob" type="o" access="read"/>
+    <method name="ListStaging">
+      <arg name="view" type="s" direction="in"/>
+      <arg name="query" type="a{sv}" direction="in"/>
+      <arg name="items" type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In1" value="QVariantMap"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QVariantMap&gt;"/>
+    </method>
+    <method name="BrowseStaging">
+      <arg name="view" type="s" direction="in"/>
+      <arg name="query" type="a{sv}" direction="in"/>
+      <arg name="items" type="aa{sv}" direction="out"/>
+      <arg name="summary" type="s" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In1" value="QVariantMap"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QVariantMap&gt;"/>
+    </method>
+    <method name="Stage">
+      <arg name="libraryItemIds" type="as" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <method name="StagePaths">
+      <arg name="absolutePaths" type="as" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <method name="Unstage">
+      <arg name="stagingIds" type="as" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <method name="UndoUnstage"><arg name="undoToken" type="s" direction="in"/></method>
+    <method name="SaveToLibrary">
+      <arg name="stagingIds" type="as" direction="in"/>
+      <arg name="libraryFolder" type="s" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <method name="Sync"><arg name="job" type="o" direction="out"/></method>
+    <method name="Eject"><arg name="job" type="o" direction="out"/></method>
+    <method name="Backup"><arg name="job" type="o" direction="out"/></method>
+    <method name="ListBackups">
+      <arg name="backups" type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QVariantMap&gt;"/>
+    </method>
+    <method name="Restore">
+      <arg name="backupId" type="s" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <method name="GetSettings">
+      <arg name="json" type="s" direction="out"/>
+      <arg name="revision" type="s" direction="out"/>
+    </method>
+    <method name="UpdateSettings">
+      <arg name="expectedRevision" type="s" direction="in"/>
+      <arg name="mergePatchJson" type="s" direction="in"/>
+      <arg name="revision" type="s" direction="out"/>
+    </method>
+    <method name="Forget"/>
+    <signal name="StagingChanged"/>
+  </interface>
+</node>

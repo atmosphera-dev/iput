@@ -1,0 +1,766 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "logic.h"
+#include "settings.h"
+#include "work.h"
+#include "job-object.h"
+#include "service.h"
+#include "backup/backup.h"
+
+#include <QDir>
+#include <QDBusMetaType>
+#include <QFile>
+#include <QJsonArray>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace Qt::StringLiterals;
+using namespace iput::daemon;
+using namespace iput::core;
+
+class LogicTest : public QObject {
+    Q_OBJECT
+private slots:
+    void patchObject();
+    void patchOtherTypes();
+    void revisions();
+    void settingsRoundTrip();
+    void deviceSettings();
+    void appSettings();
+    void changes();
+    void recognition();
+    void problems();
+    void plannedPlugAction();
+    void jobTransitions();
+    void jobResultProperties();
+    void deviceTransitions();
+    void deviceActionFlags_data();
+    void deviceActionFlags();
+    void managedObjects();
+    void mountBinding();
+    void activationError();
+    void initialBackupVerification();
+    void libraryRemovalCanRetryAfterSettingsCommit();
+    void idle();
+    void views();
+    void libraryGroupStageIds();
+    void stageSelection();
+    void playlistSelectionAndRows();
+    void targetStates();
+    void syncMutationAdmission();
+    void stagingDictionaryAndProgress();
+    void paths();
+    void mixedMembers();
+    void stagingStampTracksExternalEdits();
+    void staleLibraryAvailability();
+};
+
+void LogicTest::playlistSelectionAndRows() {
+    LibrarySnapshot snapshot;
+    LibraryItem a, b;
+    a.id = u"a"_s;
+    a.path = u"/library/a.mp3"_s;
+    a.available = true;
+    b.id = u"b"_s;
+    b.path = u"/library/b.mp3"_s;
+    snapshot.items = {a, b};
+    const auto id = u"/library/Favorites.m3u8"_s;
+    const auto content = parseM3u8("a.mp3\nb.mp3\nmissing.mp3\na.mp3\n", u"/library"_s);
+    snapshot.playlists = {{id, content, true}};
+    const auto selection = resolveStageSelection(snapshot, {id, a.id}, false);
+    QVERIFY(selection);
+    QCOMPARE(selection->items.size(), 1);
+    QCOMPARE(selection->items.first().id, a.id);
+    QCOMPARE(selection->playlists.value(id).name, u"Favorites"_s);
+    QCOMPARE(selection->playlists.value(id).members, (QStringList{a.id, a.id}));
+    QVERIFY(!resolveStageSelection(snapshot, {id}, true));
+    QVERIFY(!resolveStageSelection(snapshot, {b.id}, false));
+    const QMap<QString, QVariantMap> tracks{{a.path,
+                                             {{u"id"_s, a.id},
+                                              {u"available"_s, true},
+                                              {u"sizeBytes"_s, 1000ULL},
+                                              {u"durationMs"_s, 9000ULL}}},
+                                            {b.path,
+                                             {{u"id"_s, b.id},
+                                              {u"available"_s, false},
+                                              {u"sizeBytes"_s, 2000ULL},
+                                              {u"durationMs"_s, 3000ULL}}}};
+    const auto lists = playlistRows(snapshot.playlists, tracks, QDir(), true);
+    QCOMPARE(lists.first().value(u"itemIds"_s).toStringList(), (QStringList{a.id, b.id, a.id}));
+    QCOMPARE(lists.first().value(u"stageMembers"_s).toStringList(), (QStringList{a.id, a.id}));
+    QCOMPARE(lists.first().value(u"durationMs"_s).toULongLong(), 21000ULL);
+    QCOMPARE(lists.first().value(u"sizeBytes"_s).toULongLong(), 4000ULL);
+    QCOMPARE(lists.first().value(u"count"_s).toUInt(), 3u);
+    const QJsonObject link{{u"path"_s, u"Music/a.mp3"_s}, {u"fingerprint"_s, u"3031"_s}};
+    QCOMPARE(linkedStagingPath(link, "01"), u"Music/a.mp3"_s);
+    QVERIFY(linkedStagingPath(link, "02").isEmpty());
+}
+
+void LogicTest::targetStates() {
+    const auto guid = u"000A27000000F00D"_s;
+    const QDBusObjectPath path(QString::fromLatin1(iput::dbus::Devices) + guid);
+    QCOMPARE(queryDeviceGuid(QVariant::fromValue(path)), guid);
+    QCOMPARE(queryDeviceGuid(guid.toLower()), guid);
+    QVERIFY(validQuery({{u"device"_s, guid}}, true));
+    QVERIFY(!validQuery({{u"device"_s, guid}}));
+    QVERIFY(
+        !validQuery({{u"device"_s, QVariant::fromValue(QDBusObjectPath(u"/invalid"_s))}}, true));
+    const auto state = u"state"_s;
+    const Rows library{{{u"id"_s, u"a"_s}, {state, u"none"_s}, {u"album"_s, u"Hits"_s}},
+                       {{u"id"_s, u"b"_s}, {state, u"none"_s}, {u"album"_s, u"Hits"_s}},
+                       {{u"id"_s, u"c"_s}, {state, u"offline"_s}, {u"available"_s, false}},
+                       {{u"id"_s, u"list"_s},
+                        {state, u"none"_s},
+                        {u"kind"_s, u"playlist"_s},
+                        {u"stageMembers"_s, QStringList{u"b"_s, u"a"_s}}}};
+    Rows staged{{{u"id"_s, u"1"_s},
+                 {u"libraryIds"_s, QStringList{u"a"_s, u"alternate"_s}},
+                 {u"synced"_s, true}},
+                {{u"id"_s, u"2"_s}, {u"libraryId"_s, u"b"_s}, {u"synced"_s, false}},
+                {{u"id"_s, u"3"_s},
+                 {u"libraryId"_s, u"list"_s},
+                 {u"synced"_s, false},
+                 {u"itemIds"_s, QStringList{u"2"_s, u"1"_s}}}};
+    const auto device = u"Blue iPod"_s;
+    const auto states = withLibraryTarget(library, staged, device);
+    QCOMPARE(states.at(0).value(state).toString(), u"on-device"_s);
+    QCOMPARE(states.at(0).value(u"deviceName"_s).toString(), device);
+    QCOMPARE(states.at(1).value(state).toString(), u"will-be-added"_s);
+    QCOMPARE(states.at(2).value(state).toString(), u"offline"_s);
+    QCOMPARE(states.at(3).value(state).toString(), u"will-be-added"_s);
+    auto alternate = library;
+    alternate[0].insert(u"id"_s, u"alternate"_s);
+    alternate[3].insert(u"stageMembers"_s, QStringList{u"b"_s, u"alternate"_s});
+    QCOMPARE(withLibraryTarget(alternate, staged, device).first().value(state).toString(),
+             u"on-device"_s);
+    QCOMPARE(withLibraryTarget(alternate, staged, device).last().value(state).toString(),
+             u"will-be-added"_s);
+    staged[1].insert(state, u"needs-conversion"_s);
+    const auto ineligible = withLibraryTarget(library, staged, device);
+    QCOMPARE(ineligible.at(1).value(state).toString(), u"none"_s);
+    QCOMPARE(ineligible.at(3).value(state).toString(), u"none"_s);
+    QCOMPARE(withLibraryTarget(library, {}, u"Other iPod"_s), library);
+    QCOMPARE(itemView(states, {}, {}, u"albums"_s, {}, true).first().value(state).toString(),
+             u"will-be-added"_s);
+    staged[2].insert(u"itemIds"_s, QStringList{u"1"_s, u"2"_s});
+    QCOMPARE(withLibraryTarget(library, staged, device).at(3).value(state).toString(), u"none"_s);
+    staged[1].insert(state, u"converting"_s);
+    staged[1].insert(u"progress"_s, 0.5);
+    QCOMPARE(withLibraryTarget(library, staged, device).at(1).value(state).toString(),
+             u"converting"_s);
+    const auto live = withSyncRows(library, u"a"_s, {u"b"_s});
+    QCOMPARE(live.first().value(state).toString(), u"copying"_s);
+    QCOMPARE(live.at(1).value(state).toString(), u"added"_s);
+    QCOMPARE(live.at(2).value(state).toString(), u"offline"_s);
+}
+
+void LogicTest::syncMutationAdmission() {
+    using enum Operation;
+    for (const auto operation : {Stage, StagePaths, Unstage, Save})
+        QVERIFY(queuesBehindSync(operation));
+    for (const auto operation :
+         {Prepare, Refresh, Undo, Sync, Eject, Backup, Restore, Backups, CheckSession})
+        QVERIFY(!queuesBehindSync(operation));
+}
+
+void LogicTest::patchObject() {
+    const QJsonObject start{{u"name"_s, u"old"_s},
+                            {u"replaced"_s, 1},
+                            {u"deleted"_s, 2},
+                            {u"nested"_s, QJsonObject{{u"keep"_s, true}, {u"remove"_s, 0}}}};
+    const QJsonObject patch{
+        {u"replaced"_s, QJsonArray{2}},
+        {u"deleted"_s, QJsonValue::Null},
+        {u"nested"_s, QJsonObject{{u"remove"_s, QJsonValue::Null}, {u"new"_s, 3}}}};
+    const QJsonObject expected{{u"name"_s, u"old"_s},
+                               {u"replaced"_s, QJsonArray{2}},
+                               {u"nested"_s, QJsonObject{{u"keep"_s, true}, {u"new"_s, 3}}}};
+    QCOMPARE(mergePatch(start, patch).toObject(), expected);
+}
+
+void LogicTest::deviceActionFlags_data() {
+    QTest::addColumn<int>("state");
+    QTest::addColumn<bool>("attached");
+    QTest::addColumn<bool>("mounted");
+    QTest::addColumn<bool>("verified");
+    QTest::addColumn<bool>("busy");
+    QTest::addColumn<bool>("cancellableSync");
+    QTest::addColumn<bool>("sync");
+    QTest::addColumn<bool>("eject");
+    using S = DeviceState;
+    QTest::newRow("ready") << int(S::Ready) << true << true << true << false << false << true
+                           << true;
+    QTest::newRow("detached") << int(S::Disconnected) << false << false << true << false << false
+                              << false << false;
+    QTest::newRow("lost-attachment")
+        << int(S::Ready) << false << true << true << false << false << false << false;
+    QTest::newRow("unmounted") << int(S::Connected) << true << false << true << false << false
+                               << false << true;
+    QTest::newRow("no-backup") << int(S::Ready) << true << true << false << false << false << false
+                               << true;
+    QTest::newRow("first-backup") << int(S::FirstConnect) << true << true << false << true << false
+                                  << false << false;
+    QTest::newRow("busy") << int(S::Ready) << true << true << true << true << false << false
+                          << false;
+    QTest::newRow("syncing") << int(S::Syncing) << true << true << true << true << true << false
+                             << true;
+    QTest::newRow("already-queued")
+        << int(S::Syncing) << true << true << true << true << false << false << false;
+    QTest::newRow("ejecting") << int(S::Ejecting) << true << false << true << true << false << false
+                              << false;
+    QTest::newRow("safe") << int(S::SafeToUnplug) << true << false << true << false << false
+                          << false << false;
+    QTest::newRow("retry-after-error")
+        << int(S::Problem) << true << true << true << false << false << true << true;
+}
+
+void LogicTest::deviceActionFlags() {
+    QFETCH(int, state);
+    QFETCH(bool, attached);
+    QFETCH(bool, mounted);
+    QFETCH(bool, verified);
+    QFETCH(bool, busy);
+    QFETCH(bool, cancellableSync);
+    QFETCH(bool, sync);
+    QFETCH(bool, eject);
+    const auto actions =
+        deviceActions(DeviceState(state), attached, mounted, verified, busy, cancellableSync);
+    QCOMPARE(actions.canSync, sync);
+    QCOMPARE(actions.canEject, eject);
+}
+
+void LogicTest::managedObjects() {
+    class Child : public BusObject {
+    public:
+        Child(const QDBusConnection &bus, const QString &path, const QString &interface)
+            : BusObject(bus, path, interface) {}
+        using BusObject::publish;
+    };
+    const QDBusConnection bus(u"nonexistent-test-connection"_s);
+    ManagedRoot root(bus);
+    const auto interface = QString::fromLatin1(iput::dbus::DeviceInterface);
+    Child child(bus, QString::fromLatin1(iput::dbus::Devices) + u"000A270021000001"_s, interface);
+    QSignalSpy added(&root, &ManagedRoot::InterfacesAdded);
+    QSignalSpy removed(&root, &ManagedRoot::InterfacesRemoved);
+    QCOMPARE(QByteArray(QDBusMetaType::typeToSignature(QMetaType::fromType<ManagedObjects>())),
+             QByteArray("a{oa{sa{sv}}}"));
+    QVERIFY(root.GetManagedObjects().isEmpty());
+    child.publish({{u"Name"_s, u"iPod"_s}});
+    root.addManaged(&child);
+    QCOMPARE(added.size(), 1);
+    QCOMPARE(
+        root.GetManagedObjects().value(child.path()).value(interface).value(u"Name"_s).toString(),
+        u"iPod"_s);
+    child.publish({{u"Name"_s, u"Blue iPod"_s}});
+    QCOMPARE(
+        root.GetManagedObjects().value(child.path()).value(interface).value(u"Name"_s).toString(),
+        u"Blue iPod"_s);
+    root.removeManaged(&child);
+    QCOMPARE(removed.size(), 1);
+    QVERIFY(root.GetManagedObjects().isEmpty());
+}
+
+void LogicTest::libraryGroupStageIds() {
+    const QVariantMap first{{u"id"_s, u"one"_s},
+                            {u"artist"_s, u"Artist"_s},
+                            {u"albumArtist"_s, u"Artist"_s},
+                            {u"album"_s, u"Album"_s},
+                            {u"available"_s, true}};
+    auto second = first;
+    second.insert(u"id"_s, u"two"_s);
+    const auto albums = itemView({first, second}, {}, {}, u"albums"_s, {}, true);
+    QCOMPARE(albums.size(), 1);
+    QCOMPARE(albums.first().value(u"stageIds"_s).toStringList(), (QStringList{u"one"_s, u"two"_s}));
+    QCOMPARE(albums.first().value(u"state"_s).toString(), u"none"_s);
+    second.insert(u"available"_s, false);
+    const auto artists = itemView({first, second}, {}, {}, u"artists"_s, {}, true);
+    QCOMPARE(artists.first().value(u"state"_s).toString(), u"offline"_s);
+    QVERIFY(!artists.first().contains(u"stageIds"_s));
+}
+
+void LogicTest::patchOtherTypes() {
+    QCOMPARE(mergePatch(QJsonObject{}, u"scalar"_s).toString(), u"scalar"_s);
+    QCOMPARE(mergePatch(QJsonArray{1, 2}, QJsonArray{3}).toArray(), QJsonArray{3});
+    QVERIFY(mergePatch(QJsonObject{}, QJsonValue::Null).isNull());
+    const QJsonObject patch{{u"a"_s, 1}, {u"b"_s, QJsonValue::Null}};
+    const QJsonObject expected{{u"a"_s, 1}};
+    QCOMPARE(mergePatch(42, patch).toObject(), expected);
+}
+
+void LogicTest::revisions() {
+    QVERIFY(revisionMatches(u"revision"_s, u"revision"_s));
+    QVERIFY(!revisionMatches(u"stale"_s, u"revision"_s));
+    QVERIFY(!revisionMatches({}, {}));
+}
+
+void LogicTest::settingsRoundTrip() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto path = temp.filePath(u"settings.json"_s);
+    Settings repo(path);
+    QVERIFY(repo.load().ok());
+    const auto initial = repo.revision;
+    QVERIFY(repo.update(initial, uR"({"name":"Classic"})"_s, validDeviceSettings).ok());
+    const auto current = repo.revision;
+    QVERIFY(current != initial);
+    QCOMPARE(repo.update(initial, u"{}"_s, validDeviceSettings).code, u"Conflict"_s);
+    QCOMPARE(repo.update(current, u"[]"_s, validDeviceSettings).code, u"InvalidArgument"_s);
+    QCOMPARE(repo.update(current, u"{bad"_s, validDeviceSettings).code, u"InvalidArgument"_s);
+    QVERIFY(repo.update(current, u"{}"_s, validDeviceSettings).ok());
+    QCOMPARE(repo.revision, current);
+    Settings reopened(path);
+    QVERIFY(reopened.load().ok());
+    QCOMPARE(reopened.json(), uR"({"name":"Classic"})"_s);
+    QFile edited(path);
+    QVERIFY(edited.open(QIODevice::WriteOnly));
+    QCOMPARE(edited.write("{broken"), 7);
+    edited.close();
+    QCOMPARE(repo.update(current, u"{}"_s, validDeviceSettings).code, u"Failed"_s);
+    QVERIFY(edited.open(QIODevice::ReadOnly));
+    QCOMPARE(edited.readAll(), QByteArray("{broken"));
+}
+
+void LogicTest::deviceSettings() {
+    QVERIFY(validDeviceSettings({{u"plugAction"_s, u"sync-eject"_s},
+                                 {u"accent"_s, u"wheel"_s},
+                                 {u"bodyColor"_s, u"#a1b2c3"_s},
+                                 {u"videoFraming"_s, u"whole"_s}}));
+    QVERIFY(!validDeviceSettings({{u"bodyColor"_s, u"red"_s}}));
+    QVERIFY(!validDeviceSettings({{u"name"_s, u" "_s}}));
+    QVERIFY(!validDeviceSettings({{u"guid"_s, u"000A270001020304"_s}}));
+}
+
+void LogicTest::appSettings() {
+    const QJsonObject folder{{u"path"_s, u"/music"_s}, {u"videoKind"_s, u"movies"_s}};
+    QVERIFY(validAppSettings(
+        {{u"libraryFolders"_s, QJsonArray{folder}}, {u"stagingRoot"_s, u"/songs"_s}}));
+    QVERIFY(!validAppSettings({{u"libraryFolders"_s, QJsonArray{folder, folder}}}));
+    QVERIFY(!validAppSettings({{u"stagingRoot"_s, u"relative"_s}}));
+    QVERIFY(!validAppSettings({{u"conversion"_s, QJsonObject{{u"renderNode"_s, 1}}}}));
+}
+
+void LogicTest::changes() {
+    const QVariantMap before{{u"Name"_s, u"Pod"_s}, {u"Count"_s, 1u}};
+    const QVariantMap after{{u"Name"_s, u"Pod"_s}, {u"Count"_s, 2u}};
+    const QVariantMap expected{{u"Count"_s, 2u}};
+    QCOMPARE(changedProperties(before, after), expected);
+    QVERIFY(changedProperties(after, after).isEmpty());
+}
+
+void LogicTest::recognition() {
+    const QVariantMap drive{{u"ConnectionBus"_s, u"usb"_s},
+                            {u"UsbVendor"_s, u"05ac"_s},
+                            {u"UsbProduct"_s, u"1261"_s},
+                            {u"Serial"_s, u"000a270001020304"_s}};
+    const QByteArray link =
+        QByteArray("/dev/disk/by-id/usb-Apple_iPod_000a270001020304-0:0") + '\0';
+    QCOMPARE(recognizeIpod(drive, {"/dev/sda", link}), u"000A270001020304"_s);
+    QVERIFY(recognizeIpod(drive, {"/dev/disk/by-id/usb-Apple_iPod_000a270001020304-0:0-part1"})
+                .isEmpty());
+    QVERIFY(
+        recognizeIpod(drive, {link, "/dev/disk/by-id/usb-Apple_iPod_000A270000000001"}).isEmpty());
+    auto other = drive;
+    other[u"UsbProduct"_s] = u"1260"_s;
+    QVERIFY(recognizeIpod(other, {link}).isEmpty());
+    other = drive;
+    other[u"UsbVendor"_s] = u"0000"_s;
+    QVERIFY(recognizeIpod(other, {link}).isEmpty());
+    other = drive;
+    other[u"Serial"_s] = u"000A270000000001"_s;
+    QVERIFY(recognizeIpod(other, {link}).isEmpty());
+    QVERIFY(decodePath(QByteArray("/a\0b", 4)).isEmpty());
+    QVERIFY(!validGuid(u"0000000000000000"_s));
+}
+
+void LogicTest::problems() {
+    using enum SyncProblemKind;
+    for (const auto kind :
+         {MissingStagingFile, MissingDeviceTrack, MissingDeviceFile, NeedsConversion}) {
+        QVERIFY(!isBlockingProblem(kind));
+        QVERIFY(!isBlockingProblem(problemCode(kind)));
+    }
+    QVERIFY(isBlockingProblem(NotEnoughDeviceSpace));
+    QVERIFY(isBlockingProblem(problemCode(NotEnoughDeviceSpace)));
+    QVERIFY(isBlockingProblem(u"DeviceIdentityMissing"_s));
+    SyncPlan plan;
+    plan.problems = {{NeedsConversion, u"Music/a.mp3"_s, 0, u"codec"_s},
+                     {NeedsConversion, u"Music/b.mp3"_s, 0, {}}};
+    const auto rows = problemRows(plan, false);
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows.last().value(u"count"_s).toUInt(), 2u);
+    QCOMPARE(rows.last().value(u"detail"_s).toString(), u"codec"_s);
+    QCOMPARE(rows.last().value(u"items"_s).toStringList().size(), 2);
+}
+
+void LogicTest::plannedPlugAction() {
+    SyncPlan plan;
+    plan.problems = {{SyncProblemKind::NeedsConversion, u"bad.mp3"_s, 0, {}},
+                     {SyncProblemKind::MissingStagingFile, u"missing.mp3"_s, 0, {}},
+                     {SyncProblemKind::MissingDeviceFile, u"lost.mp3"_s, 0, {}}};
+    const auto action = PlugAction::SyncAndEject;
+    QCOMPARE(plannedPlugBehavior(action, true, problemRows(plan, true), false),
+             PlugBehavior::SyncThenEject);
+    QCOMPARE(plannedPlugBehavior(action, true, problemRows(plan, false), false),
+             PlugBehavior::StayMounted);
+    plan.problems.append({SyncProblemKind::NotEnoughDeviceSpace, {}, 0, {}});
+    QCOMPARE(plannedPlugBehavior(action, true, problemRows(plan, true), false),
+             PlugBehavior::StayMounted);
+}
+
+void LogicTest::jobTransitions() {
+    using enum JobState;
+    QVERIFY(canTransition(Queued, Running));
+    QVERIFY(canTransition(Queued, Cancelled));
+    QVERIFY(!canTransition(Queued, Done));
+    for (const auto terminal : {Done, Failed, Cancelled}) {
+        QVERIFY(canTransition(Running, terminal));
+        QVERIFY(!canTransition(terminal, Running));
+        QVERIFY(!canTransition(terminal, terminal));
+    }
+    QCOMPARE(jobStateName(Failed), u"failed"_s);
+}
+
+void LogicTest::jobResultProperties() {
+    int activities = 0;
+    JobObject job(
+        QDBusConnection(u"iput-unit-test-unconnected"_s), 1, u"sync"_s, noObject(),
+        [&] { ++activities; }, nullptr);
+    QSignalSpy finished(&job, &JobObject::Finished);
+    QCOMPARE(job.property("State").toString(), u"queued"_s);
+    job.start();
+    job.update({u"track"_s, 1, 2});
+    QCOMPARE(job.property("Progress").toDouble(), 0.5);
+    job.finish({u"VerifyFailed"_s, u"bad cache"_s});
+    QCOMPARE(job.property("State").toString(), u"failed"_s);
+    QCOMPARE(job.property("ErrorCode").toString(), u"VerifyFailed"_s);
+    QCOMPARE(job.property("Message").toString(), u"bad cache"_s);
+    QCOMPARE(finished.size(), 1);
+    job.Cancel();
+    QCOMPARE(activities, 1);
+    QVERIFY(!job.cancel->load());
+    job.finish({});
+    QCOMPARE(finished.size(), 1);
+}
+
+void LogicTest::deviceTransitions() {
+    using S = DeviceState;
+    using E = DeviceEvent;
+    QCOMPARE(deviceTransition(S::Disconnected, E::Prepared), S::Disconnected);
+    QCOMPARE(deviceTransition(S::Disconnected, E::Attach), S::Connected);
+    QCOMPARE(deviceTransition(S::Connected, E::FirstConnect), S::FirstConnect);
+    QCOMPARE(deviceTransition(S::FirstConnect, E::Prepared), S::Ready);
+    QCOMPARE(deviceTransition(S::Ready, E::Sync), S::Syncing);
+    QCOMPARE(deviceTransition(S::Syncing, E::Fail), S::Problem);
+    QCOMPARE(deviceTransition(S::Syncing, E::Prepared), S::Ready);
+    QCOMPARE(deviceTransition(S::Syncing, E::Safe), S::Syncing);
+    QCOMPARE(deviceTransition(S::Ejecting, E::Safe), S::SafeToUnplug);
+    QCOMPARE(deviceTransition(S::SafeToUnplug, E::Eject), S::Ejecting);
+    QCOMPARE(deviceTransition(S::Ejecting, E::Detach), S::Disconnected);
+    QCOMPARE(deviceTransition(S::Disconnected, E::PoweredOff), S::SafeToUnplug);
+    QCOMPARE(deviceStateName(S::SafeToUnplug), u"safe-to-unplug"_s);
+}
+
+void LogicTest::mountBinding() {
+    const auto guid = u"000A270001020304"_s;
+    QVERIFY(sameMountedFilesystem(42, 42, guid, guid));
+    QVERIFY(!sameMountedFilesystem(42, 43, guid, guid));
+    QVERIFY(!sameMountedFilesystem(42, 0, guid, guid));
+    QVERIFY(!sameMountedFilesystem(0, 0, guid, guid));
+    QVERIFY(!sameMountedFilesystem(42, 42, guid, u"000A270001020305"_s));
+    Disk disk;
+    disk.guid = guid;
+    auto other = disk;
+    QVERIFY(disk.sameAttachment(other));
+    other.guid = u"000A270001020305"_s;
+    QVERIFY(!disk.sameAttachment(other));
+
+    const auto id = mountId(u"/proc"_s);
+    QVERIFY(id != 0);
+    QCOMPARE(mountId(u"/proc/self"_s), 0u);
+    const MountHandle mount(u"/proc"_s, id);
+    QVERIFY(!mount.path().isEmpty());
+    QCOMPARE(mountId(mount.path()), id);
+    QVERIFY(MountHandle(u"/proc"_s, 0).path().isEmpty());
+}
+
+void LogicTest::activationError() {
+    const auto guid = u"000A270001020304"_s;
+    const auto error = QDBusMessage::createError(u"org.freedesktop.DBus.Error.ServiceUnknown"_s,
+                                                 u"App not installed"_s);
+    const auto warning = activationFailure(guid, error);
+    QVERIFY(warning.contains(guid));
+    QVERIFY(warning.contains(error.errorName()));
+    QVERIFY(warning.contains(error.errorMessage()));
+    QVERIFY(activationFailure(guid, {}).isEmpty());
+}
+
+void LogicTest::initialBackupVerification() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto mount = temp.filePath(u"device"_s);
+    const auto control = u"iPod_Control/iTunes/"_s;
+    QVERIFY(QDir().mkpath(QDir(mount).filePath(control)));
+    const auto writeDb = [&](const QString &root, const QByteArray &bytes) {
+        QFile file(QDir(root).filePath(control + u"iTunesDB"_s));
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    QVERIFY(writeDb(mount, "original"));
+    const auto id = u"20261216T230701500-initial"_s;
+    const auto backup = temp.filePath(id);
+    QCOMPARE(createInitialBackup(mount, backup, "capture"), QString{});
+    QString verified;
+    BackupSizes sizes;
+    const std::atomic_bool cancel{false};
+    QVERIFY(!hasVerifiedInitialBackup(id, verified));
+    QVERIFY(initialBackupGate(temp.path(), id, verified, sizes, true, cancel).ok());
+    QVERIFY(hasVerifiedInitialBackup(id, verified));
+    QVERIFY(writeDb(backup, "corrupt!")); // Same size, different digest.
+    QVERIFY(initialBackupGate(temp.path(), id, verified, sizes, false, cancel).ok());
+    QVERIFY(writeDb(backup, "smaller"));
+    QCOMPARE(initialBackupGate(temp.path(), id, verified, sizes, false, cancel).code,
+             u"NeedsInitialBackup"_s);
+    QVERIFY(!hasVerifiedInitialBackup(id, verified));
+    QVERIFY(writeDb(backup, "original"));
+    QVERIFY(initialBackupGate(temp.path(), id, verified, sizes, true, cancel).ok());
+    QVERIFY(QFile::remove(QDir(backup).filePath(control + u"iTunesDB"_s)));
+    QCOMPARE(initialBackupGate(temp.path(), id, verified, sizes, false, cancel).code,
+             u"NeedsInitialBackup"_s);
+    QCOMPARE(initialBackupGate(temp.path(), {}, verified, sizes, false, cancel).code,
+             u"NeedsInitialBackup"_s);
+    const auto smallId = u"20261216T230701501-initial"_s;
+    QCOMPARE(createSmallBackup(mount, temp.filePath(smallId)), QString{});
+    QCOMPARE(initialBackupGate(temp.path(), smallId, verified, sizes, true, cancel).code,
+             u"NeedsInitialBackup"_s);
+    QVERIFY(!hasVerifiedInitialBackup(smallId, verified));
+}
+
+void LogicTest::libraryRemovalCanRetryAfterSettingsCommit() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const Paths paths{temp.path(), temp.path(), temp.path(), temp.path()};
+    const auto folder = temp.filePath(u"offline-library"_s);
+    const LibraryIndex index(paths.library());
+    QVERIFY(index.scanFolder(folder, LibraryKind::MusicVideo));
+    Settings settings(temp.filePath(u"settings.json"_s));
+    QVERIFY(settings
+                .save({{u"libraryFolders"_s,
+                        QJsonArray{QJsonObject{{u"path"_s, folder},
+                                               {u"videoKind"_s, u"music-videos"_s}}}}})
+                .ok());
+    QVERIFY(removeLibraryFolderSetting(settings, folder).ok());
+    QVERIFY(settings.value.value(u"libraryFolders"_s).toArray().isEmpty());
+    const auto revision = settings.revision;
+    const auto savedIndex = temp.filePath(u"saved.db"_s);
+    QVERIFY(QFile::rename(paths.library(), savedIndex));
+    QVERIFY(QDir().mkdir(paths.library()));
+    const std::atomic_bool cancel{false};
+    QVERIFY(!reconcileLibraryFolderRemoval(paths, folder, cancel, {}).result.ok());
+    QVERIFY(QDir().rmdir(paths.library()));
+    QVERIFY(QFile::rename(savedIndex, paths.library()));
+    QVERIFY(removeLibraryFolderSetting(settings, folder).ok());
+    QCOMPARE(settings.revision, revision);
+    const auto removed = reconcileLibraryFolderRemoval(paths, folder, cancel, {});
+    QVERIFY(removed.result.ok());
+    QVERIFY(removed.folders.isEmpty());
+    QVERIFY(reconcileLibraryFolderRemoval(paths, folder, cancel, {}).result.ok());
+}
+
+void LogicTest::idle() {
+    using D = IdleDecision;
+    QCOMPARE(idleDecision(false, false, false, false, false, false), D::Grace);
+    QCOMPARE(idleDecision(false, false, false, false, true, false), D::Confirm);
+    QCOMPARE(idleDecision(false, false, false, false, true, true), D::Exit);
+    QCOMPARE(idleDecision(false, false, false, true, true, false), D::Wait);
+    QCOMPARE(idleDecision(true, false, false, false, true, true), D::Wait);
+    QCOMPARE(idleDecision(false, false, true, false, true, true), D::Wait);
+
+    const QDBusConnection bus(u"iput-unit-test-unconnected"_s);
+    const QList<Result> outcomes{{}, {u"Failed"_s, {}}, {u"Cancelled"_s, {}}};
+    for (const auto &outcome : outcomes) {
+        JobObject job(bus, 1, u"scan"_s, noObject(), [] {}, nullptr);
+        QCOMPARE(idleDecision(false, job.running(), false, false, true, true), D::Wait);
+        job.start();
+        QCOMPARE(idleDecision(false, job.running(), false, false, true, true), D::Wait);
+        job.finish(outcome);
+        // The job object still exists, but its terminal state no longer blocks idle exit.
+        QCOMPARE(idleDecision(false, job.running(), false, false, false, false), D::Grace);
+        QCOMPARE(idleDecision(false, job.running(), false, false, true, true), D::Exit);
+    }
+}
+
+void LogicTest::views() {
+    QVERIFY(validView(u"folders"_s, true));
+    QVERIFY(!validView(u"folders"_s, false));
+    QVERIFY(!validQuery({{u"offset"_s, -1}}));
+    QVERIFY(!validQuery({{u"bogus"_s, true}}));
+    const QVariantMap query{{u"limit"_s, 1u}, {u"offset"_s, 1u}, {u"parent"_s, u"playlist"_s}};
+    QVERIFY(validQuery(query));
+    const Rows tracks{{{u"id"_s, u"one"_s},
+                       {u"kind"_s, u"song"_s},
+                       {u"artist"_s, u"Band"_s},
+                       {u"album"_s, u"Record"_s},
+                       {u"albumArtist"_s, u"Band"_s}},
+                      {{u"id"_s, u"two"_s},
+                       {u"kind"_s, u"song"_s},
+                       {u"artist"_s, u"Band"_s},
+                       {u"album"_s, u"Record"_s},
+                       {u"albumArtist"_s, u"Band"_s}}};
+    const Rows playlists{
+        {{u"id"_s, u"playlist"_s}, {u"itemIds"_s, QStringList{u"two"_s, u"one"_s}}}};
+    const auto page = itemView(tracks, playlists, {}, u"songs"_s, query);
+    QCOMPARE(page.size(), 1);
+    QCOMPARE(page.first().value(u"id"_s).toString(), u"one"_s);
+    const auto albums = itemView(tracks, {}, {}, u"albums"_s, {{u"parent"_s, u"Band"_s}});
+    QCOMPARE(albums.size(), 1);
+    QCOMPARE(albums.first().value(u"count"_s).toUInt(), 2u);
+    const auto album = albums.first().value(u"id"_s);
+    QCOMPARE(itemView(tracks, {}, {}, u"songs"_s, {{u"parent"_s, album}}), tracks);
+}
+
+void LogicTest::mixedMembers() {
+    const auto folder = u"/media/library"_s;
+    TrackTags tags;
+    tags.artist = tags.albumArtist = u"Band"_s;
+    tags.album = u"Record"_s;
+    auto song = trackRow(u"Music/song.mp3"_s, tags, 12, 1000);
+    song.insert(u"folder"_s, folder);
+    song.insert(u"state"_s, u"copying"_s);
+    tags.kind = MediaKind::MusicVideo;
+    auto video = trackRow(u"Music Videos/clip.m4v"_s, tags, 13, 2000);
+    video.insert(u"folder"_s, folder);
+    const auto songId = song.value(u"id"_s).toString();
+    const auto videoId = video.value(u"id"_s).toString();
+    const auto listId = u"Playlists/Mixed.m3u8"_s;
+    const Rows tracks{song, video};
+    const Rows lists{{{u"id"_s, listId},
+                      {u"kind"_s, u"playlist"_s},
+                      {u"state"_s, u"none"_s},
+                      {u"itemIds"_s, QStringList{videoId, songId, videoId}}}};
+    const auto view = u"members"_s;
+    const QVariantMap parent{{u"parent"_s, listId}};
+    QVERIFY(validItemRequest(view, parent, false, true));
+    QVERIFY(validItemRequest(view, parent, true, true));
+    QVERIFY(!validItemRequest(view, parent, true, false));
+    QVERIFY(!validItemRequest(view, {}, true, true));
+    QVERIFY(!validItemRequest(view, {{u"parent"_s, QString{}}}, false, true));
+    const auto rows = itemView(tracks, lists, {}, view, parent);
+    QCOMPARE(rows.size(), 3);
+    QCOMPARE(rows.at(0).value(u"id"_s).toString(), videoId);
+    QCOMPARE(rows.at(1).value(u"id"_s).toString(), songId);
+    QCOMPARE(rows.at(2), rows.at(0));
+    QCOMPARE(itemView(tracks, lists, {}, view,
+                      {{u"parent"_s, listId}, {u"offset"_s, 1u}, {u"limit"_s, 1u}}),
+             Rows{rows.at(1)});
+    const QVariantMap folderQuery{{u"parent"_s, folder}};
+    const auto albums = itemView(tracks, lists, {}, u"albums"_s, folderQuery);
+    QCOMPARE(albums.size(), 1);
+    QCOMPARE(albums.first().value(u"memberIds"_s).toStringList(), (QStringList{songId, videoId}));
+    QCOMPARE(albums.first().value(u"state"_s).toString(), u"copying"_s);
+    QCOMPARE(albums.first().value(u"durationMs"_s).toULongLong(), 3000ULL);
+    QCOMPARE(albums.first().value(u"sizeBytes"_s).toULongLong(), 25ULL);
+    QCOMPARE(itemView(tracks, lists, {}, u"artists"_s, folderQuery).size(), 1);
+    QCOMPARE(itemView(tracks, lists, {}, view, folderQuery, true).size(), 2);
+    QCOMPARE(itemView(tracks, lists, {}, view, {{u"parent"_s, tags.artist}}).size(), 2);
+    QCOMPARE(
+        itemView(tracks, lists, {}, view, {{u"parent"_s, albums.first().value(u"id"_s)}}).size(),
+        2);
+    const auto stagingLists = itemView(tracks, lists, {}, u"playlists"_s, {});
+    QCOMPARE(stagingLists.first().value(u"memberIds"_s).toStringList(), QStringList{listId});
+    QCOMPARE(stagingLists.first().value(u"state"_s).toString(), u"copying"_s);
+}
+
+void LogicTest::stagingStampTracksExternalEdits() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir(dir.path()).mkdir(u"Playlists"_s));
+    const auto empty = stagingStamp(dir.path());
+    QFile file(dir.filePath(u"Playlists/Mixed.m3u8"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("first\n"), 6);
+    file.close();
+    const auto added = stagingStamp(dir.path());
+    QVERIFY(added != empty);
+    QCOMPARE(added, stagingStamp(dir.path()));
+    QVERIFY(file.open(QIODevice::Append));
+    QCOMPARE(file.write("second\n"), 7);
+    file.close();
+    QVERIFY(stagingStamp(dir.path()) != added);
+    const auto edited = stagingStamp(dir.path());
+    QVERIFY(file.remove());
+    QVERIFY(stagingStamp(dir.path()) != edited);
+}
+
+void LogicTest::staleLibraryAvailability() {
+    LibrarySnapshot snapshot;
+    snapshot.folders.append({u"/media/nas"_s, LibraryKind::MusicVideo, true});
+    LibraryItem item;
+    item.id = u"track"_s;
+    item.folder = snapshot.folders.first().path;
+    item.available = true;
+    snapshot.items.append(item);
+    const auto rows = libraryFolderRows(snapshot);
+    QCOMPARE(rows.first().value(u"count"_s).toUInt(), 1u);
+    QVERIFY(!libraryAvailabilityChanged(rows, snapshot.folders));
+    snapshot.folders[0].available = false;
+    snapshot.items[0].available = false;
+    QVERIFY(libraryAvailabilityChanged(rows, snapshot.folders));
+    QCOMPARE(libraryTrackRow(snapshot.items.first()).value(u"state"_s).toString(), u"offline"_s);
+    QVERIFY(!resolveStageSelection(snapshot, {item.id}, false));
+}
+
+void LogicTest::stageSelection() {
+    LibraryItem item;
+    item.id = u"song"_s;
+    item.path = u"/music/song.mp3"_s;
+    item.available = true;
+    const auto result = resolveStageItems({item}, {item.path, u"/music/./song.mp3"_s}, true);
+    QVERIFY(result);
+    QCOMPARE(result->size(), 1);
+    QVERIFY(resolveStageItems({item}, {item.id}, false));
+    QVERIFY(!resolveStageItems({item}, {u"/other/song.mp3"_s}, true));
+    item.available = false;
+    QVERIFY(!resolveStageItems({item}, {item.id}, false));
+    QVERIFY(!resolveStageItems({item}, {item.path}, true));
+    auto online = item;
+    online.id = u"current"_s;
+    online.available = true;
+    QCOMPARE(resolveStageItems({item, online}, {item.path}, true)->first().id, online.id);
+}
+
+void LogicTest::stagingDictionaryAndProgress() {
+    TrackTags tags;
+    tags.kind = MediaKind::MusicVideo;
+    tags.title = u"Clip"_s;
+    tags.discNumber = 2;
+    const auto id = u"Music Videos/Artist/Clip.m4v"_s;
+    const auto art = u"/cache/clip.png"_s;
+    const auto row = trackRow(id, tags, 42, 1000, art);
+    QCOMPARE(row.value(u"discNumber"_s).metaType().id(), int(QMetaType::UInt));
+    QCOMPARE(row.value(u"discNumber"_s).toUInt(), 2u);
+    QCOMPARE(row.value(u"artwork"_s).toString(), art);
+    QVERIFY(!row.contains(u"progress"_s));
+    const auto progress = conversionProgress({tags.title, 1, 2}, row, 0.5);
+    QCOMPARE(progress.fraction, 0.75);
+    QCOMPARE(progress.converting.value(u"progress"_s).metaType().id(), int(QMetaType::Double));
+    QCOMPARE(progress.converting.value(u"progress"_s).toDouble(), 0.5);
+    QCOMPARE(progress.converting.value(u"state"_s).toString(), u"converting"_s);
+    QCOMPARE(withConvertingTrack({}, progress.converting).size(), 1);
+    QCOMPARE(withConvertingTrack({row}, progress.converting), Rows{progress.converting});
+    QCOMPARE(withConvertingTrack({row}, {}), Rows{row});
+    QCOMPARE(itemView(withConvertingTrack({}, progress.converting), {}, {}, u"music-videos"_s, {})
+                 .first(),
+             progress.converting);
+}
+
+void LogicTest::paths() {
+    QVERIFY(validBackupId(u"20261216T230701500-initial"_s));
+    QVERIFY(validBackupId(u"20261216T230701500"_s));
+    QVERIFY(!validBackupId(u"../20261216T230701500"_s));
+    QVERIFY(!validBackupId(u"20261216T230701500.partial"_s));
+    QCOMPARE(deviceFolderName(u"../disk"_s, u"123"_s), u"iPod 123"_s);
+    QCOMPARE(deviceFolderName(u" Classic / 7  "_s, u"123"_s), u"Classic _ 7"_s);
+    QVERIFY(!absolutePath(u"/foo\0bar"_s));
+    QVERIFY(!absolutePath(u":/qt/resource"_s));
+}
+
+QTEST_GUILESS_MAIN(LogicTest)
+#include "tst_logic.moc"

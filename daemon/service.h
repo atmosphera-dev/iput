@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "device-object.h"
+
+#include <QDBusServiceWatcher>
+
+namespace iput::daemon {
+
+Result removeLibraryFolderSetting(Settings &settings, const QString &folder);
+
+class Service : public ManagedRoot {
+    Q_OBJECT
+public:
+    explicit Service(Paths paths, const QDBusConnection &bus);
+    ~Service() override;
+    bool start();
+
+    QString GetSettings(QString &revision);
+    QString UpdateSettings(const QString &expected, const QString &patch);
+    QDBusObjectPath AddLibraryFolder(const QString &path, const QString &videoKind);
+    void RemoveLibraryFolder(const QString &path);
+    Rows ListLibrary(const QString &view, const QVariantMap &query);
+    Rows BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary);
+    QDBusObjectPath RescanLibrary();
+
+signals:
+    void SettingsChanged(const QString &revision);
+    void LibraryChanged();
+    void DeviceAdded(const QDBusObjectPath &device);
+    void DeviceRemoved(const QDBusObjectPath &device);
+    void JobAdded(const QDBusObjectPath &job);
+
+private:
+    DeviceObject *addDevice(const QString &guid);
+    void removeDevice(const QString &guid, quint64 sequence);
+    void updateInventory(const QList<Disk> &disks);
+    void updateDiscovery(bool available);
+    void invalidate(const QString &objectPath);
+    void reconsiderDevices();
+    JobObject *addJob(const QString &kind, const QDBusObjectPath &device);
+    void finishJob(JobObject *job, const Result &result);
+    void applyLibrary(WorkResult &out);
+    void refreshLibraryViews();
+    bool libraryNeedsRefresh() const;
+    void finishLibraryRefresh(Result result);
+    Rows browseLibrary(const QString &view, const QVariantMap &query, QString *summary);
+    Rows libraryView(const QString &view, const QVariantMap &query,
+                     const DeviceObject *device) const;
+    QDBusObjectPath scanLibrary(const QString &path = {});
+    QList<QDBusObjectPath> activeJobPaths() const;
+    void publishSummary();
+    void activity();
+    void pendingCalls(int delta);
+    void decideIdle();
+    void inventorySettled();
+    void idleTimeout();
+
+    Paths m_paths;
+    Settings m_settings;
+    UdisksWatcher m_watcher;
+    QDBusServiceWatcher m_appWatcher;
+    QMap<QString, DeviceObject *> m_devices;
+    QMap<QString, JobObject *> m_jobs;
+    QMap<QString, quint64> m_forgotten;
+    Rows m_tracks, m_playlists, m_folders;
+    QList<std::function<void(Result)>> m_libraryWaiters;
+    std::unique_ptr<Worker> m_library;
+    QTimer m_idle;
+    QTimer m_sessionPoll;
+    qsizetype m_attached = 0;
+    int m_pendingCalls = 0;
+    quint64 m_jobId = 0, m_activityEpoch = 0, m_confirmEpoch = 0;
+    bool m_libraryBusy = false, m_libraryDirty = false;
+    bool m_appOpen = false;
+    bool m_graceElapsed = false, m_confirming = false, m_confirmed = false;
+};
+
+} // namespace iput::daemon

@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "logic.h"
+#include "iput-dbus-contract.h"
+
+#include <QDBusObjectPath>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <algorithm>
+
+namespace iput::daemon {
+using namespace Qt::StringLiterals;
+
+QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch) {
+    if (!patch.isObject())
+        return patch;
+    auto result = target.toObject();
+    const auto changes = patch.toObject();
+    for (auto it = changes.begin(); it != changes.end(); ++it) {
+        if (it.value().isNull())
+            result.remove(it.key());
+        else
+            result.insert(it.key(), mergePatch(result.value(it.key()), it.value()));
+    }
+    return result;
+}
+
+bool revisionMatches(const QString &expected, const QString &actual) {
+    return !actual.isEmpty() && expected == actual;
+}
+
+QVariantMap changedProperties(const QVariantMap &before, const QVariantMap &after) {
+    QVariantMap changed;
+    for (auto it = after.cbegin(); it != after.cend(); ++it) {
+        if (before.value(it.key()) != it.value())
+            changed.insert(it.key(), it.value());
+    }
+    return changed;
+}
+
+bool validGuid(const QString &guid) {
+    static const QRegularExpression valid(u"\\A[0-9A-F]{16}\\z"_s);
+    return valid.match(guid).hasMatch() && guid != u"0000000000000000"_s;
+}
+
+QString decodePath(QByteArray bytes) {
+    if (bytes.endsWith('\0'))
+        bytes.chop(1);
+    return bytes.contains('\0') ? QString() : QFile::decodeName(bytes);
+}
+
+QString recognizeIpod(const QVariantMap &drive, const QList<QByteArray> &links) {
+    // Drive.Vendor/Model are descriptive strings, not numeric USB IDs.
+    if (drive.value(u"ConnectionBus"_s).toString() != u"usb"_s ||
+        drive.value(u"UsbVendor"_s).toString() != u"05ac"_s ||
+        drive.value(u"UsbProduct"_s).toString() != u"1261"_s)
+        return {};
+    static const QRegularExpression byId(
+        u"\\A/dev/disk/by-id/usb-Apple_iPod_([0-9a-fA-F]{16})(?:-[0-9]+:[0-9]+)?\\z"_s);
+    QString guid;
+    for (const auto &link : links) {
+        const auto match = byId.match(decodePath(link));
+        if (!match.hasMatch())
+            continue;
+        const auto candidate = match.captured(1).toUpper();
+        if (!validGuid(candidate) || (!guid.isEmpty() && candidate != guid))
+            return {};
+        guid = candidate;
+    }
+    const auto serial = drive.value(u"Serial"_s).toString().toUpper();
+    return !serial.isEmpty() && serial != guid ? QString() : guid;
+}
+
+bool isBlockingProblem(core::SyncProblemKind kind) {
+    return kind == core::SyncProblemKind::NotEnoughDeviceSpace;
+}
+
+bool isBlockingProblem(const QString &code) {
+    using enum core::SyncProblemKind;
+    if (code == u"DeviceIdentityMissing"_s)
+        return true;
+    for (const auto kind : {MissingStagingFile, MissingDeviceTrack, MissingDeviceFile,
+                            NeedsConversion, NotEnoughDeviceSpace}) {
+        if (code == problemCode(kind))
+            return isBlockingProblem(kind);
+    }
+    return false;
+}
+
+QString problemCode(core::SyncProblemKind kind) {
+    using enum core::SyncProblemKind;
+    switch (kind) {
+    case MissingStagingFile:
+        return u"MissingStagingFile"_s;
+    case MissingDeviceTrack:
+        return u"MissingDeviceTrack"_s;
+    case MissingDeviceFile:
+        return u"MissingDeviceFile"_s;
+    case NeedsConversion:
+        return u"NeedsConversion"_s;
+    case NotEnoughDeviceSpace:
+        return u"NotEnoughDeviceSpace"_s;
+    }
+    return {};
+}
+
+Rows problemRows(const core::SyncPlan &plan, bool hasIdentity) {
+    QMap<QString, QVariantMap> grouped;
+    for (const auto &problem : plan.problems) {
+        const auto code = problemCode(problem.kind);
+        auto &row = grouped[code];
+        row[u"code"_s] = code;
+        row[u"count"_s] = row.value(u"count"_s).toUInt() + 1;
+        auto items = row.value(u"items"_s).toStringList();
+        if (!problem.path.isEmpty() && !problem.path.startsWith(u'/'))
+            items.append(problem.path);
+        row[u"items"_s] = items;
+        if (!row.contains(u"detail"_s) || !problem.detail.isEmpty())
+            row[u"detail"_s] = problem.detail;
+    }
+    if (!hasIdentity) {
+        const auto code = u"DeviceIdentityMissing"_s;
+        grouped[code] = {{u"code"_s, code},
+                         {u"count"_s, 1u},
+                         {u"items"_s, QStringList{}},
+                         {u"detail"_s, u"Missing or mismatched SCSI FireWire GUID"_s}};
+    }
+    return grouped.values();
+}
+
+core::PlugBehavior plannedPlugBehavior(core::PlugAction action, bool graphical,
+                                       const Rows &problems, bool firstConnect) {
+    const bool blocked = std::any_of(problems.cbegin(), problems.cend(), [](const auto &problem) {
+        return isBlockingProblem(problem.value(u"code"_s).toString());
+    });
+    return core::decidePlugBehavior(action, graphical, blocked, firstConnect);
+}
+
+bool canTransition(JobState from, JobState to) {
+    using enum JobState;
+    return (from == Queued && (to == Running || to == Cancelled || to == Failed)) ||
+           (from == Running && (to == Done || to == Failed || to == Cancelled));
+}
+
+QString jobStateName(JobState state) {
+    using enum JobState;
+    switch (state) {
+    case Queued:
+        return u"queued"_s;
+    case Running:
+        return u"running"_s;
+    case Done:
+        return u"done"_s;
+    case Failed:
+        return u"failed"_s;
+    case Cancelled:
+        return u"cancelled"_s;
+    }
+    return {};
+}
+
+DeviceState deviceTransition(DeviceState current, DeviceEvent event) {
+    using S = DeviceState;
+    using E = DeviceEvent;
+    if (event == E::Detach)
+        return S::Disconnected;
+    if (event == E::Attach)
+        return S::Connected;
+    if (event == E::PoweredOff && current == S::Disconnected)
+        return S::SafeToUnplug;
+    if (current == S::Disconnected)
+        return current;
+    switch (event) {
+    case E::FirstConnect:
+        return S::FirstConnect;
+    case E::Prepared:
+        return S::Ready;
+    case E::Sync:
+        return S::Syncing;
+    case E::Eject:
+        return S::Ejecting;
+    case E::Safe:
+        return current == S::Ejecting ? S::SafeToUnplug : current;
+    case E::Fail:
+        return S::Problem;
+    default:
+        return current;
+    }
+}
+
+QString deviceStateName(DeviceState state) {
+    using enum DeviceState;
+    switch (state) {
+    case Disconnected:
+        return u"disconnected"_s;
+    case Connected:
+        return u"connected"_s;
+    case FirstConnect:
+        return u"first-connect"_s;
+    case Ready:
+        return u"ready"_s;
+    case Syncing:
+        return u"syncing"_s;
+    case Ejecting:
+        return u"ejecting"_s;
+    case SafeToUnplug:
+        return u"safe-to-unplug"_s;
+    case Problem:
+        return u"problem"_s;
+    }
+    return {};
+}
+
+DeviceActions deviceActions(DeviceState state, bool attached, bool mountedReady,
+                            bool verifiedBackup, bool busy, bool cancellableSync) {
+    using S = DeviceState;
+    if (!attached || state == S::Disconnected || state == S::SafeToUnplug || state == S::Ejecting)
+        return {false, false};
+    if (state == S::Syncing)
+        return {false, busy && cancellableSync};
+    return {!busy && mountedReady && verifiedBackup && (state == S::Ready || state == S::Problem),
+            !busy};
+}
+
+IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,
+                          bool graceElapsed, bool confirmed) {
+    if (attached || hasActiveJobs || hasPendingCalls || discovering)
+        return IdleDecision::Wait;
+    if (!graceElapsed)
+        return IdleDecision::Grace;
+    return confirmed ? IdleDecision::Exit : IdleDecision::Confirm;
+}
+
+bool validView(const QString &view, bool library) {
+    return (library && view == u"folders"_s) || view == u"playlists"_s || view == u"artists"_s ||
+           view == u"albums"_s || view == u"songs"_s || view == u"music-videos"_s;
+}
+
+QString queryDeviceGuid(const QVariant &device) {
+    QString guid;
+    if (device.metaType() == QMetaType::fromType<QDBusObjectPath>()) {
+        const auto path = device.value<QDBusObjectPath>().path();
+        const auto prefix = QString::fromLatin1(dbus::Devices);
+        if (path.startsWith(prefix))
+            guid = path.mid(prefix.size());
+    } else if (device.metaType().id() == QMetaType::QString) {
+        guid = device.toString().toUpper();
+    }
+    return validGuid(guid) ? guid : QString();
+}
+
+bool validQuery(const QVariantMap &query, bool library) {
+    for (auto it = query.cbegin(); it != query.cend(); ++it) {
+        if (it.key() == u"parent"_s && it.value().metaType().id() == QMetaType::QString)
+            continue;
+        if ((it.key() == u"offset"_s || it.key() == u"limit"_s) &&
+            it.value().metaType().id() == QMetaType::UInt)
+            continue;
+        if (library && it.key() == u"device"_s && !queryDeviceGuid(it.value()).isEmpty())
+            continue;
+        return false;
+    }
+    return true;
+}
+
+bool validItemRequest(const QString &view, const QVariantMap &query, bool library, bool browse) {
+    return validQuery(query, library) &&
+           (view == u"members"_s ? browse && !query.value(u"parent"_s).toString().isEmpty()
+                                 : validView(view, library));
+}
+
+Rows withLibraryTarget(Rows rows, const Rows &staged, const QString &deviceName) {
+    QMap<QString, QVariantMap> byId;
+    QMap<QString, QStringList> libraryIds;
+    for (const auto &item : staged) {
+        if (!item.value(u"stageEligible"_s, true).toBool() ||
+            item.value(u"state"_s) == u"needs-conversion"_s)
+            continue;
+        auto ids = item.value(u"libraryIds"_s).toStringList();
+        const auto converting = item.value(u"libraryId"_s).toString();
+        if (!converting.isEmpty())
+            ids.append(converting);
+        for (const auto &id : ids)
+            byId.insert(id, item);
+        if (item.value(u"state"_s) != u"converting"_s)
+            libraryIds.insert(item.value(u"id"_s).toString(), ids);
+    }
+    for (auto &row : rows) {
+        if (!row.value(u"available"_s, true).toBool())
+            continue;
+        const auto found = byId.constFind(row.value(u"id"_s).toString());
+        if (found == byId.cend())
+            continue;
+        if (row.value(u"kind"_s) == u"playlist"_s) {
+            const auto source = row.value(u"stageMembers"_s).toStringList();
+            const auto target = found->value(u"itemIds"_s).toStringList();
+            if (source.size() != target.size())
+                continue;
+            bool matches = true;
+            for (qsizetype i = 0; i < source.size(); ++i)
+                matches &= libraryIds.value(target.at(i)).contains(source.at(i));
+            if (!matches)
+                continue;
+        }
+        if (found->value(u"state"_s) == u"converting"_s) {
+            row.insert(u"state"_s, u"converting"_s);
+            row.insert(u"progress"_s, found->value(u"progress"_s));
+        } else {
+            row.insert(u"state"_s,
+                       found->value(u"synced"_s).toBool() ? u"on-device"_s : u"will-be-added"_s);
+        }
+        row.insert(u"deviceName"_s, deviceName);
+    }
+    return rows;
+}
+
+Rows withSyncRows(Rows rows, const QString &copying, const QSet<QString> &added) {
+    for (auto &row : rows) {
+        const auto id = row.value(u"id"_s).toString();
+        if (!copying.isEmpty() && id == copying)
+            row.insert(u"state"_s, u"copying"_s);
+        else if (added.contains(id))
+            row.insert(u"state"_s, u"added"_s);
+    }
+    return rows;
+}
+
+bool playableStagingTrack(const core::StagingItem &track) {
+    return track.filePresent && track.conversionReason.isEmpty() && track.sizeBytes > 0 &&
+           track.durationMs > 0;
+}
+
+QString stagingGroupState(const Rows &members, const QString &fallback) {
+    const auto has = [&members](const QString &state) {
+        return std::any_of(members.cbegin(), members.cend(),
+                           [&state](const auto &row) { return row.value(u"state"_s) == state; });
+    };
+    if (has(u"copying"_s))
+        return u"copying"_s;
+    if (!members.isEmpty() && std::all_of(members.cbegin(), members.cend(), [](const auto &row) {
+            return row.value(u"state"_s) == u"added"_s;
+        }))
+        return u"added"_s;
+    return has(u"will-be-added"_s) ? u"will-be-added"_s : fallback;
+}
+
+namespace {
+QString albumId(const QVariantMap &row) {
+    const auto album = row.value(u"album"_s).toString();
+    if (album.isEmpty())
+        return {};
+    return QString::fromUtf8(
+        QJsonDocument(QJsonArray{row.value(u"albumArtist"_s).toString(), album})
+            .toJson(QJsonDocument::Compact));
+}
+
+Rows orderedMembers(const Rows &tracks, const QStringList &ids) {
+    QMap<QString, QVariantMap> byId;
+    for (const auto &row : tracks)
+        byId.insert(row.value(u"id"_s).toString(), row);
+    Rows result;
+    for (const auto &id : ids) {
+        if (byId.contains(id))
+            result.append(byId.value(id));
+    }
+    return result;
+}
+
+Rows selectParent(const Rows &tracks, const Rows &playlists, const QString &parent,
+                  bool exactArtist) {
+    if (parent.isEmpty())
+        return tracks;
+    for (const auto &list : playlists) {
+        if (list.value(u"id"_s) == parent)
+            return orderedMembers(tracks, list.value(u"itemIds"_s).toStringList());
+    }
+    Rows selected;
+    const auto hasArtistGroup =
+        exactArtist && std::any_of(tracks.cbegin(), tracks.cend(), [&](const auto &row) {
+            return row.value(u"artist"_s) == parent;
+        });
+    for (const auto &row : tracks) {
+        if (parent == albumId(row) || row.value(u"artist"_s) == parent ||
+            (!hasArtistGroup && row.value(u"albumArtist"_s) == parent) ||
+            row.value(u"folder"_s) == parent)
+            selected.append(row);
+    }
+    return selected;
+}
+
+Rows groups(const Rows &tracks, bool artists, bool library) {
+    QMap<QString, QVariantMap> result;
+    QMap<QString, Rows> members;
+    for (const auto &row : tracks) {
+        const auto artist = row.value(u"artist"_s).toString();
+        const auto id = artists ? artist : albumId(row);
+        if (id.isEmpty())
+            continue;
+        auto &entry = result[id];
+        members[id].append(row);
+        entry[u"id"_s] = id;
+        entry[u"kind"_s] = artists ? u"artist"_s : u"album"_s;
+        entry[u"title"_s] = artists ? artist : row.value(u"album"_s);
+        if (!artists)
+            entry[u"albumArtist"_s] = row.value(u"albumArtist"_s);
+        entry[u"count"_s] = entry.value(u"count"_s).toUInt() + 1;
+        entry[u"sizeBytes"_s] =
+            entry.value(u"sizeBytes"_s).toULongLong() + row.value(u"sizeBytes"_s).toULongLong();
+        entry[u"durationMs"_s] =
+            entry.value(u"durationMs"_s).toULongLong() + row.value(u"durationMs"_s).toULongLong();
+        if (library) {
+            const bool available = entry.value(u"available"_s, true).toBool() &&
+                                   row.value(u"available"_s, true).toBool();
+            auto ids = entry.value(u"stageIds"_s).toStringList();
+            ids.append(row.value(u"id"_s).toString());
+            entry.insert(u"stageIds"_s, ids);
+            entry.insert(u"available"_s, available);
+            const auto state = row.value(u"state"_s).toString();
+            if (state == u"on-device"_s || state == u"will-be-added"_s)
+                entry[u"stagedCount"_s] = entry.value(u"stagedCount"_s).toUInt() + 1;
+            if (state == u"on-device"_s)
+                entry[u"syncedCount"_s] = entry.value(u"syncedCount"_s).toUInt() + 1;
+            if (state == u"converting"_s)
+                entry[u"progress"_s] = row.value(u"progress"_s);
+            if (row.contains(u"deviceName"_s))
+                entry[u"deviceName"_s] = row.value(u"deviceName"_s);
+        }
+    }
+    auto rows = result.values();
+    for (auto &row : rows) {
+        const auto staged = row.take(u"stagedCount"_s).toUInt();
+        const auto synced = row.take(u"syncedCount"_s).toUInt();
+        const auto count = row.value(u"count"_s).toUInt();
+        if (!library) {
+            const auto &group = members.value(row.value(u"id"_s).toString());
+            QStringList ids;
+            for (const auto &member : group) {
+                const auto state = member.value(u"state"_s).toString();
+                const auto id = member.value(u"id"_s).toString();
+                if (state != u"will-be-removed"_s && state != u"converting"_s && !ids.contains(id))
+                    ids.append(id);
+            }
+            row.insert(u"memberIds"_s, ids);
+            row.insert(u"state"_s, stagingGroupState(group, u"none"_s));
+        } else if (!row.value(u"available"_s, true).toBool()) {
+            row.remove(u"stageIds"_s);
+            row.insert(u"state"_s, u"offline"_s);
+        } else if (row.contains(u"progress"_s)) {
+            row.insert(u"state"_s, u"converting"_s);
+        } else if (count == synced && library) {
+            row.insert(u"state"_s, u"on-device"_s);
+        } else if (count == staged && library) {
+            row.insert(u"state"_s, u"will-be-added"_s);
+        } else {
+            row.insert(u"state"_s, u"none"_s);
+        }
+    }
+    return rows;
+}
+} // namespace
+
+Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
+              const QVariantMap &query, bool library) {
+    const auto parent = query.value(u"parent"_s).toString();
+    const auto selected = selectParent(tracks, playlists, parent, view == u"members"_s);
+    Rows rows;
+    if (view == u"folders"_s || view == u"playlists"_s) {
+        QSet<QString> ids, selectedFolders;
+        for (const auto &row : selected) {
+            ids.insert(row.value(u"id"_s).toString());
+            selectedFolders.insert(row.value(u"folder"_s).toString());
+        }
+        for (auto row : view == u"folders"_s ? folders : playlists) {
+            const auto id = row.value(u"id"_s).toString();
+            const auto members = row.value(u"itemIds"_s).toStringList();
+            if (!parent.isEmpty() && id != parent && row.value(u"folder"_s) != parent &&
+                !(view == u"folders"_s
+                      ? selectedFolders.contains(id)
+                      : std::any_of(members.cbegin(), members.cend(),
+                                    [&](const auto &m) { return ids.contains(m); })))
+                continue;
+            if (!library && view == u"playlists"_s) {
+                const auto ordered = orderedMembers(tracks, members);
+                row.insert(u"memberIds"_s, QStringList{id});
+                row.insert(u"state"_s,
+                           stagingGroupState(ordered, row.value(u"state"_s).toString()));
+                const auto pending =
+                    std::count_if(ordered.cbegin(), ordered.cend(), [](const auto &member) {
+                        return member.value(u"state"_s) == u"will-be-added"_s;
+                    });
+                row.insert(u"pendingAdds"_s, uint(pending));
+            }
+            rows.append(row);
+        }
+    } else if (view == u"artists"_s || view == u"albums"_s)
+        rows = groups(selected, view == u"artists"_s, library);
+    else if (view == u"members"_s && !parent.isEmpty())
+        rows = selected;
+    else {
+        const auto kind = view == u"songs"_s ? u"song"_s : u"music-video"_s;
+        for (const auto &row : selected) {
+            if (row.value(u"kind"_s) == kind)
+                rows.append(row);
+        }
+    }
+    for (auto &row : rows) {
+        row.remove(u"itemIds"_s);
+        row.remove(u"folder"_s);
+        row.remove(u"sourcePath"_s);
+        row.remove(u"stageMembers"_s);
+        row.remove(u"synced"_s);
+        row.remove(u"libraryId"_s);
+        row.remove(u"libraryIds"_s);
+        row.remove(u"stageEligible"_s);
+    }
+    const auto first = std::min<qsizetype>(rows.size(), query.value(u"offset"_s).toUInt());
+    const auto count =
+        std::min<qsizetype>(rows.size() - first, query.value(u"limit"_s, uint(-1)).toUInt());
+    return rows.mid(first, count);
+}
+
+} // namespace iput::daemon

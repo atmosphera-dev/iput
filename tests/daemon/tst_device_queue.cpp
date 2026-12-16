@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "device-object.h"
+
+#include <QFile>
+#include <QScopeGuard>
+#include <QTemporaryDir>
+#include <QtTest>
+
+namespace iput::daemon {
+using namespace Qt::StringLiterals;
+
+class DeviceQueueTest : public QObject {
+    Q_OBJECT
+private slots:
+    void keepsFilesUntilSyncFinishes();
+    void ejectImmediatelyReturnsQueuedJob();
+    void udisksUnavailableBlocksMountedWork();
+};
+
+void DeviceQueueTest::keepsFilesUntilSyncFinishes() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"stage"_s)};
+    const auto restoreEnv = qScopeGuard([original = qgetenv("XDG_DATA_HOME")] {
+        if (original.isNull())
+            qunsetenv("XDG_DATA_HOME");
+        else
+            qputenv("XDG_DATA_HOME", original);
+    });
+    QVERIFY(QDir().mkpath(paths.data));
+    QVERIFY(qputenv("XDG_DATA_HOME", QFile::encodeName(paths.data)));
+    const auto guid = u"000A27000000F00D"_s;
+    const auto root = dir.filePath(u"Device"_s);
+    Settings state(paths.deviceState(guid));
+    QVERIFY(state.save({{u"StagingPath"_s, root}}).ok());
+    core::StagingFolder staging(root);
+    QVERIFY(staging.initialize({guid, {}, {}}));
+    const auto list = staging.stagePlaylist(u"Stay until sync ends"_s, {});
+    QVERIFY(list);
+    const auto playlist = QDir(root).filePath(*list);
+
+    const QDBusConnection bus(u"device-queue-test"_s);
+    QObject owner;
+    QList<JobObject *> jobs;
+    QStringList finished;
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    callbacks.pendingCalls = [](int) {};
+    callbacks.appSettings = [] { return QJsonObject{}; };
+    callbacks.addJob = [&](const QString &kind, const QDBusObjectPath &device) {
+        auto *job = new JobObject(bus, quint64(jobs.size()) + 1, kind, device, [] {}, &owner);
+        jobs.append(job);
+        return job;
+    };
+    bool presentAtSyncFinish = false;
+    callbacks.finishJob = [&](JobObject *job, const Result &result) {
+        const auto kind = job->property("Kind").toString();
+        if (kind == u"sync"_s)
+            presentAtSyncFinish = QFile::exists(playlist);
+        finished.append(kind);
+        job->finish(result);
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    auto *sync = callbacks.addJob(u"sync"_s, device.path());
+    // Exercise scheduling, not mount admission: the worker fails safely at the backup gate.
+    device.startJob({Operation::Sync, {}, {}, sync, false});
+    const auto stage = device.Stage({u"missing-library-id"_s});
+    const auto remove = device.Unstage({*list});
+    const auto save = device.SaveToLibrary({*list}, dir.filePath(u"library"_s));
+    QCOMPARE(jobs.size(), 4);
+    QCOMPARE(stage.path(), jobs[1]->path().path());
+    QCOMPARE(remove.path(), jobs[2]->path().path());
+    QCOMPARE(save.path(), jobs[3]->path().path());
+    for (auto i : {1, 2, 3})
+        QCOMPARE(jobs[i]->property("State").toString(), u"queued"_s);
+    jobs[1]->Cancel();
+    jobs[3]->Cancel();
+    QVERIFY(QFile::exists(playlist));
+    QTRY_COMPARE(finished.size(), 4);
+    QCOMPARE(finished, (QStringList{u"sync"_s, u"stage"_s, u"unstage"_s, u"save-to-library"_s}));
+    QVERIFY(presentAtSyncFinish);
+    QVERIFY(!QFile::exists(playlist));
+    QCOMPARE(jobs[2]->property("State").toString(), u"done"_s);
+    QCOMPARE(jobs[1]->property("State").toString(), u"cancelled"_s);
+    QCOMPARE(jobs[3]->property("State").toString(), u"cancelled"_s);
+    const auto token = jobs[2]->property("UndoToken").toString();
+    QVERIFY(!token.isEmpty());
+    QCOMPARE(device.property("UndoToken").toString(), token);
+    QSignalSpy stagingChanged(&device, &DeviceObject::StagingChanged);
+    QSignalSpy targetChanged(&device, &DeviceObject::LibraryTargetChanged);
+    QString revision;
+    device.GetSettings(revision);
+    QVERIFY(!device.UpdateSettings(revision, uR"({"name":"Renamed"})"_s).isEmpty());
+    QVERIFY(device.property("UndoText").toString().contains(u"Renamed"_s));
+    QCOMPARE(stagingChanged.size(), 0);
+    QCOMPARE(targetChanged.size(), 1);
+    device.UndoUnstage(token);
+    QTRY_VERIFY(QFile::exists(playlist) && device.property("UndoToken").toString().isEmpty());
+}
+
+void DeviceQueueTest::ejectImmediatelyReturnsQueuedJob() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const QDBusConnection bus(u"device-queue-eject"_s);
+    QObject owner;
+    QList<JobObject *> jobs;
+    QStringList completed;
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    callbacks.appSettings = [] { return QJsonObject{}; };
+    callbacks.addJob = [&](const QString &kind, const QDBusObjectPath &device) {
+        auto *job = new JobObject(bus, quint64(jobs.size()) + 1, kind, device, [] {}, &owner);
+        jobs.append(job);
+        return job;
+    };
+    callbacks.finishJob = [&](JobObject *job, const Result &result) {
+        completed.append(job->property("Kind").toString());
+        job->finish(result);
+    };
+    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.changeState(DeviceEvent::Attach);
+    auto *sync = callbacks.addJob(u"sync"_s, device.path());
+    device.startJob({Operation::Sync, {}, {}, sync, false});
+    device.Stage({u"missing"_s});
+    const auto eject = device.Eject();
+    QVERIFY(eject != noObject());
+    QCOMPARE(jobs.size(), 3);
+    QCOMPARE(eject.path(), jobs.last()->path().path());
+    QCOMPARE(jobs.last()->property("State").toString(), u"queued"_s);
+    QVERIFY(!device.property("CanEject").toBool());
+    QVERIFY(sync->cancel->load());
+    device.detach();
+    QTRY_COMPARE(completed, (QStringList{u"sync"_s, u"eject"_s, u"stage"_s}));
+    QCOMPARE(jobs.last()->property("ErrorCode").toString(), u"NotConnected"_s);
+}
+
+void DeviceQueueTest::udisksUnavailableBlocksMountedWork() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QDBusConnection bus(u"device-discovery-unavailable"_s);
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    DeviceObject device(bus, {dir.path(), dir.path(), dir.path(), dir.path()},
+                        u"000A27000000F00D"_s, callbacks, nullptr);
+    device.setDiscoveryAvailable(false);
+    for (const auto op : {Operation::Prepare, Operation::Sync, Operation::Eject, Operation::Backup,
+                          Operation::Restore})
+        QCOMPARE(device.available(op).code, u"Failed"_s);
+    QVERIFY(device.available(Operation::Stage).ok());
+    QVERIFY(!device.property("CanEject").toBool());
+    QVERIFY(!device.property("CanSync").toBool());
+}
+
+} // namespace iput::daemon
+
+QTEST_GUILESS_MAIN(iput::daemon::DeviceQueueTest)
+#include "tst_device_queue.moc"

@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="@IPUT_JOB_INTERFACE@">
+    <property name="Kind" type="s" access="read"/>
+    <property name="Device" type="o" access="read"/>
+    <property name="State" type="s" access="read"/>
+    <property name="ErrorCode" type="s" access="read"/>
+    <property name="Message" type="s" access="read"/>
+    <property name="UndoToken" type="s" access="read"/>
+    <property name="Progress" type="d" access="read"/>
+    <property name="ProgressText" type="s" access="read"/>
+    <property name="CurrentItem" type="s" access="read"/>
+    <property name="ItemsDone" type="u" access="read"/>
+    <property name="ItemsTotal" type="u" access="read"/>
+    <property name="BytesDone" type="t" access="read"/>
+    <property name="BytesTotal" type="t" access="read"/>
+    <method name="Cancel"/>
+    <signal name="Finished">
+      <arg name="state" type="s"/>
+      <arg name="errorCode" type="s"/>
+      <arg name="message" type="s"/>
+    </signal>
+  </interface>
+</node>

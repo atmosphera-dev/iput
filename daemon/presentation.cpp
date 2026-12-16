@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "presentation.h"
+
+#include <QSet>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QJsonObject>
+#include <QLocale>
+#include <QUrl>
+#include <cmath>
+
+namespace iput::daemon {
+using namespace Qt::StringLiterals;
+
+QString lastSyncText(qint64 seconds) {
+    return seconds ? QDateTime::fromSecsSinceEpoch(seconds).toLocalTime().toString(Qt::ISODate)
+                   : u"never"_s;
+}
+
+QString backupText(const QString &id, qint64 created, bool initial, quint64 bytes) {
+    return u"%1: %2, %3 (%4)"_s.arg(id, initial ? u"initial backup"_s : u"backup"_s,
+                                    lastSyncText(created), formatSize(bytes));
+}
+
+QString discoveryState(bool available) {
+    return available ? u"ok"_s : u"udisks-unavailable"_s;
+}
+
+QString discoveryText(bool available) {
+    return available ? QString() : u"Cannot look for iPods because UDisks2 is unavailable"_s;
+}
+
+QString formatSize(qulonglong bytes) {
+    static const QString units[] = {u"B"_s, u"KB"_s, u"MB"_s, u"GB"_s, u"TB"_s, u"PB"_s, u"EB"_s};
+    double value = bytes;
+    int unit = 0;
+    while (value >= 999.95 && unit < 6) {
+        value /= 1000;
+        ++unit;
+    }
+    auto number = QString::number(value, 'f', unit ? 1 : 0);
+    if (number.endsWith(u".0"_s))
+        number.chop(2);
+    return number + u' ' + units[unit];
+}
+
+QString formatDuration(qulonglong milliseconds) {
+    const auto seconds = milliseconds / 1000;
+    const auto tail = QString::number(seconds % 60).rightJustified(2, u'0');
+    if (seconds < 3600)
+        return QString::number(seconds / 60) + u':' + tail;
+    return QString::number(seconds / 3600) + u':' +
+           QString::number(seconds / 60 % 60).rightJustified(2, u'0') + u':' + tail;
+}
+
+QString deviceStatus(const QString &state, uint done, uint total, bool shortForm) {
+    if (state == u"disconnected"_s)
+        return shortForm ? u"Not connected"_s : u"Not connected - changes will sync next time"_s;
+    if (state == u"syncing"_s)
+        return total ? u"Syncing %1 of %2..."_s.arg(qMin(done, total)).arg(total) : u"Syncing..."_s;
+    if (state == u"safe-to-unplug"_s)
+        return u"Safe to unplug"_s;
+    if (state == u"ejecting"_s)
+        return u"Ejecting..."_s;
+    if (state == u"first-connect"_s)
+        return u"Backing up..."_s;
+    if (state == u"problem"_s)
+        return u"This iPod needs attention"_s;
+    if (state == u"ready"_s || state == u"connected"_s)
+        return u"Connected"_s;
+    return {};
+}
+
+QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,
+                    uint copying, bool disconnected, double conversionProgress) {
+    if (disconnected && !converting && (adds || updates || removes))
+        return u"Changes wait for the next sync"_s;
+    QStringList parts;
+    const auto append = [&parts](uint count, const QString &text) {
+        if (count)
+            parts.append(text.arg(count));
+    };
+    append(added, u"%1 added"_s);
+    append(copying, u"%1 copying"_s);
+    append(adds, u"%1 will be added"_s);
+    append(updates, u"%1 will be updated"_s);
+    append(removes, u"%1 will be removed"_s);
+    if (converting) {
+        auto text =
+            (converting == 1 ? u"%1 is converting"_s : u"%1 are converting"_s).arg(converting);
+        if (conversionProgress >= 0.0 && conversionProgress <= 1.0)
+            text += u" (%1%)"_s.arg(qRound(conversionProgress * 100));
+        parts.append(text);
+    }
+    return parts.join(u", "_s);
+}
+
+QString accentColor(const QString &body, const QString &wheel, const QString &choice) {
+    return choice == u"wheel"_s ? wheel : body;
+}
+
+bool useLightAccentText(const QString &accent) {
+    bool valid = false;
+    const auto rgb = accent.mid(1).toUInt(&valid, 16);
+    if (accent.size() != 7 || !accent.startsWith(u'#') || !valid)
+        return false;
+    const auto linear = [](uint channel) {
+        const auto s = channel / 255.0;
+        return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4);
+    };
+    const auto luminance = [&linear](uint color) {
+        return 0.2126 * linear((color >> 16) & 255) + 0.7152 * linear((color >> 8) & 255) +
+               0.0722 * linear(color & 255);
+    };
+    const auto contrast = [](double a, double b) {
+        return (qMax(a, b) + 0.05) / (qMin(a, b) + 0.05);
+    };
+    const auto background = luminance(rgb);
+    // Black and white guarantee at least 4.5:1 when the better of the two is used.
+    return contrast(background, 1) > contrast(background, 0);
+}
+
+QVariantMap presentRow(const QVariantMap &row) {
+    auto result = row;
+    const auto kind = row.value(u"kind"_s).toString();
+    const auto state = row.value(u"state"_s).toString();
+    const auto count = row.value(u"count"_s).toUInt();
+    const auto size = row.value(u"sizeBytes"_s).toULongLong();
+    const auto duration = row.value(u"durationMs"_s).toULongLong();
+    QString marker, icon;
+    if (state == u"will-be-added"_s) {
+        const auto songs = row.value(u"pendingAdds"_s).toUInt();
+        marker = songs ? u"%1 songs will be added"_s.arg(songs) : u"Will be added"_s;
+        icon = u"plus"_s;
+    } else if (state == u"will-be-removed"_s) {
+        marker = u"Will be removed"_s;
+        icon = u"minus"_s;
+    } else if (state == u"will-be-updated"_s) {
+        marker = u"Will be updated"_s;
+        icon = u"sync"_s;
+    } else if (state == u"added"_s || state == u"on-device"_s) {
+        marker = state == u"added"_s ? u"Added"_s
+                                     : u"On %1"_s.arg(row.value(u"deviceName"_s).toString());
+        icon = u"check"_s;
+    } else if (state == u"converting"_s || state == u"copying"_s) {
+        marker = state == u"converting"_s ? u"Converting"_s : u"Copying"_s;
+        const auto total = row.value(u"itemsTotal"_s).toUInt();
+        if (total)
+            marker += u" %1 of %2"_s.arg(row.value(u"itemsDone"_s).toUInt()).arg(total);
+        icon = state == u"converting"_s ? u"convert"_s : u"sync"_s;
+    } else if (state == u"needs-conversion"_s) {
+        marker = u"Needs conversion"_s;
+        icon = u"convert"_s;
+    } else if (state == u"not-in-library"_s) {
+        marker = u"Not in library"_s;
+        icon = u"folder-off"_s;
+    } else if (state == u"missing"_s || state == u"offline"_s) {
+        marker = state == u"missing"_s ? u"Missing"_s : u"Offline"_s;
+        icon = u"folder-off"_s;
+    }
+    result.insert(u"state"_s, state);
+    result.insert(u"marker"_s, marker);
+    result.insert(u"markerIcon"_s, icon);
+    result.insert(u"durationText"_s, duration ? formatDuration(duration) : QString());
+    result.insert(u"countText"_s,
+                  count ? u"%1 %2"_s.arg(count).arg(count == 1 ? u"song"_s : u"songs"_s)
+                        : QString());
+    result.insert(u"sizeText"_s, size ? formatSize(size) : QString());
+    result.insert(u"subtitle"_s,
+                  kind == u"playlist"_s
+                      ? u"Playlist"_s
+                      : row.value(u"artist"_s, row.value(u"albumArtist"_s)).toString());
+    result.insert(u"progress"_s, row.value(u"progress"_s, -1.0));
+    result.insert(u"video"_s, kind == u"music-video"_s);
+    result.insert(u"add"_s, state == u"none"_s);
+    if (state == u"none"_s && !result.contains(u"stageIds"_s) && !row.contains(u"memberIds"_s))
+        result.insert(u"stageIds"_s, QStringList{row.value(u"id"_s).toString()});
+    result.insert(u"save"_s, state == u"not-in-library"_s);
+    result.insert(u"remove"_s, state == u"none"_s || state == u"not-in-library"_s ||
+                                   state == u"will-be-added"_s || state == u"will-be-updated"_s ||
+                                   state == u"needs-conversion"_s || state == u"added"_s ||
+                                   state == u"copying"_s);
+    if (row.contains(u"memberIds"_s) && row.value(u"memberIds"_s).toStringList().isEmpty())
+        result.insert(u"remove"_s, false);
+    const auto artwork = row.value(u"artwork"_s).toString();
+    result.insert(u"image"_s,
+                  artwork.isEmpty() ? QString() : QUrl::fromLocalFile(artwork).toString());
+    return result;
+}
+
+QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, const QJsonArray &folders) {
+    QList<QVariantMap> result;
+    for (const auto &raw : rows) {
+        auto row = presentRow(raw);
+        if (raw.value(u"kind"_s) == u"folder"_s) {
+            const auto id = raw.value(u"id"_s).toString();
+            row.insert(u"path"_s, id);
+            if (raw.value(u"title"_s) == id && !QFileInfo(id).fileName().isEmpty())
+                row.insert(u"title"_s, QFileInfo(id).fileName());
+            const auto available = raw.value(u"available"_s, true).toBool();
+            row.insert(u"available"_s, available);
+            row.insert(u"videoKind"_s, u"music-videos"_s);
+            for (const auto &setting : folders) {
+                const auto folder = setting.toObject();
+                if (folder.value(u"path"_s).toString() == id)
+                    row.insert(u"videoKind"_s, folder.value(u"videoKind"_s).toString());
+            }
+            const auto n = raw.value(u"count"_s).toUInt();
+            const auto count = u"%1 %2"_s.arg(QLocale(QLocale::English).toString(n),
+                                              n == 1 ? u"item"_s : u"items"_s);
+            row.insert(u"detail"_s,
+                       available ? count : raw.value(u"reason"_s, u"Offline"_s).toString());
+        }
+        result.append(row);
+    }
+    return result;
+}
+
+QString itemSummary(const QString &view, const QList<QVariantMap> &rows) {
+    if (rows.isEmpty())
+        return {};
+    const auto count = rows.size();
+    if (view == u"members"_s)
+        return count == 1 ? u"1 item"_s : u"%1 items"_s.arg(count);
+    if (view == u"music-videos"_s) {
+        QSet<QString> artists;
+        for (const auto &row : rows) {
+            const auto artist = row.value(u"artist"_s).toString();
+            if (!artist.isEmpty())
+                artists.insert(artist);
+        }
+        const auto n = artists.size();
+        const auto title = count == 1 ? u"1 music video"_s : u"%1 music videos"_s.arg(count);
+        return n ? title + (n == 1 ? u" by 1 artist"_s : u" by %1 artists"_s.arg(n)) : title;
+    }
+    const auto noun = count == 1 ? view.chopped(1) : view;
+    return u"%1 %2"_s.arg(count).arg(noun);
+}
+
+QString librarySummary(qsizetype folders) {
+    return folders == 1 ? u"1 folder"_s : u"%1 folders"_s.arg(folders);
+}
+
+QString addText(const QString &device) {
+    return u"Add to %1"_s.arg(device);
+}
+
+QString progressText(const QVariantMap &job) {
+    const auto state = job.value(u"State"_s).toString();
+    auto text = state;
+    const auto fraction = job.value(u"Progress"_s, -1.0).toDouble();
+    if (fraction >= 0 && fraction <= 1)
+        text += u" %1%"_s.arg(qRound(fraction * 100));
+    const auto item = job.value(u"CurrentItem"_s).toString();
+    if (!item.isEmpty())
+        text += u" - "_s + item;
+    const auto count = job.value(u"ItemsTotal"_s).toUInt();
+    if (count)
+        text += u" (%1/%2 items)"_s.arg(job.value(u"ItemsDone"_s).toUInt()).arg(count);
+    const auto bytes = job.value(u"BytesTotal"_s).toULongLong();
+    if (bytes)
+        text += u" (%1/%2)"_s.arg(formatSize(job.value(u"BytesDone"_s).toULongLong()),
+                                  formatSize(bytes));
+    return text;
+}
+
+QString undoText(const QString &title, const QString &device) {
+    return u"\"%1\" moved to Trash. It comes off %2 at the next sync."_s.arg(title, device);
+}
+
+} // namespace iput::daemon

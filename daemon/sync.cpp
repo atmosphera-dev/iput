@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "sync.h"
+
+#include <QSet>
+#include <algorithm>
+
+namespace iput::daemon {
+using namespace Qt::StringLiterals;
+using namespace core;
+
+LastSyncRecord nextRecord(const SyncPlan &plan, const StagingSnapshot &staging,
+                          const LastSyncRecord &previous) {
+    auto record = previous;
+    for (auto it = record.begin(); it != record.end();) {
+        if (!staging.contains(it.key()))
+            it = record.erase(it);
+        else
+            ++it;
+    }
+    for (auto it = plan.unchanged.begin(); it != plan.unchanged.end(); ++it)
+        record.insert(it.key(), {it.value(), staging.value(it.key()).fingerprint});
+    return record;
+}
+
+QList<quint64> playlistTrackIds(const QStringList &members, const LastSyncRecord &record,
+                                const StagingSnapshot &staging) {
+    QList<quint64> ids;
+    for (const auto &path : members) {
+        const auto item = staging.constFind(path);
+        const auto track = record.constFind(path);
+        if (item != staging.cend() && track != record.cend() && track->dbid &&
+            playableStagingTrack(*item) && track->fingerprint == item->fingerprint)
+            ids.append(track->dbid);
+    }
+    return ids;
+}
+
+namespace {
+Result applyPlaylists(DeviceDatabase &db, const SyncOperations &ops, const StagingSnapshot &staging,
+                      const LastSyncRecord &record, PlaylistIds &current,
+                      QList<DatabasePlaylist> &expected, QSet<quint64> &removed) {
+    QMap<quint64, DatabasePlaylist> device;
+    for (const auto &list : db.playlists())
+        device.insert(list.id, list);
+    auto journal = ops.previousPlaylists;
+    for (auto it = ops.playlists.cbegin(); it != ops.playlists.cend(); ++it) {
+        const auto former = device.value(ops.previousPlaylists.value(it.key()));
+        const auto tracks = playlistTrackIds(it->members, record, staging);
+        if (former.master || former.special)
+            return {u"Failed"_s, u"Staging playlist ID refers to a protected iPod playlist"_s};
+        auto id = former.id;
+        if (!id || former.name != it->name || former.trackIds != tracks) {
+            const auto changed = db.setPlaylist(id, it->name, tracks);
+            if (!changed.error.isEmpty() || !changed.id)
+                return {u"Failed"_s, changed.error};
+            id = changed.id;
+        }
+        current.insert(it.key(), id);
+        journal.insert(it.key(), id);
+        expected.append({id, it->name, tracks});
+    }
+    for (auto it = ops.previousPlaylists.cbegin(); it != ops.previousPlaylists.cend(); ++it) {
+        if (current.contains(it.key()) || !device.contains(it.value()))
+            continue;
+        if (const auto error = db.removePlaylist(it.value()); !error.isEmpty())
+            return {u"Failed"_s, error};
+        removed.insert(it.value());
+    }
+    return ops.journalPlaylists ? ops.journalPlaylists(journal) : Result{};
+}
+
+bool verifyPlaylists(const QList<DatabasePlaylist> &published,
+                     const QList<DatabasePlaylist> &expected, const QSet<quint64> &removed) {
+    for (const auto &list : published) {
+        if (removed.contains(list.id))
+            return false;
+    }
+    return std::all_of(expected.cbegin(), expected.cend(), [&](const auto &wanted) {
+        return std::any_of(published.cbegin(), published.cend(), [&](const auto &actual) {
+            return actual.id == wanted.id && !actual.master && !actual.special &&
+                   actual.name == wanted.name && actual.trackIds == wanted.trackIds;
+        });
+    });
+}
+} // namespace
+
+Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid,
+                   const SyncPlan &plan, const StagingSnapshot &staging,
+                   const LastSyncRecord &previous, const Inputs &inputs,
+                   const SyncOperations &ops) {
+    struct Close {
+        DeviceDatabase &db;
+        ~Close() { db.close(); }
+    } close{db};
+    if (auto result = ops.guard(); !result.ok())
+        return result;
+    if (auto result = ops.backup(); !result.ok()) // 1. Backup before any write.
+        return result;
+    ops.progress(1);
+    if (auto result = ops.guard(); !result.ok())
+        return result;
+    if (auto result = ops.identity(); !result.ok()) // 2. Seed identity.
+        return result;
+    ops.progress(2);
+    if (auto result = ops.guard(); !result.ok())
+        return result;
+    if (const auto error = db.open(mount, DatabaseMode::ReadWrite, guid); !error.isEmpty())
+        return {u"Failed"_s, error};
+    auto record = nextRecord(plan, staging, previous);
+    const auto copy = [&](const QString &path, quint64 dbid) -> Result {
+        if (auto result = ops.guard(); !result.ok())
+            return result;
+        if (!inputs.contains(path))
+            return {u"Failed"_s, u"Missing prepared input: "_s + path};
+        if (ops.copyProgress)
+            ops.copyProgress(path, CopyEvent::Copying);
+        const auto change =
+            dbid ? db.updateTrack(dbid, inputs.value(path)) : db.addTrack(inputs.value(path));
+        if (!change.error.isEmpty() || change.dbid == 0)
+            return {u"Failed"_s, change.error};
+        QString copied;
+        for (const auto &track : db.tracks()) {
+            if (track.dbid == change.dbid)
+                copied = track.mediaPath;
+        }
+        if (copied.isEmpty())
+            return {u"Failed"_s, u"Copied media was not found in the prepared database"_s};
+        if (auto result = ops.journal(copied, change.retiredMediaPath); !result.ok())
+            return result;
+        record.insert(path, {change.dbid, staging.value(path).fingerprint});
+        if (ops.copyProgress)
+            ops.copyProgress(path, CopyEvent::Added);
+        return {};
+    };
+    for (const auto &path : plan.adds) { // 3. Copy all new media.
+        if (auto result = copy(path, 0); !result.ok())
+            return result;
+    }
+    for (auto it = plan.updates.begin(); it != plan.updates.end(); ++it) {
+        if (auto result = copy(it.key(), it.value()); !result.ok())
+            return result;
+    }
+    ops.progress(3);
+    for (const auto id : plan.removes) {
+        const auto change = db.removeTrack(id); // Removes DB refs, not files.
+        if (!change.error.isEmpty())
+            return {u"Failed"_s, change.error};
+        if (auto result = ops.journal({}, change.retiredMediaPath); !result.ok())
+            return result;
+    }
+    const auto expected = db.tracks().size();
+    if (auto result = ops.guard(); !result.ok())
+        return result;
+    PlaylistIds playlistIds;
+    QList<DatabasePlaylist> expectedLists;
+    QSet<quint64> removedLists;
+    if (auto result =
+            applyPlaylists(db, ops, staging, record, playlistIds, expectedLists, removedLists);
+        !result.ok())
+        return result;
+    if (auto result = ops.guard(); !result.ok())
+        return result;
+    if (ops.publishing)
+        ops.publishing();
+    if (const auto error = db.write(); !error.isEmpty()) // 4. Publish the database.
+        return {u"Failed"_s, error};
+    db.close();
+    ops.progress(4);
+
+    // After publication, finish the consistency checks and record even if Cancel arrives.
+    // Before unlinking, read the published DB, not the in-memory plan, for live references.
+    if (ops.mountGuard) {
+        if (auto result = ops.mountGuard(); !result.ok())
+            return result;
+    }
+    if (const auto error = db.open(mount, DatabaseMode::ReadOnly); !error.isEmpty())
+        return {u"VerifyFailed"_s, error};
+    const auto published = db.tracks();
+    QSet<QString> referenced;
+    if (published.size() != expected)
+        return {u"VerifyFailed"_s, u"Published database track count differs from plan"_s};
+    if (!verifyPlaylists(db.playlists(), expectedLists, removedLists))
+        return {u"VerifyFailed"_s, u"Published iPod playlists differ from the plan"_s};
+    for (const auto &track : published) {
+        if (!track.filePresent || track.durationMs <= 0 || track.sizeBytes <= 0)
+            return {u"VerifyFailed"_s, u"Published database references missing or invalid media"_s};
+        referenced.insert(track.mediaPath.toCaseFolded());
+    }
+    db.close();
+    if (auto result = ops.removeFiles(referenced, expected);
+        !result.ok()) // 5. Unlink retired media.
+        return result;
+    ops.progress(5);
+    if (auto result = ops.verify(expected); !result.ok()) // 6. Full M2 verification.
+        return result;
+    ops.progress(6);
+    if (auto result = ops.record(record); !result.ok()) // 7. Commit last-sync and flush.
+        return result;
+    if (ops.recordPlaylists) {
+        if (auto result = ops.recordPlaylists(playlistIds); !result.ok())
+            return result;
+    }
+    ops.progress(7);
+    return {};
+}
+
+} // namespace iput::daemon

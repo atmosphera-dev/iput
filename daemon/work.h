@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "settings.h"
+#include "backup/backup.h"
+#include "udisks-watcher.h"
+#include "device/device_database.h"
+#include "device/device_identity.h"
+#include "staging/staging_folder.h"
+#include "sync.h"
+
+#include <QThread>
+#include <QDir>
+#include <QDateTime>
+
+namespace iput::daemon {
+
+struct Progress {
+    QString current;
+    uint done = 0, total = 0;
+    quint64 bytes = 0, totalBytes = 0;
+    double fraction = -1;
+    QVariantMap converting;
+    double conversion = -1;
+    QString copyPath;
+    CopyEvent copyEvent = CopyEvent::Copying;
+    QVariantMap copyRow;
+};
+
+QVariantMap trackRow(const QString &id, const core::TrackTags &tags, quint64 bytes,
+                     quint64 duration, const QString &artwork = {});
+QVariantMap libraryTrackRow(const core::LibraryItem &item, const QString &artwork = {});
+Rows libraryFolderRows(const core::LibrarySnapshot &snapshot);
+Progress conversionProgress(Progress progress, QVariantMap item, double fraction);
+Rows withConvertingTrack(Rows tracks, const QVariantMap &item);
+Rows playlistRows(const QList<core::LibraryPlaylist> &lists,
+                  const QMap<QString, QVariantMap> &tracks, const QDir &root, bool library);
+
+struct WorkResult {
+    Result result;
+    QVariantMap properties;
+    Rows tracks, playlists, folders, backups;
+    bool stagingChanged = false;
+    bool libraryChanged = false;
+    bool hasPlan = false;
+    bool initialBackupChecked = false;
+    bool firstConnect = false;
+    bool undoExpired = false;
+    bool active = false;
+    bool graphical = false;
+    QString undo;
+    QByteArray stagingStamp;
+};
+
+QByteArray stagingStamp(const QString &root);
+bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
+
+enum class Operation {
+    Prepare,
+    Refresh,
+    Stage,
+    StagePaths,
+    Unstage,
+    Undo,
+    Save,
+    Sync,
+    Eject,
+    Backup,
+    Restore,
+    Backups,
+    CheckSession
+};
+bool queuesBehindSync(Operation operation);
+
+struct DeviceRequest {
+    Operation operation;
+    Disk disk;
+    Attachment live;
+    QJsonObject settings;
+    QJsonObject appSettings;
+    QStringList ids;
+    QString argument;
+};
+
+using Report = std::function<void(const Progress &)>;
+using Work = std::function<WorkResult(const std::atomic_bool &, const Report &)>;
+using Done = std::function<void(WorkResult)>;
+
+class Worker {
+public:
+    Worker();
+    ~Worker();
+    void submit(QObject *context, Work work, Done done, std::shared_ptr<std::atomic_bool> cancel,
+                Report report = {});
+
+private:
+    QThread m_thread;
+    QObject *m_runner;
+};
+
+class DeviceWork {
+public:
+    DeviceWork(Paths paths, QString guid);
+    WorkResult run(const DeviceRequest &request, const std::atomic_bool &cancel,
+                   const Report &report);
+
+private:
+    Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
+    Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
+                 const Report &report);
+    Result stage(const DeviceRequest &request, const std::atomic_bool &cancel,
+                 const Report &report);
+    Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
+                bool import, const QString &backup = {});
+    Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
+                const Report &report);
+    Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
+                  QString *dest = nullptr);
+    Result restore(const DeviceRequest &request, const std::atomic_bool &cancel);
+    Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel);
+    Result ensureStaging(const DeviceRequest &request);
+    Result readStaging(WorkResult &out);
+    Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
+
+    Paths m_paths;
+    QString m_guid;
+    Settings m_state;
+    std::unique_ptr<core::StagingFolder> m_staging;
+    QMap<QString, QList<QUuid>> m_undo;
+    QByteArray m_raw;
+    QString m_mount;
+    quint64 m_mountId = 0;
+    QString m_verifiedInitial;
+    core::BackupSizes m_backupSizes;
+    core::DeviceIdentity m_identity;
+    core::SyncPlan m_plan;
+    core::LastSyncRecord m_previous;
+    core::StagingSnapshot m_snapshot;
+    QMap<quint64, core::DatabaseTrack> m_tracks;
+    QMap<quint64, core::DatabasePlaylist> m_devicePlaylists;
+    StagedPlaylists m_playlists;
+};
+
+WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
+                          const std::atomic_bool &cancel, const Report &report,
+                          const QString &onlyFolder = {});
+WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &folder,
+                                         const std::atomic_bool &cancel, const Report &report);
+std::optional<QList<core::LibraryItem>> resolveStageItems(const QList<core::LibraryItem> &items,
+                                                          const QStringList &ids, bool paths);
+struct StageSelection {
+    QList<core::LibraryItem> items;
+    StagedPlaylists playlists; // library playlist path -> name and ordered library item IDs
+};
+std::optional<StageSelection> resolveStageSelection(const core::LibrarySnapshot &snapshot,
+                                                    const QStringList &ids, bool paths);
+QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint);
+bool validBackupId(const QString &id);
+bool hasVerifiedInitialBackup(const QString &id, const QString &verifiedId);
+Result initialBackupGate(const QString &root, const QString &id, QString &verifiedId,
+                         core::BackupSizes &sizes, bool reverify, const std::atomic_bool &cancel);
+QString deviceFolderName(const QString &name, const QString &guid);
+Result cancelled();
+
+} // namespace iput::daemon

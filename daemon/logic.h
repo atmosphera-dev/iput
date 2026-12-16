@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "model/sync_types.h"
+#include "device/plug_action.h"
+
+#include <QJsonValue>
+#include <QSet>
+#include <QStringList>
+#include <QVariantMap>
+
+namespace iput::daemon {
+
+using Rows = QList<QVariantMap>;
+
+struct Result {
+    QString code;
+    QString message;
+    bool ok() const { return code.isEmpty(); }
+};
+
+QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch);
+bool revisionMatches(const QString &expected, const QString &actual);
+QVariantMap changedProperties(const QVariantMap &before, const QVariantMap &after);
+bool validGuid(const QString &guid);
+QString recognizeIpod(const QVariantMap &drive, const QList<QByteArray> &links);
+QString decodePath(QByteArray bytes);
+bool isBlockingProblem(core::SyncProblemKind kind);
+bool isBlockingProblem(const QString &code);
+QString problemCode(core::SyncProblemKind kind);
+Rows problemRows(const core::SyncPlan &plan, bool hasIdentity);
+core::PlugBehavior plannedPlugBehavior(core::PlugAction action, bool graphical,
+                                       const Rows &problems, bool firstConnect);
+
+enum class JobState { Queued, Running, Done, Failed, Cancelled };
+bool canTransition(JobState from, JobState to);
+QString jobStateName(JobState state);
+
+enum class DeviceState {
+    Disconnected,
+    Connected,
+    FirstConnect,
+    Ready,
+    Syncing,
+    Ejecting,
+    SafeToUnplug,
+    Problem
+};
+enum class DeviceEvent {
+    Attach,
+    Detach,
+    FirstConnect,
+    Prepared,
+    Sync,
+    Eject,
+    Safe,
+    PoweredOff,
+    Fail
+};
+DeviceState deviceTransition(DeviceState current, DeviceEvent event);
+QString deviceStateName(DeviceState state);
+
+struct DeviceActions {
+    bool canSync;
+    bool canEject;
+};
+DeviceActions deviceActions(DeviceState state, bool attached, bool mountedReady,
+                            bool verifiedBackup, bool busy, bool cancellableSync);
+
+enum class IdleDecision { Wait, Grace, Confirm, Exit };
+IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,
+                          bool graceElapsed, bool confirmed);
+
+bool validView(const QString &view, bool library);
+bool validQuery(const QVariantMap &query, bool library = false);
+bool validItemRequest(const QString &view, const QVariantMap &query, bool library, bool browse);
+QString queryDeviceGuid(const QVariant &device);
+Rows withLibraryTarget(Rows rows, const Rows &staged, const QString &deviceName);
+Rows withSyncRows(Rows rows, const QString &copying, const QSet<QString> &added);
+QString stagingGroupState(const Rows &members, const QString &fallback);
+bool playableStagingTrack(const core::StagingItem &track);
+Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
+              const QVariantMap &query, bool library = false);
+
+} // namespace iput::daemon

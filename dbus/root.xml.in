@@ -1,0 +1,59 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="@IPUT_SERVICE_NAME@">
+    <property name="ApiVersion" type="u" access="read"/>
+    <property name="State" type="s" access="read"/>
+    <property name="DiscoveryState" type="s" access="read"/>
+    <property name="DiscoveryText" type="s" access="read"/>
+    <property name="LibrarySummary" type="s" access="read"/>
+    <property name="SettingsRevision" type="s" access="read"/>
+    <property name="Devices" type="ao" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QDBusObjectPath&gt;"/>
+    </property>
+    <property name="Jobs" type="ao" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QDBusObjectPath&gt;"/>
+    </property>
+    <method name="GetSettings">
+      <arg name="json" type="s" direction="out"/>
+      <arg name="revision" type="s" direction="out"/>
+    </method>
+    <method name="UpdateSettings">
+      <arg name="expectedRevision" type="s" direction="in"/>
+      <arg name="mergePatchJson" type="s" direction="in"/>
+      <arg name="revision" type="s" direction="out"/>
+    </method>
+    <method name="AddLibraryFolder">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="videoKind" type="s" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <method name="RemoveLibraryFolder">
+      <arg name="path" type="s" direction="in"/>
+    </method>
+    <method name="ListLibrary">
+      <arg name="view" type="s" direction="in"/>
+      <arg name="query" type="a{sv}" direction="in"/>
+      <arg name="items" type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In1" value="QVariantMap"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QVariantMap&gt;"/>
+    </method>
+    <method name="BrowseLibrary">
+      <arg name="view" type="s" direction="in"/>
+      <arg name="query" type="a{sv}" direction="in"/>
+      <arg name="items" type="aa{sv}" direction="out"/>
+      <arg name="summary" type="s" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In1" value="QVariantMap"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QVariantMap&gt;"/>
+    </method>
+    <method name="RescanLibrary">
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <signal name="SettingsChanged"><arg name="revision" type="s"/></signal>
+    <signal name="LibraryChanged"/>
+    <signal name="DeviceAdded"><arg name="device" type="o"/></signal>
+    <signal name="DeviceRemoved"><arg name="device" type="o"/></signal>
+    <signal name="JobAdded"><arg name="job" type="o"/></signal>
+  </interface>
+</node>

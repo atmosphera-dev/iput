@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QStringList>
+#include <QVariantMap>
+#include <QJsonArray>
+
+namespace iput::daemon {
+
+QString lastSyncText(qint64 seconds);
+QString backupText(const QString &id, qint64 created, bool initial, quint64 bytes);
+QString discoveryState(bool available);
+QString discoveryText(bool available);
+
+QString formatSize(qulonglong bytes);
+QString formatDuration(qulonglong milliseconds);
+QString deviceStatus(const QString &state, uint done, uint total, bool shortForm = false);
+QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,
+                    uint copying, bool disconnected, double conversionProgress = -1.0);
+QString accentColor(const QString &body, const QString &wheel, const QString &choice);
+bool useLightAccentText(const QString &accent);
+QVariantMap presentRow(const QVariantMap &row);
+QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, const QJsonArray &folders = {});
+QString itemSummary(const QString &view, const QList<QVariantMap> &rows);
+QString librarySummary(qsizetype folders);
+QString addText(const QString &device);
+QString progressText(const QVariantMap &job);
+QString undoText(const QString &title, const QString &device);
+
+} // namespace iput::daemon

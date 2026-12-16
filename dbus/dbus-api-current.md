@@ -1,0 +1,216 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# iPut D-Bus API v1: current surface
+
+This reference includes addenda 1-7. The session bus service is `org.iput.IPut1`.
+Its root is `/org/iput/IPut1`; Device1 objects are below `devices/<GUID>` (16
+uppercase hexadecimal digits), Job1 objects below `jobs/<n>` (monotonic within
+one owner). `/` is the sentinel for an absent object. Bind intents and watched
+jobs to the service's unique owner, not just the well-known name or object path.
+Signatures below concatenate arguments in wire order; `-` means no arguments.
+All properties are read-only. `org.freedesktop.DBus.Properties.PropertiesChanged`
+(`sa{sv}as`) contains changed values; bursts are coalesced. Standard Qt D-Bus
+Properties, Introspectable and Peer interfaces are not iPut extensions.
+
+## org.iput.IPut1
+
+| Member | Name | In/type | Out | Meaning |
+|---|---|---|---|---|
+| Property | `ApiVersion` | `u` | - | 1 |
+| Property | `State` | `s` | - | `idle`, `busy` (at least one nonterminal job) |
+| Property | `DiscoveryState` | `s` | - | `ok`, `udisks-unavailable` |
+| Property | `DiscoveryText` | `s` | - | Daemon display text; empty when discovery is available |
+| Property | `LibrarySummary` | `s` | - | Configured folder count as display text |
+| Property | `SettingsRevision` | `s` | - | Opaque app settings revision |
+| Property | `Devices` | `ao` | - | All known devices, including disconnected devices |
+| Property | `Jobs` | `ao` | - | Queued and running jobs only |
+| Method | `GetSettings` | `-` | `ss` | settings JSON, revision |
+| Method | `UpdateSettings` | `ss` | `s` | expected revision, RFC 7386 object merge patch JSON -> new revision |
+| Method | `AddLibraryFolder` | `ss` | `o` | absolute path, `music-videos` or `movies` -> scan job |
+| Method | `RemoveLibraryFolder` | `s` | `-` | absolute path; removes index entries, not source files |
+| Method | `ListLibrary` | `sa{sv}` | `aa{sv}` | view, query -> rows |
+| Method | `BrowseLibrary` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
+| Method | `RescanLibrary` | `-` | `o` | scan job |
+| Signal | `SettingsChanged` | `s` | - | new settings revision |
+| Signal | `LibraryChanged` | `-` | - | Invalidate both neutral and target-specific library views |
+| Signal | `DeviceAdded` | `o` | - | device path |
+| Signal | `DeviceRemoved` | `o` | - | device path |
+| Signal | `JobAdded` | `o` | - | job path |
+
+## org.iput.IPut1.Device1
+
+| Member | Name | In/type | Out | Meaning |
+|---|---|---|---|---|
+| Property | `Guid` | `s` | - | FireWire GUID |
+| Property | `Name` | `s` | - | Display name |
+| Property | `ModelNumber` | `s` | - | e.g. `MC297` |
+| Property | `ModelName` | `s` | - | Model display name |
+| Property | `Serial` | `s` | - | Hardware serial |
+| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
+| Property | `CanSync` | `b` | - | Daemon permits Sync |
+| Property | `CanEject` | `b` | - | Daemon permits Eject |
+| Property | `StatusText` | `s` | - | Display status including active sync progress |
+| Property | `ShortStatusText` | `s` | - | Compact display status |
+| Property | `PlanSummary` | `s` | - | Display text for planned and live changes |
+| Property | `ConversionProgress` | `d` | - | Batch fraction 0..1, -1 when inactive or unknown |
+| Property | `UndoText` | `s` | - | Display text for the latest Trash operation, otherwise empty |
+| Property | `UndoToken` | `s` | - | Latest unexpired Trash token, otherwise empty |
+| Property | `CapacityText` | `s` | - | Formatted capacity |
+| Property | `FreeText` | `s` | - | Formatted free space |
+| Property | `MusicText` | `s` | - | Formatted music size |
+| Property | `VideoText` | `s` | - | Formatted video size |
+| Property | `AccentColor` | `s` | - | Selected body or wheel color |
+| Property | `LightAccentText` | `b` | - | Use light rather than dark text on AccentColor |
+| Property | `AddText` | `s` | - | Formatted Add action for the device |
+| Property | `CapacityBytes` | `t` | - | Last known capacity |
+| Property | `FreeBytes` | `t` | - | Last known free space |
+| Property | `MusicBytes` | `t` | - | Last known music size |
+| Property | `VideoBytes` | `t` | - | Last known music video size |
+| Property | `BodyColor` | `s` | - | `#RRGGBB` |
+| Property | `WheelColor` | `s` | - | `#RRGGBB` |
+| Property | `Accent` | `s` | - | `body`, `wheel` |
+| Property | `PlugAction` | `s` | - | `nothing`, `open`, `sync-eject` |
+| Property | `VideoFraming` | `s` | - | `fill`, `whole` |
+| Property | `StagingPath` | `s` | - | Absolute staging folder path, or empty before initialization |
+| Property | `PendingAdds` | `u` | - | Planned track adds |
+| Property | `PendingUpdates` | `u` | - | Planned track updates |
+| Property | `PendingRemoves` | `u` | - | Planned track removes |
+| Property | `Problems` | `aa{sv}` | - | Problem dictionaries described below |
+| Property | `LastSync` | `x` | - | Unix seconds, 0 means never |
+| Property | `LastSyncText` | `s` | - | Daemon-formatted local time or `never` |
+| Property | `HasInitialBackup` | `b` | - | Full hash verification for this attachment; failed Sync size/existence gate clears it |
+| Property | `SettingsRevision` | `s` | - | Opaque device settings revision |
+| Property | `ActiveJob` | `o` | - | Running device job or `/` |
+| Method | `ListStaging` | `sa{sv}` | `aa{sv}` | view, query -> rows |
+| Method | `BrowseStaging` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
+| Method | `Stage` | `as` | `o` | library IDs (media or playlists) -> stage job; use a library group's `stageIds` |
+| Method | `StagePaths` | `as` | `o` | absolute indexed media paths -> stage job |
+| Method | `Unstage` | `as` | `o` | staging-relative paths -> Trash job; read its UndoToken |
+| Method | `UndoUnstage` | `s` | `-` | undo token |
+| Method | `SaveToLibrary` | `ass` | `o` | staging-relative media paths, absolute library folder -> save job |
+| Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
+| Method | `Eject` | `-` | `o` | returns eject job immediately; queues at the next safe boundary during Sync |
+| Method | `Backup` | `-` | `o` | full backup job |
+| Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |
+| Method | `Restore` | `s` | `o` | backup ID -> restore job |
+| Method | `GetSettings` | `-` | `ss` | settings JSON, revision |
+| Method | `UpdateSettings` | `ss` | `s` | expected revision, RFC 7386 object merge patch JSON -> new revision |
+| Method | `Forget` | `-` | `-` | remove from inventory without removing staging or backups |
+| Signal | `StagingChanged` | `-` | - | Invalidate staging views |
+
+UDisks2 unavailability blocks new mounted-device work; offline staging does
+not need UDisks2. `safe-to-unplug` is only published after eject completes.
+Stage, StagePaths, Unstage and SaveToLibrary received during Sync queue in
+request order, behind any resulting eject. A cancelled queued job makes no
+staging changes. Undo tokens expire when Sync commits the last-sync record.
+
+## org.iput.IPut1.Job1
+
+| Member | Name | In/type | Out | Meaning |
+|---|---|---|---|---|
+| Property | `Kind` | `s` | - | `scan`, `stage`, `unstage`, `sync`, `eject`, `backup`, `restore`, `save-to-library` |
+| Property | `Device` | `o` | - | device path or `/` |
+| Property | `State` | `s` | - | `queued`, `running`, `done`, `failed`, `cancelled` |
+| Property | `ErrorCode` | `s` | - | Unqualified result code, empty on success |
+| Property | `Message` | `s` | - | Result detail, if any |
+| Property | `UndoToken` | `s` | - | Successful Unstage token; otherwise empty |
+| Property | `Progress` | `d` | - | 0..1; -1 means unknown |
+| Property | `ProgressText` | `s` | - | Readable state and progress |
+| Property | `CurrentItem` | `s` | - | Current item title, when available |
+| Property | `ItemsDone` | `u` | - | Items completed |
+| Property | `ItemsTotal` | `u` | - | Total items; 0 when unknown |
+| Property | `BytesDone` | `t` | - | Bytes completed when available |
+| Property | `BytesTotal` | `t` | - | Total bytes; 0 when unknown |
+| Method | `Cancel` | `-` | `-` | Request cancellation; stops only at safe boundaries |
+| Signal | `Finished` | `sss` | - | terminal state, unqualified error code, message |
+
+Terminal job objects remain exported for up to 10 minutes while the daemon
+runs. A retained job does not keep the daemon alive. If its owner or job
+object disappears before the terminal result is observed, the result is unknown.
+
+## org.freedesktop.DBus.ObjectManager
+
+At the root. Manages Device1 and Job1 objects (not the root itself); retained
+terminal jobs remain in this inventory until retired. ObjectManager is the
+standard interface and its source XML is not installed; the three iPut XML
+interfaces are installed for consumers.
+
+| Member | Name | In/type | Out | Meaning |
+|---|---|---|---|---|
+| Method | `GetManagedObjects` | `-` | `a{oa{sa{sv}}}` | object path -> interface -> properties |
+| Signal | `InterfacesAdded` | `oa{sa{sv}}` | - | object path, interfaces with properties |
+| Signal | `InterfacesRemoved` | `oas` | - | object path, removed interfaces |
+
+## View queries and item dictionaries
+
+Views: `playlists`, `artists`, `albums`, `songs`, `music-videos`; library also
+supports `folders`. Query keys: `parent` (`s`, a playlist, artist, album or
+library folder ID), `offset` (`u`), `limit` (`u`), and, in the library only,
+`device` (`o` Device1 path or `s` GUID). Unknown query keys and malformed
+targets are invalid. A syntactically valid but unknown device returns
+`NotFound`. Only BrowseLibrary and BrowseStaging also accept `members`; it
+requires a nonempty `parent` and returns the group's media rows without
+filtering by media kind. `parent` filters before paging; playlist drill-down
+keeps playlist order and duplicate occurrences, including for `members`. Browse's
+second reply value is the summary of the actual page (empty for an empty page).
+
+All rows have `id` (`s`) and `kind` (`s`). Library track IDs are derived from
+absolute path and content hash; library playlist and folder IDs are absolute
+paths. Staging track and playlist IDs are relative paths. Artist IDs are names;
+album IDs encode album artist and album as a compact JSON array.
+
+| View | `kind` | Additional source keys (type) |
+|---|---|---|
+| songs | `song` | `title`, `artist`, `album`, `albumArtist`, `artwork` (s); `trackNumber`, `discNumber` (u); `durationMs`, `sizeBytes` (t); `available` (b) in library, `reason` (s) in library or for incompatible staging media; `itemsDone`, `itemsTotal` (u) during transfer/conversion when known |
+| music-videos | `music-video` | Same as songs |
+| members | `song`, `music-video` | The same track keys; mixed media in the selected group's order |
+| artists | `artist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) and when available `stageIds` (as) in library; `memberIds` (as) in staging |
+| albums | `album` | Same as artists, plus `albumArtist` (s) |
+| playlists | `playlist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) in library; `memberIds` (as), `pendingAdds`, `skippedCount` (u) in staging |
+| folders | `folder` | `title`, `path`, `videoKind`, `reason`, `detail` (s), `available` (b), `count` (u) |
+
+Rows also publish `state`, `marker`, `markerIcon`, `durationText`, `countText`,
+`sizeText`, `subtitle`, `image` (s); `progress` (d, -1 when unknown);
+`video`, `add`, `save`, `remove` (b). `image` is a file URL or empty; `artwork`
+is a filesystem path or empty. Folder `state` is empty. Targeted library rows
+can carry `deviceName` (s). Addable leaf library rows carry `stageIds` (as).
+Use `memberIds` as the argument to Unstage when removing a staging group:
+album/artist groups contain distinct removable media paths, and playlists
+contain only their own `.m3u8` path. To browse group members use the group's
+`id` as the query's `parent`, not `memberIds`. Group size and duration sum
+member totals; playlist occurrences contribute individually. `skippedCount`
+counts unresolved or incompatible staging playlist entries, not pending writes.
+
+| Context | State strings |
+|---|---|
+| Neutral library | `none`, `offline` |
+| Targeted library | `none`, `on-device`, `will-be-added`, `converting`, `offline` |
+| Staging tracks | `none`, `will-be-added`, `will-be-updated`, `will-be-removed`, `converting`, `needs-conversion`, `not-in-library`, `copying`, `added` |
+| Staging groups | `none`, `copying`, `added`, `will-be-added`; playlists can also be `will-be-updated` |
+
+`missing` has a presentation mapping but no current row producer. Copying and
+added rows are transient, not a claim of database publication. For staging
+groups: any copying wins, otherwise all added wins, otherwise any pending add
+wins; otherwise the base group/playlist state is used.
+
+## Backup rows, problems and errors
+
+Backup keys: `id` (s), `created` (x, Unix seconds), `initial` (b), `bytes` (t),
+`text` (s, formatted for display). Initial IDs end with `-initial`. Full hashes
+are verified at connection preparation. Each Sync checks presence and size
+of all entries from that verified manifest; same-size content damage is only
+detected by full hash verification. Failure blocks Sync with `NeedsInitialBackup`.
+
+Problem keys: `code` (s), `count` (u), `items` (as, staging IDs where applicable),
+`detail` (s). Planner codes: `MissingStagingFile`, `MissingDeviceTrack`,
+`MissingDeviceFile`, `NeedsConversion`, `NotEnoughDeviceSpace` and
+`DeviceIdentityMissing`. Device job failures may also appear here.
+
+Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`,
+`NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,
+`DeviceIdentityMissing`, `VerifyFailed`, or `Failed`. Job cancellation uses
+the unqualified result code `Cancelled`. Standard D-Bus transport/object
+errors are independent of iPut errors.
+
+The build-tree fake uses this same wire surface. Its unsimulated StagePaths,
+Backup, ListBackups, Restore and Forget calls return `Error.Failed` with
+message `not simulated`. It operates only on in-memory fixtures.

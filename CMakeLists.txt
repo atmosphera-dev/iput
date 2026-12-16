@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CTest)
-set(qt_components Core)
+set(qt_components Core DBus)
 if(BUILD_TESTING)
     list(APPEND qt_components Test)
 endif()
@@ -18,6 +18,9 @@ pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib>=2.0)
 pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 
 add_subdirectory(core)
+add_subdirectory(dbus)
+add_subdirectory(daemon)
+add_subdirectory(data)
 
 include(GNUInstallDirs)
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/iput")

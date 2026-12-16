@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "job-object.h"
+#include <QQueue>
+
+namespace iput::daemon {
+
+struct DeviceCallbacks {
+    std::function<void()> activity, libraryChanged, refreshLibrary;
+    std::function<void(int)> pendingCalls;
+    std::function<QJsonObject()> appSettings;
+    std::function<JobObject *(const QString &, const QDBusObjectPath &)> addJob;
+    std::function<void(JobObject *, const Result &)> finishJob;
+    std::function<void(const QString &, quint64)> forgotten;
+    std::function<bool(const QStringList &)> indexedPaths;
+};
+
+class DeviceObject : public BusObject {
+    Q_OBJECT
+public:
+    DeviceObject(const QDBusConnection &bus, const Paths &paths, const QString &guid,
+                 DeviceCallbacks callbacks, QObject *parent);
+    ~DeviceObject() override;
+    void updateDisk(const Disk &disk);
+    void detach(const QString &objectPath = {});
+    void reconsider();
+    void loadStaging();
+    void refreshStaging(std::function<void(Result)> done = {});
+    void setDiscoveryAvailable(bool available);
+
+    Rows ListStaging(const QString &view, const QVariantMap &query);
+    Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);
+    Rows libraryTargetRows() const;
+    QDBusObjectPath Stage(const QStringList &ids);
+    QDBusObjectPath StagePaths(const QStringList &paths);
+    QDBusObjectPath Unstage(const QStringList &ids);
+    void UndoUnstage(const QString &token);
+    QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
+    QDBusObjectPath Sync();
+    QDBusObjectPath Eject();
+    QDBusObjectPath Backup();
+    Rows ListBackups();
+    QDBusObjectPath Restore(const QString &backupId);
+    QString GetSettings(QString &revision);
+    QString UpdateSettings(const QString &expected, const QString &patch);
+    void Forget();
+
+signals:
+    void StagingChanged();
+    void LibraryTargetChanged();
+
+private:
+    friend class DeviceQueueTest;
+    struct QueuedJob {
+        Operation operation;
+        QStringList ids;
+        QString argument;
+        JobObject *object;
+        bool automatic;
+    };
+    DeviceRequest request(Operation operation, const QStringList &ids, const QString &argument);
+    QDBusObjectPath job(Operation operation, const QStringList &ids = {},
+                        const QString &argument = {}, bool automatic = false);
+    void startJob(QueuedJob job);
+    void startQueuedJob();
+    void localCall(Operation operation, const QStringList &ids = {}, const QString &argument = {});
+    void submit(DeviceRequest request, JobObject *job, Done done);
+    void jobFinished(Operation operation, WorkResult result, JobObject *job, bool current,
+                     bool automatic);
+    void apply(WorkResult &out);
+    void updateProgress(const Progress &progress);
+    QString removalTitle(const QStringList &ids) const;
+    void applySettings();
+    void changeState(DeviceEvent event);
+    DeviceActions actions() const;
+    void publishActions();
+    void publishDisplay();
+    void setBusy(bool busy);
+    void plugAction(const WorkResult &out);
+    void checkSession();
+    Result available(Operation operation) const;
+    Rows browseStaging(const QString &view, const QVariantMap &query, QString *summary);
+    Rows stagingView(const QString &view, const QVariantMap &query) const;
+
+    QString m_guid;
+    DeviceCallbacks m_callbacks;
+    Paths m_paths;
+    Settings m_settings;
+    std::shared_ptr<DeviceWork> m_work;
+    std::unique_ptr<Worker> m_worker;
+    Disk m_disk;
+    Attachment m_live;
+    DeviceState m_state = DeviceState::Disconnected;
+    Rows m_tracks, m_playlists;
+    QByteArray m_stagingStamp;
+    QList<std::function<void(Result)>> m_browseWaiters;
+    bool m_refreshing = false, m_discoveryAvailable = true;
+    QVariantMap m_converting;
+    double m_conversionProgress = -1;
+    QString m_copying;
+    QSet<QString> m_added;
+    QQueue<QueuedJob> m_queue;
+    JobObject *m_job = nullptr;
+    quint64 m_actedSequence = 0;
+    bool m_busy = false, m_ready = false, m_waitForSeat = false, m_waitForGui = false;
+    bool m_retrySession = false, m_ejected = false;
+    bool m_syncRunning = false;
+    Attachment m_ejectAttachment;
+    bool m_ejectQueued = false;
+    Rows m_copyRows;
+    QString m_removedTitle;
+    QString m_undoToken;
+};
+
+} // namespace iput::daemon

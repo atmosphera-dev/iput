@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[D-BUS Service]
+Name=@IPUT_SERVICE_NAME@
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/iputd
+SystemdService=iputd.service

@@ -24,3 +24,13 @@ add_iput_core_test(gpod_roundtrip)
 
 add_subdirectory(media)
 add_subdirectory(library)
+add_subdirectory(daemon)
+
+set(IPUT_DBUS_API_CURRENT "${PROJECT_SOURCE_DIR}/dbus/dbus-api-current.md" CACHE FILEPATH
+    "Current iPut API Markdown reference checked against the XML")
+add_test(NAME iput-dbus-contract COMMAND "${CMAKE_COMMAND}"
+    "-DHEADER=${IPUT_DBUS_HEADER}" "-DROOT_XML=${IPUT_DBUS_ROOT_XML}"
+    "-DDEVICE_XML=${IPUT_DBUS_DEVICE_XML}" "-DJOB_XML=${IPUT_DBUS_JOB_XML}"
+    "-DOBJECT_MANAGER_XML=${PROJECT_SOURCE_DIR}/dbus/object-manager.xml"
+    "-DAPI_CURRENT=${IPUT_DBUS_API_CURRENT}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/dbus-contract.cmake")

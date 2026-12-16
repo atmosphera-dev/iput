@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "job-object.h"
+#include "job_adaptor.h"
+#include "presentation.h"
+
+namespace iput::daemon {
+using namespace Qt::StringLiterals;
+
+JobObject::JobObject(const QDBusConnection &bus, quint64 id, const QString &kind,
+                     const QDBusObjectPath &device, std::function<void()> activity, QObject *parent)
+    : BusObject(bus, QString::fromLatin1(dbus::Jobs) + QString::number(id),
+                QString::fromLatin1(dbus::JobInterface), parent),
+      m_activity(std::move(activity)) {
+    new JobAdaptor(this);
+    publish({{u"Kind"_s, kind},
+             {u"Device"_s, QVariant::fromValue(device)},
+             {u"State"_s, jobStateName(m_state)},
+             {u"ErrorCode"_s, QString()},
+             {u"Message"_s, QString()},
+             {u"UndoToken"_s, QString()}});
+    update({});
+}
+
+void JobObject::setUndoToken(const QString &token) {
+    publish({{u"UndoToken"_s, token}});
+}
+
+void JobObject::Cancel() {
+    m_activity();
+    if (running())
+        cancel->store(true);
+}
+
+void JobObject::start() {
+    if (canTransition(m_state, JobState::Running)) {
+        m_state = JobState::Running;
+        publish({{u"State"_s, jobStateName(m_state)}});
+        publishProgressText();
+    }
+}
+
+void JobObject::update(const Progress &progress) {
+    if (!running())
+        return;
+    const auto fraction = progress.fraction >= 0 || progress.total == 0
+                              ? progress.fraction
+                              : double(progress.done) / progress.total;
+    publish({{u"CurrentItem"_s, progress.current},
+             {u"ItemsDone"_s, progress.done},
+             {u"ItemsTotal"_s, progress.total},
+             {u"BytesDone"_s, progress.bytes},
+             {u"BytesTotal"_s, progress.totalBytes},
+             {u"Progress"_s, fraction}});
+    publishProgressText();
+}
+
+void JobObject::publishProgressText() {
+    publish({{u"ProgressText"_s,
+              progressText(interfaces().value(QString::fromLatin1(dbus::JobInterface)))}});
+}
+
+void JobObject::finish(const Result &result) {
+    const auto next = result.ok()                     ? JobState::Done
+                      : result.code == u"Cancelled"_s ? JobState::Cancelled
+                                                      : JobState::Failed;
+    if (!canTransition(m_state, next))
+        return;
+    m_state = next;
+    const auto state = jobStateName(m_state);
+    publish({{u"State"_s, state},
+             {u"ErrorCode"_s, result.code},
+             {u"Message"_s, result.message},
+             {u"CurrentItem"_s, QString()}});
+    if (result.ok())
+        publish({{u"Progress"_s, 1.0}});
+    publishProgressText();
+    flushProperties();
+    emit Finished(state, result.code, result.message);
+}
+
+bool JobObject::running() const {
+    return m_state == JobState::Queued || m_state == JobState::Running;
+}
+
+} // namespace iput::daemon

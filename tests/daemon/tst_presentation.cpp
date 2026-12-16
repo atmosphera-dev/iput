@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "presentation.h"
+
+#include <QJsonObject>
+#include <QtTest>
+
+using namespace iput::daemon;
+using namespace Qt::StringLiterals;
+
+class PresentationTest : public QObject {
+    Q_OBJECT
+private slots:
+    void size() {
+        QCOMPARE(formatSize(0), u"0 B"_s);
+        QCOMPARE(formatSize(999), u"999 B"_s);
+        QCOMPARE(formatSize(1000), u"1 KB"_s);
+        QCOMPARE(formatSize(999999), u"1 MB"_s);
+        QCOMPARE(formatSize(34600000), u"34.6 MB"_s);
+        QCOMPARE(formatSize(476700000000ULL), u"476.7 GB"_s);
+    }
+
+    void duration() {
+        QCOMPARE(formatDuration(0), u"0:00"_s);
+        QCOMPARE(formatDuration(203999), u"3:23"_s);
+        QCOMPARE(formatDuration(3599999), u"59:59"_s);
+        QCOMPARE(formatDuration(3661000), u"1:01:01"_s);
+    }
+
+    void status() {
+        QCOMPARE(deviceStatus(u"ready"_s, 0, 0), u"Connected"_s);
+        QCOMPARE(deviceStatus(u"connected"_s, 0, 0), u"Connected"_s);
+        QCOMPARE(deviceStatus(u"syncing"_s, 12, 40), u"Syncing 12 of 40..."_s);
+        QCOMPARE(deviceStatus(u"syncing"_s, 55, 40), u"Syncing 40 of 40..."_s);
+        QCOMPARE(deviceStatus(u"syncing"_s, 0, 0), u"Syncing..."_s);
+        QCOMPARE(deviceStatus(u"disconnected"_s, 0, 0),
+                 u"Not connected - changes will sync next time"_s);
+        QCOMPARE(deviceStatus(u"disconnected"_s, 0, 0, true), u"Not connected"_s);
+        QCOMPARE(deviceStatus(u"safe-to-unplug"_s, 0, 0), u"Safe to unplug"_s);
+        QCOMPARE(deviceStatus(u"ejecting"_s, 0, 0), u"Ejecting..."_s);
+        QCOMPARE(deviceStatus(u"first-connect"_s, 0, 0), u"Backing up..."_s);
+        QCOMPARE(deviceStatus(u"problem"_s, 0, 0), u"This iPod needs attention"_s);
+        QVERIFY(deviceStatus({}, 0, 0).isEmpty());
+    }
+
+    void plan() {
+        QVERIFY(planSummary(0, 0, 0, 0, 0, 0, false).isEmpty());
+        QCOMPARE(planSummary(3, 0, 0, 1, 0, 0, false), u"3 will be added, 1 is converting"_s);
+        QCOMPARE(planSummary(1, 0, 0, 1, 1, 1, false),
+                 u"1 added, 1 copying, 1 will be added, 1 is converting"_s);
+        QCOMPARE(planSummary(0, 1, 2, 2, 0, 0, false),
+                 u"1 will be updated, 2 will be removed, 2 are converting"_s);
+        QCOMPARE(planSummary(1, 0, 1, 0, 0, 0, true), u"Changes wait for the next sync"_s);
+        QCOMPARE(planSummary(1, 0, 0, 1, 1, 1, false, 0.33),
+                 u"1 added, 1 copying, 1 will be added, 1 is converting (33%)"_s);
+    }
+
+    void accent() {
+        QCOMPARE(accentColor(u"#79C6EE"_s, u"#F7F9FB"_s, u"body"_s), u"#79C6EE"_s);
+        QCOMPARE(accentColor(u"#79C6EE"_s, u"#F7F9FB"_s, u"wheel"_s), u"#F7F9FB"_s);
+        QCOMPARE(accentColor(u"#79C6EE"_s, {}, {}), u"#79C6EE"_s);
+    }
+
+    void contrast() {
+        QVERIFY(useLightAccentText(u"#000000"_s));
+        QVERIFY(useLightAccentText(u"#757575"_s));
+        QVERIFY(!useLightAccentText(u"#767676"_s));
+        QVERIFY(!useLightAccentText(u"#79C6EE"_s));
+        QVERIFY(!useLightAccentText(u"#FFFFFF"_s));
+        QVERIFY(!useLightAccentText(u"broken"_s));
+    }
+
+    void rowActions_data() {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<bool>("add");
+        QTest::addColumn<bool>("remove");
+        QTest::addColumn<bool>("save");
+        QTest::newRow("ordinary") << u"none"_s << true << true << false;
+        QTest::newRow("already-on-device") << u"on-device"_s << false << false << false;
+        QTest::newRow("offline") << u"offline"_s << false << false << false;
+        QTest::newRow("device-only") << u"not-in-library"_s << false << true << true;
+        QTest::newRow("removed") << u"will-be-removed"_s << false << false << false;
+        QTest::newRow("queued") << u"will-be-added"_s << false << true << false;
+        QTest::newRow("converting") << u"converting"_s << false << false << false;
+        QTest::newRow("copying") << u"copying"_s << false << true << false;
+        QTest::newRow("added") << u"added"_s << false << true << false;
+        QTest::newRow("unspecified") << QString() << false << false << false;
+    }
+
+    void rowActions() {
+        QFETCH(QString, state);
+        QFETCH(bool, add);
+        QFETCH(bool, remove);
+        QFETCH(bool, save);
+        const auto display = presentRow({{u"state"_s, state}});
+        QCOMPARE(display.value(u"add"_s).toBool(), add);
+        QCOMPARE(display.value(u"remove"_s).toBool(), remove);
+        QCOMPARE(display.value(u"save"_s).toBool(), save);
+    }
+
+    void rowPresentation() {
+        const auto video = presentRow({{u"kind"_s, u"music-video"_s},
+                                       {u"sizeBytes"_s, 34600000ULL},
+                                       {u"durationMs"_s, 203000ULL}});
+        QCOMPARE(video.value(u"sizeText"_s).toString(), u"34.6 MB"_s);
+        QCOMPARE(video.value(u"durationText"_s).toString(), u"3:23"_s);
+        QVERIFY(video.value(u"marker"_s).toString().isEmpty());
+        const auto album = presentRow({{u"state"_s, u"converting"_s},
+                                       {u"count"_s, 15u},
+                                       {u"itemsDone"_s, 5u},
+                                       {u"itemsTotal"_s, 15u}});
+        QCOMPARE(album.value(u"countText"_s).toString(), u"15 songs"_s);
+        QCOMPARE(album.value(u"marker"_s).toString(), u"Converting 5 of 15"_s);
+        const auto member =
+            presentRow({{u"state"_s, u"on-device"_s}, {u"deviceName"_s, u"Blue iPod"_s}});
+        QCOMPARE(member.value(u"marker"_s).toString(), u"On Blue iPod"_s);
+    }
+
+    void listSummary() {
+        QVERIFY(itemSummary(u"playlists"_s, {}).isEmpty());
+        QCOMPARE(itemSummary(u"playlists"_s, {QVariantMap{}}), u"1 playlist"_s);
+        QCOMPARE(itemSummary(u"albums"_s, {QVariantMap{}, QVariantMap{}}), u"2 albums"_s);
+        QCOMPARE(itemSummary(u"members"_s, {QVariantMap{}, QVariantMap{}}), u"2 items"_s);
+        QCOMPARE(itemSummary(u"music-videos"_s, {QVariantMap{{u"artist"_s, u"Artist"_s}}}),
+                 u"1 music video by 1 artist"_s);
+        const QVariantMap video{{u"artist"_s, u"Artist"_s}};
+        QCOMPARE(itemSummary(u"music-videos"_s, {video, video}), u"2 music videos by 1 artist"_s);
+    }
+
+    void discoveryAndBackupText() {
+        QCOMPARE(discoveryState(true), u"ok"_s);
+        QVERIFY(discoveryText(true).isEmpty());
+        QCOMPARE(discoveryState(false), u"udisks-unavailable"_s);
+        QVERIFY(discoveryText(false).contains(u"UDisks2"_s));
+        QCOMPARE(lastSyncText(0), u"never"_s);
+        QCOMPARE(backupText(u"backup-id"_s, 0, true, 1000),
+                 u"backup-id: initial backup, never (1 KB)"_s);
+    }
+
+    void folders() {
+        const auto path = u"/demo/Music"_s;
+        const auto online = QVariantMap{{u"id"_s, path},
+                                        {u"title"_s, path},
+                                        {u"kind"_s, u"folder"_s},
+                                        {u"available"_s, true},
+                                        {u"count"_s, 1u}};
+        auto offline = online;
+        offline.insert(u"available"_s, false);
+        offline.insert(u"reason"_s, u"Offline - the NAS is turned off"_s);
+        const auto rendered = presentRows(
+            {online, offline}, {QJsonObject{{u"path"_s, path}, {u"videoKind"_s, u"movies"_s}}});
+        QCOMPARE(rendered.at(0).value(u"title"_s).toString(), u"Music"_s);
+        QCOMPARE(rendered.at(0).value(u"videoKind"_s).toString(), u"movies"_s);
+        QCOMPARE(rendered.at(0).value(u"detail"_s).toString(), u"1 item"_s);
+        QCOMPARE(rendered.at(1).value(u"detail"_s).toString(),
+                 u"Offline - the NAS is turned off"_s);
+    }
+
+    void library() {
+        QCOMPARE(librarySummary(0), u"0 folders"_s);
+        QCOMPARE(librarySummary(1), u"1 folder"_s);
+        QCOMPARE(librarySummary(2), u"2 folders"_s);
+    }
+
+    void addButtonText() { QCOMPARE(addText(u"Blue iPod"_s), u"Add to Blue iPod"_s); }
+
+    void jobProgress() {
+        QCOMPARE(progressText({{u"State"_s, u"queued"_s}}), u"queued"_s);
+        const QVariantMap job{{u"State"_s, u"running"_s},    {u"Progress"_s, 0.75},
+                              {u"CurrentItem"_s, u"Song"_s}, {u"ItemsDone"_s, 3u},
+                              {u"ItemsTotal"_s, 4u},         {u"BytesDone"_s, 6ULL},
+                              {u"BytesTotal"_s, 8ULL}};
+        QCOMPARE(progressText(job), u"running 75% - Song (3/4 items) (6 B/8 B)"_s);
+    }
+
+    void undo() {
+        QCOMPARE(undoText(u"Song"_s, u"Blue iPod"_s),
+                 u"\"Song\" moved to Trash. It comes off Blue iPod at the next sync."_s);
+    }
+};
+
+QTEST_APPLESS_MAIN(PresentationTest)
+#include "tst_presentation.moc"

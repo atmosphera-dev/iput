@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "settings.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
+#include <QStandardPaths>
+
+namespace iput::daemon {
+using namespace Qt::StringLiterals;
+
+Paths Paths::standard() {
+    using S = QStandardPaths;
+    return {S::writableLocation(S::ConfigLocation) + u"/iput"_s,
+            S::writableLocation(S::GenericDataLocation) + u"/iput"_s,
+            S::writableLocation(S::GenericCacheLocation) + u"/iput"_s,
+            S::writableLocation(S::MusicLocation) + u"/iPut"_s};
+}
+
+QString Paths::library() const {
+    return data + u"/library.db"_s;
+}
+QString Paths::backups(const QString &guid) const {
+    return data + u"/backups/"_s + guid;
+}
+QString Paths::deviceSettings(const QString &guid) const {
+    return config + u"/devices/"_s + guid + u".json"_s;
+}
+QString Paths::deviceState(const QString &guid) const {
+    return data + u"/devices/"_s + guid + u".json"_s;
+}
+
+Settings::Settings(QString path) : m_path(std::move(path)) {}
+
+static QString digest(const QByteArray &bytes) {
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
+Result Settings::load() {
+    const QFileInfo info(m_path);
+    if (!info.exists() && !info.isSymLink()) {
+        value = {};
+        revision = digest("absent");
+        return {};
+    }
+    QFile file(m_path);
+    if (info.isSymLink() || !info.isFile() || !file.open(QIODevice::ReadOnly))
+        return {u"Failed"_s, u"Cannot open settings file"_s};
+    const auto bytes = file.readAll();
+    const auto document = QJsonDocument::fromJson(bytes);
+    if (file.error() != QFileDevice::NoError || !document.isObject())
+        return {u"Failed"_s, u"Cannot read settings JSON object"_s};
+    value = document.object();
+    revision = digest(bytes);
+    return {};
+}
+
+Result Settings::save(const QJsonObject &next) {
+    if (QFileInfo(m_path).isSymLink() || !QDir().mkpath(QFileInfo(m_path).absolutePath()))
+        return {u"Failed"_s, u"Cannot create settings file"_s};
+    QSaveFile file(m_path);
+    const auto bytes = QJsonDocument(next).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        return {u"Failed"_s, file.errorString()};
+    value = next;
+    revision = digest(bytes);
+    return {};
+}
+
+Result Settings::update(const QString &expected, const QString &patch,
+                        const std::function<bool(const QJsonObject &)> &valid) {
+    if (const auto result = load(); !result.ok())
+        return result;
+    if (!revisionMatches(expected, revision))
+        return {u"Conflict"_s, u"Settings changed; read the current revision before editing"_s};
+    const auto wrapped = QJsonDocument::fromJson('[' + patch.toUtf8() + ']').array();
+    if (wrapped.size() != 1)
+        return {u"InvalidArgument"_s, u"Expected a JSON merge patch"_s};
+    const auto next = mergePatch(value, wrapped.first());
+    if (!next.isObject() || !valid(next.toObject()))
+        return {u"InvalidArgument"_s, u"Invalid settings values"_s};
+    return next == value ? Result{} : save(next.toObject());
+}
+
+Result Settings::remove() {
+    return !QFileInfo::exists(m_path) || QFile::remove(m_path)
+               ? Result{}
+               : Result{u"Failed"_s, u"Cannot remove settings file"_s};
+}
+
+QString Settings::json() const {
+    return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
+}
+
+bool absolutePath(const QString &path) {
+    return path.startsWith(u'/') && !path.contains(u'\0');
+}
+
+bool validDeviceSettings(const QJsonObject &object) {
+    static const QRegularExpression hex(u"\\A#[0-9a-fA-F]{6}\\z"_s);
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        const auto key = it.key();
+        const auto text = it.value().toString();
+        if ((key == u"name"_s && !text.trimmed().isEmpty() && !text.contains(u'\0')) ||
+            ((key == u"bodyColor"_s || key == u"wheelColor"_s) && hex.match(text).hasMatch()) ||
+            (key == u"accent"_s && (text == u"body"_s || text == u"wheel"_s)) ||
+            (key == u"plugAction"_s &&
+             (text == u"nothing"_s || text == u"open"_s || text == u"sync-eject"_s)) ||
+            (key == u"videoFraming"_s && (text == u"fill"_s || text == u"whole"_s)))
+            continue;
+        return false;
+    }
+    return true;
+}
+
+bool validAppSettings(const QJsonObject &object) {
+    if ((object.contains(u"stagingRoot"_s) &&
+         !absolutePath(object.value(u"stagingRoot"_s).toString())) ||
+        (object.contains(u"conversion"_s) && !object.value(u"conversion"_s).isObject()) ||
+        (object.contains(u"libraryFolders"_s) && !object.value(u"libraryFolders"_s).isArray()))
+        return false;
+    QSet<QString> seen;
+    for (const auto &value : object.value(u"libraryFolders"_s).toArray()) {
+        const auto folder = value.toObject();
+        const auto path = folder.value(u"path"_s).toString();
+        const auto kind = folder.value(u"videoKind"_s).toString();
+        if (!absolutePath(path) || QDir::cleanPath(path) != path || seen.contains(path) ||
+            (kind != u"music-videos"_s && kind != u"movies"_s))
+            return false;
+        seen.insert(path);
+    }
+    const auto conversion = object.value(u"conversion"_s).toObject();
+    const auto node = conversion.value(u"renderNode"_s);
+    return node.isUndefined() ||
+           (node.isString() && (node.toString().isEmpty() || absolutePath(node.toString())));
+}
+
+} // namespace iput::daemon

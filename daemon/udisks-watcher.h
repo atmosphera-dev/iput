@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "logic.h"
+
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QTimer>
+#include <atomic>
+#include <memory>
+
+namespace iput::daemon {
+
+struct Disk {
+    QString guid, owner, drive, block, filesystem, node, seat, sysPath;
+    quint64 number = 0, sequence = 0, filesystemNumber = 0;
+    bool canPowerOff = false;
+    QMap<QString, QStringList> mounts;
+    bool sameAttachment(const Disk &other) const;
+};
+
+using Attachment = std::shared_ptr<std::atomic_bool>;
+bool activeSeat(const Disk &disk);
+bool graphicalSession(const Disk &disk);
+bool attachmentPresent(const Disk &disk, const Attachment &live);
+QString mountDevice(const Disk &disk, const Attachment &live, QString *error);
+bool matchesMount(const Disk &disk, const QString &mount);
+quint64 mountId(const QString &path);
+bool sameMountedFilesystem(quint64 expectedId, quint64 observedId, const QString &expectedGuid,
+                           const QString &observedGuid);
+
+class MountHandle {
+public:
+    MountHandle(const QString &path, quint64 expectedId);
+    ~MountHandle();
+    MountHandle(const MountHandle &) = delete;
+    MountHandle &operator=(const MountHandle &) = delete;
+    QString path() const;
+    bool flush() const;
+
+private:
+    int m_fd = -1;
+};
+
+Result ejectDevice(const Disk &disk, const Attachment &live);
+QString activationFailure(const QString &guid, const QDBusMessage &reply);
+void activateApp(const QString &guid, QObject *context);
+
+class UdisksWatcher : public QObject {
+    Q_OBJECT
+public:
+    explicit UdisksWatcher(QObject *parent = nullptr);
+    bool start();
+    void refresh();
+    bool discovering() const;
+    bool available() const { return m_available; }
+
+signals:
+    void inventory(const QList<Disk> &disks);
+    void availability(bool available);
+    void invalidated(const QString &path);
+    void settled();
+    void sessionChanged();
+
+private slots:
+    void added(const QDBusMessage &message);
+    void removed(const QDBusMessage &message);
+    void propertiesChanged(const QDBusMessage &message);
+    void ownerChanged();
+    void sessionEvent();
+
+private:
+    void snapshot();
+    void setAvailable(bool available);
+    QDBusConnection m_bus;
+    QTimer m_timer;
+    quint64 m_generation = 0;
+    bool m_pending = false;
+    bool m_dirty = false;
+    bool m_available = false;
+};
+
+} // namespace iput::daemon
