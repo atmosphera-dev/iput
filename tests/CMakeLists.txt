@@ -22,8 +22,12 @@ add_iput_core_test(device_identity)
 add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
 
+find_program(DBUS_RUN_SESSION dbus-run-session)
+set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
+
 add_subdirectory(media)
 add_subdirectory(library)
+add_subdirectory(client)
 add_subdirectory(daemon)
 
 set(IPUT_DBUS_API_CURRENT "${PROJECT_SOURCE_DIR}/dbus/dbus-api-current.md" CACHE FILEPATH

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+# The default session config ignores TMPDIR when choosing its socket directory.
+dir=${TMPDIR:-$PWD}
+dir=${dir//%/%25}
+dir=${dir//,/%2C}
+dir=${dir//;/%3B}
+dir=${dir//=/%3D}
+exec dbus-daemon --address="unix:dir=$dir" "$@"

@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "client-types.h"
+
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusObjectPath>
+#include <QDBusPendingCall>
+#include <QHash>
+#include <QObject>
+#include <QSet>
+#include <functional>
+
+namespace IPut::Client {
+
+// All requests and updates run on this object's thread. Only the initial
+// connection (or explicit refresh) can activate the daemon; intents cannot.
+class ServiceConnection final : public QObject {
+    Q_OBJECT
+
+public:
+    explicit ServiceConnection(QDBusConnection bus = QDBusConnection::sessionBus(),
+                               QObject *parent = nullptr);
+
+    void start();
+    void refresh();
+    bool ready() const;
+    QString errorName() const;
+    QString owner() const { return m_owner; }
+    const Snapshot &snapshot() const { return m_snapshot; }
+    JobResult jobResult(const QString &path) const;
+    JobResult jobResult(const QString &path, const QString &owner) const;
+
+    // Job-returning intents observe their job automatically. This also allows
+    // clients that saved a job path in this daemon run to re-read it explicitly.
+    void watchJob(const QString &path);
+
+    quint64 getSettings();
+    quint64 updateSettings(const QString &revision, const QString &mergePatchJson);
+    quint64 addLibraryFolder(const QString &path, const QString &videoKind);
+    quint64 removeLibraryFolder(const QString &path);
+    quint64 listLibrary(const QString &view, const QVariantMap &query = {});
+    quint64 rescanLibrary();
+
+    quint64 listStaging(const QString &device, const QString &view, const QVariantMap &query = {});
+    quint64 stage(const QString &device, const QStringList &libraryItemIds);
+    quint64 stagePaths(const QString &device, const QStringList &absolutePaths);
+    quint64 unstage(const QString &device, const QStringList &stagingIds);
+    quint64 undoUnstage(const QString &device, const QString &undoToken);
+    quint64 saveToLibrary(const QString &device, const QStringList &stagingIds,
+                          const QString &folder);
+    quint64 sync(const QString &device);
+    quint64 eject(const QString &device);
+    quint64 backup(const QString &device);
+    quint64 listBackups(const QString &device);
+    quint64 restore(const QString &device, const QString &backupId);
+    quint64 getDeviceSettings(const QString &device);
+    quint64 updateDeviceSettings(const QString &device, const QString &revision,
+                                 const QString &mergePatchJson);
+    quint64 forget(const QString &device);
+
+    quint64 cancel(const QString &job);
+
+signals:
+    void changed();
+    // job -> QString path; settings -> map {json, revision}; lists -> QVariantList
+    // of maps; strings -> QString; void -> invalid QVariant.
+    void intentFinished(quint64 id, const QVariant &result, const QString &errorName,
+                        const QString &message);
+    void libraryChanged();
+    void stagingChanged(const QString &device);
+    void jobFinished(const QString &job, const QString &state, const QString &errorCode,
+                     const QString &message);
+    void jobReadFailed(const QString &job, const QString &errorName, const QString &message);
+
+private slots:
+    void ownerChanged(const QString &name, const QString &oldOwner, const QString &newOwner);
+    void disconnected();
+    void propertiesChanged(const QString &interface, const QVariantMap &changed,
+                           const QStringList &invalidated, const QDBusMessage &message);
+    void settingsChanged(const QString &revision, const QDBusMessage &message);
+    void inventoryChanged(const QDBusObjectPath &path, const QDBusMessage &message);
+    void onLibraryChanged(const QDBusMessage &message);
+    void onStagingChanged(const QDBusMessage &message);
+    void onJobFinished(const QString &state, const QString &errorCode, const QString &text,
+                       const QDBusMessage &message);
+
+private:
+    struct Read {
+        quint64 serial;
+        QVariantMap changed;
+        QStringList invalidated;
+        bool again = false;
+    };
+
+    using Completion = std::function<void(const QDBusMessage &)>;
+    void watch(const QDBusPendingCall &call, Completion complete);
+    void discover(bool activate);
+    void adopt(const QString &owner, const QString &error = {});
+    QStringList retireJobNamespace(const QString &owner);
+    bool fromOwner(const QDBusMessage &message) const;
+    void readProperties(const QString &path);
+    void refreshDeviceState();
+    void finishMissingJob(const QString &path);
+    void reconcileInventory();
+    void rememberTerminal(const QString &path);
+    void finish(quint64 id, const QVariant &value, const QString &error = {},
+                const QString &text = {});
+    template <typename Proxy, typename Call> quint64 invoke(const QString &path, Call call);
+
+    QDBusConnection m_bus;
+    QString m_owner, m_connectionError;
+    Snapshot m_snapshot;
+    QHash<QString, Read> m_reads;
+    QMap<QString, QString> m_readErrors;
+    QSet<QString> m_followedJobs, m_retainedJobs;
+    QHash<QString, JobResult> m_results;
+    QHash<QString, QHash<QString, JobResult>> m_retiredResults;
+    QString m_lastOwner;
+    QSet<quint64> m_intents;
+    quint64 m_generation = 0, m_nextIntent = 0, m_nextRead = 0;
+    bool m_started = false, m_discovering = false;
+};
+
+} // namespace IPut::Client

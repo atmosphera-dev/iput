@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "client-types.h"
+
+#include <QDBusObjectPath>
+#include <QDBusVariant>
+#include <QtTest>
+
+using namespace IPut::Client;
+
+class ClientTypesTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void unpackWireTypes();
+    void mergePartialProperties();
+    void decodeItemRows();
+    void typePaginationArguments();
+    void sortDevicesByNameAndPath();
+    void detectTerminalJobs();
+    void decodeJobResultProperties();
+    void missingJobIsNotAnError();
+};
+
+void ClientTypesTest::unpackWireTypes() {
+    const QList<QDBusObjectPath> paths{QDBusObjectPath("/devices/A"),
+                                       QDBusObjectPath("/devices/B")};
+    const DictionaryList problems{
+        {{"code", "NoSpace"}, {"count", 2u}, {"items", QStringList{"x", "y"}}}};
+    const QVariantMap props{{"ActiveJob", QVariant::fromValue(QDBusVariant(
+                                              QVariant::fromValue(QDBusObjectPath("/jobs/1"))))},
+                            {"Devices", QVariant::fromValue(paths)},
+                            {"Problems", QVariant::fromValue(problems)},
+                            {"FreeBytes", 9000000000ULL}};
+    const auto decoded = unpack(props).toMap();
+    QCOMPARE(decoded.value("ActiveJob").toString(), QStringLiteral("/jobs/1"));
+    QCOMPARE(decoded.value("Devices").toStringList(), (QStringList{"/devices/A", "/devices/B"}));
+    QVERIFY(decoded.value("Problems").toList() == QVariantList{problems.first()});
+    QCOMPARE(decoded.value("FreeBytes").toULongLong(), 9000000000ULL);
+    QCOMPARE(unpack(QVariant::fromValue(DictionaryList())).toList().size(), 0);
+}
+
+void ClientTypesTest::mergePartialProperties() {
+    QVariantMap snapshot{{"State", "idle"}, {"Revision", "old"}, {"ApiVersion", 1u}};
+    mergeProperties(
+        snapshot,
+        {{"State", "busy"}, {"ActiveJob", QVariant::fromValue(QDBusObjectPath("/jobs/1"))}},
+        {"Revision", "NotPresent"});
+    const QVariantMap expected{{"State", "busy"}, {"ActiveJob", "/jobs/1"}, {"ApiVersion", 1u}};
+    QCOMPARE(snapshot, expected);
+    mergeProperties(snapshot, {}, {});
+    QCOMPARE(snapshot, expected);
+}
+
+void ClientTypesTest::decodeItemRows() {
+    const DictionaryList wire{{{"id", "one"},
+                               {"kind", "song"},
+                               {"title", "Title"},
+                               {"artist", "Artist"},
+                               {"album", "Album"},
+                               {"albumArtist", "Album artist"},
+                               {"trackNumber", 4u},
+                               {"discNumber", 2u},
+                               {"durationMs", 180000ULL},
+                               {"sizeBytes", 9000000000ULL},
+                               {"count", 3u},
+                               {"state", "converting"},
+                               {"progress", 0.5},
+                               {"artwork", "/art.png"},
+                               {"available", false},
+                               {"reason", "offline"}},
+                              {{"id", "two"}, {"kind", "folder"}}};
+    const auto items = decodeItems(unpack(QVariant::fromValue(wire)).toList());
+    QCOMPARE(items.size(), 2);
+    const auto &first = items.first();
+    QCOMPARE(first.id, QStringLiteral("one"));
+    QCOMPARE(first.kind, QStringLiteral("song"));
+    QCOMPARE(first.title, QStringLiteral("Title"));
+    QCOMPARE(first.artist, QStringLiteral("Artist"));
+    QCOMPARE(first.album, QStringLiteral("Album"));
+    QCOMPARE(first.albumArtist, QStringLiteral("Album artist"));
+    QCOMPARE(first.trackNumber, 4u);
+    QCOMPARE(first.discNumber, 2u);
+    QCOMPARE(first.durationMs, 180000ULL);
+    QCOMPARE(first.sizeBytes, 9000000000ULL);
+    QCOMPARE(first.count, 3u);
+    QCOMPARE(first.state, QStringLiteral("converting"));
+    QCOMPARE(first.progress, 0.5);
+    QCOMPARE(first.artwork, QStringLiteral("/art.png"));
+    QVERIFY(!first.available);
+    QCOMPARE(first.reason, QStringLiteral("offline"));
+    QCOMPARE(items.last().id, QStringLiteral("two"));
+    QVERIFY(items.last().available);
+    QCOMPARE(items.last().progress, -1.0);
+    QVERIFY(decodeItems({}).isEmpty());
+}
+
+void ClientTypesTest::typePaginationArguments() {
+    const auto query = libraryQuery({{"parent", "artist"}, {"offset", 4}, {"limit", 10.0}});
+    QCOMPARE(query.value("parent").toString(), QStringLiteral("artist"));
+    QCOMPARE(query.value("offset").metaType().id(), static_cast<int>(QMetaType::UInt));
+    QCOMPARE(query.value("offset").toUInt(), 4u);
+    QCOMPARE(query.value("limit").metaType().id(), static_cast<int>(QMetaType::UInt));
+    QCOMPARE(query.value("limit").toUInt(), 10u);
+    const QVariantMap invalid{{"offset", -1}, {"limit", 1.5}};
+    QCOMPARE(libraryQuery(invalid), invalid);
+    const QVariantMap overflow{{"offset", 4294967296ULL}, {"limit", true}};
+    QCOMPARE(libraryQuery(overflow), overflow);
+    QVERIFY(libraryQuery({}).isEmpty());
+}
+
+void ClientTypesTest::sortDevicesByNameAndPath() {
+    const ObjectProperties devices{
+        {"/z", {{"Name", "aLPHa"}}}, {"/a", {{"Name", "Zulu"}}}, {"/m", {{"Name", "Alpha"}}}};
+    QCOMPARE(sortedDevicePaths(devices), (QStringList{"/m", "/z", "/a"}));
+    QVERIFY(sortedDevicePaths({}).isEmpty());
+}
+
+void ClientTypesTest::detectTerminalJobs() {
+    QVERIFY(isTerminalJobState("done"));
+    QVERIFY(isTerminalJobState("failed"));
+    QVERIFY(isTerminalJobState("cancelled"));
+    QVERIFY(!isTerminalJobState("queued"));
+    QVERIFY(!isTerminalJobState("running"));
+    QVERIFY(!isTerminalJobState({}));
+}
+
+void ClientTypesTest::decodeJobResultProperties() {
+    const auto failed = jobResultFromProperties({{"State", "failed"},
+                                                 {"ErrorCode", "org.iput.IPut1.Error.NoSpace"},
+                                                 {"Message", "Not enough space"}});
+    QCOMPARE(failed.state, QStringLiteral("failed"));
+    QCOMPARE(failed.errorCode, QStringLiteral("org.iput.IPut1.Error.NoSpace"));
+    QCOMPARE(failed.message, QStringLiteral("Not enough space"));
+
+    const QVariantMap doneProperties{{"State", "done"}, {"ErrorCode", ""}, {"Message", ""}};
+    const auto done = jobResultFromProperties(doneProperties);
+    QCOMPARE(done.state, QStringLiteral("done"));
+    QVERIFY(done.errorCode.isEmpty());
+    QVERIFY(done.message.isEmpty());
+    auto properties = doneProperties;
+    properties["State"] = "running";
+    QVERIFY(jobResultFromProperties(properties).state.isEmpty());
+
+    properties["State"] = "cancelled";
+    QCOMPARE(jobResultFromProperties(properties).state, QStringLiteral("cancelled"));
+    properties.remove("Message");
+    QVERIFY(jobResultFromProperties(properties).state.isEmpty());
+}
+
+void ClientTypesTest::missingJobIsNotAnError() {
+    QVERIFY(isMissingJobReply("org.freedesktop.DBus.Error.UnknownObject", false));
+    QVERIFY(isMissingJobReply("org.freedesktop.DBus.Error.UnknownInterface", false));
+    QVERIFY(isMissingJobReply("org.freedesktop.DBus.Error.NameHasNoOwner", false));
+    QVERIFY(isMissingJobReply({}, true));
+    QVERIFY(!isMissingJobReply({}, false));
+    QVERIFY(!isMissingJobReply("org.freedesktop.DBus.Error.NoReply", false));
+    QVERIFY(!isMissingJobReply("org.freedesktop.DBus.Error.AccessDenied", false));
+    const auto result = unknownJobResult();
+    QCOMPARE(result.state, QStringLiteral("finished-unknown"));
+    QVERIFY(result.errorCode.isEmpty());
+    QVERIFY(result.message.isEmpty());
+}
+
+QTEST_APPLESS_MAIN(ClientTypesTest)
+#include "client-types-test.moc"

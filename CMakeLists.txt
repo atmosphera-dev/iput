@@ -20,6 +20,8 @@ pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 add_subdirectory(core)
 add_subdirectory(dbus)
 add_subdirectory(daemon)
+add_subdirectory(client)
+add_subdirectory(cli)
 add_subdirectory(data)
 
 include(GNUInstallDirs)
