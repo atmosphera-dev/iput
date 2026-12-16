@@ -11,11 +11,14 @@
 
 namespace iput::daemon {
 
+class Worker;
+
 struct Disk {
     QString guid, owner, drive, block, filesystem, node, seat, sysPath;
     quint64 number = 0, sequence = 0, filesystemNumber = 0;
     bool canPowerOff = false;
     QMap<QString, QStringList> mounts;
+    IdentitySource identitySource = IdentitySource::Scsi;
     bool sameAttachment(const Disk &other) const;
 };
 
@@ -50,10 +53,12 @@ class UdisksWatcher : public QObject {
     Q_OBJECT
 public:
     explicit UdisksWatcher(QObject *parent = nullptr);
+    ~UdisksWatcher() override;
     bool start();
     void refresh();
     bool discovering() const;
     bool available() const { return m_available; }
+    bool hasUnidentifiedDisks() const { return !m_probes.isEmpty(); }
 
 signals:
     void inventory(const QList<Disk> &disks);
@@ -72,12 +77,24 @@ private slots:
 private:
     void snapshot();
     void setAvailable(bool available);
+    void identifyDisks(QList<Disk> disks);
+    void probe(const Disk &disk, const Attachment &live);
+    void discardProbes(const QString &path = {});
+    struct Probe {
+        Disk disk;
+        Attachment live;
+        QString guid;
+        bool done = false;
+    };
     QDBusConnection m_bus;
     QTimer m_timer;
     quint64 m_generation = 0;
     bool m_pending = false;
     bool m_dirty = false;
     bool m_available = false;
+    QList<DeviceRule> m_rules;
+    QMap<QString, Probe> m_probes;
+    std::unique_ptr<Worker> m_probeWorker;
 };
 
 } // namespace iput::daemon

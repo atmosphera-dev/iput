@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "udisks-watcher.h"
+#include "device/device_identity.h"
+#include "device/scsi_sysinfo.h"
 #include "iput-dbus-contract.h"
+#include "work.h"
 
 #include <QDBusArgument>
 #include <QDBusMetaType>
@@ -11,6 +14,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -118,6 +122,7 @@ QVariantMap usbProperties(QVariantMap drive, const QString &sysPath) {
         if (!vendor.isEmpty() && !product.isEmpty()) {
             drive.insert(u"UsbVendor"_s, QString::fromLatin1(vendor));
             drive.insert(u"UsbProduct"_s, QString::fromLatin1(product));
+            drive.insert(u"UsbSerial"_s, QString::fromLatin1(sysAttribute(parent, u"serial"_s)));
             break;
         }
         parent = QFileInfo(parent).path();
@@ -135,7 +140,8 @@ QStringList mountPoints(const QVariant &value) {
     return result;
 }
 
-QList<Disk> findDisks(const Objects &objects, const QString &owner) {
+QList<Disk> findDisks(const Objects &objects, const QString &owner,
+                      const QList<DeviceRule> &rules) {
     QList<Disk> disks;
     for (auto it = objects.begin(); it != objects.end(); ++it) {
         if (it->contains(partitionInterface))
@@ -147,12 +153,14 @@ QList<Disk> findDisks(const Objects &objects, const QString &owner) {
             continue;
         const auto drivePath = qdbus_cast<QDBusObjectPath>(block.value(u"Drive"_s));
         const auto drive = objects.value(drivePath).value(driveInterface);
-        const auto guid = recognizeIpod(usbProperties(drive, sysPath),
-                                        qdbus_cast<QList<QByteArray>>(block.value(u"Symlinks"_s)));
-        if (guid.isEmpty())
+        const auto recognized =
+            recognizeDevice(usbProperties(drive, sysPath),
+                            qdbus_cast<QList<QByteArray>>(block.value(u"Symlinks"_s)), rules);
+        if (!recognized)
             continue;
         Disk disk;
-        disk.guid = guid;
+        disk.guid = recognized->guid;
+        disk.identitySource = recognized->source;
         disk.owner = owner;
         disk.drive = drivePath.path();
         disk.block = it.key().path();
@@ -194,12 +202,32 @@ QString usableMount(const Disk &disk, const QStringList &paths) {
     }
     return {};
 }
+
+QString probeGuid(const Disk &disk, const Attachment &live, QString *error) {
+    if (!activeSeat(disk) || !attachmentPresent(disk, live))
+        return {};
+    QString guid;
+    if (disk.identitySource == IdentitySource::Scsi) {
+        const auto capture = core::readSysInfoExtended(disk.node);
+        guid = core::parseIdentity(capture.bytes).guid;
+        *error = capture.error;
+    } else {
+        const auto path = mountDevice(disk, live, error);
+        const MountHandle mount(path, mountId(path));
+        if (mount.path().isEmpty() || !matchesMount(disk, mount.path()))
+            return {};
+        const auto capture = core::readDeviceFileIdentity(mount.path());
+        guid = capture.identity.guid;
+        *error = capture.error;
+    }
+    return validGuid(guid) && attachmentPresent(disk, live) ? guid : QString{};
+}
 } // namespace
 
 bool Disk::sameAttachment(const Disk &other) const {
     return guid == other.guid && owner == other.owner && drive == other.drive &&
            block == other.block && number == other.number && sequence == other.sequence &&
-           sysPath == other.sysPath && seat == other.seat;
+           sysPath == other.sysPath && seat == other.seat && identitySource == other.identitySource;
 }
 
 bool activeSeat(const Disk &disk) {
@@ -380,7 +408,12 @@ UdisksWatcher::UdisksWatcher(QObject *parent)
     connect(&m_timer, &QTimer::timeout, this, &UdisksWatcher::snapshot);
 }
 
+UdisksWatcher::~UdisksWatcher() {
+    discardProbes();
+}
+
 bool UdisksWatcher::start() {
+    m_rules = loadDeviceRules(u"/etc/iput/devices.d"_s);
     qDBusRegisterMetaType<Interfaces>();
     qDBusRegisterMetaType<Objects>();
     qDBusRegisterMetaType<QList<QByteArray>>();
@@ -409,8 +442,12 @@ void UdisksWatcher::removed(const QDBusMessage &message) {
     const auto args = message.arguments();
     const auto names = args.value(1).toStringList();
     if (names.contains(blockInterface) || names.contains(driveInterface) ||
-        names.contains(filesystemInterface))
-        emit invalidated(pathValue(args.value(0)));
+        names.contains(filesystemInterface)) {
+        const auto path = pathValue(args.value(0));
+        if (!path.isEmpty())
+            discardProbes(path);
+        emit invalidated(path);
+    }
     refresh();
 }
 
@@ -419,14 +456,101 @@ void UdisksWatcher::propertiesChanged(const QDBusMessage &) {
 }
 
 void UdisksWatcher::sessionEvent() {
+    bool retry = false;
+    for (auto it = m_probes.begin(); it != m_probes.end();) {
+        if (!it->done || !it->guid.isEmpty()) {
+            ++it;
+            continue;
+        }
+        it->live->store(false);
+        it = m_probes.erase(it);
+        retry = true;
+    }
+    if (retry)
+        refresh();
     emit sessionChanged();
 }
 
 void UdisksWatcher::ownerChanged() {
     ++m_generation;
+    discardProbes();
     setAvailable(false);
     emit inventory({});
     refresh();
+}
+
+void UdisksWatcher::discardProbes(const QString &path) {
+    for (auto it = m_probes.begin(); it != m_probes.end();) {
+        if (path.isEmpty() || it->disk.block == path || it->disk.drive == path ||
+            it->disk.filesystem == path) {
+            it->live->store(false);
+            it = m_probes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void UdisksWatcher::probe(const Disk &disk, const Attachment &live) {
+    if (!m_probeWorker)
+        m_probeWorker = std::make_unique<Worker>();
+    const auto guid = std::make_shared<QString>();
+    m_probeWorker->submit(
+        this,
+        [disk, live, guid](const auto &, const auto &) {
+            WorkResult out;
+            *guid = probeGuid(disk, live, &out.result.message);
+            return out;
+        },
+        [this, key = disk.block, live, guid](const WorkResult &out) {
+            auto it = m_probes.find(key);
+            if (it == m_probes.end() || it->live != live)
+                return;
+            it->done = true;
+            it->guid = *guid;
+            if (guid->isEmpty() && !out.result.message.isEmpty())
+                qWarning().noquote() << "Cannot identify configured iPod:" << out.result.message;
+            refresh();
+        },
+        std::make_shared<std::atomic_bool>(false));
+}
+
+void UdisksWatcher::identifyDisks(QList<Disk> disks) {
+    QList<Disk> identified;
+    QSet<QString> seen;
+    for (auto &disk : disks) {
+        if (!disk.guid.isEmpty()) {
+            identified.append(disk);
+            continue;
+        }
+        seen.insert(disk.block);
+        auto it = m_probes.find(disk.block);
+        if (it != m_probes.end() &&
+            (!it->disk.sameAttachment(disk) || it->disk.filesystem != disk.filesystem ||
+             it->disk.filesystemNumber != disk.filesystemNumber)) {
+            it->live->store(false);
+            it = m_probes.erase(it);
+            it = m_probes.end();
+        }
+        if (it == m_probes.end()) {
+            const auto live = std::make_shared<std::atomic_bool>(true);
+            m_probes.insert(disk.block, {disk, live, {}, false});
+            if (!disk.filesystem.isEmpty())
+                probe(disk, live);
+        } else if (!it->guid.isEmpty() && attachmentPresent(disk, it->live)) {
+            disk.guid = it->guid;
+            identified.append(disk);
+        }
+    }
+    for (auto it = m_probes.begin(); it != m_probes.end();) {
+        if (!seen.contains(it.key())) {
+            it->live->store(false);
+            it = m_probes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    emit inventory(identified);
 }
 
 void UdisksWatcher::refresh() {
@@ -461,8 +585,8 @@ void UdisksWatcher::snapshot() {
                 reply.type() == QDBusMessage::ReplyMessage && !reply.service().isEmpty();
             setAvailable(available);
             if (available)
-                emit inventory(
-                    findDisks(qdbus_cast<Objects>(reply.arguments().value(0)), reply.service()));
+                identifyDisks(findDisks(qdbus_cast<Objects>(reply.arguments().value(0)),
+                                        reply.service(), m_rules));
         }
         if (m_dirty)
             refresh();

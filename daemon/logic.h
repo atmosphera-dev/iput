@@ -8,6 +8,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QVariantMap>
+#include <optional>
 
 namespace iput::daemon {
 
@@ -24,6 +25,20 @@ bool revisionMatches(const QString &expected, const QString &actual);
 QVariantMap changedProperties(const QVariantMap &before, const QVariantMap &after);
 bool validGuid(const QString &guid);
 QString recognizeIpod(const QVariantMap &drive, const QList<QByteArray> &links);
+enum class IdentitySource { Scsi, DeviceFiles };
+struct DeviceRule {
+    QString vendor, product, serial;
+    IdentitySource source = IdentitySource::Scsi;
+};
+struct RecognizedDevice {
+    IdentitySource source;
+    QString guid; // Empty for configured devices that still need probing.
+};
+std::optional<DeviceRule> parseDeviceRule(const QString &text);
+QList<DeviceRule> loadDeviceRules(const QString &directory);
+std::optional<RecognizedDevice> recognizeDevice(const QVariantMap &drive,
+                                                const QList<QByteArray> &links,
+                                                const QList<DeviceRule> &rules);
 QString decodePath(QByteArray bytes);
 bool isBlockingProblem(core::SyncProblemKind kind);
 bool isBlockingProblem(const QString &code);

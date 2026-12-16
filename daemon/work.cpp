@@ -648,11 +648,34 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     out.active = activeSeat(request.disk);
     if (!out.active || !attachmentPresent(request.disk, request.live))
         return {u"NotConnected"_s, u"Waiting for an active session on the iPod's seat"_s};
-    const auto capture = readSysInfoExtended(request.disk.node);
-    m_raw = capture.bytes;
-    m_identity = parseIdentity(m_raw, m_guid);
+    QString identityError;
+    const bool fromFiles = request.disk.identitySource == IdentitySource::DeviceFiles;
+    if (!fromFiles) {
+        const auto capture = readSysInfoExtended(request.disk.node);
+        m_raw = capture.bytes;
+        m_identity = parseIdentity(m_raw, m_guid);
+        identityError = capture.error;
+    }
     if (!attachmentPresent(request.disk, request.live))
         return {u"NotConnected"_s, u"The iPod was unplugged during identity probe"_s};
+    QString error;
+    m_mount = mountDevice(request.disk, request.live, &error);
+    if (m_mount.isEmpty())
+        return failed(error);
+    m_mount = QFileInfo(m_mount).canonicalFilePath();
+    m_mountId = mountId(m_mount);
+    if (const auto result = checkMount(request); !result.ok())
+        return result;
+    if (fromFiles) {
+        const MountHandle mount(m_mount, m_mountId);
+        if (mount.path().isEmpty())
+            return {u"NotConnected"_s, u"Cannot bind identity to the iPod mount"_s};
+        const auto capture = readDeviceFileIdentity(mount.path(), m_guid);
+        if (!capture.error.isEmpty())
+            return {u"DeviceIdentityMissing"_s, capture.error};
+        m_raw = capture.extended;
+        m_identity = capture.identity;
+    }
     auto state = m_state.value;
     if (!m_identity.modelNumber.isEmpty()) {
         state.insert(u"ModelNumber"_s, m_identity.modelNumber);
@@ -662,14 +685,6 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         state.insert(u"Serial"_s, m_identity.serial);
     if (const auto saved = m_state.save(state); !saved.ok())
         return saved;
-    QString error;
-    m_mount = mountDevice(request.disk, request.live, &error);
-    if (m_mount.isEmpty())
-        return failed(error);
-    m_mount = QFileInfo(m_mount).canonicalFilePath();
-    m_mountId = mountId(m_mount);
-    if (const auto result = checkMount(request); !result.ok())
-        return result;
     GpodDatabase db;
     if (const auto opened = db.open(m_mount); !opened.isEmpty())
         return failed(opened);
@@ -682,9 +697,9 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     if (initial.isEmpty() && !state.value(u"InitialImport"_s).toBool()) {
         if (m_raw.isEmpty())
             return {u"DeviceIdentityMissing"_s,
-                    capture.error.isEmpty()
+                    identityError.isEmpty()
                         ? u"Could not read raw SysInfoExtended for the first backup"_s
-                        : capture.error};
+                        : identityError};
         if (const auto result = backup(request, cancel, true, &source); !result.ok())
             return result;
         initial = QFileInfo(source).fileName();
@@ -1151,7 +1166,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     if (const auto result = checkMount(request, true); !result.ok())
         return result;
     if (!m_identity.hasFireWireGuid())
-        return {u"DeviceIdentityMissing"_s, u"Missing or mismatched SCSI FireWire GUID"_s};
+        return {u"DeviceIdentityMissing"_s, u"Missing or mismatched FireWire GUID"_s};
     const MountHandle mount(m_mount, m_mountId);
     const auto bound = mount.path();
     if (bound.isEmpty())
@@ -1243,6 +1258,10 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
             return safety;
         if (const auto result = ops.guard(); !result.ok())
             return result;
+        if (request.disk.identitySource == IdentitySource::DeviceFiles) {
+            const auto error = prepareDeviceFileIdentity(bound, m_guid);
+            return error.isEmpty() ? Result{} : Result{u"DeviceIdentityMissing"_s, error};
+        }
         const auto error = writeIdentityFiles(bound, m_raw, m_identity);
         return error.isEmpty() ? Result{} : failed(error);
     };
@@ -1418,6 +1437,12 @@ Result DeviceWork::restore(const DeviceRequest &request, const std::atomic_bool 
     const MountHandle mount(m_mount, m_mountId);
     if (mount.path().isEmpty())
         return {u"NotConnected"_s, u"Cannot bind restore to the iPod mount"_s};
+    const bool fromFiles = request.disk.identitySource == IdentitySource::DeviceFiles;
+    if (fromFiles) {
+        const auto capture = readDeviceFileIdentity(mount.path(), m_guid);
+        if (!capture.error.isEmpty())
+            return {u"DeviceIdentityMissing"_s, capture.error};
+    }
     Result checked;
     const auto guard = [&] {
         checked = checkMount(request);
@@ -1432,7 +1457,8 @@ Result DeviceWork::restore(const DeviceRequest &request, const std::atomic_bool 
         [&] {
             checked = cancel.load() ? cancelled() : checkMount(request);
             return checked.message;
-        });
+        },
+        fromFiles);
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())

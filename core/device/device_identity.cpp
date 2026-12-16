@@ -169,6 +169,33 @@ std::optional<QByteArray> existingBytes(const QString &path) {
     return file.error() == QFileDevice::NoError ? std::optional{bytes} : std::nullopt;
 }
 
+QString identityDirectory(const QString &mountPoint) {
+    const QString control = QDir(mountPoint).filePath(u"iPod_Control"_s);
+    const QString device = QDir(control).filePath(u"Device"_s);
+    if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0') ||
+        !QFileInfo(control).isDir() || QFileInfo(control).isSymLink() ||
+        QFileInfo(device).isSymLink())
+        return {};
+    return device;
+}
+
+QString sysInfoValue(const QByteArray &plain, const QByteArray &key) {
+    for (const auto &line : plain.split('\n')) {
+        const auto i = line.indexOf(':');
+        if (i >= 0 && line.left(i).trimmed() == key)
+            return QString::fromLatin1(line.mid(i + 1).trimmed());
+    }
+    return {};
+}
+
+QString validateClassicIdentity(const DeviceIdentity &id) {
+    static const QRegularExpression serial(u"\\A[0-9a-zA-Z]+\\z"_s);
+    if ((id.modelNumber != u"MC293"_s && id.modelNumber != u"MC297"_s) ||
+        !serial.match(id.serial).hasMatch() || id.databaseVersion != 3)
+        return u"Incomplete Classic 7G identity (model, serial or DBVersion)"_s;
+    return {};
+}
+
 QByteArray seedSysInfo(const QByteArray &existing, const DeviceIdentity &identity) {
     const QList<std::pair<QByteArray, QByteArray>> keys{
         {"ModelNumStr", identity.modelNumber.toLatin1()},
@@ -224,6 +251,43 @@ DeviceIdentity parseIdentity(const QByteArray &rawSysInfoExtended, const QString
     return result;
 }
 
+DeviceFileIdentity readDeviceFileIdentity(const QString &mountPoint, const QString &expectedGuid) {
+    const QDir device(identityDirectory(mountPoint));
+    if (device.path() == u"."_s || !device.exists())
+        return {{}, {}, u"Cannot access the device identity directory"_s};
+    const auto extended = existingBytes(device.filePath(u"SysInfoExtended"_s));
+    const auto plain = existingBytes(device.filePath(u"SysInfo"_s));
+    if (!extended || !plain)
+        return {{}, {}, u"Cannot read the device identity files"_s};
+    auto identity = parseIdentity(*extended, expectedGuid);
+    if (!identity.hasFireWireGuid() || identity.guid == u"0000000000000000"_s)
+        return {*extended, {}, u"Missing or mismatched FireWire GUID in SysInfoExtended"_s};
+    if (identity.serial.isEmpty()) {
+        identity.serial = sysInfoValue(*plain, "pszSerialNumber");
+        if (identity.serial.isEmpty())
+            identity.serial = sysInfoValue(*plain, "SerialNumber");
+    }
+    if (identity.modelNumber.isEmpty())
+        identity.modelNumber = classicModel(sysInfoValue(*plain, "ModelNumStr"), identity.serial);
+    return {*extended, identity, {}};
+}
+
+QString prepareDeviceFileIdentity(const QString &mountPoint, const QString &expectedGuid) {
+    const auto capture = readDeviceFileIdentity(mountPoint, expectedGuid);
+    if (!capture.error.isEmpty())
+        return capture.error;
+    if (expectedGuid.isEmpty())
+        return u"No expected FireWire GUID at the identity write gate"_s;
+    if (const auto error = validateClassicIdentity(capture.identity); !error.isEmpty())
+        return error;
+    const auto path = QDir(identityDirectory(mountPoint)).filePath(u"SysInfo"_s);
+    const auto plain = existingBytes(path);
+    if (!plain)
+        return u"Cannot read SysInfo"_s;
+    const auto seeded = seedSysInfo(*plain, capture.identity);
+    return seeded == *plain ? QString{} : ensureIdentityBytes(path, seeded);
+}
+
 QString writeIdentityFiles(const QString &mountPoint, const QByteArray &rawSysInfoExtended,
                            const DeviceIdentity &identity) {
     // Recheck the supplied bytes against the probed identity before touching the mount.
@@ -231,16 +295,11 @@ QString writeIdentityFiles(const QString &mountPoint, const QByteArray &rawSysIn
     if (!identity.hasFireWireGuid() || !parsed.hasFireWireGuid() ||
         parsed.serial != identity.serial || parsed.modelNumber != identity.modelNumber)
         return u"Missing or mismatched FireWire GUID or device identity"_s;
-    static const QRegularExpression serial(u"\\A[0-9a-zA-Z]+\\z"_s);
-    if ((parsed.modelNumber != u"MC293"_s && parsed.modelNumber != u"MC297"_s) ||
-        !serial.match(parsed.serial).hasMatch() || parsed.databaseVersion != 3)
-        return u"Incomplete Classic 7G identity (model, serial or DBVersion)"_s;
+    if (const auto error = validateClassicIdentity(parsed); !error.isEmpty())
+        return error;
 
-    const QString control = QDir(mountPoint).filePath(u"iPod_Control"_s);
-    const QString device = QDir(control).filePath(u"Device"_s);
-    if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0') ||
-        !QFileInfo(control).isDir() || QFileInfo(control).isSymLink() ||
-        QFileInfo(device).isSymLink() || !QDir(control).mkpath(u"Device"_s))
+    const QString device = identityDirectory(mountPoint);
+    if (device.isEmpty() || !QDir().mkpath(device))
         return u"Cannot access device identity directory: %1"_s.arg(device);
     const QString extendedPath = QDir(device).filePath(u"SysInfoExtended"_s);
     const QString plainPath = QDir(device).filePath(u"SysInfo"_s);

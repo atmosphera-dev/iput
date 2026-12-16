@@ -50,6 +50,24 @@ without fetching iPut from a remote. The package is written to
 `build-arch/packages/`. To rebuild with the same version, add `--force` if
 you intend to overwrite the previous package.
 
+## Configured USB devices
+
+The built-in Apple Classic rule is unchanged. To recognize another USB device,
+an administrator can add `/etc/iput/devices.d/<name>.conf` with these keys:
+
+```ini
+vendor=1234
+product=5678
+serial=optional-exact-USB-serial
+identity=device-files
+```
+
+Omit `serial` to match any serial. `identity` defaults to `scsi`. With
+`device-files`, the mounted device supplies its own identity; the daemon
+requires a GUID in `SysInfoExtended` and does not replace that file. A
+separate, matching udev rule is required for automatic service activation.
+Restart the daemon after changing drop-ins.
+
 ## Pre-commit hook
 
 The hook checks working-tree C++ formatting with clang-format via rootless

@@ -276,9 +276,9 @@ void Service::idleTimeout() {
 
 void Service::decideIdle() {
     // Finished jobs remain queryable only while the daemon is alive.
-    switch (idleDecision(m_attached != 0 || m_appOpen, !activeJobPaths().isEmpty(),
-                         m_pendingCalls > 0, m_watcher.discovering(), m_graceElapsed,
-                         m_confirmed)) {
+    switch (idleDecision(m_attached != 0 || m_appOpen || m_watcher.hasUnidentifiedDisks(),
+                         !activeJobPaths().isEmpty(), m_pendingCalls > 0, m_watcher.discovering(),
+                         m_graceElapsed, m_confirmed)) {
     case IdleDecision::Wait:
         m_idle.stop();
         break;

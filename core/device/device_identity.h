@@ -34,8 +34,19 @@ struct DeviceIdentity {
 // usbSerial is a USB serial or the /dev/disk/by-id path; omit for mount-only reads.
 DeviceIdentity parseIdentity(const QByteArray &rawSysInfoExtended, const QString &usbSerial = {});
 
+struct DeviceFileIdentity {
+    QByteArray extended;
+    DeviceIdentity identity;
+    QString error;
+};
+
+DeviceFileIdentity readDeviceFileIdentity(const QString &mountPoint,
+                                          const QString &expectedGuid = {});
+
 // Empty string means success. Call after the small backup, before opening a writable DB.
 QString writeIdentityFiles(const QString &mountPoint, const QByteArray &rawSysInfoExtended,
                            const DeviceIdentity &identity);
+// Re-read the mount, require the expected GUID, and repair only the plain SysInfo.
+QString prepareDeviceFileIdentity(const QString &mountPoint, const QString &expectedGuid);
 
 } // namespace iput::core

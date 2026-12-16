@@ -39,6 +39,7 @@ class BackupTest : public QObject {
 private slots:
     void smallBackupAndScopedRestore();
     void initialBackupAndExactRestore();
+    void restorePreservesOnDeviceIdentity();
     void corruptBackupCannotBeRestored();
     void refusesPartialCollisionAndNestedBackup();
     void rejectsLinksAndRestorePathConflict();
@@ -47,6 +48,26 @@ private slots:
     void remountStopsRestoreBeforeDatabaseAndDeletion();
     void remountStopsRestoreBeforeDeletingExtras();
 };
+
+void BackupTest::restorePreservesOnDeviceIdentity() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    const auto extended = device + u"/SysInfoExtended"_s;
+    QVERIFY(putFile(mount, db, "old db"));
+    QVERIFY(putFile(mount, extended, "original identity"));
+    const QDir backup(temp.filePath(u"initial"_s));
+    QCOMPARE(createInitialBackup(mount.path(), backup.path()), QString{});
+    QVERIFY(putFile(mount, db, "new db"));
+    QVERIFY(putFile(mount, extended, "changed identity"));
+    QVERIFY(!restoreBackup(backup.path(), mount.path(), {}, {}, {}, true).isEmpty());
+    QCOMPARE(readFile(mount, db), QByteArray("new db"));
+    QCOMPARE(readFile(mount, extended), QByteArray("changed identity"));
+    QVERIFY(putFile(mount, extended, "original identity"));
+    QCOMPARE(restoreBackup(backup.path(), mount.path(), {}, {}, {}, true), QString{});
+    QCOMPARE(readFile(mount, extended), QByteArray("original identity"));
+    QCOMPARE(readFile(mount, db), QByteArray("old db"));
+}
 
 void BackupTest::smallBackupAndScopedRestore() {
     const QTemporaryDir temp;

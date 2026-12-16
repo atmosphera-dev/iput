@@ -47,6 +47,7 @@ private slots:
     void gateRejectsMissingInvalidOrDifferentGuid();
     void storesOriginalAndRepairsOnlyIdentityKeys();
     void noWritesWithoutExtendedGuid();
+    void readsAndPreservesDeviceFiles();
 };
 
 void DeviceIdentityTest::readsMalformedPlistShape() {
@@ -108,6 +109,41 @@ void DeviceIdentityTest::noWritesWithoutExtendedGuid() {
     const auto raw = plist("<key>SerialNumber</key><string>FAKE00009ZU</string>");
     QVERIFY(!writeIdentityFiles(temp.path(), raw, parseIdentity(raw, guid)).isEmpty());
     QVERIFY(!root.exists(u"iPod_Control/Device"_s));
+}
+
+void DeviceIdentityTest::readsAndPreservesDeviceFiles() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    QVERIFY(root.mkpath(u"iPod_Control/Device"_s));
+    const auto plain = root.filePath(u"iPod_Control/Device/SysInfo"_s);
+    const auto extended = root.filePath(u"iPod_Control/Device/SysInfoExtended"_s);
+    const QByteArray original("ModelNumStr: xMC297\nSerialNumber: SERIAL9ZU\n"
+                              "FirewireGuid: 000A27000000F00D\nKeep: extra\n");
+    QVERIFY(putFile(plain, original));
+    QVERIFY(!readDeviceFileIdentity(temp.path()).error.isEmpty());
+    const auto xml = plist("<key>DBVersion</key><integer>3</integer>"
+                           "<key>FireWireGUID</key><string>000A27000000F00D</string>");
+    QVERIFY(putFile(extended, xml));
+    const auto capture = readDeviceFileIdentity(temp.path());
+    QCOMPARE(capture.error, QString{});
+    QCOMPARE(capture.identity.guid, guid);
+    QCOMPARE(capture.identity.serial, u"SERIAL9ZU"_s);
+    QCOMPARE(capture.identity.modelNumber, u"MC297"_s);
+    QCOMPARE(capture.extended, xml);
+    QCOMPARE(readFile(plain), original);
+    QVERIFY(!prepareDeviceFileIdentity(temp.path(), u"000A27000000F00E"_s).isEmpty());
+    QCOMPARE(readFile(plain), original);
+    QCOMPARE(prepareDeviceFileIdentity(temp.path(), guid), QString{});
+    QCOMPARE(readFile(extended), xml);
+    QVERIFY(readFile(plain).contains("pszSerialNumber: SERIAL9ZU\n"));
+    QVERIFY(readFile(plain).contains("Keep: extra\n"));
+    const auto bad = plist("<key>SerialNumber</key><string>FAKE00009ZU</string>");
+    QVERIFY(putFile(extended, bad));
+    const auto previouslySeeded = readFile(plain);
+    QVERIFY(!prepareDeviceFileIdentity(temp.path(), guid).isEmpty());
+    QCOMPARE(readFile(plain), previouslySeeded);
+    QCOMPARE(readFile(extended), bad);
 }
 
 QTEST_GUILESS_MAIN(DeviceIdentityTest)

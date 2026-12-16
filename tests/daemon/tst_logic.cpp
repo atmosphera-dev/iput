@@ -28,6 +28,7 @@ private slots:
     void appSettings();
     void changes();
     void recognition();
+    void configuredRecognition();
     void problems();
     void plannedPlugAction();
     void jobTransitions();
@@ -160,6 +161,43 @@ void LogicTest::syncMutationAdmission() {
     for (const auto operation :
          {Prepare, Refresh, Undo, Sync, Eject, Backup, Restore, Backups, CheckSession})
         QVERIFY(!queuesBehindSync(operation));
+}
+
+void LogicTest::configuredRecognition() {
+    const auto contents = u"# USB identity\nvendor=FEED\nproduct=5678\nserial=Case-sensitive\n"
+                          u"identity=device-files\n"_s;
+    const auto configured = parseDeviceRule(contents);
+    QVERIFY(configured);
+    const auto unrestricted = parseDeviceRule(u"vendor=feed\nproduct=5678\n"_s);
+    QVERIFY(unrestricted);
+    QCOMPARE(unrestricted->source, IdentitySource::Scsi);
+    QVERIFY(!parseDeviceRule(contents + u"identity=scsi\n"_s));
+    QVERIFY(!parseDeviceRule(u"vendor=feed\nproduct=wrong\n"_s));
+    QVERIFY(!parseDeviceRule(u"vendor=feed\nproduct=5678\nidentity=typo\n"_s));
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    QFile file(temp.filePath(u"custom.conf"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    QCOMPARE(file.write(contents.toUtf8()), contents.size());
+    file.close();
+    const auto rules = loadDeviceRules(temp.path());
+    QCOMPARE(rules.size(), 1);
+
+    QVariantMap drive{{u"ConnectionBus"_s, u"usb"_s},
+                      {u"UsbVendor"_s, u"feed"_s},
+                      {u"UsbProduct"_s, u"5678"_s},
+                      {u"UsbSerial"_s, u"Case-sensitive"_s}};
+    QVERIFY(!recognizeDevice(drive, {}, {}));
+    const auto recognized = recognizeDevice(drive, {}, rules);
+    QVERIFY(recognized);
+    QCOMPARE(recognized->source, IdentitySource::DeviceFiles);
+    QVERIFY(recognized->guid.isEmpty());
+    QVERIFY(!recognizeDevice(drive, {}, {*configured, *unrestricted}));
+    drive.insert(u"UsbSerial"_s, u"case-sensitive"_s);
+    QVERIFY(!recognizeDevice(drive, {}, rules));
+    QVERIFY(recognizeDevice(drive, {}, {*unrestricted}));
+    drive.insert(u"ConnectionBus"_s, u"ata"_s);
+    QVERIFY(!recognizeDevice(drive, {}, {*unrestricted}));
 }
 
 void LogicTest::patchObject() {

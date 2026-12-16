@@ -148,12 +148,17 @@ QString copyVerified(const QString &source, const QString &dest, const QByteArra
 }
 
 QString copyManifest(const QString &from, const QString &to, const Manifest &manifest,
-                     const BackupGuard &guard) {
+                     const BackupGuard &guard, const QString &preserved = {}) {
     QString database;
     for (auto it = manifest.cbegin(); it != manifest.cend(); ++it) {
         const QFileInfo target(QDir(to).filePath(it.key()));
         if (const auto error = check(guard); !error.isEmpty())
             return error;
+        if (it.key() == preserved) {
+            if (hashFile(target.filePath()) != it.value())
+                return u"Device-file identity changed during restore"_s;
+            continue;
+        }
         if (!QDir().mkpath(it.value().isEmpty() ? target.filePath() : target.path()))
             return u"Cannot create directory for %1"_s.arg(target.filePath());
         if (it.value().isEmpty())
@@ -360,7 +365,8 @@ QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
     return check(guard);
 }
 QString restoreBackup(const QString &backup, const QString &mountPoint, const BackupGuard &guard,
-                      const BackupGuard &beginCommit, const BackupGuard &preflight) {
+                      const BackupGuard &beginCommit, const BackupGuard &preflight,
+                      bool preserveIdentity) {
     if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0'))
         return u"Restore requires an absolute mount path"_s;
     const auto mount = QFileInfo(mountPoint).canonicalFilePath();
@@ -378,9 +384,15 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
         return error;
     if (const auto error = checkRestorePaths(present, expected); !error.isEmpty())
         return error;
+    const auto preserved = preserveIdentity ? u"iPod_Control/Device/SysInfoExtended"_s : QString{};
+    if (preserveIdentity &&
+        (expected.value(preserved).isEmpty() || present.value(preserved, true) ||
+         hashFile(QDir(mountPoint).filePath(preserved)) != expected.value(preserved)))
+        return u"Cannot restore a backup with different on-device SysInfoExtended bytes"_s;
     if (const auto error = check(beginCommit); !error.isEmpty())
         return error;
-    if (const auto error = copyManifest(source, mountPoint, expected, guard); !error.isEmpty())
+    if (const auto error = copyManifest(source, mountPoint, expected, guard, preserved);
+        !error.isEmpty())
         return error;
     if (const auto error = removeExtras(mountPoint, present, scope, expected, guard);
         !error.isEmpty())

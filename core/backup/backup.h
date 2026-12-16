@@ -28,8 +28,9 @@ QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
 // The caller confirms the target device and obtains authorization to replace its data.
 // Recovery capture beside iPod_Control is verified but never installed by restore.
 // Preflight may cancel. After beginCommit succeeds, only the mount guard can stop writes.
+// Device-file identity stays in place; a backup with different identity bytes is rejected.
 QString restoreBackup(const QString &backup, const QString &mountPoint,
                       const BackupGuard &guard = {}, const BackupGuard &beginCommit = {},
-                      const BackupGuard &preflight = {});
+                      const BackupGuard &preflight = {}, bool preserveIdentity = false);
 
 } // namespace iput::core

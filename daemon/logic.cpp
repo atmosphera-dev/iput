@@ -3,6 +3,7 @@
 #include "iput-dbus-contract.h"
 
 #include <QDBusObjectPath>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -71,6 +72,75 @@ QString recognizeIpod(const QVariantMap &drive, const QList<QByteArray> &links) 
     }
     const auto serial = drive.value(u"Serial"_s).toString().toUpper();
     return !serial.isEmpty() && serial != guid ? QString() : guid;
+}
+
+std::optional<DeviceRule> parseDeviceRule(const QString &text) {
+    QMap<QString, QString> fields;
+    for (const auto &raw : text.split(u'\n')) {
+        const auto line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith(u'#'))
+            continue;
+        const auto eq = line.indexOf(u'=');
+        if (eq < 1)
+            return std::nullopt;
+        const auto key = line.left(eq).trimmed();
+        const auto value = line.mid(eq + 1).trimmed();
+        if ((key != u"vendor" && key != u"product" && key != u"serial" && key != u"identity") ||
+            fields.contains(key) || value.isEmpty() || value.contains(u'\0'))
+            return std::nullopt;
+        fields.insert(key, value);
+    }
+    static const QRegularExpression id(u"\\A[0-9A-Fa-f]{4}\\z"_s);
+    const auto vendor = fields.value(u"vendor"_s);
+    const auto product = fields.value(u"product"_s);
+    const auto identity = fields.value(u"identity"_s, u"scsi"_s);
+    if (!id.match(vendor).hasMatch() || !id.match(product).hasMatch() ||
+        (identity != u"scsi" && identity != u"device-files"))
+        return std::nullopt;
+    return DeviceRule{vendor.toLower(), product.toLower(), fields.value(u"serial"_s),
+                      identity == u"scsi" ? IdentitySource::Scsi : IdentitySource::DeviceFiles};
+}
+
+QList<DeviceRule> loadDeviceRules(const QString &directory) {
+    QList<DeviceRule> result;
+    for (const auto &info :
+         QDir(directory).entryInfoList({u"*.conf"_s}, QDir::Files | QDir::NoSymLinks)) {
+        QFile file(info.filePath());
+        if (file.open(QIODevice::ReadOnly)) {
+            const auto rule = parseDeviceRule(QString::fromUtf8(file.readAll()));
+            if (rule && file.error() == QFileDevice::NoError) {
+                result.append(*rule);
+                continue;
+            }
+        }
+        qWarning().noquote() << "Ignoring invalid device drop-in:" << info.filePath();
+    }
+    return result;
+}
+
+std::optional<RecognizedDevice> recognizeDevice(const QVariantMap &drive,
+                                                const QList<QByteArray> &links,
+                                                const QList<DeviceRule> &rules) {
+    if (drive.value(u"ConnectionBus"_s).toString() != u"usb")
+        return std::nullopt;
+    const auto vendor = drive.value(u"UsbVendor"_s).toString().toLower();
+    const auto product = drive.value(u"UsbProduct"_s).toString().toLower();
+    if (vendor == u"05ac" && product == u"1261") {
+        const auto guid = recognizeIpod(drive, links);
+        return guid.isEmpty() ? std::nullopt
+                              : std::optional{RecognizedDevice{IdentitySource::Scsi, guid}};
+    }
+    const auto serial = drive.value(u"UsbSerial"_s).toString();
+    std::optional<IdentitySource> source;
+    for (const auto &rule : rules) {
+        if (rule.vendor != vendor || rule.product != product ||
+            (!rule.serial.isEmpty() && rule.serial != serial))
+            continue;
+        if (source && *source != rule.source)
+            return std::nullopt;
+        source = rule.source;
+    }
+    return source ? std::optional{RecognizedDevice{*source, {}}} : std::nullopt;
 }
 
 bool isBlockingProblem(core::SyncProblemKind kind) {
