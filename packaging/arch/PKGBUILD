@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Run makepkg from packaging/arch within the checkout. Use the working tree
+# directly so edited and untracked source files are included without a commit.
+# A local Git clone would only see committed files. Nothing is downloaded
+# for iPut itself; CMake builds separately in makepkg's source directory.
+
+pkgname=iput
+pkgver=0.0.0 # Local prerelease; no release version yet.
+pkgrel=1
+pkgdesc='iPod sync tool for music and music videos'
+arch=('x86_64')
+license=('GPL-3.0-or-later')
+depends=('qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-dbusqml>=1.1.2' 'qt6-svg' 'libgpod' 'taglib>=2.0' 'sqlite' 'ffmpeg' 'glib2' 'udisks2')
+makedepends=('cmake>=3.28' 'ninja' 'qt6-tools')
+source=()
+_srcdir="$startdir/../.."
+
+build() {
+    cd "$srcdir"
+    cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
+        -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_DATADIR=share -S "$_srcdir"
+    cmake --build build
+}
+
+check() {
+    cd "$srcdir"
+    ctest --test-dir build --output-on-failure
+}
+
+package() {
+    cd "$srcdir"
+    DESTDIR="$pkgdir" cmake --install build
+    # CMake owns the license install rule for both direct and packaged builds.
+    test -f "$pkgdir/usr/share/licenses/iput/LICENSE"
+}
