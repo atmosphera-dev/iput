@@ -7,9 +7,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CTest)
+set(qt_components Core)
+if(BUILD_TESTING)
+    list(APPEND qt_components Test)
+endif()
+find_package(Qt6 6.8 REQUIRED COMPONENTS ${qt_components})
+
+add_subdirectory(core)
+
 include(GNUInstallDirs)
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/iput")
 
 if(BUILD_TESTING)
-    add_test(NAME iput-scaffold COMMAND "${CMAKE_COMMAND}" -E true)
+    add_subdirectory(tests)
 endif()

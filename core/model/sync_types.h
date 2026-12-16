@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QByteArray>
+#include <QList>
+#include <QMap>
+#include <QString>
+#include <QtGlobal>
+
+namespace iput::core {
+
+struct StagingItem {
+    QByteArray fingerprint;
+    quint64 sizeBytes = 0;
+    qint64 durationMs = 0;
+    bool filePresent = true;
+    QString conversionReason; // Nonempty when the file is not ready to sync.
+};
+
+struct LastSyncEntry {
+    quint64 dbid = 0;
+    QByteArray fingerprint;
+};
+
+struct DeviceTrack {
+    QString mediaPath;
+    QByteArray fingerprint; // Optional; comparable to the staging fingerprint when supplied.
+    bool filePresent = true;
+};
+
+using LastSyncRecord = QMap<QString, LastSyncEntry>;
+using StagingSnapshot = QMap<QString, StagingItem>;
+
+struct DeviceSnapshot {
+    QMap<quint64, DeviceTrack> tracks;
+    quint64 freeBytes = 0;
+};
+
+enum class SyncProblemKind {
+    MissingStagingFile,
+    MissingDeviceTrack,
+    MissingDeviceFile,
+    NeedsConversion,
+    NotEnoughDeviceSpace,
+};
+
+struct SyncProblem {
+    SyncProblemKind kind;
+    QString path;
+    quint64 dbid = 0;
+    QString detail;
+};
+
+struct SyncPlan {
+    QList<QString> adds;
+    QMap<QString, quint64> updates;
+    QList<quint64> removes;
+    QList<quint64> imports; // Device-only tracks to copy to staging as not in library.
+    QList<SyncProblem> problems;
+    QMap<QString, quint64> unchanged; // Carry these associations into the next record.
+};
+
+} // namespace iput::core

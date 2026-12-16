@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "model/track_tags.h"
+
+#include <QSet>
+#include <QString>
+
+namespace iput::core {
+
+enum class ArtworkKind { None, Embedded, File, VideoFrame };
+
+struct ArtworkSource {
+    ArtworkKind kind = ArtworkKind::None;
+    QString path; // Sidecar for File; original media for VideoFrame.
+};
+
+// The caller supplies known regular sidecars as absolute paths and assesses embedded art.
+ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, bool hasEmbeddedArt,
+                                   const QSet<QString> &sidecars = {});
+
+} // namespace iput::core
