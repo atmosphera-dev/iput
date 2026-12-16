@@ -7,6 +7,7 @@
 #include <QDBusMessage>
 #include <QTimer>
 #include <atomic>
+#include <functional>
 #include <memory>
 
 namespace iput::daemon {
@@ -52,7 +53,8 @@ void activateApp(const QString &guid, QObject *context);
 class UdisksWatcher : public QObject {
     Q_OBJECT
 public:
-    explicit UdisksWatcher(QObject *parent = nullptr);
+    explicit UdisksWatcher(QObject *parent = nullptr,
+                           const QDBusConnection &bus = QDBusConnection::systemBus());
     ~UdisksWatcher() override;
     bool start();
     void refresh();
@@ -76,6 +78,9 @@ private slots:
 
 private:
     void snapshot();
+    void readSnapshot(quint64 generation, const QString &owner);
+    void finishSnapshot(quint64 generation, const QString &owner, const QDBusMessage &reply);
+    void watchCall(const QDBusMessage &request, std::function<void(QDBusMessage)> handle);
     void setAvailable(bool available);
     void identifyDisks(QList<Disk> disks);
     void probe(const Disk &disk, const Attachment &live);

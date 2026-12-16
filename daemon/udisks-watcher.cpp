@@ -401,8 +401,8 @@ void activateApp(const QString &guid, QObject *context) {
         QObject::connect(pending, &QDBusPendingCallWatcher::finished, pending, finished);
 }
 
-UdisksWatcher::UdisksWatcher(QObject *parent)
-    : QObject(parent), m_bus(QDBusConnection::systemBus()) {
+UdisksWatcher::UdisksWatcher(QObject *parent, const QDBusConnection &bus)
+    : QObject(parent), m_bus(bus) {
     m_timer.setSingleShot(true);
     m_timer.setInterval(25);
     connect(&m_timer, &QTimer::timeout, this, &UdisksWatcher::snapshot);
@@ -574,24 +574,58 @@ void UdisksWatcher::snapshot() {
     m_dirty = false;
     m_pending = true;
     const auto generation = m_generation;
-    const auto request = method(udisks, manager, objectManager, u"GetManagedObjects"_s);
+    const auto bus = u"org.freedesktop.DBus"_s;
+    const auto request = method(bus, u"/org/freedesktop/DBus"_s, bus, u"GetNameOwner"_s, {udisks});
+    watchCall(request, [this, generation](const QDBusMessage &reply) {
+        if (generation != m_generation || m_dirty) {
+            finishSnapshot(generation, {}, reply);
+        } else if (reply.type() == QDBusMessage::ReplyMessage &&
+                   reply.arguments().value(0).toString().startsWith(u':')) {
+            readSnapshot(generation, reply.arguments().first().toString());
+        } else if (reply.errorName() == u"org.freedesktop.DBus.Error.NameHasNoOwner") {
+            // A harmless well-known-name request can activate UDisks. The owner
+            // change schedules a new snapshot; do not trust this reply as inventory.
+            readSnapshot(generation, {});
+        } else {
+            finishSnapshot(generation, {}, reply);
+        }
+    });
+}
+
+void UdisksWatcher::readSnapshot(quint64 generation, const QString &owner) {
+    const auto request =
+        method(owner.isEmpty() ? udisks : owner, manager, objectManager, u"GetManagedObjects"_s);
+    watchCall(request, [this, generation, owner](const QDBusMessage &reply) {
+        finishSnapshot(generation, owner, reply);
+    });
+}
+
+void UdisksWatcher::finishSnapshot(quint64 generation, const QString &owner,
+                                   const QDBusMessage &reply) {
+    m_pending = false;
+    if (generation == m_generation && !m_dirty) {
+        const bool available = !owner.isEmpty() && reply.type() == QDBusMessage::ReplyMessage &&
+                               reply.signature() == u"a{oa{sa{sv}}}";
+        if (!available)
+            discardProbes();
+        setAvailable(available);
+        if (available)
+            identifyDisks(
+                findDisks(qdbus_cast<Objects>(reply.arguments().first()), owner, m_rules));
+    }
+    if (m_dirty)
+        refresh();
+    else
+        emit settled();
+}
+
+void UdisksWatcher::watchCall(const QDBusMessage &request,
+                              std::function<void(QDBusMessage)> handle) {
     auto *pending = new QDBusPendingCallWatcher(m_bus.asyncCall(request, 4000), this);
-    const auto finished = [this, generation, pending] {
+    const auto finished = [pending, handle = std::move(handle)] {
         const auto reply = pending->reply();
         pending->deleteLater();
-        m_pending = false;
-        if (generation == m_generation && !m_dirty) {
-            const bool available =
-                reply.type() == QDBusMessage::ReplyMessage && !reply.service().isEmpty();
-            setAvailable(available);
-            if (available)
-                identifyDisks(findDisks(qdbus_cast<Objects>(reply.arguments().value(0)),
-                                        reply.service(), m_rules));
-        }
-        if (m_dirty)
-            refresh();
-        else
-            emit settled();
+        handle(reply);
     };
     if (pending->isFinished())
         QTimer::singleShot(0, pending, finished);

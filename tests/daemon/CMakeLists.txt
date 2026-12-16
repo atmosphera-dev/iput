@@ -7,6 +7,11 @@ foreach(unit IN ITEMS logic sync presentation device_queue)
 endforeach()
 
 if(DBUS_RUN_SESSION)
+    add_executable(tst_udisks_watcher tst_udisks_watcher.cpp)
+    set_target_properties(tst_udisks_watcher PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_udisks_watcher PRIVATE iput-daemon Qt6::Test)
+    add_test(NAME iput-udisks-watcher COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
+        $<TARGET_FILE:tst_udisks_watcher>)
     add_executable(tst_fake_iputd tst_fake_iputd.cpp)
     set_target_properties(tst_fake_iputd PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_fake_iputd PRIVATE iput-fake-fixture Qt6::Test)
