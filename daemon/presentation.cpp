@@ -120,7 +120,7 @@ bool useLightAccentText(const QString &accent) {
     return contrast(background, 1) > contrast(background, 0);
 }
 
-QVariantMap presentRow(const QVariantMap &row) {
+QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     auto result = row;
     const auto kind = row.value(u"kind"_s).toString();
     const auto state = row.value(u"state"_s).toString();
@@ -168,6 +168,7 @@ QVariantMap presentRow(const QVariantMap &row) {
                   count ? u"%1 %2"_s.arg(count).arg(count == 1 ? u"song"_s : u"songs"_s)
                         : QString());
     result.insert(u"sizeText"_s, size ? formatSize(size) : QString());
+    result.insert(u"showSize"_s, size > 0 && (surface == RowSurface::Library || marker.isEmpty()));
     result.insert(u"subtitle"_s,
                   kind == u"playlist"_s
                       ? u"Playlist"_s
@@ -190,10 +191,11 @@ QVariantMap presentRow(const QVariantMap &row) {
     return result;
 }
 
-QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, const QJsonArray &folders) {
+QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surface,
+                               const QJsonArray &folders) {
     QList<QVariantMap> result;
     for (const auto &raw : rows) {
-        auto row = presentRow(raw);
+        auto row = presentRow(raw, surface);
         if (raw.value(u"kind"_s) == u"folder"_s) {
             const auto id = raw.value(u"id"_s).toString();
             row.insert(u"path"_s, id);

@@ -123,6 +123,27 @@ private slots:
         QCOMPARE(member.value(u"marker"_s).toString(), u"On Blue iPod"_s);
     }
 
+    void libraryRowSizes() {
+        const QList<QVariantMap> raw{{{u"title"_s, u"Shadow of the Moon"_s},
+                                      {u"state"_s, u"on-device"_s},
+                                      {u"deviceName"_s, u"Blue iPod"_s},
+                                      {u"sizeBytes"_s, 8000000ULL}},
+                                     {{u"state"_s, u"none"_s}, {u"sizeBytes"_s, 8000000ULL}},
+                                     {{u"state"_s, u"none"_s}}};
+        const auto library = presentRows(raw, RowSurface::Library);
+        QCOMPARE(library.at(0).value(u"marker"_s).toString(), u"On Blue iPod"_s);
+        QCOMPARE(library.at(0).value(u"sizeText"_s).toString(), u"8 MB"_s);
+        QVERIFY(library.at(0).value(u"showSize"_s).toBool());
+        QVERIFY(library.at(1).value(u"showSize"_s).toBool());
+        QVERIFY(!library.at(2).value(u"showSize"_s).toBool());
+
+        const auto staging = presentRows(raw, RowSurface::Staging);
+        QCOMPARE(staging.at(0).value(u"sizeText"_s).toString(), u"8 MB"_s);
+        QVERIFY(!staging.at(0).value(u"showSize"_s).toBool());
+        QVERIFY(staging.at(1).value(u"showSize"_s).toBool());
+        QVERIFY(!staging.at(2).value(u"showSize"_s).toBool());
+    }
+
     void listSummary() {
         QVERIFY(itemSummary(u"playlists"_s, {}).isEmpty());
         QCOMPARE(itemSummary(u"playlists"_s, {QVariantMap{}}), u"1 playlist"_s);
@@ -154,8 +175,9 @@ private slots:
         auto offline = online;
         offline.insert(u"available"_s, false);
         offline.insert(u"reason"_s, u"Offline - the NAS is turned off"_s);
-        const auto rendered = presentRows(
-            {online, offline}, {QJsonObject{{u"path"_s, path}, {u"videoKind"_s, u"movies"_s}}});
+        const auto rendered =
+            presentRows({online, offline}, RowSurface::Library,
+                        {QJsonObject{{u"path"_s, path}, {u"videoKind"_s, u"movies"_s}}});
         QCOMPARE(rendered.at(0).value(u"title"_s).toString(), u"Music"_s);
         QCOMPARE(rendered.at(0).value(u"videoKind"_s).toString(), u"movies"_s);
         QCOMPARE(rendered.at(0).value(u"detail"_s).toString(), u"1 item"_s);

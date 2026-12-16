@@ -569,8 +569,9 @@ Rows DeviceObject::stagingView(const QString &view, const QVariantMap &query) co
     auto tracks = withConvertingTrack(m_tracks, m_converting);
     for (const auto &row : m_copyRows)
         tracks = withConvertingTrack(std::move(tracks), row);
-    return presentRows(itemView(withSyncRows(std::move(tracks), m_copying, m_added), m_playlists,
-                                {}, view, query));
+    return presentRows(
+        itemView(withSyncRows(std::move(tracks), m_copying, m_added), m_playlists, {}, view, query),
+        RowSurface::Staging);
 }
 
 Rows DeviceObject::libraryTargetRows() const {

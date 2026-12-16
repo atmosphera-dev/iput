@@ -176,7 +176,9 @@ album IDs encode album artist and album as a compact JSON array.
 
 Rows also publish `state`, `marker`, `markerIcon`, `durationText`, `countText`,
 `sizeText`, `subtitle`, `image` (s); `progress` (d, -1 when unknown);
-`video`, `add`, `save`, `remove` (b). `image` is a file URL or empty; `artwork`
+`video`, `add`, `save`, `remove`, `showSize` (b). `showSize` is true when a
+size is available and the row is in Library or has no state marker.
+`image` is a file URL or empty; `artwork`
 is a filesystem path or empty. Folder `state` is empty. Targeted library rows
 can carry `deviceName` (s). Addable leaf library rows carry `stageIds` (as).
 Use `memberIds` as the argument to Unstage when removing a staging group:

@@ -19,8 +19,10 @@ QString planSummary(uint adds, uint updates, uint removes, uint converting, uint
                     uint copying, bool disconnected, double conversionProgress = -1.0);
 QString accentColor(const QString &body, const QString &wheel, const QString &choice);
 bool useLightAccentText(const QString &accent);
-QVariantMap presentRow(const QVariantMap &row);
-QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, const QJsonArray &folders = {});
+enum class RowSurface { Library, Staging };
+QVariantMap presentRow(const QVariantMap &row, RowSurface surface = RowSurface::Staging);
+QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surface,
+                               const QJsonArray &folders = {});
 QString itemSummary(const QString &view, const QList<QVariantMap> &rows);
 QString librarySummary(qsizetype folders);
 QString addText(const QString &device);

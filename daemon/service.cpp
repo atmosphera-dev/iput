@@ -559,7 +559,7 @@ Rows Service::libraryView(const QString &view, const QVariantMap &query,
         playlists = withLibraryTarget(playlists, targets, name);
     }
     return presentRows(itemView(tracks, playlists, m_folders, view, query, true),
-                       m_settings.value.value(u"libraryFolders"_s).toArray());
+                       RowSurface::Library, m_settings.value.value(u"libraryFolders"_s).toArray());
 }
 
 Rows Service::BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary) {

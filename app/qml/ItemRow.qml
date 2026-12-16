@@ -150,15 +150,10 @@ Item {
                 text: row.addText
                 onClicked: row.addRequested()
             }
-            Text {
-                visible: row.entry.marker === ""
-                text: row.entry.sizeText
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelSize
-            }
             Rectangle {
                 visible: row.entry.marker !== ""
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
                 implicitWidth: marker.implicitWidth + Theme.rowPadding * 2
                 implicitHeight: Theme.markerHeight
                 radius: Theme.markerRadius
@@ -167,7 +162,10 @@ Item {
                 border.color: Theme.ruleStrong
                 RowLayout {
                     id: marker
-                    anchors.centerIn: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: Theme.rowPadding
+                    anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.gap
                     Rectangle {
                         Layout.preferredWidth: Theme.tabIcon
@@ -187,13 +185,22 @@ Item {
                         }
                     }
                     Text {
+                        Layout.fillWidth: true
                         text: row.entry.marker
+                        elide: Text.ElideRight
                         color: Theme.ink
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.labelSize
                     }
                     ProgressLine { fraction: row.entry.progress; accent: row.accent }
                 }
+            }
+            Text {
+                visible: row.entry.showSize
+                text: row.entry.sizeText
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelSize
             }
         }
     }

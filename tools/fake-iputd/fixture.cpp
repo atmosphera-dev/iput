@@ -301,7 +301,8 @@ Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool
             row.insert(u"progress"_s, 0.4);
         }
     }
-    return presentRows(itemView(tracks, stagingPlaylists(tracks), {}, view, query));
+    return presentRows(itemView(tracks, stagingPlaylists(tracks), {}, view, query),
+                       RowSurface::Staging);
 }
 
 Rows FakeDevice::BrowseStaging(const QString &view, const QVariantMap &query, QString &summary) {
@@ -908,7 +909,7 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
                 row.insert(u"artwork"_s, track->value(u"artwork"_s));
         }
     }
-    return presentRows(rows, m_settings.value(u"libraryFolders"_s).toArray());
+    return presentRows(rows, RowSurface::Library, m_settings.value(u"libraryFolders"_s).toArray());
 }
 
 Rows FakeService::BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary) {
