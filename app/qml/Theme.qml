@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma Singleton
+import QtQuick
+
+QtObject {
+    readonly property bool dark: Application.styleHints.colorScheme === Qt.ColorScheme.Dark
+    readonly property color rail: "#1E222B" // --rail
+    readonly property color railInk: "#F2F4F7" // --rail-ink
+    readonly property color railMuted: "#A9B1BC" // --rail-ink2
+    readonly property color railRule: "#343A46" // --rail-rule
+    readonly property color railEdge: "#2E333D" // .dark .rail
+    readonly property color orange: "#FF5000" // --orange
+    readonly property color appSelected: "#2C313B" // .src.app.sel
+    readonly property color deviceSelected: "#2A3B4A" // --acc-rail
+    readonly property color canvas: dark ? "#0D0E12" : "#E8ECEF" // --canvas
+    readonly property color page: dark ? "#14161C" : "#F7F8FA" // --page
+    readonly property color ink: dark ? "#F2F4F7" : "#1E222B" // --ink
+    readonly property color muted: dark ? "#A2A9B4" : "#58606C" // --ink2
+    readonly property color rule: dark ? "#252932" : "#D6DCE1" // --rule
+    readonly property color ruleStrong: dark ? "#3E444F" : "#ADB5BE" // --rule2
+    readonly property color hover: dark ? "#1C1F27" : "#EBEEF1" // --hover
+    readonly property color field: dark ? "#191C23" : "#FFFFFF" // --field
+    readonly property color off: dark ? "#5B626D" : "#9199A3" // --off
+    readonly property color buttonLine: dark ? "#3E444F" : "#B8C1CA" // --btn-line
+    readonly property color quietLine: dark ? "#41566A" : "#A4BFD0" // --btn-line2
+    readonly property color music: dark ? "#8297A9" : "#35495A" // --mu
+    readonly property color free: dark ? "#252932" : "#DCE2E7" // --free
+    readonly property color sky: "#79C6EE" // --acc, --ipod-body
+    readonly property color wheel: "#F7F9FB" // --ipod-wheel
+    readonly property color skyInk: "#0B2433" // --on-acc
+    readonly property color accentLine: "#5DAED7" // --acc-line
+    readonly property color accentRing: "#3885AA" // --acc-ring
+    readonly property color accentDarkInk: "#000000" // contrast fallback to --on-acc
+    readonly property color accentLightInk: "#FFFFFF" // contrast fallback to --on-acc
+    readonly property real accentTintOpacity: dark ? 0.17 : 0.24 // --acc-tint
+    readonly property color podEdge: "#4C8DB1" // --ipod-edge
+    readonly property color podDarkEdge: "#6A6E77" // .test --ipod-edge
+    readonly property color podGlyph: "#9AA3AC" // --ipod-glyph
+    readonly property color podScreen: "#E3EBF1" // --ipod-screen
+    readonly property color podOff: "#2A2F37" // disconnected --ipod-screen
+    readonly property color podBezel: "#15171B" // #ipod screen surround
+    readonly property color podMiniScreen: "#1C1F25" // #ipod-mini screen
+    readonly property color menuBar: "#C9D2DA" // #scr-menu title strip
+    readonly property color menuTitle: "#6E7A86" // #scr-menu title
+    readonly property color menuGlyph: "#8E99A4" // #scr-menu lines
+    readonly property color syncGlyph: "#56626E" // #scr-sync glyph
+    readonly property color undoLine: "#66FFFFFF" // .undo .rbtn
+    readonly property color swatchEdge: "#33000000" // .sw
+    readonly property color letterbox: "#111317" // .fopt letterbox
+    readonly property color clear: "transparent"
+
+    readonly property string fontFamily: "Liberation Sans" // body font-family
+    readonly property int titleSize: 32 // h1
+    readonly property real titleTracking: -1.12 // h1 letter-spacing
+    readonly property int brandSize: 21 // .brand
+    readonly property int statusSize: 17 // .line, .tabrow h2
+    readonly property int headerButtonSize: 16 // .hbtn
+    readonly property int bodySize: 15 // .src .nn, .t1, .tab, .fr
+    readonly property int labelSize: 14 // .legend, .rbtn, .t2 (rounded)
+    readonly property int smallSize: 13 // .src .ns, .tab .n
+    readonly property int tinySize: 11 // .gh, .opt .pm
+    readonly property int swatchTextSize: 12 // .opt .pn (rounded)
+
+    readonly property int windowWidth: 1280 // .win
+    readonly property int windowHeight: 800 // .win
+    readonly property int minimumWidth: 1100 // desktop layout: preserve authored columns
+    readonly property int minimumHeight: 600 // desktop layout: list remains scrollable
+    readonly property int railWidth: 176 // .win grid-template-columns
+    readonly property real railDeviceShare: 0.55 // allow many devices to scroll without hiding Settings
+    readonly property int brandIcon: 30 // .brand svg
+    readonly property int railIcon: 26 // .src .ico, .src .mini
+    readonly property int railMiniHeight: 42 // .src .mini
+    readonly property int brandTop: 26 // .brand
+    readonly property int bandTop: 22 // .band
+    readonly property int sourceTop: 16 // .src
+    readonly property int sourceBottom: 14 // .src
+    readonly property int railDividerInset: 24 // .rail hr
+    readonly property int accentBar: 4 // .src.sel
+    readonly property int tabBar: 3 // .tab.on
+    readonly property int ruleWidth: 1 // .band, .row, .frow
+    readonly property int outlineWidth: 2 // .sw.on
+    readonly property int contentInset: 44 // .band, .tabrow
+    readonly property int listInset: 32 // .list
+    readonly property int pageBottom: 20 // .band.pagehead, .undo, .sbody
+    readonly property int bandGap: 36 // .band
+    readonly property int legendGap: 21 // .legend
+    readonly property int tabGap: 28 // .tabrow
+    readonly property int toolWidth: 132 // .band
+    readonly property int diagramHeight: 226 // .diagram
+    readonly property int previewHeight: 262 // .preview .diagram
+    readonly property int diagramWidthUnits: 140 // #dia-plugged viewBox
+    readonly property int diagramHeightUnits: 262 // #dia-plugged viewBox
+    readonly property int miniWidthUnits: 20 // #ipod-mini viewBox
+    readonly property int miniHeightUnits: 32 // #ipod-mini viewBox
+    readonly property int menuFontSize: 6 // #ipod MENU text (rounded)
+    readonly property real menuTracking: 0.4 // #ipod MENU text
+    readonly property int menuWidth: 120 // #ipod viewBox
+    readonly property real menuBaseline: 117.5 // #ipod MENU text baseline
+    readonly property int podInsetX: 10 // #dia-plugged use x
+    readonly property int podInsetY: 2 // #dia-plugged use y
+    readonly property int screenProgressX: 27 // #scr-sync progress x
+    readonly property int screenProgressY: 66 // #scr-sync progress y
+    readonly property int screenProgressWidth: 66 // #scr-sync progress width
+    readonly property int screenProgressHeight: 5 // #scr-sync progress height
+    readonly property real screenProgressRadius: 2.5 // #scr-sync progress rx
+    readonly property int dot: 11 // .line.dot::before, .key::before
+    readonly property int meterHeight: 12 // .meter
+    readonly property int meterTop: 23 // .meter
+    readonly property int meterRadius: 4 // .meter
+    readonly property int progressHeight: 6 // .pb
+    readonly property int progressWidth: 56 // .pb
+    readonly property int statusProgressWidth: 160 // .line .pb
+    readonly property int largeButton: 42 // .hbtn
+    readonly property int buttonHeight: 35 // .rbtn, .input
+    readonly property int buttonRadius: 7 // .hbtn, .rbtn
+    readonly property int buttonPadding: 13 // .rbtn
+    readonly property int headerPadding: 15 // .hbtn, .tab vertical
+    readonly property real disabledOpacity: 0.42 // .hbtn.dis
+    readonly property real offlineOpacity: 0.45 // .frow.offl
+    readonly property real staleOpacity: 0.55 // .meter.stale
+    readonly property int icon: 20 // .icon, .frow svg
+    readonly property int tabIcon: 18 // .tab svg, .st .b
+    readonly property int markerIcon: 16 // .st svg.f
+    readonly property int markerGlyph: 12 // .st .b svg
+    readonly property int tabMiniWidth: 14 // .tab svg.m
+    readonly property int tabMiniHeight: 22 // .tab svg.m
+    readonly property int pickerMiniWidth: 16 // .hbtn .mini
+    readonly property int pickerMiniHeight: 26 // .hbtn .mini
+    readonly property int rowPadding: 12 // .row, .st, .tab
+    readonly property int rowGap: 16 // .row
+    readonly property int rowRadius: 6 // .row.hov
+    readonly property int thumbWidth: 64 // .thumb
+    readonly property int thumbHeight: 36 // .thumb
+    readonly property int coverSize: 48 // .cover
+    readonly property int artRadius: 3 // .thumb, .cover
+    readonly property int videoMeasure: 52 // .row
+    readonly property int groupMeasure: 96 // .row.alb, .row.pl
+    readonly property int videoSlot: 196 // .row
+    readonly property int groupSlot: 220 // .row.alb, .row.pl
+    readonly property int markerHeight: 28 // .st
+    readonly property int markerRadius: 14 // .st
+    readonly property int undoRadius: 8 // .undo
+    readonly property int undoInset: 18 // .undo
+    readonly property int undoPadding: 7 // .undo
+    readonly property int folderTitleWidth: 130 // .frow
+    readonly property int settingsLabelWidth: 170 // .fr
+    readonly property int settingsPreviewWidth: 200 // .sbody
+    readonly property int settingsGap: 40 // .sbody
+    readonly property int nameWidth: 320 // .input
+    readonly property int frameWidth: 120 // .fopt svg
+    readonly property int frameHeight: 90 // .fopt svg
+    readonly property int radioHeight: 32 // .ro
+    readonly property int swatch: 28 // .sw
+    readonly property int swatchOption: 64 // .opt
+    readonly property int hairGap: 2 // .tx, .tabs, .meter
+    readonly property int tinyGap: 4 // .src
+    readonly property int smallGap: 6 // .key, .picker
+    readonly property int gap: 8 // .acts, .line, .frow vertical
+    readonly property int mediumGap: 10 // .tools, .ro, .grp
+    readonly property int largeGap: 14 // .folders, .slot, .undo
+    readonly property int summaryBottom: 9 // .lhead bottom padding
+    readonly property int zero: 0
+
+    readonly property string assets: "qrc:/iput/assets/"
+    readonly property var mediaTabs: [
+        { key: "playlists", title: "Playlists", icon: "playlist" },
+        { key: "artists", title: "Artists", icon: "person" },
+        { key: "albums", title: "Albums", icon: "disc" },
+        { key: "songs", title: "Songs", icon: "note" },
+        { key: "music-videos", title: "Music Videos", icon: "film" }
+    ]
+}

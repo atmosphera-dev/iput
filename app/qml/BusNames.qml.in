@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma Singleton
+import QtQml
+
+QtObject {
+    readonly property string service: "@IPUT_SERVICE_NAME@"
+    readonly property string rootInterface: "@IPUT_SERVICE_NAME@"
+    readonly property string root: "@IPUT_ROOT_PATH@"
+    readonly property string devices: "@IPUT_DEVICES_PATH@"
+    readonly property string jobs: "@IPUT_JOBS_PATH@"
+    readonly property string device: "@IPUT_DEVICE_INTERFACE@"
+    readonly property string job: "@IPUT_JOB_INTERFACE@"
+    readonly property string busDaemon: "org.freedesktop.DBus"
+    readonly property string busDaemonPath: "/org/freedesktop/DBus"
+    readonly property string introspectable: "org.freedesktop.DBus.Introspectable"
+    readonly property string properties: "org.freedesktop.DBus.Properties"
+}

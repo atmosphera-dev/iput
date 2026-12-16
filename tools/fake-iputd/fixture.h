@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "job-object.h"
+
+using iput::daemon::BusObject;
+using iput::daemon::DeviceState;
+using iput::daemon::JobObject;
+using iput::daemon::Result;
+using iput::daemon::Rows;
+
+class FakeService;
+
+class FakeDevice : public BusObject {
+    Q_OBJECT
+public:
+    FakeDevice(FakeService *service, const QDBusConnection &bus, bool blue, const QString &state);
+    Rows ListStaging(const QString &view, const QVariantMap &query);
+    Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);
+    QDBusObjectPath Stage(const QStringList &ids);
+    QDBusObjectPath StagePaths(const QStringList &);
+    QDBusObjectPath Unstage(const QStringList &ids);
+    void UndoUnstage(const QString &token);
+    QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
+    QDBusObjectPath Sync();
+    QDBusObjectPath Eject();
+    QDBusObjectPath Backup();
+    Rows ListBackups();
+    QDBusObjectPath Restore(const QString &);
+    QString GetSettings(QString &revision);
+    QString UpdateSettings(const QString &expected, const QString &patch);
+    void Forget();
+    Rows libraryRows(Rows rows) const;
+
+signals:
+    void StagingChanged();
+    void LibraryTargetChanged();
+
+private:
+    struct Mutation {
+        JobObject *object;
+        std::function<Result(JobObject *)> run;
+    };
+    struct Removed {
+        Rows tracks;
+        QList<iput::core::LibraryPlaylist> playlists;
+    };
+    void updateSettings();
+    void updateDisplay();
+    void changedStaging();
+    void syncTick(JobObject *job, const QStringList &paths, uint done);
+    void finishSync(JobObject *job, const Result &result);
+    Rows stagingPlaylists(const Rows &tracks) const;
+    Rows stagingView(const QString &view, const QVariantMap &query, bool browse);
+    QDBusObjectPath mutation(const QString &kind, std::function<Result(JobObject *)> run, bool eject = false);
+    void drainQueue();
+    Result stageItems(const QStringList &ids);
+    Result unstageItems(const QStringList &ids, JobObject *job);
+    Result saveItems(const QStringList &ids, const QString &folder);
+    Result ejectNow();
+    void unsupported();
+
+    FakeService *m_service;
+    QJsonObject m_settings;
+    Rows m_tracks;
+    QList<iput::core::LibraryPlaylist> m_playlists;
+    QMap<QString, Removed> m_savedRows;
+    QMap<QString, QString> m_playlistLinks;
+    QMap<QString, QStringList> m_syncedPlaylists;
+    QQueue<Mutation> m_queue;
+    uint m_revision = 1, m_nextUndo = 0;
+    DeviceState m_state = DeviceState::Disconnected;
+    QString m_removedTitle, m_undoToken, m_copying;
+    QSet<QString> m_added;
+    JobObject *m_active = nullptr;
+    bool m_ejectQueued = false;
+};
+
+class FakeService : public iput::daemon::ManagedRoot {
+    Q_OBJECT
+public:
+    explicit FakeService(const QDBusConnection &bus, int retentionMs = iput::daemon::jobRetentionMs);
+    bool start(const QString &state);
+    JobObject *startJob(const QString &kind, const QDBusObjectPath &device);
+    void finishJob(JobObject *job, const Result &result = {});
+    const iput::core::LibrarySnapshot &library() const { return m_library; }
+    QString artwork(const QString &id) const { return m_artwork.value(id); }
+    QString saveTrack(const QVariantMap &row, const QString &folder);
+
+    QString GetSettings(QString &revision);
+    QString UpdateSettings(const QString &expected, const QString &patch);
+    QDBusObjectPath AddLibraryFolder(const QString &path, const QString &kind);
+    void RemoveLibraryFolder(const QString &path);
+    Rows ListLibrary(const QString &view, const QVariantMap &query);
+    Rows BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary);
+    QDBusObjectPath RescanLibrary();
+
+signals:
+    void SettingsChanged(const QString &revision);
+    void LibraryChanged();
+    void DeviceAdded(const QDBusObjectPath &device);
+    void DeviceRemoved(const QDBusObjectPath &device);
+    void JobAdded(const QDBusObjectPath &job);
+
+private:
+    void updateRoot();
+    void seedLibrary();
+    void applyFolderSettings();
+    Rows libraryView(const QString &view, const QVariantMap &query, bool browse);
+
+    QList<QDBusObjectPath> m_devices, m_jobs;
+    QMap<QString, FakeDevice *> m_byGuid;
+    iput::core::LibrarySnapshot m_library;
+    QMap<QString, QString> m_artwork;
+    QJsonObject m_settings;
+    uint m_revision = 1, m_nextJob = 0;
+    int m_retentionMs;
+};

@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Templates as T
+import QtQuick.Controls.impl as Impl
+import QtQuick.Layouts
+import IPut.App
+
+T.Button {
+    id: control
+    property bool large: false
+    property bool quiet: false
+    property bool keyboardCurrent: false
+    property color surface: quiet ? Theme.clear : Theme.field
+    property color foreground: Theme.ink
+    property color edge: quiet ? Theme.quietLine : Theme.buttonLine
+
+    implicitWidth: implicitContentWidth + leftPadding + rightPadding
+    implicitHeight: large ? Theme.largeButton : Theme.buttonHeight
+    leftPadding: large ? Theme.headerPadding : Theme.buttonPadding
+    rightPadding: leftPadding
+    hoverEnabled: true
+    opacity: enabled ? 1 : Theme.disabledOpacity
+    font.family: Theme.fontFamily
+    font.pixelSize: large ? Theme.headerButtonSize : Theme.labelSize
+    icon.width: Theme.icon
+    icon.height: Theme.icon
+
+    background: Rectangle {
+        color: control.surface
+        radius: Theme.buttonRadius
+        border.width: control.visualFocus || control.keyboardCurrent || control.checked ? Theme.outlineWidth : Theme.ruleWidth
+        border.color: control.visualFocus || control.keyboardCurrent ? Theme.orange : control.checked ? Theme.ink : control.edge
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.buttonRadius
+            color: Theme.ink
+            opacity: Theme.accentTintOpacity
+            visible: control.down || control.hovered
+        }
+    }
+
+    contentItem: Item {
+        implicitWidth: content.implicitWidth
+        implicitHeight: content.implicitHeight
+        RowLayout {
+            id: content
+            anchors.centerIn: parent
+            spacing: Theme.gap
+            Impl.IconImage {
+                source: control.icon.source
+                color: control.foreground
+                Layout.preferredWidth: control.icon.width
+                Layout.preferredHeight: control.icon.height
+                visible: source.toString() !== "" && control.display !== T.AbstractButton.TextOnly
+            }
+            Text {
+                text: control.text
+                color: control.foreground
+                font: control.font
+                visible: control.display !== T.AbstractButton.IconOnly
+            }
+        }
+    }
+
+    Keys.onReturnPressed: control.click()
+    Keys.onEnterPressed: control.click()
+}

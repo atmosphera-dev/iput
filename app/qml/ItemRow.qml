@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls.impl as Impl
+import QtQuick.Layouts
+import IPut.App
+
+Item {
+    id: row
+    required property var entry
+    required property color accent
+    required property bool highlighted
+    property bool hasTarget: true
+    property bool hasDestination: true
+    property bool library: false
+    property bool lightAccentText: false
+    property bool opensGroup: false
+    property string addText
+    signal picked()
+    signal addRequested()
+    signal removeRequested()
+    signal saveRequested(string itemId)
+    implicitHeight: layout.implicitHeight
+    readonly property bool reveal: hover.hovered || highlighted || activeFocus
+    readonly property color onAccent: accent === Theme.sky ? Theme.skyInk
+        : lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
+
+    function activate() {
+        if (opensGroup)
+            picked()
+        else if (addButton.visible && addButton.enabled)
+            addButton.click()
+        else if (saveButton.visible && saveButton.enabled)
+            saveButton.forceActiveFocus(Qt.TabFocusReason)
+        else if (removeButton.visible)
+            removeButton.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    HoverHandler { id: hover }
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: row.opensGroup ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: row.picked()
+    }
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.hover
+        radius: Theme.rowRadius
+        visible: row.reveal
+    }
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: Theme.ruleWidth
+        color: Theme.rule
+        visible: !row.reveal
+    }
+    RowLayout {
+        id: layout
+        anchors.fill: parent
+        spacing: Theme.rowGap
+
+        Rectangle {
+            Layout.leftMargin: Theme.rowPadding
+            Layout.topMargin: Theme.gap
+            Layout.bottomMargin: Theme.gap
+            Layout.preferredWidth: row.entry.video ? Theme.thumbWidth : Theme.coverSize
+            Layout.preferredHeight: row.entry.video ? Theme.thumbHeight : Theme.coverSize
+            color: Theme.free
+            radius: Theme.artRadius
+            Image {
+                id: art
+                anchors.fill: parent
+                source: row.entry.image
+                fillMode: Image.PreserveAspectCrop
+                clip: true
+                asynchronous: true
+            }
+            Impl.IconImage {
+                anchors.centerIn: parent
+                width: Theme.icon
+                height: Theme.icon
+                color: Theme.muted
+                visible: art.status !== Image.Ready
+                source: Theme.assets + (row.entry.video ? "i-film.svg" : "i-disc.svg")
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.hairGap
+            Text {
+                Layout.fillWidth: true
+                text: row.entry.title
+                elide: Text.ElideRight
+                color: row.entry.state === "will-be-removed" ? Theme.muted : Theme.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodySize
+                font.bold: true
+                font.strikeout: row.entry.state === "will-be-removed"
+            }
+            Text {
+                Layout.fillWidth: true
+                text: row.entry.subtitle
+                visible: text !== ""
+                elide: Text.ElideRight
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelSize
+            }
+        }
+        RowLayout {
+            spacing: Theme.gap
+            ActionButton {
+                id: saveButton
+                visible: !row.library && row.reveal && row.entry.save
+                enabled: row.hasTarget && row.hasDestination
+                text: "Save to library..."
+                onClicked: row.saveRequested(row.entry.id)
+            }
+            ActionButton {
+                id: removeButton
+                visible: !row.library && row.reveal && row.entry.remove
+                enabled: row.hasTarget
+                text: "Remove"
+                quiet: true
+                onClicked: row.removeRequested()
+            }
+        }
+        Text {
+            Layout.preferredWidth: row.entry.video ? Theme.videoMeasure : Theme.groupMeasure
+            text: row.entry.countText || row.entry.durationText
+            horizontalAlignment: Text.AlignRight
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelSize
+        }
+        RowLayout {
+            Layout.preferredWidth: row.entry.video ? Theme.videoSlot : Theme.groupSlot
+            Layout.rightMargin: Theme.rowPadding
+            spacing: Theme.largeGap
+            Item { Layout.fillWidth: true }
+            ActionButton {
+                id: addButton
+                visible: row.library && row.hasTarget && row.entry.add
+                enabled: visible
+                text: row.addText
+                onClicked: row.addRequested()
+            }
+            Text {
+                visible: row.entry.marker === ""
+                text: row.entry.sizeText
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelSize
+            }
+            Rectangle {
+                visible: row.entry.marker !== ""
+                implicitWidth: marker.implicitWidth + Theme.rowPadding * 2
+                implicitHeight: Theme.markerHeight
+                radius: Theme.markerRadius
+                color: row.entry.state === "will-be-added" ? Qt.alpha(row.accent, Theme.accentTintOpacity) : Theme.clear
+                border.width: row.entry.state === "will-be-removed" || row.entry.state === "not-in-library" ? Theme.ruleWidth : Theme.zero
+                border.color: Theme.ruleStrong
+                RowLayout {
+                    id: marker
+                    anchors.centerIn: parent
+                    spacing: Theme.gap
+                    Rectangle {
+                        Layout.preferredWidth: Theme.tabIcon
+                        Layout.preferredHeight: Theme.tabIcon
+                        radius: Theme.markerRadius
+                        color: row.entry.markerIcon === "plus" ? row.accent
+                            : row.entry.markerIcon === "minus" ? Theme.muted : Theme.clear
+                        border.width: row.entry.markerIcon === "check" ? Theme.ruleWidth : Theme.zero
+                        border.color: row.accent
+                        Impl.IconImage {
+                            anchors.centerIn: parent
+                            width: Theme.markerGlyph
+                            height: Theme.markerGlyph
+                            source: row.entry.markerIcon ? Theme.assets + "i-" + row.entry.markerIcon + ".svg" : ""
+                            color: row.entry.markerIcon === "plus" ? row.onAccent
+                                : row.entry.markerIcon === "minus" ? Theme.page : Theme.muted
+                        }
+                    }
+                    Text {
+                        text: row.entry.marker
+                        color: Theme.ink
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.labelSize
+                    }
+                    ProgressLine { fraction: row.entry.progress; accent: row.accent }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,721 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "fixture.h"
+#include "fake_device_adaptor.h"
+#include "fake_root_adaptor.h"
+#include "presentation.h"
+#include "staging/staging_path.h"
+
+#include <QCryptographicHash>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTimer>
+#include <algorithm>
+#include <utility>
+
+using namespace Qt::StringLiterals;
+using namespace iput::daemon;
+using namespace iput::core;
+
+namespace {
+constexpr auto BlueGuid = "000A270021000001";
+constexpr auto TestGuid = "000A270021000002";
+const auto music = u"/home/demo/Music"_s;
+const auto nas = u"/mnt/NAS/Video/Music videos"_s;
+const Result notSimulated{u"Failed"_s, u"not simulated"_s};
+
+QString json(const QJsonObject &object) {
+    return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
+Result updateFixtureSettings(QJsonObject &settings, uint &revision, const QString &expected,
+                             const QString &patch, bool (*valid)(const QJsonObject &)) {
+    if (expected != QString::number(revision))
+        return {u"Conflict"_s, u"Settings revision changed"_s};
+    const auto document = QJsonDocument::fromJson(patch.toUtf8());
+    if (!document.isObject())
+        return {u"InvalidArgument"_s, u"Expected a JSON merge patch object"_s};
+    const auto next = mergePatch(settings, document.object()).toObject();
+    if (!valid(next))
+        return {u"InvalidArgument"_s, u"Invalid setting"_s};
+    if (next != settings) {
+        settings = next;
+        ++revision;
+    }
+    return {};
+}
+
+QStringList rowIds(const Rows &rows, const QString &state) {
+    QStringList ids;
+    for (const auto &row : rows) {
+        if (row.value(u"state"_s) == state)
+            ids.append(row.value(u"id"_s).toString());
+    }
+    return ids;
+}
+
+TrackTags tagsFrom(const QVariantMap &row) {
+    TrackTags tags;
+    tags.title = row.value(u"title"_s).toString();
+    tags.album = row.value(u"album"_s).toString();
+    tags.artist = row.value(u"artist"_s).toString();
+    tags.albumArtist = row.value(u"albumArtist"_s).toString();
+    tags.trackNumber = row.value(u"trackNumber"_s).toInt();
+    tags.discNumber = row.value(u"discNumber"_s).toInt();
+    tags.kind = row.value(u"kind"_s) == u"music-video"_s ? MediaKind::MusicVideo : MediaKind::Music;
+    return tags;
+}
+
+bool mounted(DeviceState state) {
+    return state == DeviceState::Ready || state == DeviceState::Syncing || state == DeviceState::Ejecting;
+}
+} // namespace
+
+FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool blue, const QString &state)
+    : BusObject(bus, QString::fromLatin1(iput::dbus::Devices) + (blue ? BlueGuid : TestGuid),
+                QString::fromLatin1(iput::dbus::DeviceInterface), service), m_service(service) {
+    new FakeDeviceAdaptor(this);
+    const auto guid = QString::fromLatin1(blue ? BlueGuid : TestGuid);
+    m_settings = {{u"name"_s, blue ? u"Blue iPod"_s : u"Test iPod"_s},
+                  {u"bodyColor"_s, blue ? u"#79C6EE"_s : u"#26272B"_s},
+                  {u"wheelColor"_s, blue ? u"#F7F9FB"_s : u"#141517"_s}, {u"accent"_s, u"body"_s},
+                  {u"plugAction"_s, u"open"_s}, {u"videoFraming"_s, u"fill"_s}};
+    publish({{u"Guid"_s, guid}, {u"ModelNumber"_s, u"MC297"_s},
+             {u"ModelName"_s, u"iPod Classic (7th generation)"_s}, {u"Serial"_s, u"FAKE"_s},
+             {u"CapacityBytes"_s, 476700000000ULL}, {u"FreeBytes"_s, 161700000000ULL},
+             {u"MusicBytes"_s, 229000000000ULL}, {u"VideoBytes"_s, 86000000000ULL},
+             {u"StagingPath"_s, u"/mock/staging/"_s + guid}, {u"Problems"_s, QVariant::fromValue(Rows{})},
+             {u"LastSync"_s, 0LL}, {u"HasInitialBackup"_s, blue && state != u"disconnected"_s}});
+    if (blue && state != u"disconnected"_s)
+        m_state = deviceTransition(deviceTransition(m_state, DeviceEvent::Attach), DeviceEvent::Prepared);
+    updateSettings();
+    if (blue && !service->library().playlists.isEmpty())
+        stageItems({service->library().playlists.first().path});
+    updateDisplay();
+}
+
+void FakeDevice::updateSettings() {
+    const auto name = m_settings.value(u"name"_s).toString(u"iPod "_s + property("Guid").toString());
+    const auto body = m_settings.value(u"bodyColor"_s).toString(u"#26272B"_s);
+    const auto wheel = m_settings.value(u"wheelColor"_s).toString(u"#141517"_s);
+    const auto choice = m_settings.value(u"accent"_s).toString(u"body"_s);
+    const auto accent = accentColor(body, wheel, choice);
+    publish({{u"Name"_s, name}, {u"BodyColor"_s, body}, {u"WheelColor"_s, wheel}, {u"Accent"_s, choice},
+             {u"PlugAction"_s, m_settings.value(u"plugAction"_s).toString(u"open"_s)},
+             {u"VideoFraming"_s, m_settings.value(u"videoFraming"_s).toString(u"fill"_s)},
+             {u"SettingsRevision"_s, QString::number(m_revision)}, {u"AccentColor"_s, accent},
+             {u"LightAccentText"_s, useLightAccentText(accent)}, {u"AddText"_s, addText(name)}});
+    updateDisplay();
+}
+
+void FakeDevice::updateDisplay() {
+    const auto state = deviceStateName(m_state);
+    const auto active = m_active ? m_active->path() : noObject();
+    const uint done = m_active ? m_active->property("ItemsDone").toUInt() : 0;
+    const uint total = m_active ? m_active->property("ItemsTotal").toUInt() : 0;
+    const auto actions = deviceActions(m_state, mounted(m_state), mounted(m_state),
+        property("HasInitialBackup").toBool(), m_active != nullptr,
+        m_state == DeviceState::Syncing && !m_ejectQueued);
+    const auto adds = rowIds(m_tracks, u"will-be-added"_s).size();
+    const auto removes = rowIds(m_tracks, u"will-be-removed"_s).size();
+    publish({{u"State"_s, state}, {u"ActiveJob"_s, QVariant::fromValue(active)},
+             {u"CanSync"_s, actions.canSync}, {u"CanEject"_s, actions.canEject},
+             {u"StatusText"_s, deviceStatus(state, done, total)},
+             {u"ShortStatusText"_s, deviceStatus(state, done, total, true)},
+             {u"PendingAdds"_s, uint(adds)}, {u"PendingUpdates"_s, 0u}, {u"PendingRemoves"_s, uint(removes)},
+             {u"PlanSummary"_s, planSummary(uint(std::max<qsizetype>(0, adds - m_added.size() - !m_copying.isEmpty())),
+                 0, uint(removes), 0, uint(m_added.size()), !m_copying.isEmpty(), !mounted(m_state))},
+             {u"ConversionProgress"_s, -1.0}, {u"UndoToken"_s, m_undoToken},
+             {u"MusicText"_s, formatSize(property("MusicBytes").toULongLong())},
+             {u"VideoText"_s, formatSize(property("VideoBytes").toULongLong())},
+             {u"FreeText"_s, formatSize(property("FreeBytes").toULongLong())},
+             {u"CapacityText"_s, formatSize(property("CapacityBytes").toULongLong())},
+             {u"LastSyncText"_s, lastSyncText(property("LastSync").toLongLong())},
+             {u"UndoText"_s, m_removedTitle.isEmpty() ? QString() : undoText(m_removedTitle, property("Name").toString())}});
+}
+
+void FakeDevice::changedStaging() {
+    updateDisplay();
+    emit StagingChanged();
+    emit LibraryTargetChanged();
+}
+
+Rows FakeDevice::stagingPlaylists(const Rows &tracks) const {
+    const QDir root(property("StagingPath").toString());
+    QMap<QString, QVariantMap> byPath;
+    for (const auto &track : tracks) {
+        if (track.value(u"state"_s) != u"will-be-removed"_s)
+            byPath.insert(root.filePath(track.value(u"id"_s).toString()), track);
+    }
+    auto rows = playlistRows(m_playlists, byPath, root, false);
+    for (auto &row : rows) {
+        const auto id = row.value(u"id"_s).toString();
+        row.insert(u"libraryIds"_s, m_playlistLinks.keys(id));
+        const auto members = row.value(u"itemIds"_s).toStringList();
+        const bool synced = m_syncedPlaylists.contains(id) && m_syncedPlaylists.value(id) == members
+            && std::all_of(members.cbegin(), members.cend(), [&](const auto &member) {
+                return byPath.value(root.filePath(member)).value(u"synced"_s).toBool();
+            });
+        row.insert(u"synced"_s, synced);
+        row.insert(u"state"_s, synced ? u"none"_s : m_syncedPlaylists.contains(id)
+                                                    ? u"will-be-updated"_s : u"will-be-added"_s);
+    }
+    return rows;
+}
+
+Rows FakeDevice::ListStaging(const QString &view, const QVariantMap &query) {
+    return stagingView(view, query, false);
+}
+
+Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool browse) {
+    if (!validItemRequest(view, query, false, browse)) {
+        sendError({u"InvalidArgument"_s, u"Unknown staging view or invalid query"_s});
+        return {};
+    }
+    auto tracks = withSyncRows(m_tracks, m_copying, m_added);
+    for (auto &row : tracks) {
+        if (row.value(u"state"_s) == u"copying"_s && m_active) {
+            row.insert(u"itemsDone"_s, m_active->property("ItemsDone"));
+            row.insert(u"itemsTotal"_s, m_active->property("ItemsTotal"));
+        }
+    }
+    return presentRows(itemView(tracks, stagingPlaylists(tracks), {}, view, query));
+}
+
+Rows FakeDevice::BrowseStaging(const QString &view, const QVariantMap &query, QString &summary) {
+    const auto rows = stagingView(view, query, true);
+    summary = itemSummary(view, rows);
+    return rows;
+}
+
+Rows FakeDevice::libraryRows(Rows rows) const {
+    auto target = m_tracks;
+    target.removeIf([](const auto &row) { return row.value(u"state"_s) == u"will-be-removed"_s; });
+    target.append(stagingPlaylists(m_tracks));
+    return withLibraryTarget(std::move(rows), target, property("Name").toString());
+}
+
+QDBusObjectPath FakeDevice::mutation(const QString &kind, std::function<Result(JobObject *)> run, bool eject) {
+    auto *object = m_service->startJob(kind, path());
+    if (!object) {
+        sendError({u"Failed"_s, u"Cannot export job"_s});
+        return noObject();
+    }
+    if (eject) {
+        m_ejectQueued = m_active != nullptr;
+        enqueueEject(m_queue, {object, std::move(run)}, m_active);
+    } else {
+        m_queue.enqueue({object, std::move(run)});
+    }
+    updateDisplay();
+    drainQueue();
+    return object->path();
+}
+
+void FakeDevice::drainQueue() {
+    advanceDeviceQueue(m_queue, [this](Mutation next) {
+        m_active = next.object;
+        m_active->start();
+        updateDisplay();
+        const auto result = next.run(m_active);
+        m_active = nullptr;
+        updateDisplay();
+        m_service->finishJob(next.object, result);
+    }, [this](JobObject *job, const Result &result) { m_service->finishJob(job, result); },
+    [this] { return m_active != nullptr; });
+    if (m_queue.isEmpty()) {
+        m_ejectQueued = false;
+        updateDisplay();
+    }
+}
+
+Result FakeDevice::stageItems(const QStringList &ids) {
+    const auto chosen = resolveStageSelection(m_service->library(), ids, false);
+    if (!chosen)
+        return {u"NotFound"_s, u"Select available, supported files indexed in a library folder"_s};
+    QMap<QString, QString> staged;
+    QSet<QString> occupied;
+    for (const auto &row : std::as_const(m_tracks)) {
+        const auto id = row.value(u"id"_s).toString();
+        if (row.value(u"state"_s) != u"will-be-removed"_s) {
+            occupied.insert(id);
+            for (const auto &source : row.value(u"libraryIds"_s).toStringList())
+                staged.insert(source, id);
+        }
+    }
+    for (const auto &item : chosen->items) {
+        if (staged.contains(item.id))
+            continue;
+        const auto id = stagingPathFor(item.tags, item.tags.kind, occupied);
+        auto row = trackRow(id, item.tags, quint64(item.sizeBytes), quint64(item.durationMs), m_service->artwork(item.id));
+        row.insert(u"libraryIds"_s, QStringList{item.id});
+        row.insert(u"state"_s, u"will-be-added"_s);
+        m_tracks = withConvertingTrack(std::move(m_tracks), row);
+        occupied.insert(id);
+        staged.insert(item.id, id);
+    }
+    const QDir root(property("StagingPath").toString());
+    for (const auto &list : std::as_const(m_playlists))
+        occupied.insert(root.relativeFilePath(list.path));
+    for (auto it = chosen->playlists.cbegin(); it != chosen->playlists.cend(); ++it) {
+        auto id = m_playlistLinks.value(it.key());
+        if (!occupied.contains(id))
+            id = stagingPlaylistPath(it->name, occupied);
+        LibraryPlaylist list{root.filePath(id), {}, true, {}};
+        for (const auto &member : it->members)
+            list.content.entries.append({{}, root.filePath(staged.value(member)), {}});
+        m_playlists.removeIf([&list](const auto &old) { return old.path == list.path; });
+        m_playlists.append(list);
+        m_playlistLinks.insert(it.key(), id);
+        occupied.insert(id);
+    }
+    changedStaging();
+    return {};
+}
+
+QDBusObjectPath FakeDevice::Stage(const QStringList &ids) {
+    return mutation(u"stage"_s, [this, ids](JobObject *) { return stageItems(ids); });
+}
+
+Result FakeDevice::unstageItems(const QStringList &ids, JobObject *job) {
+    const QDir root(property("StagingPath").toString());
+    const QSet<QString> requested(ids.cbegin(), ids.cend());
+    Removed removed;
+    for (const auto &row : std::as_const(m_tracks)) {
+        if (requested.contains(row.value(u"id"_s).toString()) && row.value(u"state"_s) != u"will-be-removed"_s)
+            removed.tracks.append(row);
+    }
+    for (const auto &list : std::as_const(m_playlists)) {
+        if (requested.contains(root.relativeFilePath(list.path)))
+            removed.playlists.append(list);
+    }
+    if (removed.tracks.size() + removed.playlists.size() != requested.size())
+        return {u"NotFound"_s, u"Staging item not found"_s};
+    m_tracks.removeIf([&](const auto &row) { return requested.contains(row.value(u"id"_s).toString()); });
+    for (auto row : std::as_const(removed.tracks)) {
+        if (row.value(u"synced"_s).toBool() && mounted(m_state)) {
+            row.insert(u"state"_s, u"will-be-removed"_s);
+            m_tracks.append(row);
+        }
+    }
+    m_playlists.removeIf([&](const auto &list) { return requested.contains(root.relativeFilePath(list.path)); });
+    m_undoToken = QString::number(++m_nextUndo);
+    m_removedTitle = requested.size() != 1 ? u"%1 items"_s.arg(requested.size()) : removed.tracks.isEmpty()
+        ? QFileInfo(removed.playlists.first().path).completeBaseName() : removed.tracks.first().value(u"title"_s).toString();
+    m_savedRows.insert(m_undoToken, removed);
+    job->setUndoToken(m_undoToken);
+    changedStaging();
+    return {};
+}
+
+QDBusObjectPath FakeDevice::Unstage(const QStringList &ids) {
+    if (ids.isEmpty()) {
+        sendError({u"InvalidArgument"_s, u"Select staging items to remove"_s});
+        return noObject();
+    }
+    return mutation(u"unstage"_s, [this, ids](JobObject *job) { return unstageItems(ids, job); });
+}
+
+void FakeDevice::UndoUnstage(const QString &token) {
+    if (m_active) {
+        sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
+        return;
+    }
+    const auto found = m_savedRows.constFind(token);
+    if (found == m_savedRows.cend()) {
+        sendError({u"NotFound"_s, u"Undo token expired or not found"_s});
+        return;
+    }
+    const auto inUse = std::any_of(found->tracks.cbegin(), found->tracks.cend(), [&](const auto &old) {
+        return std::any_of(m_tracks.cbegin(), m_tracks.cend(), [&](const auto &row) {
+            return row.value(u"id"_s) == old.value(u"id"_s) && row.value(u"state"_s) != u"will-be-removed"_s;
+        });
+    }) || std::any_of(found->playlists.cbegin(), found->playlists.cend(), [&](const auto &old) {
+        return std::any_of(m_playlists.cbegin(), m_playlists.cend(), [&](const auto &list) { return list.path == old.path; });
+    });
+    if (inUse) {
+        sendError({u"NotFound"_s, u"A staging destination is already in use"_s});
+        return;
+    }
+    const auto removed = m_savedRows.take(token);
+    for (const auto &row : removed.tracks)
+        m_tracks = withConvertingTrack(std::move(m_tracks), row);
+    m_playlists.append(removed.playlists);
+    if (token == m_undoToken) {
+        m_removedTitle.clear();
+        m_undoToken.clear();
+    }
+    changedStaging();
+}
+
+Result FakeDevice::saveItems(const QStringList &ids, const QString &folder) {
+    for (const auto &id : ids) {
+        const auto found = std::find_if(m_tracks.begin(), m_tracks.end(), [&](const auto &row) {
+            return row.value(u"id"_s) == id && row.value(u"state"_s) != u"will-be-removed"_s;
+        });
+        if (found == m_tracks.end())
+            return {u"NotFound"_s, u"Staging item not found"_s};
+        const auto libraryId = m_service->saveTrack(*found, folder);
+        if (libraryId.isEmpty())
+            return {u"Failed"_s, u"Choose a connected and indexed library folder"_s};
+        auto links = found->value(u"libraryIds"_s).toStringList();
+        if (!links.contains(libraryId))
+            links.append(libraryId);
+        found->insert(u"libraryIds"_s, links);
+        if (found->value(u"state"_s) == u"not-in-library"_s)
+            found->insert(u"state"_s, u"none"_s);
+        changedStaging();
+    }
+    return {};
+}
+
+QDBusObjectPath FakeDevice::SaveToLibrary(const QStringList &ids, const QString &folder) {
+    if (!absolutePath(folder)) {
+        sendError({u"InvalidArgument"_s, u"Expected an absolute library folder path"_s});
+        return noObject();
+    }
+    return mutation(u"save-to-library"_s, [this, ids, folder](JobObject *) { return saveItems(ids, QDir::cleanPath(folder)); });
+}
+
+QDBusObjectPath FakeDevice::Sync() {
+    if (!property("CanSync").toBool()) {
+        sendError(m_active ? Result{u"Busy"_s, u"This iPod already has work in progress"_s}
+                           : Result{u"NotConnected"_s, u"The iPod is not connected"_s});
+        return noObject();
+    }
+    auto *job = m_service->startJob(u"sync"_s, path());
+    if (!job) {
+        sendError({u"Failed"_s, u"Cannot export sync job"_s});
+        return noObject();
+    }
+    m_active = job;
+    job->start();
+    m_state = deviceTransition(m_state, DeviceEvent::Sync);
+    updateDisplay();
+    const auto paths = rowIds(m_tracks, u"will-be-added"_s);
+    QTimer::singleShot(400, this, [this, job, paths] { syncTick(job, paths, 0); });
+    return job->path();
+}
+
+void FakeDevice::syncTick(JobObject *job, const QStringList &paths, uint done) {
+    if (job->cancel->load()) {
+        finishSync(job, cancelled());
+        return;
+    }
+    if (!m_copying.isEmpty())
+        m_added.insert(m_copying);
+    if (done == uint(paths.size())) {
+        finishSync(job, {});
+        return;
+    }
+    m_copying = paths.at(done);
+    const auto track = std::find_if(m_tracks.cbegin(), m_tracks.cend(), [&](const auto &row) {
+        return row.value(u"id"_s) == m_copying;
+    });
+    job->update({track->value(u"title"_s).toString(), done, uint(paths.size())});
+    updateDisplay();
+    emit StagingChanged();
+    QTimer::singleShot(650, this, [this, job, paths, done] { syncTick(job, paths, done + 1); });
+}
+
+void FakeDevice::finishSync(JobObject *job, const Result &result) {
+    m_copying.clear();
+    m_added.clear();
+    if (result.ok()) {
+        m_tracks.removeIf([](const auto &row) { return row.value(u"state"_s) == u"will-be-removed"_s; });
+        for (auto &row : m_tracks) {
+            if (row.value(u"state"_s) == u"will-be-added"_s)
+                row.insert(u"state"_s, u"none"_s);
+            row.insert(u"synced"_s, true);
+        }
+        QMap<QString, QStringList> published;
+        for (const auto &row : stagingPlaylists(m_tracks))
+            published.insert(row.value(u"id"_s).toString(), row.value(u"itemIds"_s).toStringList());
+        m_syncedPlaylists = std::move(published);
+        m_savedRows.clear();
+        m_undoToken.clear();
+        m_removedTitle.clear();
+        publish({{u"LastSync"_s, QDateTime::currentSecsSinceEpoch()}});
+    }
+    m_active = nullptr;
+    m_state = deviceTransition(m_state, DeviceEvent::Prepared);
+    changedStaging();
+    m_service->finishJob(job, result);
+    drainQueue();
+}
+
+Result FakeDevice::ejectNow() {
+    m_state = deviceTransition(m_state, DeviceEvent::Eject);
+    updateDisplay();
+    m_state = deviceTransition(m_state, DeviceEvent::Safe);
+    updateDisplay();
+    return {};
+}
+
+QDBusObjectPath FakeDevice::Eject() {
+    if (!property("CanEject").toBool()) {
+        sendError(m_active ? Result{u"Busy"_s, u"This iPod already has work in progress"_s}
+                           : Result{u"NotConnected"_s, u"The iPod is not connected"_s});
+        return noObject();
+    }
+    return mutation(u"eject"_s, [this](JobObject *) { return ejectNow(); }, true);
+}
+
+void FakeDevice::unsupported() { sendError(notSimulated); }
+QDBusObjectPath FakeDevice::StagePaths(const QStringList &) { unsupported(); return noObject(); }
+QDBusObjectPath FakeDevice::Backup() { unsupported(); return noObject(); }
+Rows FakeDevice::ListBackups() { unsupported(); return {}; }
+QDBusObjectPath FakeDevice::Restore(const QString &) { unsupported(); return noObject(); }
+void FakeDevice::Forget() { unsupported(); }
+
+QString FakeDevice::GetSettings(QString &revision) {
+    revision = QString::number(m_revision);
+    return json(m_settings);
+}
+
+QString FakeDevice::UpdateSettings(const QString &expected, const QString &patch) {
+    const auto result = updateFixtureSettings(m_settings, m_revision, expected, patch, validDeviceSettings);
+    if (!result.ok()) {
+        sendError(result);
+        return {};
+    }
+    const auto previous = property("Name");
+    updateSettings();
+    if (previous != property("Name"))
+        emit LibraryTargetChanged();
+    return QString::number(m_revision);
+}
+
+FakeService::FakeService(const QDBusConnection &bus, int retentionMs)
+    : ManagedRoot(bus), m_retentionMs(retentionMs) {
+    new FakeRootAdaptor(this);
+    seedLibrary();
+}
+
+void FakeService::seedLibrary() {
+    m_settings.insert(u"libraryFolders"_s, QJsonArray{
+        QJsonObject{{u"path"_s, music}, {u"videoKind"_s, u"music-videos"_s}},
+        QJsonObject{{u"path"_s, nas}, {u"videoKind"_s, u"music-videos"_s}}});
+    applyFolderSettings();
+    const auto add = [this](const QString &title, const QString &artist, const QString &album,
+                            const QString &image, uint seconds, quint64 bytes, const QString &folder,
+                            MediaKind kind) {
+        TrackTags tags;
+        tags.title = title;
+        tags.artist = tags.albumArtist = artist;
+        tags.album = album;
+        tags.kind = kind;
+        tags.trackNumber = 1;
+        const auto video = kind == MediaKind::MusicVideo;
+        const auto path = QDir(folder).filePath(title + (video ? u".m4v"_s : u".mp3"_s));
+        const auto bytesKey = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256);
+        const auto id = libraryItemId(bytesKey, path);
+        m_library.items.append({id, path, bytesKey, video ? LibraryKind::MusicVideo : LibraryKind::Music,
+                                tags, qint64(seconds) * 1000, qint64(bytes), folder != nas, folder});
+        m_artwork.insert(id, QDir(IPUT_MOCK_ART).filePath(image + u".svg"_s));
+        return path;
+    };
+    const auto blackmores = u"Blackmore's Night"_s;
+    const auto helene = u"Helene Fischer"_s;
+    const auto first = add(u"Renaissance Faire"_s, blackmores, u"Shadow of the Moon"_s, u"c2"_s,
+                           203, 4300000, music, MediaKind::Music);
+    const auto second = add(u"Shadow of the Moon"_s, blackmores, u"Shadow of the Moon"_s, u"c2"_s,
+                            315, 6900000, music, MediaKind::Music);
+    add(u"Herzbeben"_s, helene, u"Helene Fischer"_s, u"c5"_s, 228, 5000000, music, MediaKind::Music);
+    const auto video = add(u"Atemlos durch die Nacht"_s, helene, {}, u"t4"_s,
+                           218, 35900000, music, MediaKind::MusicVideo);
+    add(u"Under a Violet Moon"_s, blackmores, {}, u"t3"_s, 262, 43100000, nas, MediaKind::MusicVideo);
+    LibraryPlaylist list{QDir(music).filePath(u"for Athena.m3u8"_s), {}, true, music};
+    for (const auto &path : {second, first, second, video})
+        list.content.entries.append({{}, path, {}});
+    m_library.playlists.append(list);
+}
+
+bool FakeService::start(const QString &state) {
+    auto *blue = new FakeDevice(this, m_bus, true, state);
+    auto *test = new FakeDevice(this, m_bus, false, state);
+    if (!blue->exportObject() || !test->exportObject())
+        return false;
+    m_devices = {blue->path(), test->path()};
+    m_byGuid = {{QString::fromLatin1(BlueGuid), blue}, {QString::fromLatin1(TestGuid), test}};
+    connect(blue, &FakeDevice::LibraryTargetChanged, this, &FakeService::LibraryChanged);
+    connect(test, &FakeDevice::LibraryTargetChanged, this, &FakeService::LibraryChanged);
+    addManaged(blue);
+    addManaged(test);
+    updateRoot();
+    if (!exportObject())
+        return false;
+    if (state == u"syncing"_s)
+        blue->Sync();
+    return true;
+}
+
+void FakeService::updateRoot() {
+    publish({{u"ApiVersion"_s, 1u}, {u"State"_s, m_jobs.isEmpty() ? u"idle"_s : u"busy"_s},
+             {u"DiscoveryState"_s, discoveryState(true)}, {u"DiscoveryText"_s, discoveryText(true)},
+             {u"LibrarySummary"_s, librarySummary(m_library.folders.size())},
+             {u"SettingsRevision"_s, QString::number(m_revision)},
+             {u"Devices"_s, QVariant::fromValue(m_devices)}, {u"Jobs"_s, QVariant::fromValue(m_jobs)}});
+}
+
+JobObject *FakeService::startJob(const QString &kind, const QDBusObjectPath &device) {
+    auto *job = new JobObject(m_bus, ++m_nextJob, kind, device, [] {}, this);
+    if (!job->exportObject()) {
+        delete job;
+        return nullptr;
+    }
+    addManaged(job);
+    m_jobs.append(job->path());
+    updateRoot();
+    emit JobAdded(job->path());
+    return job;
+}
+
+void FakeService::finishJob(JobObject *job, const Result &result) {
+    job->finish(result);
+    m_jobs.removeOne(job->path());
+    updateRoot();
+    retireManaged(job, m_retentionMs);
+}
+
+QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
+    const auto target = std::find_if(m_library.folders.cbegin(), m_library.folders.cend(),
+        [&](const auto &item) { return item.available && item.path == folder; });
+    if (target == m_library.folders.cend())
+        return {};
+    auto tags = tagsFrom(row);
+    auto naming = tags;
+    naming.albumArtist = tags.artist;
+    const auto typed = stagingPathFor(naming, tags.kind);
+    const auto prefix = typed.left(typed.indexOf(u'/') + 1);
+    const auto path = QDir(folder).filePath(typed.mid(prefix.size()));
+    const auto hash = QCryptographicHash::hash(row.value(u"id"_s).toString().toUtf8(), QCryptographicHash::Sha256);
+    const auto id = libraryItemId(hash, path);
+    if (std::none_of(m_library.items.cbegin(), m_library.items.cend(), [&](const auto &item) { return item.id == id; })) {
+        const auto kind = tags.kind == MediaKind::Music ? LibraryKind::Music : target->videoKind;
+        m_library.items.append({id, path, hash, kind, tags, row.value(u"durationMs"_s).toLongLong(),
+                                row.value(u"sizeBytes"_s).toLongLong(), true, folder});
+        m_artwork.insert(id, row.value(u"artwork"_s).toString());
+    }
+    return id;
+}
+
+QString FakeService::GetSettings(QString &revision) {
+    revision = QString::number(m_revision);
+    return json(m_settings);
+}
+
+void FakeService::applyFolderSettings() {
+    m_library.folders.clear();
+    const auto folders = m_settings.value(u"libraryFolders"_s).toArray();
+    for (const auto &entry : folders) {
+        const auto config = entry.toObject();
+        const auto path = config.value(u"path"_s).toString();
+        m_library.folders.append({path, config.value(u"videoKind"_s) == u"movies"_s
+                                  ? LibraryKind::Movie : LibraryKind::MusicVideo, path != nas});
+    }
+    const auto missing = [this](const auto &item) {
+        return std::none_of(m_library.folders.cbegin(), m_library.folders.cend(),
+                            [&](const auto &folder) { return folder.path == item.folder; });
+    };
+    m_library.items.removeIf(missing);
+    m_library.playlists.removeIf(missing);
+}
+
+QString FakeService::UpdateSettings(const QString &expected, const QString &patch) {
+    const auto before = m_revision;
+    const auto folders = m_settings.value(u"libraryFolders"_s);
+    const auto result = updateFixtureSettings(m_settings, m_revision, expected, patch, validAppSettings);
+    if (!result.ok()) {
+        sendError(result);
+        return {};
+    }
+    applyFolderSettings();
+    updateRoot();
+    if (before != m_revision)
+        emit SettingsChanged(QString::number(m_revision));
+    if (folders != m_settings.value(u"libraryFolders"_s))
+        emit LibraryChanged();
+    return QString::number(m_revision);
+}
+
+QDBusObjectPath FakeService::AddLibraryFolder(const QString &path, const QString &kind) {
+    if (!absolutePath(path) || (kind != u"music-videos"_s && kind != u"movies"_s)) {
+        sendError({u"InvalidArgument"_s, u"Expected an absolute path and music-videos or movies"_s});
+        return noObject();
+    }
+    const auto clean = QDir::cleanPath(path);
+    auto folders = m_settings.value(u"libraryFolders"_s).toArray();
+    for (qsizetype i = folders.size(); i > 0; --i) {
+        if (folders.at(i - 1).toObject().value(u"path"_s) == clean)
+            folders.removeAt(i - 1);
+    }
+    folders.append(QJsonObject{{u"path"_s, clean}, {u"videoKind"_s, kind}});
+    UpdateSettings(QString::number(m_revision), json({{u"libraryFolders"_s, folders}}));
+    return RescanLibrary();
+}
+
+void FakeService::RemoveLibraryFolder(const QString &path) {
+    if (!absolutePath(path)) {
+        sendError({u"InvalidArgument"_s, u"Expected an absolute path"_s});
+        return;
+    }
+    QJsonArray folders;
+    const auto clean = QDir::cleanPath(path);
+    for (const auto &entry : m_settings.value(u"libraryFolders"_s).toArray()) {
+        if (entry.toObject().value(u"path"_s) != clean)
+            folders.append(entry);
+    }
+    UpdateSettings(QString::number(m_revision), json({{u"libraryFolders"_s, folders}}));
+}
+
+QDBusObjectPath FakeService::RescanLibrary() {
+    auto *job = startJob(u"scan"_s, noObject());
+    if (!job) {
+        sendError({u"Failed"_s, u"Cannot export scan job"_s});
+        return noObject();
+    }
+    job->start();
+    QTimer::singleShot(0, job, [this, job] {
+        finishJob(job, job->cancel->load() ? cancelled() : Result{});
+    });
+    return job->path();
+}
+
+Rows FakeService::ListLibrary(const QString &view, const QVariantMap &query) {
+    return libraryView(view, query, false);
+}
+
+Rows FakeService::libraryView(const QString &view, const QVariantMap &query, bool browse) {
+    if (!validItemRequest(view, query, true, browse)) {
+        sendError({u"InvalidArgument"_s, u"Unknown library view or invalid query"_s});
+        return {};
+    }
+    const auto *device = m_byGuid.value(queryDeviceGuid(query.value(u"device"_s)));
+    if (query.contains(u"device"_s) && !device) {
+        sendError({u"NotFound"_s, u"The selected iPod is not known"_s});
+        return {};
+    }
+    Rows tracks;
+    QMap<QString, QVariantMap> byPath;
+    for (const auto &item : m_library.items) {
+        if (item.kind == LibraryKind::Movie)
+            continue;
+        const auto row = libraryTrackRow(item, item.available ? artwork(item.id) : QString());
+        tracks.append(row);
+        byPath.insert(item.path, row);
+    }
+    auto lists = playlistRows(m_library.playlists, byPath, QDir(), true);
+    if (device) {
+        tracks = device->libraryRows(std::move(tracks));
+        lists = device->libraryRows(std::move(lists));
+    }
+    return presentRows(itemView(tracks, lists, libraryFolderRows(m_library), view, query, true),
+                       m_settings.value(u"libraryFolders"_s).toArray());
+}
+
+Rows FakeService::BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary) {
+    const auto rows = libraryView(view, query, true);
+    summary = itemSummary(view, rows);
+    return rows;
+}

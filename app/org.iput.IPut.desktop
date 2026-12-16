@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=iPut
+Comment=Sync music and music videos to an iPod
+Exec=iput-app
+Icon=@IPUT_APP_ID@
+DBusActivatable=true
+Categories=AudioVideo;Audio;
+Terminal=false

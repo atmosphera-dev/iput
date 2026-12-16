@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[D-BUS Service]
+Name=@IPUT_APP_ID@
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/iput-app"

@@ -5,3 +5,11 @@ foreach(unit IN ITEMS logic sync presentation device_queue)
     target_link_libraries(tst_daemon_${unit} PRIVATE iput-daemon Qt6::Test)
     add_test(NAME iput-daemon-${unit} COMMAND tst_daemon_${unit})
 endforeach()
+
+if(DBUS_RUN_SESSION)
+    add_executable(tst_fake_iputd tst_fake_iputd.cpp)
+    set_target_properties(tst_fake_iputd PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_fake_iputd PRIVATE iput-fake-fixture Qt6::Test)
+    add_test(NAME iput-fake-iputd COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
+        $<TARGET_FILE:tst_fake_iputd>)
+endif()

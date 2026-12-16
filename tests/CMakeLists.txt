@@ -25,6 +25,16 @@ add_iput_core_test(gpod_roundtrip)
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 
+if(DBUS_RUN_SESSION AND IPUT_DBUS_QML_IMPORT_DIR)
+    foreach(state IN ITEMS idle syncing disconnected)
+        add_test(NAME iput-app-cold-load-${state}
+            COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- bash
+                "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"
+                $<TARGET_FILE:iput-app> $<TARGET_FILE:fake-iputd> --state ${state})
+        set_tests_properties(iput-app-cold-load-${state} PROPERTIES TIMEOUT 30)
+    endforeach()
+endif()
+
 add_subdirectory(media)
 add_subdirectory(library)
 add_subdirectory(client)
@@ -38,3 +48,8 @@ add_test(NAME iput-dbus-contract COMMAND "${CMAKE_COMMAND}"
     "-DOBJECT_MANAGER_XML=${PROJECT_SOURCE_DIR}/dbus/object-manager.xml"
     "-DAPI_CURRENT=${IPUT_DBUS_API_CURRENT}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/dbus-contract.cmake")
+
+add_test(NAME iput-configure-without-qt-test COMMAND "${CMAKE_COMMAND}"
+    -S "${PROJECT_SOURCE_DIR}" -B "${CMAKE_CURRENT_BINARY_DIR}/without-qt-test"
+    -G "${CMAKE_GENERATOR}" "-DQt6_DIR=${Qt6_DIR}"
+    -DBUILD_TESTING=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Qt6Test=TRUE)

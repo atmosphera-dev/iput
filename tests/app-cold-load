@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+app=$1
+shift
+export XDG_RUNTIME_DIR
+XDG_RUNTIME_DIR=$(mktemp -d "$PWD/iput-app-runtime.XXXXXXXX")
+"$@" &
+daemon=$!
+
+cleanup() {
+    kill "$daemon" 2>/dev/null || :
+    wait "$daemon" 2>/dev/null || :
+    rmdir "$XDG_RUNTIME_DIR"
+}
+trap cleanup EXIT
+
+wait_for_daemon() {
+    local attempt
+    for ((attempt = 0; attempt < 100; ++attempt)); do
+        if dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+            /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner \
+            string:org.iput.IPut1 >/dev/null 2>&1; then
+            return 0
+        fi
+        kill -0 "$daemon" 2>/dev/null || break
+        sleep 0.05
+    done
+    printf 'iput-app cold load: daemon did not acquire org.iput.IPut1\n' >&2
+    return 1
+}
+
+wait_for_daemon
+unset QML_DISABLE_DISK_CACHE QML_FORCE_DISK_CACHE QML_DISK_CACHE
+QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 "$app" --quit-after-load

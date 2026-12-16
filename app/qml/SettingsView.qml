@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import IPut.App
+
+ColumnLayout {
+    id: screen
+    required property var devices
+    required property ItemView folders
+    property string sectionPath: devices[0] ?? ""
+    readonly property Device device: IputBus.deviceAt(sectionPath)
+    readonly property color bodyColor: device && device.bodyColor ? device.bodyColor : Theme.sky
+    readonly property color wheelColor: device && device.wheelColor ? device.wheelColor : Theme.wheel
+    readonly property color accent: device && device.accentColor ? device.accentColor : bodyColor
+    spacing: Theme.zero
+
+    component FormRow: ColumnLayout {
+        id: field
+        required property string label
+        property bool alignTop: false
+        property bool divider: true
+        property alias controls: values.data
+        spacing: Theme.zero
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.buttonPadding
+            Layout.bottomMargin: Theme.buttonPadding
+            spacing: Theme.pageBottom
+            Text {
+                Layout.preferredWidth: Theme.settingsLabelWidth
+                Layout.alignment: field.alignTop ? Qt.AlignTop : Qt.AlignVCenter
+                text: field.label
+                color: Theme.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodySize
+                font.bold: true
+            }
+            RowLayout { id: values; Layout.fillWidth: true; spacing: Theme.gap }
+        }
+        Rectangle { visible: field.divider; Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+    }
+
+    component Radio: RadioButton {
+        id: radio
+        checkable: false
+        autoExclusive: false
+        implicitHeight: Theme.radioHeight
+        padding: Theme.zero
+        spacing: Theme.mediumGap
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.bodySize
+        indicator: Rectangle {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            implicitWidth: Theme.tabIcon
+            implicitHeight: Theme.tabIcon
+            radius: Theme.tabIcon
+            color: Theme.clear
+            border.width: Theme.ruleWidth
+            border.color: radio.visualFocus ? Theme.orange : radio.checked ? Theme.ink : Theme.ruleStrong
+            Rectangle {
+                anchors.centerIn: parent
+                width: Theme.summaryBottom
+                height: width
+                radius: width
+                color: Theme.ink
+                visible: radio.checked
+            }
+        }
+        contentItem: Text {
+            leftPadding: radio.indicator.width + radio.spacing
+            verticalAlignment: Text.AlignVCenter
+            color: Theme.ink
+            text: radio.text
+            font: radio.font
+        }
+        Keys.onReturnPressed: radio.click()
+        Keys.onEnterPressed: radio.click()
+    }
+
+    Rectangle {
+        Layout.fillWidth: true
+        color: Theme.canvas
+        implicitHeight: settingsHead.implicitHeight + Theme.bandTop + Theme.pageBottom
+        ColumnLayout {
+            id: settingsHead
+            anchors.fill: parent
+            anchors.leftMargin: Theme.contentInset
+            anchors.rightMargin: Theme.contentInset
+            anchors.topMargin: Theme.bandTop
+            anchors.bottomMargin: Theme.pageBottom
+            spacing: Theme.tinyGap
+            Text {
+                text: "Settings"
+                color: Theme.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.titleSize
+                font.letterSpacing: Theme.titleTracking
+                font.bold: true
+            }
+            Text { text: "Changes save as you make them."; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
+        }
+    }
+    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+
+    RowLayout {
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.contentInset
+        Layout.rightMargin: Theme.contentInset
+        spacing: Theme.hairGap
+        component Section: TabButton {
+            id: section
+            property Device sourceDevice: null
+            property bool selected: (sourceDevice?.objectPath ?? "") === (screen.device?.objectPath ?? "")
+            checkable: false
+            padding: Theme.rowPadding
+            topPadding: Theme.headerPadding
+            bottomPadding: topPadding
+            contentItem: RowLayout {
+                spacing: Theme.gap
+                IpodDrawing {
+                    visible: section.sourceDevice !== null
+                    mini: true
+                    Layout.preferredWidth: Theme.tabMiniWidth
+                    Layout.preferredHeight: Theme.tabMiniHeight
+                    bodyColor: section.sourceDevice && section.sourceDevice.bodyColor ? section.sourceDevice.bodyColor : Theme.sky
+                    wheelColor: section.sourceDevice && section.sourceDevice.wheelColor ? section.sourceDevice.wheelColor : Theme.wheel
+                }
+                Impl.IconImage {
+                    visible: section.sourceDevice === null
+                    Layout.preferredWidth: Theme.tabIcon
+                    Layout.preferredHeight: Theme.tabIcon
+                    color: Theme.muted
+                    source: Theme.assets + "i-folder.svg"
+                }
+                Text { text: section.text; color: section.selected ? Theme.ink : Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize; font.bold: section.selected }
+            }
+            background: Rectangle {
+                color: Theme.clear
+                border.width: section.visualFocus ? Theme.ruleWidth : Theme.zero
+                border.color: Theme.orange
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: Theme.tabBar
+                    color: section.sourceDevice ? screen.accent : Theme.ink
+                    visible: section.selected
+                }
+            }
+            onClicked: screen.sectionPath = sourceDevice?.objectPath ?? ""
+            Keys.onReturnPressed: section.click()
+            Keys.onEnterPressed: section.click()
+        }
+        Section { text: "Library folders" }
+        Repeater {
+            model: screen.devices
+            Section {
+                id: tab
+                required property string modelData
+                sourceDevice: IputBus.deviceAt(modelData)
+                enabled: sourceDevice?.ready ?? false
+                text: sourceDevice?.name ?? ""
+            }
+        }
+        Item { Layout.fillWidth: true }
+    }
+    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+
+    ScrollView {
+        id: deviceScroll
+        visible: screen.device !== null
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        contentWidth: Math.max(availableWidth, form.implicitWidth)
+        contentHeight: form.implicitHeight
+        clip: true
+        RowLayout {
+            id: form
+            width: deviceScroll.contentWidth
+            spacing: Theme.settingsGap
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.tinyGap
+                Layout.bottomMargin: Theme.pageBottom
+                Layout.leftMargin: Theme.contentInset
+                spacing: Theme.zero
+                Text {
+                    text: screen.device?.settingsError ?? ""
+                    visible: text !== ""
+                    color: Theme.ink
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodySize
+                }
+                FormRow {
+                    Layout.fillWidth: true
+                    label: "Name"
+                    controls: TextField {
+                        id: nameField
+                        readonly property Device device: screen.device
+                        property Device editDevice: null
+                        property string draft: ""
+                        readonly property string committedName: device?.name ?? ""
+                        Layout.preferredWidth: Theme.nameWidth
+                        implicitHeight: Theme.buttonHeight
+                        leftPadding: Theme.rowPadding
+                        rightPadding: leftPadding
+                        enabled: device?.settingsReady ?? false
+                        text: editDevice ? draft : committedName
+                        color: Theme.ink
+                        selectByMouse: true
+                        Accessible.name: "Name"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodySize
+                        function resetEdit() {
+                            editDevice = null
+                            draft = ""
+                        }
+                        onDeviceChanged: resetEdit()
+                        onTextEdited: {
+                            draft = text
+                            editDevice = device
+                        }
+                        onEditingFinished: {
+                            const value = text
+                            const target = editDevice === device ? editDevice : null
+                            resetEdit()
+                            if (target && value !== committedName)
+                                target.setSetting("name", value)
+                        }
+                        Keys.onEscapePressed: resetEdit()
+                        background: Rectangle {
+                            color: Theme.field
+                            radius: Theme.buttonRadius
+                            border.width: parent.activeFocus ? Theme.outlineWidth : Theme.ruleWidth
+                            border.color: parent.activeFocus ? Theme.orange : Theme.buttonLine
+                        }
+                    }
+                }
+                FormRow {
+                    Layout.fillWidth: true
+                    label: "Body color"
+                    controls: ColorPicker {
+                        device: screen.device
+                        part: "body"; title: "Body color"; defaultName: "iPut Sky"
+                        defaultColor: Theme.sky; value: screen.bodyColor
+                        onPicked: hex => screen.device?.setSetting("bodyColor", hex)
+                    }
+                }
+                FormRow {
+                    Layout.fillWidth: true
+                    label: "Wheel color"
+                    controls: ColorPicker {
+                        device: screen.device
+                        part: "wheel"; title: "Wheel color"; defaultName: "iPut White"
+                        defaultColor: Theme.wheel; value: screen.wheelColor
+                        onPicked: hex => screen.device?.setSetting("wheelColor", hex)
+                    }
+                }
+                FormRow {
+                    Layout.fillWidth: true
+                    label: "Accent"
+                    controls: Repeater {
+                        model: [{ key: "body", name: "Body", sample: screen.bodyColor },
+                                { key: "wheel", name: "Wheel", sample: screen.wheelColor }]
+                        delegate: ActionButton {
+                            id: accentButton
+                            required property var modelData
+                            text: modelData.name
+                            checkable: false
+                            enabled: screen.device?.settingsReady ?? false
+                            checked: screen.device !== null && screen.device.accent === modelData.key
+                            contentItem: RowLayout {
+                                spacing: Theme.gap
+                                Rectangle { Layout.preferredWidth: Theme.largeGap; Layout.preferredHeight: Theme.largeGap; radius: Theme.largeGap; color: accentButton.modelData.sample; border.width: Theme.ruleWidth; border.color: Theme.swatchEdge }
+                                Text { text: accentButton.text; color: Theme.ink; font: accentButton.font }
+                            }
+                            onClicked: screen.device?.setSetting("accent", modelData.key)
+                        }
+                    }
+                }
+                FormRow {
+                    Layout.fillWidth: true
+                    label: "When plugged in"
+                    alignTop: true
+                    controls: ColumnLayout {
+                        spacing: Theme.hairGap
+                        Repeater {
+                            model: [{ key: "nothing", name: "Do nothing" }, { key: "open", name: "Open iPut" }, { key: "sync-eject", name: "Sync and eject" }]
+                            delegate: Radio {
+                                required property var modelData
+                                text: modelData.name
+                                enabled: screen.device?.settingsReady ?? false
+                                checked: screen.device !== null && screen.device.plugAction === modelData.key
+                                onClicked: screen.device?.setSetting("plugAction", modelData.key)
+                            }
+                        }
+                    }
+                }
+                FormRow {
+                    Layout.fillWidth: true
+                    label: "Video framing"
+                    alignTop: true
+                    divider: false
+                    controls: RowLayout {
+                        spacing: Theme.rowGap
+                        Repeater {
+                            model: [{ key: "fill", name: "Fill the screen", crop: true }, { key: "whole", name: "Show the whole picture", crop: false }]
+                            delegate: ActionButton {
+                                id: frame
+                                required property var modelData
+                                text: modelData.name
+                                checkable: false
+                                enabled: screen.device?.settingsReady ?? false
+                                checked: screen.device !== null && screen.device.videoFraming === modelData.key
+                                implicitHeight: contentItem.implicitHeight + Theme.rowPadding
+                                topPadding: Theme.mediumGap
+                                bottomPadding: Theme.tinyGap
+                                contentItem: ColumnLayout {
+                                    spacing: Theme.gap
+                                    Rectangle {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        Layout.preferredWidth: Theme.frameWidth
+                                        Layout.preferredHeight: Theme.frameHeight
+                                        color: Theme.letterbox
+                                        radius: Theme.artRadius
+                                        Image {
+                                            anchors.fill: parent
+                                            source: Theme.assets + "scene.svg"
+                                            fillMode: frame.modelData.crop ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                                            clip: true
+                                        }
+                                    }
+                                    Text { text: frame.text; color: Theme.ink; font: frame.font }
+                                }
+                                onClicked: screen.device?.setSetting("videoFraming", modelData.key)
+                            }
+                        }
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: Theme.largeGap
+                Layout.rightMargin: Theme.contentInset
+                Layout.preferredWidth: Theme.settingsPreviewWidth
+                spacing: Theme.rowPadding
+                IpodDrawing {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredHeight: Theme.previewHeight
+                    bodyColor: screen.bodyColor
+                    wheelColor: screen.wheelColor
+                    accentColor: screen.accent
+                }
+                Text { Layout.alignment: Qt.AlignHCenter; text: "Preview"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.labelSize }
+            }
+        }
+    }
+
+    ScrollView {
+        id: folderScroll
+        visible: screen.device === null
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        contentWidth: availableWidth
+        contentHeight: folderForm.implicitHeight
+        clip: true
+        ColumnLayout {
+            id: folderForm
+            width: folderScroll.availableWidth
+            spacing: Theme.gap
+            ActionButton {
+                Layout.leftMargin: Theme.contentInset
+                Layout.topMargin: Theme.bandTop
+                text: "Add folder..."
+                enabled: screen.folders.ready
+                onClicked: folderDialog.chooseFolder()
+            }
+            Text {
+                Layout.leftMargin: Theme.contentInset
+                visible: text !== ""
+                text: screen.folders.readError
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodySize
+                color: Theme.ink
+            }
+            Text {
+                Layout.leftMargin: Theme.contentInset
+                visible: screen.folders.loaded && !screen.folders.hasRows
+                text: "No library folders yet."
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodySize
+                color: Theme.muted
+            }
+            Repeater {
+                model: screen.folders.rows
+                FolderRow {
+                    id: folder
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.contentInset
+                    Layout.rightMargin: Theme.contentInset
+                    entry: modelData
+                    actions: [
+                        ComboBox {
+                            id: kind
+                            readonly property int committedIndex: folder.modelData.videoKind === "movies" ? 1 : 0
+                            model: ["Music videos", "Movies"]
+                            currentIndex: committedIndex
+                            onActivated: index => {
+                                currentIndex = Qt.binding(() => kind.committedIndex)
+                                screen.folders.changeVideoKind(folder.modelData.id, index === 1 ? "movies" : "music-videos")
+                            }
+                        },
+                        ActionButton { text: "Remove"; quiet: true; onClicked: screen.folders.removeFolder(folder.modelData.id) }
+                    ]
+                }
+            }
+        }
+    }
+    FolderDialog {
+        id: folderDialog
+        title: "Add folder..."
+        property string owner: ""
+        readonly property bool currentSession: owner !== "" && owner === IputBus.owner && screen.folders.ready
+
+        function chooseFolder() {
+            owner = IputBus.owner
+            if (currentSession)
+                open()
+        }
+
+        onCurrentSessionChanged: {
+            if (!currentSession && visible)
+                close()
+        }
+        onAccepted: {
+            if (currentSession)
+                screen.folders.addFolder(decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, "")),
+                                         "music-videos")
+        }
+    }
+}

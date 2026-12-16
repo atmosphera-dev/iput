@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "fixture.h"
+
+#include <QDBusMetaType>
+#include <QtTest>
+
+using namespace iput::daemon;
+using namespace Qt::StringLiterals;
+
+namespace {
+FakeDevice *blueDevice(const FakeService &service) {
+    for (auto *device : service.findChildren<FakeDevice *>()) {
+        if (device->property("Guid") == u"000A270021000001"_s)
+            return device;
+    }
+    return nullptr;
+}
+
+QVariantMap jobProperties(const FakeService &service, const QDBusObjectPath &path) {
+    return service.GetManagedObjects().value(path).value(
+        QString::fromLatin1(iput::dbus::JobInterface));
+}
+} // namespace
+
+class FakeIputdTest : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase() {
+        qDBusRegisterMetaType<Rows>();
+        qDBusRegisterMetaType<QList<QDBusObjectPath>>();
+    }
+
+    void mixedPlaylistDrillDown() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QString summary;
+        const auto lists = device->BrowseStaging(u"playlists"_s, {}, summary);
+        QCOMPARE(summary, u"1 playlist"_s);
+        QCOMPARE(lists.size(), 1);
+        const auto id = lists.first().value(u"id"_s).toString();
+        QVERIFY(id.startsWith(u"Playlists/"_s));
+        const auto members = device->BrowseStaging(u"members"_s, {{u"parent"_s, id}}, summary);
+        QCOMPARE(summary, u"4 items"_s);
+        QCOMPARE(members.size(), 4);
+        QCOMPARE(members.at(0), members.at(2));
+        QCOMPARE(members.at(0).value(u"kind"_s).toString(), u"song"_s);
+        QCOMPARE(members.at(3).value(u"kind"_s).toString(), u"music-video"_s);
+        QVERIFY(members.at(3).value(u"id"_s).toString().startsWith(u"Music Videos/"_s));
+        const auto sources = service.BrowseLibrary(u"playlists"_s, {}, summary);
+        const auto source = sources.first().value(u"id"_s).toString();
+        const auto libraryMembers =
+            service.BrowseLibrary(u"members"_s, {{u"parent"_s, source}}, summary);
+        QCOMPARE(summary, u"4 items"_s);
+        QCOMPARE(libraryMembers.at(0), libraryMembers.at(2));
+        QCOMPARE(libraryMembers.at(3).value(u"kind"_s).toString(), u"music-video"_s);
+        QVERIFY(device->BrowseStaging(u"members"_s, {}, summary).isEmpty());
+        const auto saved = device->SaveToLibrary({u"unknown"_s}, u"/home/demo/Music"_s);
+        QCOMPARE(jobProperties(service, saved).value(u"ErrorCode"_s).toString(), u"NotFound"_s);
+        const auto removed = device->Unstage(lists.first().value(u"memberIds"_s).toStringList());
+        QVERIFY(!jobProperties(service, removed).value(u"UndoToken"_s).toString().isEmpty());
+        QCOMPARE(device->ListStaging(u"songs"_s, {}).size(), 2);
+        QVERIFY(device->ListStaging(u"playlists"_s, {}).isEmpty());
+    }
+
+    void startupSyncRunsAndRetires() {
+        FakeService service(QDBusConnection::sessionBus(), 300);
+        QVERIFY(service.start(u"syncing"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QCOMPARE(device->property("State").toString(), u"syncing"_s);
+        const auto sync = device->property("ActiveJob").value<QDBusObjectPath>();
+        const auto item = service.library().items.at(2).id;
+        const auto queued = device->Stage({item});
+        QCOMPARE(jobProperties(service, queued).value(u"State"_s).toString(), u"queued"_s);
+        QTRY_COMPARE(device->property("State").toString(), u"ready"_s);
+        QVERIFY(device->property("LastSync").toLongLong() > 0);
+        QVERIFY(device->property("PendingAdds").toUInt() == 1);
+        QTRY_VERIFY(!service.GetManagedObjects().contains(sync));
+        QTRY_VERIFY(!service.GetManagedObjects().contains(queued));
+    }
+
+    void ejectRunsBeforeQueuedStaging() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"syncing"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        const auto sync = device->property("ActiveJob").value<QDBusObjectPath>();
+        const auto remove = device->Unstage({u"Playlists/for Athena.m3u8"_s});
+        const auto eject = device->Eject();
+        QCOMPARE(jobProperties(service, eject).value(u"State"_s).toString(), u"queued"_s);
+        QCOMPARE(device->property("State").toString(), u"syncing"_s);
+        QString stateAtRemoval;
+        connect(device, &FakeDevice::StagingChanged, this, [&] {
+            if (!device->property("UndoToken").toString().isEmpty())
+                stateAtRemoval = device->property("State").toString();
+        });
+        QTRY_COMPARE(jobProperties(service, remove).value(u"State"_s).toString(), u"done"_s);
+        QCOMPARE(stateAtRemoval, u"safe-to-unplug"_s);
+        QCOMPARE(jobProperties(service, eject).value(u"State"_s).toString(), u"done"_s);
+        QCOMPARE(jobProperties(service, sync).value(u"State"_s).toString(), u"cancelled"_s);
+        QSignalSpy staging(device, &FakeDevice::StagingChanged);
+        QSignalSpy library(&service, &FakeService::LibraryChanged);
+        QString revision;
+        device->GetSettings(revision);
+        QVERIFY(!device->UpdateSettings(revision, uR"({"name":"Renamed"})"_s).isEmpty());
+        QVERIFY(device->property("UndoText").toString().contains(u"Renamed"_s));
+        QCOMPARE(staging.size(), 0);
+        QCOMPARE(library.size(), 1);
+    }
+};
+
+QTEST_GUILESS_MAIN(FakeIputdTest)
+#include "tst_fake_iputd.moc"

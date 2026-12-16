@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
+import QtQuick.Layouts
+import IPut.App
+
+ColumnLayout {
+    id: bar
+    property string heading
+    property string selected: "music-videos"
+    property color accent: Theme.ink
+    property bool offlineVideos: false
+    signal picked(string key)
+    spacing: Theme.zero
+
+    RowLayout {
+        Layout.leftMargin: Theme.contentInset
+        Layout.rightMargin: Theme.contentInset
+        spacing: Theme.tabGap
+        Text {
+            text: bar.heading
+            visible: text !== ""
+            color: Theme.ink
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.statusSize
+            font.bold: true
+        }
+        RowLayout {
+            spacing: Theme.hairGap
+            Repeater {
+                model: Theme.mediaTabs
+                delegate: TabButton {
+                    id: tab
+                    required property var modelData
+                    Layout.fillHeight: true
+                    text: modelData.title
+                    checkable: false
+                    opacity: bar.offlineVideos && modelData.key === "music-videos" ? Theme.offlineOpacity : 1
+                    topPadding: Theme.headerPadding
+                    bottomPadding: topPadding
+                    leftPadding: Theme.rowPadding
+                    rightPadding: leftPadding
+                    contentItem: RowLayout {
+                        spacing: Theme.gap
+                        Impl.IconImage {
+                            Layout.preferredWidth: Theme.tabIcon
+                            Layout.preferredHeight: Theme.tabIcon
+                            source: Theme.assets + "i-" + tab.modelData.icon + ".svg"
+                            color: label.color
+                        }
+                        Text {
+                            id: label
+                            text: tab.text
+                            color: tab.modelData.key === bar.selected ? Theme.ink : Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodySize
+                            font.bold: tab.modelData.key === bar.selected
+                        }
+                    }
+                    background: Rectangle {
+                        color: Theme.clear
+                        border.color: Theme.orange
+                        border.width: tab.visualFocus ? Theme.ruleWidth : Theme.zero
+                        Rectangle {
+                            anchors.bottom: parent.bottom
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            height: Theme.tabBar
+                            color: bar.accent
+                            visible: tab.modelData.key === bar.selected
+                        }
+                    }
+                    onClicked: bar.picked(modelData.key)
+                    Keys.onReturnPressed: tab.click()
+                    Keys.onEnterPressed: tab.click()
+                }
+            }
+        }
+        Item { Layout.fillWidth: true }
+    }
+    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+}
