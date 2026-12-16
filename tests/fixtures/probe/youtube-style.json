@@ -1,0 +1,17 @@
+{
+  "SPDX-License-Identifier": "GPL-3.0-or-later",
+  "streams": [
+    {"index": 0, "codec_type": "video", "codec_name": "h264", "profile": "High",
+     "width": 1920, "height": 1080, "sample_aspect_ratio": "1:1", "level": 42,
+     "pix_fmt": "yuv420p", "field_order": "progressive", "has_b_frames": 2,
+     "avg_frame_rate": "30000/1001", "r_frame_rate": "60/1", "time_base": "1/90000",
+     "tags": {"rotate": "180"}, "side_data_list": [{"side_data_type": "Display Matrix", "rotation": -90}],
+     "disposition": {"default": 1}},
+    {"index": 1, "codec_type": "audio", "codec_name": "aac", "profile": "LC", "channels": 2,
+     "channel_layout": "stereo", "sample_rate": "44100", "bit_rate": "128000"},
+    {"index": 2, "codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 0}},
+    {"index": 4, "codec_type": "data", "codec_name": "bin_data"}
+  ],
+  "format": {"filename": "/library/clip.mp4", "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+             "duration": "252.125", "size": "123456789", "tags": {"major_brand": "isom"}}
+}

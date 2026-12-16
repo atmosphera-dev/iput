@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "model/probe_result.h"
+
+#include <QByteArray>
+#include <QStringList>
+
+namespace iput::core {
+
+struct SignalStats {
+    double average = 0;
+    double low = 0;
+    double high = 0;
+};
+
+struct FrameSample {
+    SignalStats stats;
+    QByteArray jpeg;
+};
+
+QStringList buildFrameExtractArgs(const QString &input, int videoIndex, double seekSeconds,
+                                  const QString &output, bool knownSar = true, int batch = 24);
+QStringList buildSignalStatsArgs(const QString &imagePath);
+std::optional<SignalStats> parseSignalStats(const QByteArray &text);
+bool passesFrameThresholds(const SignalStats &stats);
+std::optional<qsizetype> pickBestFrame(const QList<FrameSample> &samples);
+std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir);
+
+} // namespace iput::core

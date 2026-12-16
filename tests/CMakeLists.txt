@@ -21,3 +21,6 @@ add_iput_core_test(scsi_sysinfo)
 add_iput_core_test(device_identity)
 add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
+
+add_subdirectory(media)
+add_subdirectory(library)

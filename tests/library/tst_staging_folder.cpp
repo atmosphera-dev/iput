@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "media/conversion_cache.h"
+#include "media/probe.h"
+#include "staging/staging_folder.h"
+#include "../media/ffmpeg_fixture.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QScopeGuard>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <limits>
+
+using namespace iput::core;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+const StagingDevice device{u"000A270012345678"_s, u"MC297"_s, u"Synthetic9ZU"_s};
+
+bool writeFile(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+TrackTags songTags() {
+    TrackTags tags;
+    tags.title = u"Song"_s;
+    tags.artist = u"Artist"_s;
+    tags.albumArtist = u"Album Artist"_s;
+    tags.album = u"Album"_s;
+    tags.trackNumber = 3;
+    return tags;
+}
+
+ProbeResult fakeProbe(const QString &path) {
+    ProbeResult result;
+    result.inputPath = path;
+    result.sizeBytes = QFileInfo(path).size();
+    result.durationMs = result.sizeBytes > 0 ? 1000 : 0;
+    const bool mp3 = path.endsWith(u".mp3"_s);
+    result.container = mp3 ? Container::Mp3 : Container::Other;
+    ProbeStream audio;
+    audio.index = 0;
+    audio.type = StreamType::Audio;
+    audio.codec = mp3 ? u"mp3"_s : u"opus"_s;
+    audio.channels = 2;
+    audio.sampleRate = 44100;
+    audio.bitRate = 128000;
+    audio.mpegVersion = MpegVersion::V1;
+    audio.mpegLayer = 3;
+    result.streams.append(audio);
+    if (!mp3) {
+        ProbeStream video;
+        video.type = StreamType::Video;
+        video.index = 1;
+        video.codec = u"vp9"_s;
+        video.maxFrameRate = {25, 1};
+        result.streams.append(video);
+    }
+    return result;
+}
+
+LibraryItem songItem(const QString &path) {
+    LibraryItem item;
+    item.path = path;
+    item.tags = songTags();
+    item.contentHash = sha256File(path);
+    item.available = true;
+    return item;
+}
+
+std::optional<ReadTagsResult> fakeTags(const QString &, Container) {
+    return ReadTagsResult{songTags(), {}, 0};
+}
+
+} // namespace
+
+class StagingFolderTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void actionAndRecipe() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto song = dir.filePath(u"song.mp3"_s);
+        const auto video = dir.filePath(u"video.webm"_s);
+        QVERIFY(writeFile(song, "mp3"));
+        QVERIFY(writeFile(video, "webm"));
+        QCOMPARE(decideStagingAction(fakeProbe(song), MediaKind::Music), StageAction::Copy);
+        QCOMPARE(decideStagingAction(fakeProbe(video), MediaKind::MusicVideo),
+                 StageAction::Convert);
+        QCOMPARE(decideStagingAction(fakeProbe(video), MediaKind::Music), StageAction::Reject);
+        QCOMPARE(decideStagingAction({}, MediaKind::Music), StageAction::Reject);
+        QVERIFY(conversionRecipeId(Framing::Crop, VideoEncoder::Libx264) !=
+                conversionRecipeId(Framing::Pad, VideoEncoder::Libx264));
+        QVERIFY(conversionRecipeId(Framing::Pad, VideoEncoder::Vaapi) !=
+                conversionRecipeId(Framing::Pad, VideoEncoder::Libx264));
+    }
+
+    void deviceAndState() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        StagingFolder stage(dir.path());
+        QVERIFY(stage.initialize(device));
+        QVERIFY(stage.initialize(device));
+        QVERIFY(!stage.initialize({u"another"_s, {}, {}}));
+        QVERIFY(stage.readDevice() == device);
+        QVERIFY(stage.readLastSync()->isEmpty());
+        const auto path = u"Music/a.mp3"_s;
+        const LastSyncRecord record{{path, {std::numeric_limits<quint64>::max(), "fingerprint"}}};
+        QVERIFY(stage.writeLastSync(record));
+        QVERIFY(!stage.writeLastSync({{u"../bad"_s, {23, "bad"}}}));
+        const StagingFolder reopened(dir.path());
+        const auto read = reopened.readLastSync();
+        QVERIFY(read && read->size() == 1 && read->contains(path));
+        QCOMPARE(read->value(path).dbid, record.value(path).dbid);
+        QCOMPARE(read->value(path).fingerprint, record.value(path).fingerprint);
+        QVERIFY(QFile::remove(dir.filePath(u".iput/state.db"_s)));
+        QVERIFY(reopened.readLastSync()->isEmpty());
+    }
+
+    void scanAndPlaylists() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.path());
+        QVERIFY(root.mkdir(u"Music"_s));
+        QVERIFY(root.mkdir(u"Music Videos"_s));
+        QVERIFY(root.mkdir(u"Playlists"_s));
+        QVERIFY(writeFile(dir.filePath(u"Music/Song.mp3"_s), "song"));
+        QVERIFY(writeFile(dir.filePath(u"Music/cover.jpg"_s), "ignore"));
+        QVERIFY(writeFile(dir.filePath(u"Music Videos/Wrong.webm"_s), "video"));
+        QVERIFY(writeFile(dir.filePath(u"ignored.mp3"_s), "ignored"));
+        QVERIFY(writeFile(dir.filePath(u"Playlists/Set.m3u8"_s), "../Music/Song.mp3\n"));
+        QVERIFY(writeFile(dir.filePath(u"Playlists/Stream.m3u8"_s),
+                          "#EXTM3U\n#EXT-X-VERSION:3\nstream.ts\n"));
+        const StagingFolder stage(dir.path(), {{fakeProbe, fakeTags}, {}});
+        QVERIFY(stage.initialize(device));
+        const auto snapshot = stage.scan();
+        QVERIFY(snapshot);
+        QCOMPARE(snapshot->size(), 2);
+        const auto song = snapshot->value(u"Music/Song.mp3"_s);
+        QCOMPARE(song.fingerprint, sha256File(dir.filePath(u"Music/Song.mp3"_s)));
+        QCOMPARE(song.durationMs, 1000);
+        QVERIFY(song.conversionReason.isEmpty());
+        QVERIFY(!snapshot->value(u"Music Videos/Wrong.webm"_s).conversionReason.isEmpty());
+        const auto playlists = stage.scanPlaylists();
+        QVERIFY(playlists && playlists->size() == 1);
+        QCOMPARE(playlists->first().content.entries.first().spelling, u"../Music/Song.mp3"_s);
+        QVERIFY(!StagingFolder(dir.filePath(u"gone"_s)).scan());
+    }
+
+    void stageAndSaveWithoutSourceEdits() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"original.mp3"_s);
+        const auto stageRoot = dir.filePath(u"staging"_s);
+        const auto library = dir.filePath(u"library"_s);
+        QVERIFY(QDir().mkpath(library));
+        QVERIFY(writeFile(source, "original"));
+        const auto sidecar = QByteArray::fromHex("ffd8ff00ffd9");
+        QVERIFY(writeFile(dir.filePath(u"cover.jpg"_s), sidecar));
+        const auto read = [&sidecar, &source](const QString &path, Container type) {
+            auto result = fakeTags(path, type);
+            if (path != source)
+                result->cover = sidecar;
+            return result;
+        };
+        const auto write = [&sidecar](const QString &path, const TrackTags &tags,
+                                      const QByteArray &cover) {
+            return tagsMatch(tags, songTags()) && cover == sidecar && writeFile(path, "retagged");
+        };
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, read});
+        QVERIFY(index.scanFolder(library, LibraryKind::MusicVideo));
+        const StagingFolder stage(stageRoot, {{fakeProbe, read}, write});
+        QVERIFY(stage.initialize(device));
+        const auto item = songItem(source);
+        QString error;
+        const auto staged = stage.stageFromLibrary(item, {}, &error);
+        QVERIFY2(staged, qPrintable(error));
+        QCOMPARE(*staged, u"Music/Album Artist/Album/03 Song.mp3"_s);
+        QCOMPARE(sha256File(source), item.contentHash);
+        QVERIFY(sha256File(QDir(stageRoot).filePath(*staged)) != item.contentHash);
+        const auto second = stage.stageFromLibrary(item, {});
+        QVERIFY(second && second->endsWith(u"03 Song (2).mp3"_s));
+        const auto saved = stage.saveToLibrary(*staged, library, index, &error);
+        QVERIFY2(saved && !saved->libraryItemId.isEmpty(), qPrintable(error));
+        QCOMPARE(saved->absolutePath, QDir(library).filePath(u"Artist/Album/03 Song.mp3"_s));
+        QCOMPARE(saved->libraryItemId, index.items()->first().id);
+        const auto retry = stage.saveToLibrary(*staged, library, index, &error);
+        QVERIFY2(retry, qPrintable(error));
+        QCOMPARE(retry->absolutePath, saved->absolutePath);
+        QCOMPARE(retry->libraryItemId, saved->libraryItemId);
+        QCOMPARE(index.items()->size(), 1);
+
+        QVERIFY(writeFile(source, "replaced"));
+        QVERIFY(!stage.stageFromLibrary(item, {}));
+    }
+
+    void importAndRefuseTraversal() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"F01.mp3"_s);
+        const auto root = dir.filePath(u"staging"_s);
+        QVERIFY(writeFile(source, "device backup media"));
+        StagingFolder stage(root, {{fakeProbe, fakeTags}, {}});
+        QVERIFY(stage.initialize(device));
+        const auto imported = stage.importDeviceTrack(source, songTags(), true);
+        QVERIFY(imported);
+        const auto backupCopy = sha256File(QDir(root).filePath(*imported));
+        QCOMPARE(backupCopy, sha256File(source));
+        const auto direct = stage.importDeviceTrack(source, songTags(), false);
+        QVERIFY(direct && direct != imported);
+        QCOMPARE(sha256File(QDir(root).filePath(*direct)), backupCopy);
+        QVERIFY(!stage.unstage(u"Music/../../F01.mp3"_s));
+        QVERIFY(!stage.undoUnstage(QUuid::createUuid()));
+        QVERIFY(QFileInfo::exists(source));
+    }
+
+    void stagesTaggedVideoFromReusableCache() {
+        if (QStandardPaths::findExecutable(u"ffmpeg"_s).isEmpty() ||
+            QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())
+            QSKIP("ffmpeg and ffprobe are required for the staging conversion fixture");
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"source.mp4"_s);
+        QByteArray detail;
+        QVERIFY2(iput::test::videoFixture(source, detail, u"high"_s), detail.constData());
+        const auto root = dir.filePath(u"device"_s);
+        StagingFolder stage(root);
+        QVERIFY(stage.initialize(device));
+        LibraryItem item;
+        item.available = true;
+        item.path = source;
+        item.contentHash = sha256File(source);
+        item.kind = LibraryKind::MusicVideo;
+        item.tags.title = u"First title"_s;
+        item.tags.artist = u"Performer"_s;
+        item.tags.album = u"Source album"_s;
+        StageOptions options;
+        options.cacheDirectory = dir.filePath(u"cache"_s);
+        options.framing = FramingPreference::ShowWholePicture;
+        options.conversion.renderNode.clear();
+        int updates = 0;
+        QString converting;
+        options.converting = [&](const QString &relative) { converting = relative; };
+        options.conversion.progress = [&](const EncodeProgress &) {
+            QVERIFY(!converting.isEmpty());
+            ++updates;
+        };
+        QString error;
+        const auto first = stage.stageFromLibrary(item, options, &error);
+        QVERIFY2(first, qPrintable(error));
+        QCOMPARE(converting, *first);
+        QVERIFY(updates > 0);
+        const auto cached =
+            QDir(options.cacheDirectory)
+                .filePath(cacheKey(item.contentHash,
+                                   conversionRecipeId(Framing::Pad, VideoEncoder::Libx264)) +
+                          u".m4v"_s);
+        QVERIFY(QFileInfo::exists(cached));
+        const auto cacheHash = sha256File(cached);
+        item.tags.title = u"Different title"_s;
+        updates = 0;
+        converting.clear();
+        const auto second = stage.stageFromLibrary(item, options, &error);
+        QVERIFY2(second, qPrintable(error));
+        QCOMPARE(converting, *second);
+        QCOMPARE(updates, 0);
+        QCOMPARE(sha256File(cached), cacheHash);
+        QCOMPARE(sha256File(source), item.contentHash);
+        const auto path = QDir(root).filePath(*second);
+        const auto read = readTags(path);
+        QVERIFY(read && !read->cover.isEmpty());
+        QCOMPARE(read->tags.title, item.tags.title);
+        QCOMPARE(read->tags.albumArtist, item.tags.artist);
+        QVERIFY(read->tags.album.isEmpty());
+        QCOMPARE(read->mp4MediaType, 6);
+        const auto files = stage.scan(&error);
+        QVERIFY2(files && files->size() == 2, qPrintable(error));
+        QVERIFY(files->value(*second).conversionReason.isEmpty());
+    }
+
+    void trashUndo() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto restoreEnv = qScopeGuard([original = qgetenv("XDG_DATA_HOME")] {
+            if (original.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", original);
+        });
+        const auto data = dir.filePath(u"data"_s);
+        QVERIFY(QDir().mkpath(data));
+        QVERIFY(qputenv("XDG_DATA_HOME", QFile::encodeName(data)));
+        const auto root = dir.filePath(u"staging"_s);
+        StagingFolder stage(root);
+        QVERIFY(stage.initialize(device));
+        QVERIFY(QDir(root).mkdir(u"Music"_s));
+        const auto relative = u"Music/Song.mp3"_s;
+        const auto song = QDir(root).filePath(relative);
+        QVERIFY(writeFile(song, "original"));
+        QString error;
+        const auto token = stage.unstage(relative, &error);
+        QVERIFY2(token, qPrintable(error));
+        QVERIFY(!QFileInfo::exists(song));
+        QVERIFY(writeFile(song, "new"));
+        QVERIFY(!stage.undoUnstage(*token));
+        QVERIFY(QFile::remove(song));
+        QVERIFY2(stage.undoUnstage(*token, &error), qPrintable(error));
+        QVERIFY(error.isEmpty());
+        QVERIFY(QDir(QDir(data).filePath(u"Trash/info"_s)).entryList(QDir::Files).isEmpty());
+        QVERIFY(!stage.undoUnstage(*token));
+
+        const auto expires = stage.unstage(relative, &error);
+        QVERIFY2(expires, qPrintable(error));
+        QVERIFY(stage.writeLastSync({}));
+        QVERIFY(!stage.undoUnstage(*expires));
+    }
+
+    void orderedPlaylistAndTrash() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto restoreEnv = qScopeGuard([original = qgetenv("XDG_DATA_HOME")] {
+            if (original.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", original);
+        });
+        QVERIFY(QDir().mkpath(dir.filePath(u"data"_s)));
+        QVERIFY(qputenv("XDG_DATA_HOME", QFile::encodeName(dir.filePath(u"data"_s))));
+        const QDir root(dir.filePath(u"staging"_s));
+        StagingFolder stage(root.path());
+        QVERIFY(stage.initialize(device));
+        QVERIFY(root.mkdir(u"Music"_s));
+        const auto a = u"Music/A.mp3"_s, b = u"Music/B.mp3"_s;
+        QVERIFY(writeFile(root.filePath(a), "one"));
+        QVERIFY(writeFile(root.filePath(b), "two"));
+        QString error;
+        const auto first = stage.stagePlaylist(u"Favorites"_s, {b, a, b}, {}, &error);
+        QVERIFY2(first, qPrintable(error));
+        QCOMPARE(*first, u"Playlists/Favorites.m3u8"_s);
+        const auto lists = stage.scanPlaylists(&error);
+        QVERIFY2(lists && lists->size() == 1, qPrintable(error));
+        QStringList spelling;
+        for (const auto &entry : lists->first().content.entries)
+            spelling.append(entry.spelling);
+        QCOMPARE(spelling,
+                 (QStringList{u"../Music/B.mp3"_s, u"../Music/A.mp3"_s, u"../Music/B.mp3"_s}));
+        const auto second = stage.stagePlaylist(u"favorites"_s, {a});
+        QVERIFY(second);
+        QCOMPARE(*second, u"Playlists/favorites (2).m3u8"_s);
+        QVERIFY(!stage.stagePlaylist(u"Invalid"_s, {u"Music/../outside.mp3"_s}));
+        QCOMPARE(stage.stagePlaylist(u"Favorites"_s, {b}, *first).value_or(QString()), *first);
+        const auto token = stage.unstage(*first, &error);
+        QVERIFY2(token, qPrintable(error));
+        QVERIFY(!stage.containsItem(*first));
+        QVERIFY(stage.containsItem(a) && stage.containsItem(b) && stage.containsItem(*second));
+        QVERIFY2(stage.undoUnstage(*token, &error), qPrintable(error));
+        QVERIFY(stage.containsItem(*first));
+    }
+};
+
+QTEST_GUILESS_MAIN(StagingFolderTest)
+#include "tst_staging_folder.moc"

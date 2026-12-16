@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ffmpeg_fixture.h"
+#include "media/frame_art.h"
+#include "media/probe.h"
+#include "media/tag_writer.h"
+
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace iput::core;
+using namespace Qt::StringLiterals;
+
+class FrameArtTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void args() {
+        const auto args = buildFrameExtractArgs(u"/source file.mp4"_s, 3, 12.5, u"/work/art.jpg"_s);
+        QVERIFY(!args.isEmpty());
+        QCOMPARE(args.value(args.indexOf(u"-ss"_s) + 1), u"12.500"_s);
+        QCOMPARE(args.value(args.indexOf(u"-i"_s) + 1), u"/source file.mp4"_s);
+        QCOMPARE(args.value(args.indexOf(u"-map"_s) + 1), u"0:3"_s);
+        const auto filter = args.value(args.indexOf(u"-vf"_s) + 1);
+        QVERIFY(filter.contains(u"thumbnail=24,crop"_s));
+        QVERIFY(filter.contains(u"signalstats,metadata=mode=print:file=-"_s));
+        QVERIFY(buildFrameExtractArgs(u"http://example/file"_s, 0, 0, u"/a.jpg"_s).isEmpty());
+        QVERIFY(buildSignalStatsArgs(u"relative.jpg"_s).isEmpty());
+        QVERIFY(buildSignalStatsArgs(u"/frame.jpg"_s).contains(u"-vf"_s));
+    }
+
+    void parseStats() {
+        const auto stats = parseSignalStats("frame:0 pts:0\nlavfi.signalstats.YLOW=10\n"
+                                            "lavfi.signalstats.YAVG=25.5\n"
+                                            "lavfi.signalstats.YHIGH=30\n");
+        QVERIFY(stats);
+        QCOMPARE(stats->average, 25.5);
+        QCOMPARE(stats->high - stats->low, 20.0);
+        QVERIFY(passesFrameThresholds(*stats));
+        QVERIFY(!parseSignalStats("lavfi.signalstats.YAVG=99\n"));
+        QVERIFY(!parseSignalStats("frame:0\nlavfi.signalstats.YLOW=10\nframe:1\n"
+                                  "lavfi.signalstats.YAVG=25\nlavfi.signalstats.YHIGH=30\n"));
+    }
+
+    void pick() {
+        const QList<FrameSample> samples{{{24, 0, 200}, "dark"},  {{60, 52, 70}, "flat"},
+                                         {{25, 10, 30}, "first"}, {{32, 20, 40}, "winner"},
+                                         {{32, 19, 39}, "tie"},   {{90, 0, 100}, {}}};
+        QVERIFY(!passesFrameThresholds(samples[0].stats));
+        QVERIFY(!passesFrameThresholds(samples[1].stats));
+        QCOMPARE(pickBestFrame(samples).value_or(-1), 3);
+        QCOMPARE(pickBestFrame(samples.first(2)).value_or(-1), 0);
+        QVERIFY(!pickBestFrame({}));
+    }
+
+    void extractFromOriginal() {
+        if (QStandardPaths::findExecutable(u"ffmpeg"_s).isEmpty() ||
+            QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())
+            QSKIP("ffmpeg and ffprobe are required for frame extraction");
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QByteArray error;
+        const auto source = dir.filePath(u"clip.mp4"_s);
+        QVERIFY2(iput::test::videoFixture(source, error), error.constData());
+        const auto frame = extractFrameArt(runProbe(source), dir.path());
+        QVERIFY(frame);
+        QCOMPARE(coverFormat(frame->jpeg), CoverFormat::Jpeg);
+        QVERIFY(passesFrameThresholds(frame->stats));
+    }
+};
+
+QTEST_GUILESS_MAIN(FrameArtTest)
+#include "tst_frame_art.moc"

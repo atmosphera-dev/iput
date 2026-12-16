@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "library/library_index.h"
+#include "media/converter.h"
+#include "model/sync_types.h"
+
+#include <QUuid>
+
+namespace iput::core {
+
+struct StagingDevice {
+    QString guid;
+    QString model;
+    QString serial;
+
+    bool operator==(const StagingDevice &) const = default;
+};
+
+enum class StageAction { Copy, Convert, Reject };
+StageAction decideStagingAction(const ProbeResult &probe, MediaKind kind);
+QString conversionRecipeId(Framing framing, VideoEncoder encoder);
+
+struct StageOptions {
+    QString cacheDirectory;
+    FramingPreference framing = FramingPreference::Fill;
+    ConvertOptions conversion;
+    std::function<void(const QString &relativePath)> converting;
+};
+
+struct StagingMedia {
+    LibraryReaders readers;
+    std::function<bool(const QString &, const TrackTags &, const QByteArray &)> write;
+};
+
+struct SavedLibraryTrack {
+    QString absolutePath;
+    QString libraryItemId; // Empty if publication succeeded but indexing failed (error explains).
+};
+
+// Call on a serialized worker. Undo tokens belong to this instance and expire at commit of sync.
+class StagingFolder {
+public:
+    explicit StagingFolder(const QString &root, StagingMedia media = {});
+    StagingFolder(const StagingFolder &) = delete;
+    StagingFolder &operator=(const StagingFolder &) = delete;
+
+    bool initialize(const StagingDevice &device, QString *error = nullptr) const;
+    std::optional<StagingDevice> readDevice(QString *error = nullptr) const;
+    std::optional<LastSyncRecord> readLastSync(QString *error = nullptr) const;
+    bool writeLastSync(const LastSyncRecord &record, QString *error = nullptr);
+    std::optional<StagingSnapshot> scan(QString *error = nullptr) const;
+    std::optional<QList<LibraryPlaylist>> scanPlaylists(QString *error = nullptr) const;
+    std::optional<QString> stagePlaylist(const QString &name, const QStringList &members,
+                                         const QString &replace = {},
+                                         QString *error = nullptr) const;
+    bool containsItem(const QString &relativePath) const;
+
+    // Successful add/import returns the relative staging path.
+    std::optional<QString> stageFromLibrary(const LibraryItem &item, const StageOptions &options,
+                                            QString *error = nullptr) const;
+    std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr);
+    bool undoUnstage(const QUuid &token, QString *error = nullptr);
+    std::optional<SavedLibraryTrack> saveToLibrary(const QString &relativePath,
+                                                   const QString &folder, const LibraryIndex &index,
+                                                   QString *error = nullptr) const;
+    std::optional<QString> importDeviceTrack(const QString &sourcePath, TrackTags tags,
+                                             bool sourceIsBackup, QString *error = nullptr) const;
+
+private:
+    struct RemovedFile {
+        QString relativePath;
+        QString trashPath;
+    };
+
+    QString m_root;
+    StagingMedia m_media;
+    QMap<QUuid, RemovedFile> m_undo;
+};
+
+} // namespace iput::core

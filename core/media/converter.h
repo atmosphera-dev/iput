@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "media/encode_recipe.h"
+
+#include <QByteArray>
+#include <atomic>
+#include <functional>
+#include <optional>
+
+namespace iput::core {
+
+struct EncodeProgress {
+    std::optional<qint64> outTimeUs;
+    std::optional<qint64> frame;
+    QString speed;
+    bool endOfStream = false; // ffmpeg's marker, not successful publication.
+};
+
+std::optional<EncodeProgress> parseProgressBlock(const QByteArray &block);
+// Fraction in [0, 1); use the conversion result, not the progress stream, to show completion.
+std::optional<double> progressFraction(const EncodeProgress &progress, qint64 durationMs);
+QList<VideoEncoder> encoderCandidates(bool vaapiAvailable);
+bool probeVaapi(const QString &renderNode);
+
+struct ConvertOptions {
+    QString renderNode = QStringLiteral("/dev/dri/renderD128"); // Empty disables VAAPI.
+    const std::atomic_bool *cancel = nullptr;
+    std::function<void(const EncodeProgress &)> progress;
+};
+
+struct ConvertResult {
+    bool ok = false;
+    bool cancelled = false;
+    VideoEncoder encoder = VideoEncoder::Libx264;
+    QString error;
+};
+
+// Blocking worker operation. Does not replace an existing destination.
+ConvertResult runConversion(const ProbeResult &probe, Framing framing, const QString &destination,
+                            const ConvertOptions &options = {});
+ConvertResult runConversionWithEncoder(const ProbeResult &probe, Framing framing,
+                                       const QString &destination, VideoEncoder encoder,
+                                       const ConvertOptions &options = {});
+bool isClassicVideoDerivative(const ProbeResult &probe);
+
+} // namespace iput::core

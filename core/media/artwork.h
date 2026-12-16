@@ -3,6 +3,7 @@
 
 #include "model/track_tags.h"
 
+#include <QByteArray>
 #include <QSet>
 #include <QString>
 
@@ -18,5 +19,7 @@ struct ArtworkSource {
 // The caller supplies known regular sidecars as absolute paths and assesses embedded art.
 ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, bool hasEmbeddedArt,
                                    const QSet<QString> &sidecars = {});
+QByteArray readArtworkCover(const QString &trackPath, MediaKind kind, const QByteArray &embedded);
+QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &cover);
 
 } // namespace iput::core

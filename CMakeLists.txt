@@ -14,6 +14,8 @@ endif()
 find_package(Qt6 6.8 REQUIRED COMPONENTS ${qt_components})
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GPOD REQUIRED IMPORTED_TARGET libgpod-1.0)
+pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib>=2.0)
+pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 
 add_subdirectory(core)
 

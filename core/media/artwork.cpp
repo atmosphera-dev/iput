@@ -1,9 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/artwork.h"
+#include "media/tag_writer.h"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QMap>
+#include <QProcess>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 namespace iput::core {
+using namespace Qt::StringLiterals;
+
+namespace {
+QByteArray readSidecar(const QString &path) {
+    constexpr int maxBytes = 16 * 1024 * 1024;
+    const QFileInfo info(path);
+    QFile file(path);
+    if (!info.isFile() || !file.open(QIODevice::ReadOnly) || file.size() > maxBytes)
+        return {};
+    const auto bytes = file.read(maxBytes + 1);
+    return coverFormat(bytes) == CoverFormat::Unknown ? QByteArray() : bytes;
+}
+
+QByteArray renderArtworkThumbnail(const QByteArray &cover, CoverFormat format) {
+    const auto ffmpeg = QStandardPaths::findExecutable(u"ffmpeg"_s);
+    if (ffmpeg.isEmpty())
+        return {};
+    QProcess process;
+    process.start(ffmpeg, {u"-v"_s, u"error"_s, u"-f"_s, u"image2pipe"_s, u"-c:v"_s,
+                           format == CoverFormat::Png ? u"png"_s : u"mjpeg"_s, u"-i"_s, u"pipe:0"_s,
+                           u"-frames:v"_s, u"1"_s, u"-vf"_s,
+                           u"scale=128:128:force_original_aspect_ratio=decrease"_s, u"-c:v"_s,
+                           u"png"_s, u"-threads"_s, u"1"_s, u"-f"_s, u"image2pipe"_s, u"pipe:1"_s});
+    if (!process.waitForStarted() || process.write(cover) != cover.size())
+        return {};
+    process.closeWriteChannel();
+    if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit ||
+        process.exitCode() != 0)
+        return {};
+    return process.readAllStandardOutput();
+}
+} // namespace
 
 ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, bool hasEmbeddedArt,
                                    const QSet<QString> &sidecars) {
@@ -33,6 +74,47 @@ ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, boo
     if (kind == MediaKind::MusicVideo)
         return {ArtworkKind::VideoFrame, trackPath};
     return {};
+}
+
+QByteArray readArtworkCover(const QString &trackPath, MediaKind kind, const QByteArray &embedded) {
+    if (coverFormat(embedded) != CoverFormat::Unknown)
+        return embedded;
+    if (!QDir::isAbsolutePath(trackPath) || !QFileInfo(trackPath).isFile())
+        return {};
+    const auto folder = QFileInfo(trackPath).absoluteDir();
+    const QDir parent(QDir::cleanPath(folder.filePath(u".."_s)));
+    QSet<QString> valid;
+    QMap<QString, QByteArray> candidates;
+    for (const auto &path : {folder.filePath(u"cover.jpg"_s), folder.filePath(u"folder.jpg"_s),
+                             folder.filePath(u"front.jpg"_s), parent.filePath(u"cover.jpg"_s)}) {
+        const auto cover = readSidecar(path);
+        if (!cover.isEmpty()) {
+            valid.insert(path);
+            candidates.insert(path, cover);
+        }
+    }
+    return candidates.value(resolveArtworkSource(trackPath, kind, false, valid).path);
+}
+
+QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &cover) {
+    const auto format = coverFormat(cover);
+    if (format == CoverFormat::Unknown || !QDir::isAbsolutePath(cacheDirectory) ||
+        !QDir().mkpath(cacheDirectory))
+        return {};
+    const auto key = QCryptographicHash::hash(cover, QCryptographicHash::Sha256).toHex();
+    const auto path = QDir(cacheDirectory).filePath(QString::fromLatin1(key) + u".png"_s);
+    const QFileInfo existing(path);
+    if (existing.isFile() && !existing.isSymLink() && existing.size() > 0)
+        return path;
+    if (existing.isSymLink())
+        return {};
+    const auto png = renderArtworkThumbnail(cover, format);
+    if (coverFormat(png) != CoverFormat::Png)
+        return {};
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(png) != png.size() || !file.commit())
+        return {};
+    return path;
 }
 
 } // namespace iput::core

@@ -8,19 +8,26 @@ add_library(iput-core STATIC
     device/gpod_database.cpp
     device/plug_action.cpp
     device/scsi_sysinfo.cpp
+    library/library_index.cpp
     library/m3u8.cpp
     media/artwork.cpp
     media/compatibility.cpp
+    media/conversion_cache.cpp
+    media/converter.cpp
     media/encode_recipe.cpp
+    media/frame_art.cpp
     media/framing.cpp
     media/music_video.cpp
     media/primary_stream.cpp
+    media/probe.cpp
+    media/tag_writer.cpp
     planner/planner.cpp
     staging/media_kind.cpp
+    staging/staging_folder.cpp
     staging/staging_path.cpp
 )
 target_include_directories(iput-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(iput-core
     PUBLIC Qt6::Core
-    PRIVATE PkgConfig::GPOD PkgConfig::GOBJECT
+    PRIVATE PkgConfig::GPOD PkgConfig::GOBJECT PkgConfig::TAGLIB PkgConfig::SQLITE3
 )
