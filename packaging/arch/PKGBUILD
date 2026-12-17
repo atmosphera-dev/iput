@@ -5,7 +5,7 @@
 # for iPut itself; CMake builds separately in makepkg's source directory.
 
 pkgname=iput
-pkgver=0.0.0 # Local prerelease; no release version yet.
+pkgver=0.1.0
 pkgrel=1
 pkgdesc='iPod sync tool for music and music videos'
 arch=('x86_64')
