@@ -11,6 +11,7 @@ ColumnLayout {
     property color accent: Theme.sky
     property string summaryRight: items.plan
     signal saveRequested(string itemId)
+    signal editRequested(string itemId)
     spacing: Theme.zero
 
     RowLayout {
@@ -43,6 +44,7 @@ ColumnLayout {
         Layout.rightMargin: Theme.rowPadding
         Layout.topMargin: Theme.buttonPadding
         Layout.bottomMargin: Theme.summaryBottom
+        spacing: Theme.largeGap
         Text {
             Layout.fillWidth: true
             text: browser.items.summary
@@ -52,10 +54,35 @@ ColumnLayout {
             font.pixelSize: Theme.labelSize
         }
         Text {
+            Layout.maximumWidth: implicitWidth
             text: browser.summaryRight
+            elide: Text.ElideRight
             color: Theme.muted
             font.family: Theme.fontFamily
             font.pixelSize: Theme.labelSize
+        }
+        RowLayout {
+            visible: !browser.items.library && (browser.items.device?.needsInfoCount ?? Theme.zero) > Theme.zero
+            spacing: Theme.smallGap
+            Text {
+                text: "Needs info:"
+                color: Theme.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelSize
+            }
+            Text {
+                text: browser.items.device?.needsInfoCount ?? Theme.zero
+                color: Theme.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelSize
+            }
+        }
+        ActionButton {
+            text: browser.items.categoryCleanUpLabel
+            visible: text !== ""
+            quiet: true
+            enabled: browser.items.device?.canCleanUp ?? false
+            onClicked: browser.items.cleanUpCategory()
         }
     }
     Text {
@@ -98,11 +125,14 @@ ColumnLayout {
             opensGroup: browser.items.isGroup(modelData)
             onPicked: {
                 view.currentIndex = index
+                view.forceActiveFocus(Qt.MouseFocusReason)
                 browser.items.openGroup(index, modelData.id)
             }
             onAddRequested: browser.items.add(index, modelData.id)
             onRemoveRequested: browser.items.remove(index, modelData.id)
             onSaveRequested: itemId => browser.saveRequested(itemId)
+            onCleanUpRequested: browser.items.cleanUpItem(index, modelData.id)
+            onEditRequested: itemId => browser.editRequested(itemId)
         }
         Keys.onReturnPressed: (currentItem as ItemRow)?.activate()
         Keys.onEnterPressed: (currentItem as ItemRow)?.activate()

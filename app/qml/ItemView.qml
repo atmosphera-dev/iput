@@ -20,6 +20,7 @@ Item {
     property string readError: ""
     property bool loaded: false
     readonly property bool hasRows: rows.length > 0
+    readonly property string categoryCleanUpLabel: library ? "" : rows[0]?.categoryCleanUpLabel ?? ""
     readonly property bool offline: hasRows && rows.every(row => row.available === false)
     readonly property bool hasDestination: destinations?.rows.some(row => row.available === true) ?? false
     readonly property string plan: device?.planSummary ?? ""
@@ -33,6 +34,11 @@ Item {
         && saveSelection.owner === IputBus.owner && saveSelection.device === device
         && saveSelection.path === device?.objectPath
         && rows.some(row => row.id === saveSelection.id && row.save)
+    property var editSelection: null
+    readonly property bool canEditSelection: !!editSelection && ready
+        && editSelection.owner === IputBus.owner && editSelection.device === device
+        && editSelection.path === device?.objectPath
+        && rows.some(row => row.id === editSelection.id && row.canEdit)
 
     function reset() {
         pendingRead = null
@@ -46,6 +52,7 @@ Item {
     function resetContext() {
         group = null
         saveSelection = null
+        editSelection = null
         reset()
     }
 
@@ -109,6 +116,37 @@ Item {
     function saveTo(folder) {
         if (canSaveSelection && destinations.rows.some(row => row.id === folder && row.available))
             sendDevice("SaveToLibrary", [[saveSelection.id], folder], "Save to library", true)
+    }
+
+    function startEdit(id) {
+        const row = rows.find(entry => entry.id === id && entry.canEdit)
+        if (!ready || library || !device || !row)
+            return null
+        editSelection = { owner: IputBus.owner, device: device, path: device.objectPath, id: id }
+        return row
+    }
+
+    function clearEdit() { editSelection = null }
+
+    function editItem(fields, label) {
+        if (canEditSelection)
+            device.editItem(editSelection.id, fields, label)
+    }
+
+    function cleanUpAll(label) {
+        if (device?.canCleanUp)
+            device.cleanUp("all", [], label)
+    }
+
+    function cleanUpCategory() {
+        if (device?.canCleanUp && categoryCleanUpLabel)
+            device.cleanUp("category", [view], categoryCleanUpLabel)
+    }
+
+    function cleanUpItem(index, id) {
+        const row = rows[index]
+        if (ready && !library && row?.id === id && row.canCleanUp)
+            device.cleanUp("items", [id], row.cleanUpLabel)
     }
 
     function sendDevice(method, args, label, returnsJob) {

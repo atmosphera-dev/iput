@@ -401,7 +401,18 @@ bool publishRewrite(const QString &root, const QString &oldRelative, const QStri
     return true;
 }
 
-void applyEdits(TrackTags &tags, const StagedItemEdits &edits) {
+bool cleanTrashInfo(const QString &trashPath) {
+    const QFileInfo info(trashPath);
+    auto dir = info.absoluteDir();
+    if (dir.dirName() != u"files"_s || !dir.cdUp())
+        return false;
+    const auto infoPath = dir.filePath(u"info/"_s + info.fileName() + u".trashinfo"_s);
+    return !QFileInfo::exists(infoPath) || QFile::remove(infoPath);
+}
+
+} // namespace
+
+void applyStagedItemEdits(TrackTags &tags, const StagedItemEdits &edits) {
     if (edits.title)
         tags.title = stripTransportChars(*edits.title);
     if (edits.artist)
@@ -417,17 +428,6 @@ void applyEdits(TrackTags &tags, const StagedItemEdits &edits) {
     if (tags.kind == MediaKind::MusicVideo)
         tags = applyMusicVideoRules(tags);
 }
-
-bool cleanTrashInfo(const QString &trashPath) {
-    const QFileInfo info(trashPath);
-    auto dir = info.absoluteDir();
-    if (dir.dirName() != u"files"_s || !dir.cdUp())
-        return false;
-    const auto infoPath = dir.filePath(u"info/"_s + info.fileName() + u".trashinfo"_s);
-    return !QFileInfo::exists(infoPath) || QFile::remove(infoPath);
-}
-
-} // namespace
 
 StageAction decideStagingAction(const ProbeResult &probe, MediaKind kind) {
     if (probe.durationMs <= 0 || probe.sizeBytes <= 0)
@@ -809,7 +809,7 @@ std::optional<StagedItemChange> StagingFolder::rewriteStagedItem(const QString &
     }
     auto cover = read->cover;
     if (edits) {
-        applyEdits(tags, *edits);
+        applyStagedItemEdits(tags, *edits);
         if (!edits->coverPath.isEmpty()) {
             const QFileInfo info(edits->coverPath);
             QFile file(edits->coverPath);

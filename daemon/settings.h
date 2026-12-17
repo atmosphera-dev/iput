@@ -40,6 +40,7 @@ bool validAppSettings(const QJsonObject &object);
 QString appIconStyle(const QJsonObject &object);
 QJsonObject effectiveAppSettings(const QJsonObject &object);
 core::ArtistAliases artistAliases(const QJsonObject &settings);
+bool setArtistAlias(QJsonObject &settings, const QString &oldArtist, const QString &artist);
 Result rememberArtistAlias(Settings &settings, const QString &oldArtist, const QString &artist);
 
 } // namespace iput::daemon

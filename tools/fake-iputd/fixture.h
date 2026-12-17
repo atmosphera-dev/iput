@@ -61,6 +61,9 @@ private:
     Result stageItems(const QStringList &ids);
     Result unstageItems(const QStringList &ids, JobObject *job);
     Result saveItems(const QStringList &ids, const QString &folder);
+    Result cleanUpItems(const QString &scope, const QStringList &ids, JobObject *job);
+    Result editStagingItem(const QString &id, const iput::daemon::EditFields &edit);
+    void rewriteTrack(QVariantMap &row, const iput::core::TrackTags &tags, const QString &cover);
     Result ejectNow();
     void unsupported();
 
@@ -91,6 +94,8 @@ public:
     const iput::core::LibrarySnapshot &library() const { return m_library; }
     QString artwork(const QString &id) const { return m_artwork.value(id); }
     QString saveTrack(const QVariantMap &row, const QString &folder);
+    iput::core::ArtistAliases aliases() const;
+    void rememberAlias(const QString &oldArtist, const QString &artist);
 
     QString GetSettings(QString &revision);
     QString UpdateSettings(const QString &expected, const QString &patch);

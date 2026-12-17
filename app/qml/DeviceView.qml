@@ -162,6 +162,14 @@ ColumnLayout {
                         enabled: screen.device !== null && screen.device.canEject
                         onClicked: stagingItems.eject()
                     }
+                    ActionButton {
+                        Layout.fillWidth: true
+                        large: true
+                        quiet: true
+                        text: "Clean up"
+                        enabled: screen.device?.canCleanUp ?? false
+                        onClicked: stagingItems.cleanUpAll(text)
+                    }
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
@@ -187,6 +195,11 @@ ColumnLayout {
         onSaveRequested: itemId => {
             if (stagingItems.startSave(itemId))
                 saveDialog.open()
+        }
+        onEditRequested: itemId => {
+            const row = stagingItems.startEdit(itemId)
+            if (row)
+                editDialog.showItem(row)
         }
     }
     Item { visible: screen.device === null; Layout.fillHeight: true }
@@ -280,5 +293,12 @@ ColumnLayout {
             Keys.onReturnPressed: (currentItem as ActionButton)?.click()
             Keys.onEnterPressed: (currentItem as ActionButton)?.click()
         }
+    }
+
+    EditItemDialog {
+        id: editDialog
+        currentSelection: stagingItems.canEditSelection
+        onSaveRequested: (fields, label) => stagingItems.editItem(fields, label)
+        onClosed: stagingItems.clearEdit()
     }
 }

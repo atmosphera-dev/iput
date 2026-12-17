@@ -100,6 +100,82 @@ private slots:
         QVERIFY(device->property("UndoToken").toString().isEmpty());
     }
 
+    void cleanupAndEditRewriteFixture() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QVERIFY(device->property("CanCleanUp").toBool());
+        QCOMPARE(device->property("NeedsInfoCount").toUInt(), 1u);
+        const auto videos = [&] { return device->ListStaging(u"music-videos"_s, {}); };
+        const auto find = [](const Rows &rows, const QString &title) -> QVariantMap {
+            for (const auto &row : rows) {
+                if (row.value(u"title"_s) == title)
+                    return row;
+            }
+            return {};
+        };
+        const auto dirtyTitle = u"Renaissance Faire [Official Video]"_s;
+        const auto cleanTitle = u"Renaissance Faire"_s;
+        const auto dirty = find(videos(), dirtyTitle);
+        QVERIFY(dirty.value(u"canCleanUp"_s).toBool());
+        QVERIFY(dirty.value(u"canEdit"_s).toBool());
+        QVERIFY(dirty.value(u"needsInfo"_s).toBool());
+        QCOMPARE(dirty.value(u"needsInfoReason"_s).toString(), u"Missing cover art"_s);
+        QCOMPARE(dirty.value(u"categoryCleanUpLabel"_s).toString(), u"Clean up Music Videos"_s);
+        const auto oldId = dirty.value(u"id"_s).toString();
+        const auto done = [&](const QDBusObjectPath &job, const QString &kind) {
+            const auto props = jobProperties(service, job);
+            QCOMPARE(props.value(u"Kind"_s).toString(), kind);
+            QCOMPARE(props.value(u"State"_s).toString(), u"done"_s);
+        };
+        done(device->CleanUp(u"category"_s, {u"songs"_s}), u"cleanup"_s);
+        QVERIFY(!find(videos(), dirtyTitle).isEmpty());
+        QSignalSpy staging(device, &FakeDevice::StagingChanged);
+        done(device->CleanUp(u"items"_s, {oldId, oldId}), u"cleanup"_s);
+        QCOMPARE(staging.size(), 1);
+        const auto cleaned = find(videos(), cleanTitle);
+        QVERIFY(cleaned.value(u"needsInfo"_s).toBool());
+        const auto cleanedId = cleaned.value(u"id"_s).toString();
+        QVERIFY(cleanedId != oldId);
+        QVERIFY(find(videos(), dirtyTitle).isEmpty());
+        QCOMPARE(device->property("PendingUpdates").toUInt(), 1u);
+
+        const auto cover = QFINDTESTDATA("../../data/icons/plastic-light/64.png");
+        QVERIFY(!cover.isEmpty());
+        const auto artist = u"Canonical Artist"_s;
+        const auto oldArtist = cleaned.value(u"artist"_s).toString();
+        QSignalSpy settings(&service, &FakeService::SettingsChanged);
+        done(device->EditItem(cleanedId, {{u"artist"_s, artist},
+                                          {u"album"_s, u"Ignored for video"_s},
+                                          {u"trackNumber"_s, 7u},
+                                          {u"coverPath"_s, cover},
+                                          {u"rememberArtistAlias"_s, true}}),
+             u"edit"_s);
+        QCOMPARE(settings.size(), 1);
+        const auto edited = find(videos(), cleanTitle);
+        QCOMPARE(edited.value(u"artist"_s).toString(), artist);
+        QCOMPARE(edited.value(u"albumArtist"_s).toString(), artist);
+        QVERIFY(edited.value(u"album"_s).toString().isEmpty());
+        QCOMPARE(edited.value(u"trackNumber"_s).toUInt(), 7u);
+        QCOMPARE(edited.value(u"artwork"_s).toString(), cover);
+        QVERIFY(!edited.value(u"needsInfo"_s).toBool());
+        QCOMPARE(device->property("NeedsInfoCount").toUInt(), 0u);
+        QString revision;
+        const auto app = QJsonDocument::fromJson(service.GetSettings(revision).toUtf8()).object();
+        QCOMPARE(app.value(u"artistAliases"_s).toObject().value(oldArtist).toString(), artist);
+        bool foundMember = false;
+        for (const auto &group : device->ListStaging(u"playlists"_s, {})) {
+            QString summary;
+            const auto members =
+                device->BrowseStaging(u"members"_s, {{u"parent"_s, group.value(u"id"_s)}}, summary);
+            foundMember |= find(members, cleanTitle).value(u"id"_s) == edited.value(u"id"_s);
+        }
+        QVERIFY(foundMember);
+        done(device->CleanUp(u"all"_s, {}), u"cleanup"_s);
+        QCOMPARE(find(videos(), u"Shadow of the Moon"_s).value(u"artist"_s).toString(), artist);
+    }
+
     void startupSyncRunsAndRetires() {
         FakeService service(QDBusConnection::sessionBus(), 300);
         QVERIFY(service.start(u"syncing"_s));

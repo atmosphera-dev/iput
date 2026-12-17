@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
@@ -19,6 +20,8 @@ Item {
     signal addRequested()
     signal removeRequested()
     signal saveRequested(string itemId)
+    signal cleanUpRequested()
+    signal editRequested(string itemId)
     implicitHeight: layout.implicitHeight
     readonly property bool reveal: hover.hovered || highlighted || activeFocus
     readonly property bool showDeviceActions: !library && reveal
@@ -30,6 +33,8 @@ Item {
             picked()
         else if (addButton.visible && addButton.enabled)
             addButton.click()
+        else if (editButton.visible && editButton.enabled)
+            editButton.forceActiveFocus(Qt.TabFocusReason)
         else if (saveButton.visible && saveButton.enabled)
             saveButton.forceActiveFocus(Qt.TabFocusReason)
         else if (removeButton.visible)
@@ -99,19 +104,63 @@ Item {
                 font.bold: true
                 font.strikeout: row.entry.state === "will-be-removed"
             }
-            Text {
+            RowLayout {
                 Layout.fillWidth: true
-                text: row.entry.subtitle
-                visible: text !== ""
-                elide: Text.ElideRight
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelSize
+                spacing: Theme.gap
+                Label {
+                    visible: !row.library && row.entry.needsInfo === true
+                    text: "Needs info"
+                    color: Theme.ink
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.smallSize
+                    leftPadding: Theme.gap
+                    rightPadding: leftPadding
+                    topPadding: Theme.hairGap
+                    bottomPadding: topPadding
+                    background: Rectangle {
+                        radius: Theme.markerRadius
+                        color: Theme.free
+                    }
+                    Accessible.description: row.entry.needsInfoReason ?? ""
+                    HoverHandler { id: needsInfoHover }
+                    ToolTip {
+                        visible: needsInfoHover.hovered && text !== ""
+                        text: row.entry.needsInfoReason ?? ""
+                        palette.toolTipBase: Theme.field
+                        palette.toolTipText: Theme.ink
+                        padding: Theme.gap
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: row.entry.subtitle
+                    visible: text !== ""
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelSize
+                }
             }
         }
         RowLayout {
             spacing: Theme.gap
-            visible: row.showDeviceActions && (row.entry.save || row.entry.remove)
+            visible: row.showDeviceActions && (row.entry.canCleanUp || row.entry.canEdit
+                || row.entry.save || row.entry.remove)
+            ActionButton {
+                visible: row.entry.canCleanUp === true
+                enabled: row.hasTarget
+                text: row.entry.cleanUpLabel ?? ""
+                quiet: true
+                onClicked: row.cleanUpRequested()
+            }
+            ActionButton {
+                id: editButton
+                visible: row.entry.canEdit === true
+                enabled: row.hasTarget
+                text: row.entry.editLabel ?? ""
+                quiet: true
+                onClicked: row.editRequested(row.entry.id)
+            }
             ActionButton {
                 id: saveButton
                 visible: row.entry.save

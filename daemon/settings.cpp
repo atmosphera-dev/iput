@@ -146,21 +146,28 @@ core::ArtistAliases artistAliases(const QJsonObject &settings) {
     return aliases;
 }
 
-Result rememberArtistAlias(Settings &settings, const QString &oldArtist, const QString &artist) {
+bool setArtistAlias(QJsonObject &settings, const QString &oldArtist, const QString &artist) {
     const auto oldKey = core::stripTransportChars(oldArtist).toCaseFolded();
     if (oldKey.isEmpty() || artist.isEmpty() || oldArtist == artist)
-        return {};
-    if (const auto loaded = settings.load(); !loaded.ok())
-        return loaded;
-    auto next = settings.value;
-    auto aliases = next.value(u"artistAliases"_s).toObject();
+        return false;
+    const auto previous = settings.value(u"artistAliases"_s).toObject();
+    auto aliases = previous;
     for (const auto &key : aliases.keys()) {
         if (core::stripTransportChars(key).toCaseFolded() == oldKey)
             aliases.remove(key);
     }
     aliases.insert(oldArtist, artist);
-    next.insert(u"artistAliases"_s, aliases);
-    return settings.save(next);
+    if (aliases == previous)
+        return false;
+    settings.insert(u"artistAliases"_s, aliases);
+    return true;
+}
+
+Result rememberArtistAlias(Settings &settings, const QString &oldArtist, const QString &artist) {
+    if (const auto loaded = settings.load(); !loaded.ok())
+        return loaded;
+    auto next = settings.value;
+    return setArtistAlias(next, oldArtist, artist) ? settings.save(next) : Result{};
 }
 
 bool validAppSettings(const QJsonObject &object) {

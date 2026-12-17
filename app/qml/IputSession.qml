@@ -132,6 +132,8 @@ Item {
         reply.finished.connect(() => {
             if (!session.current || (target && !target.current) || !session.pendingCalls.delete(reply))
                 return
+            // dbusqml 1.1.2 returns object paths as value types, not JS strings.
+            const path = returnsJob && !reply.isError ? String(reply.value) : ""
             if (reply.isError) {
                 if (session.unavailableReply(reply.error.name))
                     session.unknown(operation)
@@ -140,11 +142,10 @@ Item {
                 session.refresh(target)
             } else if (!returnsJob) {
                 session.refresh(target)
-            } else if (!session.jobPath(reply.value)) {
+            } else if (!session.jobPath(path)) {
                 session.unknown(operation)
                 session.refresh(target)
             } else {
-                const path = reply.value
                 if (!session.pendingJobs.has(path))
                     session.pendingJobs.set(path, operation)
                 const watcher = session.jobAt(path)

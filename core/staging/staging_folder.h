@@ -49,6 +49,8 @@ struct StagedItemEdits {
     QString coverPath;
 };
 
+void applyStagedItemEdits(TrackTags &tags, const StagedItemEdits &edits);
+
 struct StagedItemChange {
     QString relativePath;
     QString oldArtist, artist;

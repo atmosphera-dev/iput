@@ -29,6 +29,8 @@ Item {
     readonly property real videoBytes: Number(values?.VideoBytes ?? 0)
     readonly property real capacityBytes: Number(values?.CapacityBytes ?? 0)
     readonly property bool canSync: values?.CanSync === true
+    readonly property bool canCleanUp: values?.CanCleanUp === true
+    readonly property int needsInfoCount: values?.NeedsInfoCount ?? 0
     readonly property bool canEject: values?.CanEject === true
     readonly property string bodyColor: values?.BodyColor ?? ""
     readonly property string wheelColor: values?.WheelColor ?? ""
@@ -48,6 +50,17 @@ Item {
     property var settingsQueue: []
     property bool editingSettings: false
     property string editRevision: ""
+
+    function cleanUp(scope: string, ids: var, label: string) {
+        App.IputBus.send(device, "CleanUp", [scope, ids], label, true)
+    }
+
+    function editItem(stagingId: string, fields: var, label: string) {
+        const wireFields = Object.assign({}, fields)
+        if (wireFields.trackNumber !== undefined)
+            wireFields.trackNumber = new Bus.uint32(wireFields.trackNumber)
+        App.IputBus.send(device, "EditItem", [stagingId, wireFields], label, true)
+    }
 
     // Ready on this proxy means signal subscription/introspection succeeded.
     // Publish an action-capable device only after our own GetAll has returned.

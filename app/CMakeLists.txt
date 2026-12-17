@@ -10,7 +10,7 @@ set(qml_files
     qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/IputBus.qml qml/DevicePicker.qml
     qml/Device.qml qml/ItemView.qml qml/IputSession.qml qml/Job.qml qml/OperationNotices.qml
-    qml/OverlayDialog.qml)
+    qml/OverlayDialog.qml qml/EditItemDialog.qml)
 # dbus/ is configured first; read the same definitions as its C++ header.
 foreach(variable IN ITEMS IPUT_ROOT_PATH IPUT_DEVICES_PATH IPUT_JOBS_PATH
                           IPUT_DEVICE_INTERFACE IPUT_JOB_INTERFACE)
@@ -34,7 +34,7 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/IPut/App"
     IMPORT_PATH "${CMAKE_BINARY_DIR}"
     QML_FILES ${qml_files}
-    SOURCES app-icon.h app-icon.cpp)
+    SOURCES app-icon.h app-icon.cpp local-file.h)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork} data/eoe-colors.json)
