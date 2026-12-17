@@ -102,17 +102,17 @@ void ClientTypesTest::decodeCleanupRows() {
                                {"needsInfoReason", "Missing cover art"},
                                {"canCleanUp", true},
                                {"canEdit", true},
-                               {"cleanUpLabel", "Clean up"},
+                               {"cleanUpLabel", "Fix Metadata"},
                                {"editLabel", "Edit..."},
-                               {"categoryCleanUpLabel", "Clean up Songs"}},
+                               {"categoryCleanUpLabel", "Fix Songs Metadata"}},
                               {{"id", "Playlists/Empty.m3u8"}, {"kind", "playlist"}}};
     const auto items = decodeItems(unpack(QVariant::fromValue(wire)).toList());
     QCOMPARE(items.size(), 2);
     QVERIFY(items[0].needsInfo && items[0].canCleanUp && items[0].canEdit);
     QCOMPARE(items[0].needsInfoReason, QStringLiteral("Missing cover art"));
-    QCOMPARE(items[0].cleanUpLabel, QStringLiteral("Clean up"));
+    QCOMPARE(items[0].cleanUpLabel, QStringLiteral("Fix Metadata"));
     QCOMPARE(items[0].editLabel, QStringLiteral("Edit..."));
-    QCOMPARE(items[0].categoryCleanUpLabel, QStringLiteral("Clean up Songs"));
+    QCOMPARE(items[0].categoryCleanUpLabel, QStringLiteral("Fix Songs Metadata"));
     QVERIFY(!items[1].needsInfo && !items[1].canCleanUp && !items[1].canEdit);
 }
 

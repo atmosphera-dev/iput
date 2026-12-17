@@ -137,6 +137,7 @@ ColumnLayout {
                 }
                 ColumnLayout {
                     visible: screen.device !== null
+                    Layout.minimumWidth: Theme.toolWidth
                     Layout.preferredWidth: Theme.toolWidth
                     Layout.maximumWidth: Theme.toolWidth
                     Layout.bottomMargin: Theme.bandTop
@@ -166,7 +167,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         large: true
                         quiet: true
-                        text: "Clean up"
+                        text: "Fix Metadata"
                         enabled: screen.device?.canCleanUp ?? false
                         onClicked: stagingItems.cleanUpAll(text)
                     }

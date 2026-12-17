@@ -94,7 +94,7 @@ is an empty object. Successful edits can remember a new alias in this object.
 | Property | `ActiveJob` | `o` | - | Running device job or `/` |
 | Method | `ListStaging` | `sa{sv}` | `aa{sv}` | view, query -> rows |
 | Method | `BrowseStaging` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
-| Method | `CleanUp` | `sas` | `o` | scope, ids -> cleanup job |
+| Method | `CleanUp` | `sas` | `o` | scope, ids -> Fix Metadata job (`cleanup` kind) |
 | Method | `EditItem` | `sa{sv}` | `o` | stagingId, fields -> edit job |
 | Method | `Stage` | `as` | `o` | library IDs (media or playlists) -> stage job; use a library group's `stageIds` |
 | Method | `StagePaths` | `as` | `o` | absolute indexed media paths -> stage job |
@@ -198,10 +198,14 @@ counts unresolved or incompatible staging playlist entries, not pending writes.
 
 Staging rows include `needsInfo`, `canCleanUp`, `canEdit` (b) and
 `needsInfoReason`, `cleanUpLabel`, `editLabel`, `categoryCleanUpLabel` (s).
-Only staged media can be edited. Groups with staged members can be cleaned
-up. `categoryCleanUpLabel` is empty outside the four cleanup categories.
+Only staged media can be edited. `cleanUpLabel` is `Fix Metadata` when the
+action is available, including for groups with staged members. The
+`categoryCleanUpLabel` values are `Fix Songs Metadata`,
+`Fix Music Videos Metadata`, `Fix Albums Metadata`, and `Fix Artists Metadata`;
+the label is empty in other views.
 
-`CleanUp` accepts `all` with no IDs, `category` with exactly one of `songs`,
+The CLI command `iput fix-metadata` calls `CleanUp`. The method accepts `all`
+with no IDs, `category` with exactly one of `songs`,
 `music-videos`, `albums`, or `artists`, and `items` with one or more staged
 track or group IDs. Group members shared by multiple IDs are processed once.
 `EditItem` accepts `title`, `artist`, `album`, `albumArtist`, `coverPath` (s),

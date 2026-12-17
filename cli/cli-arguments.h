@@ -19,7 +19,7 @@ enum class Command {
     AddLibrary,
     RemoveLibrary,
     Stage,
-    CleanUp,
+    FixMetadata,
     Edit,
     Backup,
     ListBackups,

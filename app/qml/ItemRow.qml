@@ -25,6 +25,9 @@ Item {
     implicitHeight: layout.implicitHeight
     readonly property bool reveal: hover.hovered || highlighted || activeFocus
     readonly property bool showDeviceActions: !library && reveal
+    readonly property bool showNeedsInfo: !library && entry.needsInfo === true
+    readonly property bool showSubtitle: (entry.subtitle ?? "") !== ""
+    readonly property int actionSlotWidth: entry.video ? Theme.videoSlot : Theme.groupSlot
     readonly property color onAccent: accent === Theme.sky ? Theme.skyInk
         : lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
 
@@ -93,6 +96,7 @@ Item {
         }
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             spacing: Theme.hairGap
             Text {
                 Layout.fillWidth: true
@@ -105,10 +109,11 @@ Item {
                 font.strikeout: row.entry.state === "will-be-removed"
             }
             RowLayout {
+                visible: row.showNeedsInfo || row.showSubtitle
                 Layout.fillWidth: true
                 spacing: Theme.gap
                 Label {
-                    visible: !row.library && row.entry.needsInfo === true
+                    visible: row.showNeedsInfo
                     text: "Needs info"
                     color: Theme.ink
                     font.family: Theme.fontFamily
@@ -133,8 +138,8 @@ Item {
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: row.entry.subtitle
-                    visible: text !== ""
+                    text: row.entry.subtitle ?? ""
+                    visible: row.showSubtitle
                     elide: Text.ElideRight
                     color: Theme.muted
                     font.family: Theme.fontFamily
@@ -187,13 +192,16 @@ Item {
             font.pixelSize: Theme.labelSize
         }
         RowLayout {
-            Layout.preferredWidth: row.entry.video ? Theme.videoSlot : Theme.groupSlot
-            Layout.maximumWidth: Layout.preferredWidth
-            Layout.rightMargin: Theme.rowPadding
-            spacing: Theme.largeGap
+            visible: row.library || !row.entry.showSize
+            Layout.preferredWidth: row.actionSlotWidth
+            Layout.maximumWidth: row.actionSlotWidth
+            Layout.rightMargin: row.library ? Theme.zero : Theme.rowPadding
+            spacing: Theme.gap
             Item { Layout.fillWidth: true }
             ActionButton {
                 id: addButton
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
                 visible: row.library && row.hasTarget && row.entry.add
                 enabled: visible
                 text: row.addText
@@ -236,6 +244,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: row.entry.marker
+                        textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: Theme.ink
                         font.family: Theme.fontFamily
@@ -244,13 +253,17 @@ Item {
                     ProgressLine { fraction: row.entry.progress; accent: row.accent }
                 }
             }
-            Text {
-                visible: row.entry.showSize
-                text: row.entry.sizeText
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelSize
-            }
+        }
+        Text {
+            visible: row.library || row.entry.showSize
+            Layout.preferredWidth: row.library ? Theme.sizeMeasure : row.actionSlotWidth
+            Layout.maximumWidth: Layout.preferredWidth
+            Layout.rightMargin: Theme.rowPadding
+            horizontalAlignment: Text.AlignRight
+            text: row.entry.showSize ? row.entry.sizeText : ""
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelSize
         }
     }
 }

@@ -41,7 +41,6 @@ OverlayDialog {
         artistField.text = row.artist
         albumField.text = row.album
         trackField.value = row.trackNumber
-        remember.checked = false
         coverPath = ""
         open()
         titleField.forceActiveFocus()
@@ -61,8 +60,6 @@ OverlayDialog {
             fields.trackNumber = trackField.value
         if (coverPath !== "")
             fields.coverPath = coverPath
-        if (remember.visible && remember.enabled && remember.checked)
-            fields.rememberArtistAlias = true
         saveRequested(fields, title)
         close()
     }
@@ -101,25 +98,8 @@ OverlayDialog {
         rowSpacing: Theme.gap
         FieldLabel { text: "Title" }
         EditField { id: titleField; Accessible.name: "Title" }
-        FieldLabel {
-            text: "Artist"
-            Layout.alignment: Qt.AlignTop
-            Layout.preferredHeight: Theme.buttonHeight
-            verticalAlignment: Text.AlignVCenter
-        }
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: Theme.gap
-            EditField { id: artistField; Accessible.name: "Artist" }
-            CheckBox {
-                id: remember
-                visible: editor.artistChanged && (editor.initial?.artist ?? "") !== ""
-                enabled: artistField.text !== ""
-                text: "Remember artist rename for future files"
-                spacing: Theme.gap
-                font.pixelSize: Theme.labelSize
-            }
-        }
+        FieldLabel { text: "Artist" }
+        EditField { id: artistField; Accessible.name: "Artist" }
         FieldLabel { text: "Album"; visible: editor.hasAlbum }
         EditField { id: albumField; Accessible.name: "Album"; visible: editor.hasAlbum }
         FieldLabel { text: "Track number" }

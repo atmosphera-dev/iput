@@ -695,7 +695,7 @@ void FakeDevice::rewriteTrack(QVariantMap &row, const TrackTags &tags, const QSt
 Result FakeDevice::cleanUpItems(const QString &scope, const QStringList &ids, JobObject *job) {
     const auto selected = cleanupSelection(m_tracks, stagingPlaylists(m_tracks), scope, ids);
     if (!selected)
-        return {u"NotFound"_s, u"Cleanup selection contains an unknown or empty group"_s};
+        return {u"NotFound"_s, u"Fix Metadata selection contains an unknown or empty group"_s};
     const QSet<QString> paths(selected->cbegin(), selected->cend());
     const auto aliases = m_service->aliases();
     uint done = 0;
@@ -713,7 +713,7 @@ Result FakeDevice::cleanUpItems(const QString &scope, const QStringList &ids, Jo
 QDBusObjectPath FakeDevice::CleanUp(const QString &scope, const QStringList &ids) {
     if (!validCleanupRequest(scope, ids)) {
         sendError(
-            {u"InvalidArgument"_s, u"Select all staging, a cleanup category, or staging IDs"_s});
+            {u"InvalidArgument"_s, u"Select all staging, a metadata category, or staging IDs"_s});
         return noObject();
     }
     return mutation(u"cleanup"_s,

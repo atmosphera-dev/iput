@@ -49,6 +49,7 @@ T.Button {
         RowLayout {
             id: content
             anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width)
             spacing: Theme.gap
             Impl.IconImage {
                 source: control.glyph
@@ -58,7 +59,10 @@ T.Button {
                 visible: control.glyph.toString() !== "" && control.display !== T.AbstractButton.TextOnly
             }
             Text {
+                Layout.fillWidth: true
                 text: control.text
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
                 color: control.foreground
                 font: control.font
                 visible: control.display !== T.AbstractButton.IconOnly

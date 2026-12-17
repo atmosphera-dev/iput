@@ -22,7 +22,7 @@ void printUsage(FILE *stream) {
         << "       iput library add <folder> [--video-kind music-videos|movies]\n"
         << "       iput library remove <folder>\n"
         << "       iput stage <dev> <paths...>\n"
-        << "       iput cleanup <dev> [--all | --category <cat> | <staging-ids...>]\n"
+        << "       iput fix-metadata <dev> [--all | --category <cat> | <staging-ids...>]\n"
         << "       iput edit <dev> <staging-id> [--title ...] [--artist ...]\n"
         << "           [--album ...] [--album-artist ...] [--track N] [--disc N]\n"
         << "           [--cover <path>] [--remember-alias]\n"
@@ -234,7 +234,7 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
         returnsJob = true;
         id = service.stagePaths(path, absolutePaths(args.values, QDir::current()));
         break;
-    case Command::CleanUp:
+    case Command::FixMetadata:
         returnsJob = true;
         id = service.cleanUp(path, args.cleanupScope, args.values);
         break;

@@ -9,10 +9,10 @@
 
 namespace IPut::Cli {
 namespace {
-Arguments cleanupArguments(const QStringList &values) {
+Arguments fixMetadataArguments(const QStringList &values) {
     const auto device = values.first();
     const auto operands = values.mid(1);
-    Arguments result{Command::CleanUp, device, {}};
+    Arguments result{Command::FixMetadata, device, {}};
     if (operands.isEmpty() || operands == QStringList{"--all"}) {
         result.cleanupScope = "all";
     } else if (operands.size() == 2 && operands.first() == "--category" &&
@@ -78,8 +78,8 @@ Arguments parseArguments(const QStringList &args) {
     const auto &verb = args.first();
     const auto values = args.mid(1);
     if (!values.isEmpty() && !values.first().isEmpty() && !values.first().startsWith("--")) {
-        if (verb == "cleanup")
-            return cleanupArguments(values);
+        if (verb == "fix-metadata")
+            return fixMetadataArguments(values);
         if (verb == "edit")
             return editArguments(values);
     }

@@ -15,7 +15,7 @@ private slots:
     void rejectMalformedCommands();
     void parseLibraryVideoKind();
     void makeStagePathsAbsolute();
-    void cleanupAndEdit();
+    void fixMetadataAndEdit();
     void selectDevice();
     void encodePlugActionPatch();
     void renderJobProgress();
@@ -23,15 +23,15 @@ private slots:
     void renderBackups();
 };
 
-void CliArgumentsTest::cleanupAndEdit() {
-    const auto all = parseArguments({"cleanup", "iPod"});
-    QCOMPARE(all.command, Command::CleanUp);
+void CliArgumentsTest::fixMetadataAndEdit() {
+    const auto all = parseArguments({"fix-metadata", "iPod"});
+    QCOMPARE(all.command, Command::FixMetadata);
     QCOMPARE(all.cleanupScope, QString("all"));
-    QCOMPARE(parseArguments({"cleanup", "iPod", "--all"}).cleanupScope, all.cleanupScope);
-    const auto category = parseArguments({"cleanup", "iPod", "--category", "music-videos"});
+    QCOMPARE(parseArguments({"fix-metadata", "iPod", "--all"}).cleanupScope, all.cleanupScope);
+    const auto category = parseArguments({"fix-metadata", "iPod", "--category", "music-videos"});
     QCOMPARE(category.cleanupScope, QString("category"));
     QCOMPARE(category.values, QStringList{"music-videos"});
-    const auto items = parseArguments({"cleanup", "iPod", "Music/a.mp3", "Artist"});
+    const auto items = parseArguments({"fix-metadata", "iPod", "Music/a.mp3", "Artist"});
     QCOMPARE(items.cleanupScope, QString("items"));
     QCOMPARE(items.values, (QStringList{"Music/a.mp3", "Artist"}));
 
@@ -51,8 +51,10 @@ void CliArgumentsTest::cleanupAndEdit() {
                                        {"rememberArtistAlias", true}}));
     QCOMPARE(edit.fields.value("trackNumber").metaType().id(), QMetaType::UInt);
     for (const auto &args :
-         QList<QStringList>{{"cleanup", "iPod", "--all", "item"},
-                            {"cleanup", "iPod", "--category", "playlists"},
+         QList<QStringList>{{"cleanup", "iPod"},
+                            {"fix-metadata"},
+                            {"fix-metadata", "iPod", "--all", "item"},
+                            {"fix-metadata", "iPod", "--category", "playlists"},
                             {"edit", "iPod", "id"},
                             {"edit", "iPod", "id", "--title", "--artist", "X"},
                             {"edit", "iPod", "id", "--track", "-1"},

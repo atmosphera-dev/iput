@@ -195,7 +195,7 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
         result.insert(u"needsInfoReason"_s, row.value(u"needsInfoReason"_s).toString());
         result.insert(u"canCleanUp"_s, canClean);
         result.insert(u"canEdit"_s, canEdit);
-        result.insert(u"cleanUpLabel"_s, canClean ? u"Clean up"_s : QString());
+        result.insert(u"cleanUpLabel"_s, canClean ? u"Fix Metadata"_s : QString());
         result.insert(u"editLabel"_s, canEdit ? u"Edit..."_s : QString());
     }
     return result;
@@ -203,13 +203,13 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
 
 QString categoryCleanUpLabel(const QString &view) {
     if (view == u"songs"_s)
-        return u"Clean up Songs"_s;
+        return u"Fix Songs Metadata"_s;
     if (view == u"music-videos"_s)
-        return u"Clean up Music Videos"_s;
+        return u"Fix Music Videos Metadata"_s;
     if (view == u"albums"_s)
-        return u"Clean up Albums"_s;
+        return u"Fix Albums Metadata"_s;
     if (view == u"artists"_s)
-        return u"Clean up Artists"_s;
+        return u"Fix Artists Metadata"_s;
     return {};
 }
 

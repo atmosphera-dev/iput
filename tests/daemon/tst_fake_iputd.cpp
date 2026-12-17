@@ -122,7 +122,8 @@ private slots:
         QVERIFY(dirty.value(u"canEdit"_s).toBool());
         QVERIFY(dirty.value(u"needsInfo"_s).toBool());
         QCOMPARE(dirty.value(u"needsInfoReason"_s).toString(), u"Missing cover art"_s);
-        QCOMPARE(dirty.value(u"categoryCleanUpLabel"_s).toString(), u"Clean up Music Videos"_s);
+        QCOMPARE(dirty.value(u"cleanUpLabel"_s).toString(), u"Fix Metadata"_s);
+        QCOMPARE(dirty.value(u"categoryCleanUpLabel"_s).toString(), u"Fix Music Videos Metadata"_s);
         const auto oldId = dirty.value(u"id"_s).toString();
         const auto done = [&](const QDBusObjectPath &job, const QString &kind) {
             const auto props = jobProperties(service, job);

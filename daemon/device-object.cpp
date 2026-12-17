@@ -636,7 +636,7 @@ QDBusObjectPath DeviceObject::CleanUp(const QString &scope, const QStringList &i
     m_callbacks.activity();
     if (!validCleanupRequest(scope, ids)) {
         sendError(
-            {u"InvalidArgument"_s, u"Select all staging, a cleanup category, or staging IDs"_s});
+            {u"InvalidArgument"_s, u"Select all staging, a metadata category, or staging IDs"_s});
         return noObject();
     }
     return job(Operation::CleanUp, ids, scope);

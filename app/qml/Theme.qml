@@ -136,6 +136,7 @@ QtObject {
     readonly property int artRadius: 3 // .thumb, .cover
     readonly property int videoMeasure: 52 // .row
     readonly property int groupMeasure: 96 // .row.alb, .row.pl
+    readonly property int sizeMeasure: 72 // Library byte sizes
     readonly property int videoSlot: 196 // .row
     readonly property int groupSlot: 220 // .row.alb, .row.pl
     readonly property int markerHeight: 28 // .st

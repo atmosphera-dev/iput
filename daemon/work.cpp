@@ -1279,7 +1279,7 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
         const auto selected = cleanupSelection(tracks, playlistRows(*lists, byPath, root, false),
                                                request.argument, request.ids);
         if (!selected)
-            return {u"NotFound"_s, u"Cleanup selection contains an unknown or empty group"_s};
+            return {u"NotFound"_s, u"Fix Metadata selection contains an unknown or empty group"_s};
         paths = *selected;
     }
 
