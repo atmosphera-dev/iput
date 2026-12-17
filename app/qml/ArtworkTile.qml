@@ -25,6 +25,6 @@ Rectangle {
         anchors.margins: Theme.hairGap
         fillMode: Image.PreserveAspectFit
         visible: art.status !== Image.Ready
-        source: Theme.assets + (tile.video ? "i-film.svg" : "i-disc.svg")
+        source: Theme.assets + (tile.video ? "cover-video.svg" : "cover-music.svg")
     }
 }

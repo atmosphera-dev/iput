@@ -37,8 +37,9 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     QML_FILES ${qml_files}
     SOURCES app-icon.h app-icon.cpp local-file.h)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
+list(FILTER artwork EXCLUDE REGEX "/cover-[^/]+[.]svg$")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES ${artwork} data/eoe-colors.json)
+    FILES ${artwork} assets/cover-music.svg assets/cover-video.svg data/eoe-colors.json)
 target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(iput-app PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::QuickControls2)
 
