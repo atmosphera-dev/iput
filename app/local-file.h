@@ -12,4 +12,5 @@ class LocalFile : public QObject {
 
 public:
     Q_INVOKABLE QString path(const QUrl &url) const { return url.toLocalFile(); }
+    Q_INVOKABLE QString name(const QUrl &url) const { return url.fileName(); }
 };

@@ -23,7 +23,9 @@ RowLayout {
         required property color sample
         property string material
         readonly property bool selected: sample === picker.value
-        implicitWidth: Math.max(Theme.swatchOption, swatchName.implicitWidth + Theme.tinyGap)
+        implicitWidth: Theme.swatchOption
+        Layout.minimumWidth: Theme.swatchOption
+        Layout.maximumWidth: Theme.swatchOption
         implicitHeight: contentItem.implicitHeight + Theme.smallGap
         contentItem: ColumnLayout {
             spacing: Theme.hairGap
@@ -35,7 +37,7 @@ RowLayout {
                 Layout.preferredHeight: Theme.swatch
                 radius: Theme.swatch
                 color: option.sample
-                border.color: Theme.swatchEdge
+                border.color: Theme.swatchEdge(option.sample)
                 border.width: Theme.ruleWidth
                 Rectangle {
                     anchors.fill: parent
@@ -48,7 +50,6 @@ RowLayout {
                 }
             }
             Text {
-                id: swatchName
                 Layout.fillWidth: true
                 text: option.text
                 horizontalAlignment: Text.AlignHCenter
@@ -161,7 +162,7 @@ RowLayout {
                         color: choice.modelData.hex
                         radius: Theme.dot
                         border.width: Theme.ruleWidth
-                        border.color: Theme.swatchEdge
+                        border.color: Theme.swatchEdge(color)
                     }
                     Text { Layout.fillWidth: true; text: choice.modelData.name; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
                 }

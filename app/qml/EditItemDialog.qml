@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import IPut.App
@@ -10,7 +11,9 @@ OverlayDialog {
     id: editor
     required property bool currentSelection
     property var initial: null
-    property string coverPath: ""
+    property url pickedCover: ""
+    readonly property string coverPath: LocalFile.path(pickedCover)
+    readonly property url currentCover: initial?.image ?? ""
     readonly property bool hasAlbum: initial?.kind === "song"
     readonly property bool artistChanged: artistField.text !== (initial?.artist ?? "")
     readonly property bool hasChanges: !!initial && (titleField.text !== initial.title || artistChanged
@@ -22,18 +25,6 @@ OverlayDialog {
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape
-    padding: Theme.headerPadding
-    palette.window: Theme.page
-    palette.windowText: Theme.ink
-    palette.base: Theme.field
-    palette.text: Theme.ink
-    palette.button: Theme.field
-    palette.buttonText: Theme.ink
-    palette.mid: Theme.ruleStrong
-    palette.highlight: Theme.sky
-    palette.highlightedText: Theme.skyInk
-    font.family: Theme.fontFamily
-    font.pixelSize: Theme.bodySize
 
     function showItem(row) {
         initial = row
@@ -41,7 +32,7 @@ OverlayDialog {
         artistField.text = row.artist
         albumField.text = row.album
         trackField.value = row.trackNumber
-        coverPath = ""
+        pickedCover = ""
         open()
         titleField.forceActiveFocus()
     }
@@ -84,11 +75,20 @@ OverlayDialog {
         leftPadding: Theme.rowPadding
         rightPadding: leftPadding
         selectByMouse: true
-        background: Rectangle {
-            color: Theme.field
-            radius: Theme.buttonRadius
-            border.color: field.activeFocus ? Theme.orange : Theme.buttonLine
-            border.width: field.activeFocus ? Theme.outlineWidth : Theme.ruleWidth
+        background: InputFrame { focused: field.activeFocus }
+    }
+
+    component StepIndicator: Item {
+        id: end
+        required property string symbol
+        required property bool pressed
+        width: Theme.buttonHeight
+        Impl.IconImage {
+            anchors.centerIn: parent
+            width: Theme.markerIcon
+            height: width
+            color: end.enabled && end.pressed ? Theme.orange : end.enabled ? Theme.ink : Theme.disabledLine
+            source: Theme.assets + "i-" + end.symbol + ".svg"
         }
     }
 
@@ -105,19 +105,51 @@ OverlayDialog {
         FieldLabel { text: "Track number" }
         SpinBox {
             id: trackField
+            Layout.fillWidth: true
             implicitHeight: Theme.buttonHeight
+            padding: Theme.zero
             to: 2147483647
             editable: true
             Accessible.name: "Track number"
+            background: InputFrame { focused: trackField.activeFocus }
+            down.indicator: StepIndicator {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                symbol: "minus"
+                pressed: trackField.down.pressed
+            }
+            up.indicator: StepIndicator {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                symbol: "plus"
+                pressed: trackField.up.pressed
+            }
+            contentItem: TextInput {
+                text: trackField.displayText
+                clip: true
+                font: trackField.font
+                color: Theme.ink
+                selectionColor: Theme.sky
+                selectedTextColor: Theme.skyInk
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                validator: trackField.validator
+                inputMethodHints: trackField.inputMethodHints
+                selectByMouse: true
+            }
         }
         FieldLabel { text: "Cover image" }
         RowLayout {
             Layout.preferredWidth: Theme.nameWidth
             spacing: Theme.gap
+            ArtworkTile { source: editor.coverPath !== "" ? editor.pickedCover : editor.currentCover }
             FieldLabel {
                 id: coverLabel
                 Layout.fillWidth: true
-                text: editor.coverPath || editor.initial?.artwork || "No cover image"
+                text: editor.coverPath !== "" ? LocalFile.name(editor.pickedCover)
+                    : editor.currentCover.toString() !== "" ? "Current cover" : "No cover image"
                 textFormat: Text.PlainText
                 elide: Text.ElideMiddle
                 HoverHandler { id: coverHover }
@@ -136,16 +168,20 @@ OverlayDialog {
         Item { Layout.fillWidth: true }
         ActionButton {
             Layout.topMargin: Theme.gap
-            Layout.bottomMargin: Theme.headerPadding
+            Layout.bottomMargin: editor.bottomPadding
             text: "Cancel"
             quiet: true
             onClicked: editor.reject()
         }
         ActionButton {
             Layout.topMargin: Theme.gap
-            Layout.bottomMargin: Theme.headerPadding
-            Layout.rightMargin: Theme.headerPadding
+            Layout.bottomMargin: editor.bottomPadding
+            Layout.rightMargin: editor.rightPadding
             text: "Save"
+            surface: Theme.sky
+            foreground: Theme.skyInk
+            edge: Theme.accentLine
+            font.bold: true
             enabled: editor.currentSelection && editor.hasChanges
             onClicked: editor.save()
         }
@@ -157,7 +193,7 @@ OverlayDialog {
         nameFilters: ["JPEG and PNG images (*.jpg *.jpeg *.png *.JPG *.JPEG *.PNG)"]
         onAccepted: {
             if (editor.visible && editor.currentSelection)
-                editor.coverPath = LocalFile.path(selectedFile)
+                editor.pickedCover = selectedFile
         }
     }
 }

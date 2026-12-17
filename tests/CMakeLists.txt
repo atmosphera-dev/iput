@@ -28,6 +28,12 @@ target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app")
 target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::Quick Qt6::Test)
 add_test(NAME iput-app-icon COMMAND tst_app_icon)
 
+add_executable(tst_local_file tst_local_file.cpp ../app/local-file.h)
+set_target_properties(tst_local_file PROPERTIES AUTOMOC ON)
+target_include_directories(tst_local_file PRIVATE "${PROJECT_SOURCE_DIR}/app")
+target_link_libraries(tst_local_file PRIVATE Qt6::Qml Qt6::Test)
+add_test(NAME iput-local-file COMMAND tst_local_file)
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 

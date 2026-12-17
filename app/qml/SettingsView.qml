@@ -22,7 +22,8 @@ ColumnLayout {
     component FormRow: ColumnLayout {
         id: field
         required property string label
-        property bool alignTop: false
+        property int labelLineHeight: 0
+        property int labelInset: 0
         property bool divider: true
         property int verticalPadding: Theme.buttonPadding
         property alias controls: values.data
@@ -34,7 +35,10 @@ ColumnLayout {
             spacing: Theme.pageBottom
             Text {
                 Layout.preferredWidth: Theme.settingsLabelWidth
-                Layout.alignment: field.alignTop ? Qt.AlignTop : Qt.AlignVCenter
+                Layout.alignment: field.labelLineHeight > 0 || field.labelInset > 0 ? Qt.AlignTop : Qt.AlignVCenter
+                Layout.preferredHeight: field.labelLineHeight > 0 ? field.labelLineHeight : implicitHeight
+                Layout.topMargin: field.labelInset
+                verticalAlignment: Text.AlignVCenter
                 text: field.label
                 color: Theme.ink
                 font.family: Theme.fontFamily
@@ -127,16 +131,24 @@ ColumnLayout {
                 checkable: false
                 checked: IputBus.appIconStyle === modelData.key
                 enabled: IputBus.appSettingsReady
+                leftPadding: Theme.zero
+                rightPadding: Theme.buttonPadding
+                topPadding: Theme.zero
                 onClicked: IputBus.setAppIconStyle(modelData.key)
                 contentItem: RowLayout {
-                    spacing: Theme.gap
-                    Image {
-                        Layout.preferredWidth: Theme.appIconPreview
-                        Layout.preferredHeight: Theme.appIconPreview
-                        source: screen.appIcon.preview(choice.modelData.key, Application.styleHints.colorScheme)
-                        fillMode: Image.PreserveAspectFit
+                    spacing: Theme.zero
+                    Item {
+                        Layout.preferredWidth: Theme.appIconSlot
+                        Layout.preferredHeight: Theme.appIconSlot
+                        Image {
+                            anchors.centerIn: parent
+                            width: Theme.appIconPreview
+                            height: width
+                            source: screen.appIcon.preview(choice.modelData.key, Application.styleHints.colorScheme)
+                            fillMode: Image.PreserveAspectFit
+                        }
                     }
-                    Text { text: choice.text; color: Theme.ink; font: choice.font }
+                    Text { text: choice.text; color: choice.displayInk; font: choice.font }
                 }
             }
         }
@@ -272,12 +284,7 @@ ColumnLayout {
                                 target.setSetting("name", value)
                         }
                         Keys.onEscapePressed: resetEdit()
-                        background: Rectangle {
-                            color: Theme.field
-                            radius: Theme.buttonRadius
-                            border.width: parent.activeFocus ? Theme.outlineWidth : Theme.ruleWidth
-                            border.color: parent.activeFocus ? Theme.orange : Theme.buttonLine
-                        }
+                        background: InputFrame { focused: nameField.activeFocus }
                     }
                 }
                 FormRow {
@@ -317,7 +324,7 @@ ColumnLayout {
                             checked: screen.device !== null && screen.device.accent === modelData.key
                             contentItem: RowLayout {
                                 spacing: Theme.gap
-                                Rectangle { Layout.preferredWidth: Theme.largeGap; Layout.preferredHeight: Theme.largeGap; radius: Theme.largeGap; color: accentButton.modelData.sample; border.width: Theme.ruleWidth; border.color: Theme.swatchEdge }
+                                Rectangle { Layout.preferredWidth: Theme.largeGap; Layout.preferredHeight: Theme.largeGap; radius: Theme.largeGap; color: accentButton.modelData.sample; border.width: Theme.ruleWidth; border.color: Theme.swatchEdge(color) }
                                 Text { text: accentButton.text; color: Theme.ink; font: accentButton.font }
                             }
                             onClicked: screen.device?.setSetting("accent", modelData.key)
@@ -327,7 +334,7 @@ ColumnLayout {
                 FormRow {
                     Layout.fillWidth: true
                     label: "When plugged in"
-                    alignTop: true
+                    labelLineHeight: Theme.radioHeight
                     controls: ColumnLayout {
                         spacing: Theme.hairGap
                         Repeater {
@@ -345,20 +352,24 @@ ColumnLayout {
                 FormRow {
                     Layout.fillWidth: true
                     label: "Video framing"
-                    alignTop: true
+                    labelInset: Theme.frameCardInset
                     divider: false
                     controls: RowLayout {
                         spacing: Theme.rowGap
+                        Layout.fillWidth: false
+                        uniformCellSizes: true
                         Repeater {
                             model: [{ key: "fill", name: "Fill the screen", crop: true }, { key: "whole", name: "Show the whole picture", crop: false }]
                             delegate: ActionButton {
                                 id: frame
                                 required property var modelData
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: implicitWidth
                                 text: modelData.name
                                 checkable: false
                                 enabled: screen.device?.settingsReady ?? false
                                 checked: screen.device !== null && screen.device.videoFraming === modelData.key
-                                topPadding: Theme.mediumGap
+                                topPadding: Theme.frameCardInset
                                 bottomPadding: Theme.tinyGap
                                 contentItem: ColumnLayout {
                                     spacing: Theme.gap
@@ -376,6 +387,7 @@ ColumnLayout {
                                         }
                                     }
                                     Radio {
+                                        Layout.alignment: Qt.AlignHCenter
                                         text: frame.text
                                         checked: frame.checked
                                         enabled: false

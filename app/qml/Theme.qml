@@ -52,7 +52,9 @@ QtObject {
     readonly property color menuGlyph: "#8E99A4" // #scr-menu lines
     readonly property color syncGlyph: "#56626E" // #scr-sync glyph
     readonly property color undoLine: "#66FFFFFF" // .undo .rbtn
-    readonly property color swatchEdge: "#33000000" // .sw
+    readonly property real swatchOutlineTint: 0.36 // Distinguish the sample before the selection ring
+    readonly property color dialogScrim: dark ? "#B0000000" : "#8C111317"
+    readonly property color dialogLine: dark ? "#697482" : "#737E89"
     readonly property color letterbox: "#111317" // .fopt letterbox
     readonly property color clear: "transparent"
 
@@ -76,6 +78,7 @@ QtObject {
     readonly property real railDeviceShare: 0.55 // allow many devices to scroll without hiding Settings
     readonly property int brandIcon: 30 // .brand svg
     readonly property int appIconPreview: 40 // app icon choice: show artwork at a readable size
+    readonly property int appIconSlot: appIconPreview + 2 * gap
     readonly property int railIcon: 26 // .src .ico, .src .mini
     readonly property int railMiniHeight: 42 // .src .mini
     readonly property int brandTop: 26 // .brand
@@ -156,9 +159,10 @@ QtObject {
     readonly property int nameWidth: 320 // .input
     readonly property int frameWidth: 120 // .fopt svg
     readonly property int frameHeight: 90 // .fopt svg
+    readonly property int frameCardInset: mediumGap // Framing preview leading inset
     readonly property int radioHeight: 32 // .ro
     readonly property int swatch: 28 // .sw
-    readonly property int swatchOption: 64 // .opt
+    readonly property int swatchOption: 70 // Shared default and featured swatch columns
     readonly property int hairGap: 2 // .tx, .tabs, .meter
     readonly property int tinyGap: 4 // .src
     readonly property int smallGap: 6 // .key, .picker
@@ -200,6 +204,11 @@ QtObject {
     function storageVideo(accent: color): color {
         return contrast(accent, music) >= 2 && contrast(accent, free) >= 1.35
                 ? accent : storageVideoFallback
+    }
+
+    function swatchEdge(sample: color): color {
+        const edge = luminance(sample) > 0.24 ? accentDarkInk : accentLightInk
+        return Qt.tint(sample, Qt.alpha(edge, swatchOutlineTint))
     }
 
     readonly property var mediaTabs: [
