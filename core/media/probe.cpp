@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QtEndian>
 #include <taglib/mpegfile.h>
 #include <taglib/mpegheader.h>
@@ -210,15 +211,31 @@ std::optional<Mp4Boxes> inspectMp4(const QString &path) {
     return boxes;
 }
 
-std::optional<QByteArray> ffprobe(const QStringList &args, int timeout, QString *error = nullptr) {
+enum class ProbeOutput { Strict, ContainerMetadata };
+
+bool onlySkippedGeobDiagnostic(const QString &detail) {
+    // FFmpeg reports the bad BOM and then explicitly confirms the optional object was skipped.
+    // Do not accept an unpaired BOM, or any other diagnostic in the same output.
+    static const QRegularExpression geob(
+        u"\\A(?:Incorrect BOM value: 0x[0-9a-fA-F]{1,4}\\r?\\n"
+        u"Error reading frame GEOB, skipped(?:\\r?\\n|\\z))+\\z"_s);
+    return geob.match(detail).hasMatch();
+}
+
+std::optional<QByteArray> ffprobe(const QStringList &args, int timeout, QString *error = nullptr,
+                                  ProbeOutput output = ProbeOutput::Strict) {
     QProcess process;
     process.start(u"ffprobe"_s, QStringList{u"-protocol_whitelist"_s, u"file"_s} + args,
                   QIODevice::ReadOnly);
     const bool exited = process.waitForStarted() && process.waitForFinished(timeout);
     const auto detail = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
-    if (exited && detail.isEmpty() && process.exitStatus() == QProcess::NormalExit &&
-        process.exitCode() == 0)
-        return process.readAllStandardOutput();
+    if (exited && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
+        auto bytes = process.readAllStandardOutput();
+        if (detail.isEmpty() ||
+            (output == ProbeOutput::ContainerMetadata && onlySkippedGeobDiagnostic(detail) &&
+             parseProbeJson(bytes).container == Container::Mp3))
+            return bytes;
+    }
     if (error)
         *error = detail.isEmpty() ? process.errorString() : detail;
     if (process.state() != QProcess::NotRunning) {
@@ -364,7 +381,7 @@ ProbeResult runProbe(const QString &path, QString *error) {
     const QString absolutePath = info.absoluteFilePath();
     const auto json = ffprobe({u"-v"_s, u"error"_s, u"-of"_s, u"json"_s, u"-show_streams"_s,
                                u"-show_format"_s, u"-i"_s, absolutePath},
-                              30000, error);
+                              30000, error, ProbeOutput::ContainerMetadata);
     if (!json)
         return {};
     auto result = parseProbeJson(*json);

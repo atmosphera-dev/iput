@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ffmpeg_fixture.h"
 #include "media/primary_stream.h"
 #include "media/probe.h"
 
 #include <QFile>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QtTest>
@@ -68,6 +70,36 @@ private slots:
         QCOMPARE(probe.durationMs, 2000);
         QCOMPARE(probe.streams[0].mpegVersion, MpegVersion::Unknown);
         QVERIFY(!selectPrimaryStream(probe, StreamType::Video));
+    }
+
+    void mp3WithSkippedGeob() {
+        if (QStandardPaths::findExecutable(u"ffmpeg"_s).isEmpty() ||
+            QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())
+            QSKIP("ffmpeg and ffprobe are required for the malformed ID3 fixture");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto audio = dir.filePath(u"audio.mp3"_s);
+        QByteArray ffmpegError;
+        QVERIFY2(
+            iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=frequency=440:duration=1"_s,
+                                u"-c:a"_s, u"libmp3lame"_s, u"-id3v2_version"_s, u"0"_s, audio},
+                               ffmpegError),
+            ffmpegError.constData());
+        QFile file(audio);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        // ID3v2.3 with a valid MIME terminator but an invalid UTF-16 BOM in GEOB.
+        const auto tag =
+            QByteArray::fromHex("4944330300000000001347454f42000000090000017800660000000000");
+        const auto path = dir.filePath(u"malformed-geob.mp3"_s);
+        QVERIFY(writeFile(path, tag + file.readAll()));
+        QString error;
+        const auto probe = runProbe(path, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(probe.container, Container::Mp3);
+        QVERIFY(probe.durationMs > 0);
+        const auto stream = selectPrimaryStream(probe, StreamType::Audio);
+        QVERIFY(stream);
+        QCOMPARE(stream->sampleRate, 44100);
     }
 
     void invalidAndUnknown() {
