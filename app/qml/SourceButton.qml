@@ -70,7 +70,7 @@ T.Button {
             horizontalAlignment: Text.AlignHCenter
             text: control.detail
             visible: text !== ""
-            color: control.device && control.selected ? control.mark : Theme.railMuted
+            color: Theme.railMuted
             font.family: Theme.fontFamily
             font.pixelSize: Theme.smallSize
             elide: Text.ElideRight
