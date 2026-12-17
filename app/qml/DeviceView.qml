@@ -11,6 +11,7 @@ ColumnLayout {
     required property Device device
     required property ItemView folders
     readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
+    readonly property color videoSwatch: Theme.storageVideo(accent)
     readonly property bool disconnected: device !== null && device.connectionState === "disconnected"
     readonly property bool hasStorage: device !== null && device.capacityBytes > Theme.zero
     readonly property bool loaded: stagingItems.loaded
@@ -70,8 +71,8 @@ ColumnLayout {
                             implicitHeight: Theme.dot
                             radius: Theme.dot
                             color: screen.disconnected ? Theme.clear : screen.accent
-                            border.width: Theme.ruleWidth
-                            border.color: screen.disconnected ? Theme.ruleStrong : Theme.accentRing
+                            border.width: screen.disconnected ? Theme.outlineWidth : Theme.ruleWidth
+                            border.color: screen.disconnected ? Theme.disabledInk : Theme.accentRing
                         }
                         Text {
                             Layout.maximumWidth: implicitWidth
@@ -89,22 +90,46 @@ ColumnLayout {
                         }
                         Item { Layout.fillWidth: true }
                     }
-                    Rectangle {
+                    Canvas {
                         id: meter
                         visible: screen.hasStorage
                         Layout.fillWidth: true
                         Layout.topMargin: Theme.meterTop
                         implicitHeight: Theme.meterHeight
-                        radius: Theme.meterRadius
-                        color: Theme.free
-                        clip: true
+                        antialiasing: true
                         readonly property real musicShare: screen.hasStorage ? screen.device.musicBytes / screen.device.capacityBytes : Theme.zero
                         readonly property real videoShare: screen.hasStorage ? screen.device.videoBytes / screen.device.capacityBytes : Theme.zero
-                        Row {
-                            anchors.fill: parent
-                            spacing: Theme.hairGap
-                            Rectangle { width: meter.width * meter.musicShare; height: meter.height; color: Theme.music }
-                            Rectangle { width: meter.width * meter.videoShare; height: meter.height; color: screen.accent }
+                        readonly property color musicColor: Theme.music
+                        readonly property color videoColor: screen.videoSwatch
+                        readonly property color freeColor: Theme.free
+                        readonly property color lineColor: Theme.storageLine
+                        onMusicShareChanged: requestPaint()
+                        onVideoShareChanged: requestPaint()
+                        onMusicColorChanged: requestPaint()
+                        onVideoColorChanged: requestPaint()
+                        onFreeColorChanged: requestPaint()
+                        onLineColorChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            const musicEnd = width * musicShare
+                            const videoEnd = musicEnd + width * videoShare
+                            ctx.clearRect(0, 0, width, height)
+                            ctx.save()
+                            ctx.beginPath()
+                            ctx.roundedRect(0, 0, width, height, Theme.meterRadius, Theme.meterRadius)
+                            ctx.clip()
+                            ctx.fillStyle = freeColor
+                            ctx.fillRect(0, 0, width, height)
+                            ctx.fillStyle = musicColor
+                            ctx.fillRect(0, 0, musicEnd, height)
+                            ctx.fillStyle = videoColor
+                            ctx.fillRect(musicEnd, 0, videoEnd - musicEnd, height)
+                            ctx.lineWidth = 2 * Theme.ruleWidth // The clip retains the inner half.
+                            ctx.strokeStyle = lineColor
+                            ctx.stroke()
+                            ctx.restore()
                         }
                     }
                     RowLayout {
@@ -114,18 +139,19 @@ ColumnLayout {
                             id: legendKey
                             required property color swatch
                             required property string label
+                            property bool outlined: false
                             spacing: Theme.smallGap
                             Rectangle {
                                 implicitWidth: Theme.dot; implicitHeight: Theme.dot
                                 radius: Theme.hairGap; color: legendKey.swatch
-                                border.width: Theme.dark && legendKey.swatch === Theme.free ? Theme.ruleWidth : Theme.zero
-                                border.color: Theme.ruleStrong
+                                border.width: legendKey.outlined ? Theme.ruleWidth : Theme.zero
+                                border.color: Theme.storageLine
                             }
                             Text { text: legendKey.label; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.labelSize }
                         }
                         Key { swatch: Theme.music; label: screen.hasStorage ? "Music " + screen.device.musicText : "" }
-                        Key { swatch: screen.accent; label: screen.hasStorage ? "Videos " + screen.device.videoText : "" }
-                        Key { swatch: Theme.free; label: screen.hasStorage ? "Free " + screen.device.freeText : "" }
+                        Key { swatch: screen.videoSwatch; label: screen.hasStorage ? "Videos " + screen.device.videoText : "" }
+                        Key { swatch: Theme.free; outlined: true; label: screen.hasStorage ? "Free " + screen.device.freeText : "" }
                         Item { Layout.fillWidth: true }
                         Text {
                             text: screen.hasStorage ? screen.device.capacityText + " total" : ""

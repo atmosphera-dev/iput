@@ -22,9 +22,14 @@ QtObject {
     readonly property color field: dark ? "#191C23" : "#FFFFFF" // --field
     readonly property color off: dark ? "#5B626D" : "#9199A3" // --off
     readonly property color buttonLine: dark ? "#3E444F" : "#B8C1CA" // --btn-line
+    readonly property color disabledSurface: dark ? "#1C2028" : "#E6EAEE"
+    readonly property color disabledInk: dark ? "#A9B1BD" : "#5F6B77"
+    readonly property color disabledLine: dark ? "#697482" : "#8B97A3"
     readonly property color quietLine: dark ? "#41566A" : "#A4BFD0" // --btn-line2
     readonly property color music: dark ? "#8297A9" : "#35495A" // --mu
     readonly property color free: dark ? "#252932" : "#DCE2E7" // --free
+    readonly property color storageLine: dark ? "#576171" : "#9DA8B3"
+    readonly property color storageVideoFallback: dark ? "#4F637A" : "#7599B5"
     readonly property color sky: "#79C6EE" // --acc, --ipod-body
     readonly property color wheel: "#F7F9FB" // --ipod-wheel
     readonly property color skyInk: "#0B2433" // --on-acc
@@ -40,6 +45,8 @@ QtObject {
     readonly property color podOff: "#2A2F37" // disconnected --ipod-screen
     readonly property color podBezel: "#15171B" // #ipod screen surround
     readonly property color podMiniScreen: "#1C1F25" // #ipod-mini screen
+    readonly property color podMiniEdge: "#9AA5B1"
+    readonly property color podMiniGlass: "#7C8897"
     readonly property color menuBar: "#C9D2DA" // #scr-menu title strip
     readonly property color menuTitle: "#6E7A86" // #scr-menu title
     readonly property color menuGlyph: "#8E99A4" // #scr-menu lines
@@ -116,7 +123,6 @@ QtObject {
     readonly property int buttonRadius: 7 // .hbtn, .rbtn
     readonly property int buttonPadding: 13 // .rbtn
     readonly property int headerPadding: 15 // .hbtn, .tab vertical
-    readonly property real disabledOpacity: 0.42 // .hbtn.dis
     readonly property real offlineOpacity: 0.45 // .frow.offl
     readonly property real staleOpacity: 0.55 // .meter.stale
     readonly property int icon: 20 // .icon, .frow svg
@@ -164,6 +170,39 @@ QtObject {
     readonly property int zero: 0
 
     readonly property string assets: "qrc:/iput/assets/"
+
+    function linearChannel(channel: real): real {
+        return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
+    }
+
+    function luminance(value: color): real {
+        return 0.2126 * linearChannel(value.r) + 0.7152 * linearChannel(value.g)
+                + 0.0722 * linearChannel(value.b)
+    }
+
+    function contrast(first: color, second: color): real {
+        const a = luminance(first)
+        const b = luminance(second)
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+    }
+
+    function sidebarAccent(accent: color): color {
+        // Use the first tint that clears the non-text contrast threshold.
+        if (contrast(accent, deviceSelected) >= 3)
+            return accent
+        for (let light = 0.1; light < 1; light += 0.1) {
+            const tint = Qt.tint(accent, Qt.alpha(accentLightInk, light))
+            if (contrast(tint, deviceSelected) >= 3)
+                return tint
+        }
+        return accentLightInk
+    }
+
+    function storageVideo(accent: color): color {
+        return contrast(accent, music) >= 2 && contrast(accent, free) >= 1.35
+                ? accent : storageVideoFallback
+    }
+
     readonly property var mediaTabs: [
         { key: "playlists", title: "Playlists", icon: "playlist" },
         { key: "artists", title: "Artists", icon: "person" },

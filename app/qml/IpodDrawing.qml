@@ -16,9 +16,14 @@ Item {
     readonly property bool syncing: connection === "syncing"
     readonly property real unitWidth: mini ? Theme.miniWidthUnits : Theme.diagramWidthUnits
     readonly property real unitHeight: mini ? Theme.miniHeightUnits : Theme.diagramHeightUnits
+    readonly property real fit: Math.min(width / unitWidth, height / unitHeight)
+    readonly property color wheelMark: Theme.contrast(wheelColor, Theme.podGlyph) < 2
+        ? (Theme.luminance(wheelColor) < 0.3 ? Theme.wheel : Theme.syncGlyph) : Theme.podGlyph
     implicitHeight: mini ? Theme.railMiniHeight : Theme.diagramHeight
     implicitWidth: implicitHeight * unitWidth / unitHeight
     clip: true
+    layer.enabled: visible && width > 0 && height > 0
+    layer.samples: 4
 
     component Fill: ShapePath {
         id: fill
@@ -29,25 +34,25 @@ Item {
 
     // SVG viewBox coordinates from combined/mock.html, not layout offsets.
     Item {
+        anchors.centerIn: parent
         width: drawing.unitWidth
         height: drawing.unitHeight
-        transform: Scale {
-            xScale: drawing.width / drawing.unitWidth
-            yScale: drawing.height / drawing.unitHeight
-        }
+        scale: drawing.fit
 
         Shape {
             visible: drawing.mini
             ShapePath {
-                strokeColor: drawing.edgeColor; strokeWidth: 1; fillColor: drawing.bodyColor
+                strokeColor: Theme.podMiniEdge; strokeWidth: 1; fillColor: drawing.bodyColor
                 PathSvg { path: "M4.5 1H15.5A3.5 3.5 0 0 1 19 4.5V27.5A3.5 3.5 0 0 1 15.5 31H4.5A3.5 3.5 0 0 1 1 27.5V4.5A3.5 3.5 0 0 1 4.5 1Z" }
             }
-            Fill { fillColor: Theme.podMiniScreen; geometry: "M4.5 3.5h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z" }
             ShapePath {
-                strokeColor: drawing.edgeColor; strokeWidth: 0.8; fillColor: drawing.wheelColor
+                strokeColor: Theme.podMiniGlass; strokeWidth: 0.8; fillColor: Theme.podMiniScreen
+                PathSvg { path: "M4.5 4.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z" }
+            }
+            ShapePath {
+                strokeColor: Theme.podMiniGlass; strokeWidth: 0.8; fillColor: drawing.wheelColor
                 PathSvg { path: "M4.4 22.5a5.6 5.6 0 1 0 11.2 0a5.6 5.6 0 1 0-11.2 0z" }
             }
-            Fill { fillColor: drawing.bodyColor; geometry: "M8 22.5a2 2 0 1 0 4 0a2 2 0 1 0-4 0z" }
         }
 
         Item {
@@ -70,8 +75,8 @@ Item {
                     PathSvg { path: "M45 143a15 15 0 1 0 30 0a15 15 0 1 0-30 0z" }
                 }
                 Fill {
-                    fillColor: Theme.podGlyph
-                    geometry: "M82.5 139.5v7l4-3.5zM86.5 139.5v7l4-3.5zM91 139.5h1.3v7H91zM37.5 139.5v7l-4-3.5zM33.5 139.5v7l-4-3.5zM27.7 139.5H29v7h-1.3zM53.8 167v7l5-3.5zM61.3 167h1.6v7h-1.6zM64.7 167h1.6v7h-1.6z"
+                    fillColor: drawing.wheelMark
+                    geometry: "M84 139v8l6-4zM36 139v8l-6-4zM53 166v8l6-4zM62 166h2v8h-2zM66 166h2v8h-2z"
                 }
                 Fill { fillColor: drawing.edgeColor; geometry: "M46 195h28a1 1 0 0 1 1 1v.4a1 1 0 0 1-1 1H46a1 1 0 0 1-1-1v-.4a1 1 0 0 1 1-1z" }
             }
@@ -80,7 +85,7 @@ Item {
                 width: Theme.menuWidth
                 horizontalAlignment: Text.AlignHCenter
                 text: "MENU"
-                color: Theme.podGlyph
+                color: drawing.wheelMark
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.menuFontSize
                 font.bold: true
