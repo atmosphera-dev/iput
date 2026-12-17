@@ -471,6 +471,15 @@ Rows selectParent(const Rows &tracks, const Rows &playlists, const QString &pare
     return selected;
 }
 
+QString albumGroupArtwork(const Rows &members) {
+    for (const auto &member : members) {
+        const auto artwork = member.value(u"artwork"_s).toString();
+        if (!artwork.isEmpty())
+            return artwork;
+    }
+    return {};
+}
+
 Rows groups(const Rows &tracks, bool artists, bool library) {
     QMap<QString, QVariantMap> result;
     QMap<QString, Rows> members;
@@ -514,8 +523,10 @@ Rows groups(const Rows &tracks, bool artists, bool library) {
         const auto staged = row.take(u"stagedCount"_s).toUInt();
         const auto synced = row.take(u"syncedCount"_s).toUInt();
         const auto count = row.value(u"count"_s).toUInt();
+        const auto &group = members.value(row.value(u"id"_s).toString());
+        if (!artists)
+            row.insert(u"artwork"_s, albumGroupArtwork(group));
         if (!library) {
-            const auto &group = members.value(row.value(u"id"_s).toString());
             QStringList ids;
             for (const auto &member : group) {
                 const auto state = member.value(u"state"_s).toString();

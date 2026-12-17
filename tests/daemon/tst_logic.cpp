@@ -45,6 +45,7 @@ private slots:
     void idle();
     void views();
     void libraryGroupStageIds();
+    void albumGroupArtwork();
     void stageSelection();
     void playlistSelectionAndRows();
     void targetStates();
@@ -57,6 +58,25 @@ private slots:
     void cleanupRequestsAndGroups();
     void stagingCleanupAndEditJobs();
 };
+
+void LogicTest::albumGroupArtwork() {
+    TrackTags tags;
+    tags.artist = tags.albumArtist = u"Artist"_s;
+    tags.album = u"Album"_s;
+    const auto first = trackRow(u"one"_s, tags, 1, 1);
+    const auto second = trackRow(u"two"_s, tags, 1, 1, u"/covers/front.jpg"_s);
+    const auto third = trackRow(u"three"_s, tags, 1, 1, u"/covers/alternate.jpg"_s);
+    for (bool library : {true, false}) {
+        const auto cover = [&](const Rows &tracks) {
+            return itemView(tracks, {}, {}, u"albums"_s, {}, library)
+                .value(0)
+                .value(u"artwork"_s)
+                .toString();
+        };
+        QCOMPARE(cover({first, second, third}), u"/covers/front.jpg"_s);
+        QVERIFY(cover({first}).isEmpty());
+    }
+}
 
 void LogicTest::cleanupRequestsAndGroups() {
     QVERIFY(validCleanupRequest(u"all"_s, {}));
