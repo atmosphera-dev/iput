@@ -49,7 +49,11 @@ private slots:
                  u"1 added, 1 copying, 1 will be added, 1 is converting"_s);
         QCOMPARE(planSummary(0, 1, 2, 2, 0, 0, false),
                  u"1 will be updated, 2 will be removed, 2 are converting"_s);
-        QCOMPARE(planSummary(1, 0, 1, 0, 0, 0, true), u"Changes wait for the next sync"_s);
+        QCOMPARE(planSummary(1, 0, 0, 0, 0, 0, true), u"Changes wait for the next sync"_s);
+        QCOMPARE(planSummary(1, 0, 1, 0, 0, 0, true), u"1 will be added, 1 will be removed"_s);
+        QCOMPARE(planSummary(0, 0, 1, 0, 0, 0, true), u"1 will be removed"_s);
+        QCOMPARE(planSummary(3, 0, 1, 1, 0, 0, true),
+                 u"3 will be added, 1 will be removed, 1 is converting"_s);
         QCOMPARE(planSummary(1, 0, 0, 1, 1, 1, false, 0.33),
                  u"1 added, 1 copying, 1 will be added, 1 is converting (33%)"_s);
     }

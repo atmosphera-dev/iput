@@ -149,8 +149,8 @@ void DeviceObject::publishDisplay() {
     publish({{u"StatusText"_s, deviceStatus(state, done, total)},
              {u"ShortStatusText"_s, deviceStatus(state, done, total, true)},
              {u"PlanSummary"_s,
-              planSummary(adds, updates, property("PendingRemoves").toUInt(),
-                          !m_converting.isEmpty(), uint(m_added.size()), !m_copying.isEmpty(),
+              planSummary(adds, updates, m_summaryRemovals, !m_converting.isEmpty(),
+                          uint(m_added.size()), !m_copying.isEmpty(),
                           m_state == DeviceState::Disconnected, m_conversionProgress)},
              {u"ConversionProgress"_s, m_conversionProgress},
              {u"CapacityText"_s, formatSize(property("CapacityBytes").toULongLong())},
@@ -253,6 +253,8 @@ void DeviceObject::updateProgress(const Progress &progress) {
 }
 
 void DeviceObject::apply(WorkResult &out) {
+    if (out.stagingChanged)
+        m_summaryRemovals = out.summaryRemovals;
     publish(out.properties);
     publishActions();
     applySettings();

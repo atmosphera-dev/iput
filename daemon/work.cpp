@@ -139,6 +139,30 @@ QJsonObject savePlaylistIds(QJsonObject state, const PlaylistIds &ids) {
     return state;
 }
 
+uint summaryRemovals(const LastSyncRecord &previous, const StagingSnapshot &snapshot,
+                     const PlaylistIds &ids, const StagedPlaylists &staged, const SyncPlan *plan,
+                     const QMap<quint64, DatabasePlaylist> &deviceLists) {
+    uint count = 0;
+    if (plan) {
+        count = uint(plan->removes.size());
+    } else {
+        QSet<quint64> pending;
+        for (auto it = previous.cbegin(); it != previous.cend(); ++it) {
+            if (!snapshot.contains(it.key()))
+                pending.insert(it->dbid);
+        }
+        count = uint(pending.size());
+    }
+    for (auto it = ids.cbegin(); it != ids.cend(); ++it) {
+        if (staged.contains(it.key()))
+            continue;
+        const auto list = deviceLists.value(it.value());
+        if (!plan || (list.id && !list.master && !list.special))
+            ++count;
+    }
+    return count;
+}
+
 QJsonObject stagingLink(const QString &path, const QByteArray &fingerprint) {
     return {{u"path"_s, path}, {u"fingerprint"_s, QString::fromLatin1(fingerprint.toHex())}};
 }
@@ -946,7 +970,6 @@ Result DeviceWork::readStaging(WorkResult &out) {
     const auto libraryIds = reverseStagingLinks(m_state.value);
     QMap<QString, QVariantMap> byPath;
     const auto tracks = m_snapshot;
-    uint needsInfo = 0;
     for (auto it = tracks.begin(); it != tracks.end(); ++it) {
         const auto absolute = dir.filePath(it.key());
         auto read = readTags(absolute).value_or(ReadTagsResult{});
@@ -967,7 +990,6 @@ Result DeviceWork::readStaging(WorkResult &out) {
         row.insert(u"needsInfoReason"_s, assessment.needsInfoReason);
         row.insert(u"canCleanUp"_s, true);
         row.insert(u"canEdit"_s, true);
-        needsInfo += uint(assessment.needsInfo);
         if (!eligible) {
             row[u"state"_s] = u"needs-conversion"_s;
             row[u"reason"_s] = it->conversionReason;
@@ -990,7 +1012,7 @@ Result DeviceWork::readStaging(WorkResult &out) {
         byPath.insert(absolute, row);
         out.tracks.append(row);
     }
-    out.properties.insert(u"NeedsInfoCount"_s, needsInfo);
+    out.properties.insert(u"NeedsInfoCount"_s, needsInfoCount(out.tracks));
     out.properties.insert(u"CanCleanUp"_s, !tracks.isEmpty());
     if (out.hasPlan) {
         for (auto it = m_previous.cbegin(); it != m_previous.cend(); ++it) {
@@ -1040,6 +1062,8 @@ Result DeviceWork::readStaging(WorkResult &out) {
         row.insert(u"libraryIds"_s,
                    verifiedLinks(libraryIds.value(path), links, sha256File(dir.filePath(path))));
     }
+    out.summaryRemovals = summaryRemovals(m_previous, m_snapshot, ids, m_playlists,
+                                          out.hasPlan ? &m_plan : nullptr, m_devicePlaylists);
     out.stagingChanged = true;
     return {};
 }
@@ -1544,6 +1568,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         out.playlists = std::move(fresh.playlists);
         out.stagingStamp = std::move(fresh.stagingStamp);
         out.properties = std::move(fresh.properties);
+        out.summaryRemovals = fresh.summaryRemovals;
     } else {
         out.tracks.clear();
         out.playlists.clear();

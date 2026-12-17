@@ -48,6 +48,7 @@ struct WorkResult {
     bool undoExpired = false;
     bool active = false;
     bool graphical = false;
+    uint summaryRemovals = 0;
     QString undo;
     QByteArray stagingStamp;
     std::optional<QPair<QString, QString>> rememberedAlias;

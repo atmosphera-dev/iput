@@ -93,10 +93,14 @@ private slots:
             return QString();
         };
         QCOMPARE(removedState(), u"will-be-removed"_s);
+        QCOMPARE(device->property("PendingRemoves").toUInt(), 0u); // Tracks only.
+        QCOMPARE(device->property("PlanSummary").toString(),
+                 u"3 will be added, 1 will be removed, 1 is converting"_s);
         const auto token = device->property("UndoToken").toString();
         QVERIFY(!token.isEmpty());
         device->UndoUnstage(token);
         QCOMPARE(removedState(), u"none"_s);
+        QCOMPARE(device->property("PlanSummary").toString(), u"3 will be added, 1 is converting"_s);
         QVERIFY(device->property("UndoToken").toString().isEmpty());
     }
 
@@ -107,6 +111,16 @@ private slots:
         QVERIFY(device);
         QVERIFY(device->property("CanCleanUp").toBool());
         QCOMPARE(device->property("NeedsInfoCount").toUInt(), 1u);
+        QString summary;
+        const auto pageCount = [&](const QString &view, const QVariantMap &query = {}) {
+            return device->BrowseStaging(view, query, summary)
+                .value(0)
+                .value(u"needsInfoCount"_s, -1)
+                .toInt();
+        };
+        QCOMPARE(pageCount(u"music-videos"_s), 1);
+        QCOMPARE(pageCount(u"music-videos"_s, {{u"offset"_s, 1u}}), 0);
+        QCOMPARE(pageCount(u"songs"_s), 0);
         const auto videos = [&] { return device->ListStaging(u"music-videos"_s, {}); };
         const auto find = [](const Rows &rows, const QString &title) -> QVariantMap {
             for (const auto &row : rows) {

@@ -232,6 +232,7 @@ void FakeDevice::updateDisplay() {
     const auto adds = rowIds(m_tracks, u"will-be-added"_s).size();
     const auto updates = rowIds(m_tracks, u"will-be-updated"_s).size();
     const auto removes = rowIds(m_tracks, u"will-be-removed"_s).size();
+    const auto playlistRemoves = rowIds(stagingPlaylists(m_tracks), u"will-be-removed"_s).size();
     const auto waiting = [&](const QString &value) {
         const auto ids = rowIds(m_tracks, value);
         return uint(std::count_if(ids.cbegin(), ids.cend(), [&](const auto &id) {
@@ -254,7 +255,8 @@ void FakeDevice::updateDisplay() {
              {u"PendingUpdates"_s, uint(updates)},
              {u"PendingRemoves"_s, uint(removes)},
              {u"PlanSummary"_s,
-              planSummary(waiting(u"will-be-added"_s), waiting(u"will-be-updated"_s), uint(removes),
+              planSummary(waiting(u"will-be-added"_s), waiting(u"will-be-updated"_s),
+                          uint(removes + playlistRemoves),
                           uint(rowIds(m_tracks, u"converting"_s).size()), uint(m_added.size()),
                           !m_copying.isEmpty(), !mounted(m_state))},
              {u"ConversionProgress"_s, -1.0},
@@ -283,9 +285,11 @@ Rows FakeDevice::stagingPlaylists(const Rows &tracks) const {
             byPath.insert(root.filePath(track.value(u"id"_s).toString()), track);
     }
     auto lists = m_playlists;
-    if (!m_undoToken.isEmpty()) {
-        for (const auto &list : m_savedRows.value(m_undoToken).playlists) {
-            if (m_syncedPlaylists.contains(root.relativeFilePath(list.path)))
+    for (const auto &saved : m_savedRows) {
+        for (const auto &list : saved.playlists) {
+            if (m_syncedPlaylists.contains(root.relativeFilePath(list.path)) &&
+                std::none_of(lists.cbegin(), lists.cend(),
+                             [&](const auto &other) { return other.path == list.path; }))
                 lists.append(list);
         }
     }
@@ -461,7 +465,7 @@ Result FakeDevice::unstageItems(const QStringList &ids, JobObject *job) {
     m_tracks.removeIf(
         [&](const auto &row) { return requested.contains(row.value(u"id"_s).toString()); });
     for (auto row : std::as_const(removed.tracks)) {
-        if (row.value(u"synced"_s).toBool() && mounted(m_state)) {
+        if (row.value(u"synced"_s).toBool()) {
             row.insert(u"state"_s, u"will-be-removed"_s);
             m_tracks.append(row);
         }

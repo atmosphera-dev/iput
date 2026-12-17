@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QUrl>
+#include <algorithm>
 #include <cmath>
 
 namespace iput::daemon {
@@ -73,7 +74,7 @@ QString deviceStatus(const QString &state, uint done, uint total, bool shortForm
 
 QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,
                     uint copying, bool disconnected, double conversionProgress) {
-    if (disconnected && !converting && (adds || updates || removes))
+    if (disconnected && !converting && !removes && (adds || updates))
         return u"Changes wait for the next sync"_s;
     QStringList parts;
     const auto append = [&parts](uint count, const QString &text) {
@@ -213,11 +214,19 @@ QString categoryCleanUpLabel(const QString &view) {
     return {};
 }
 
+uint needsInfoCount(const QList<QVariantMap> &rows) {
+    return uint(std::count_if(rows.cbegin(), rows.cend(),
+                              [](const auto &row) { return row.value(u"needsInfo"_s).toBool(); }));
+}
+
 QList<QVariantMap> presentStagingRows(const QList<QVariantMap> &rows, const QString &view) {
     auto result = presentRows(rows, RowSurface::Staging);
     const auto label = categoryCleanUpLabel(view);
-    for (auto &row : result)
+    const auto flagged = needsInfoCount(result);
+    for (auto &row : result) {
         row.insert(u"categoryCleanUpLabel"_s, label);
+        row.insert(u"needsInfoCount"_s, flagged);
+    }
     return result;
 }
 

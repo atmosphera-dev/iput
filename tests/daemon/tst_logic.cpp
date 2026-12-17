@@ -57,7 +57,38 @@ private slots:
     void staleLibraryAvailability();
     void cleanupRequestsAndGroups();
     void stagingCleanupAndEditJobs();
+    void offlineRemovalSummary();
 };
+
+void LogicTest::offlineRemovalSummary() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"staging"_s)};
+    const QDir root(dir.filePath(u"root"_s));
+    StagingFolder staging(root.path());
+    QVERIFY(staging.initialize({guid, {}, {}}));
+    const auto removedList = u"Playlists/Removed.m3u8"_s;
+    const auto keptList = u"Playlists/Kept.m3u8"_s;
+    QVERIFY(root.mkpath(u"Playlists"_s));
+    QFile list(root.filePath(keptList));
+    QVERIFY(list.open(QIODevice::WriteOnly));
+    QCOMPARE(list.write("#EXTM3U\n"), 8);
+    list.close();
+    Settings state(paths.deviceState(guid));
+    QVERIFY(
+        state
+            .save({{u"StagingPath"_s, root.path()},
+                   {u"PlaylistIds"_s, QJsonObject{{removedList, u"10"_s}, {keptList, u"11"_s}}}})
+            .ok());
+    QVERIFY(staging.writeLastSync({{u"Music/missing.mp3"_s, {7, "previous-fingerprint"}}}));
+    DeviceWork worker(paths, guid);
+    const DeviceRequest request{Operation::Refresh};
+    const auto result = worker.run(request, std::atomic_bool{false}, [](const Progress &) {});
+    QVERIFY2(result.result.ok(), qPrintable(result.result.message));
+    QCOMPARE(result.summaryRemovals, 2u);
+}
 
 void LogicTest::albumGroupArtwork() {
     TrackTags tags;

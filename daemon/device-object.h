@@ -98,6 +98,7 @@ private:
     Attachment m_live;
     DeviceState m_state = DeviceState::Disconnected;
     Rows m_tracks, m_playlists;
+    uint m_summaryRemovals = 0;
     QByteArray m_stagingStamp;
     QList<std::function<void(Result)>> m_browseWaiters;
     bool m_refreshing = false, m_discoveryAvailable = true;

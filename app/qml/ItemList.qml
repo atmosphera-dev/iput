@@ -62,7 +62,7 @@ ColumnLayout {
             font.pixelSize: Theme.labelSize
         }
         RowLayout {
-            visible: !browser.items.library && (browser.items.device?.needsInfoCount ?? Theme.zero) > Theme.zero
+            visible: browser.items.needsInfoCount > Theme.zero
             spacing: Theme.smallGap
             Text {
                 text: "Needs info:"
@@ -71,7 +71,7 @@ ColumnLayout {
                 font.pixelSize: Theme.labelSize
             }
             Text {
-                text: browser.items.device?.needsInfoCount ?? Theme.zero
+                text: browser.items.needsInfoCount
                 color: Theme.ink
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelSize

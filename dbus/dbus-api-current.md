@@ -62,7 +62,7 @@ is an empty object. Successful edits can remember a new alias in this object.
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
 | Property | `StatusText` | `s` | - | Display status including active sync progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status |
-| Property | `PlanSummary` | `s` | - | Display text for planned and live changes |
+| Property | `PlanSummary` | `s` | - | Display text for planned and live changes, including pending track and playlist removals even while disconnected |
 | Property | `ConversionProgress` | `d` | - | Batch fraction 0..1, -1 when inactive or unknown |
 | Property | `UndoText` | `s` | - | Display text for the latest Trash operation, otherwise empty |
 | Property | `UndoToken` | `s` | - | Latest unexpired Trash token, otherwise empty |
@@ -198,6 +198,9 @@ counts unresolved or incompatible staging playlist entries, not pending writes.
 
 Staging rows include `needsInfo`, `canCleanUp`, `canEdit` (b) and
 `needsInfoReason`, `cleanUpLabel`, `editLabel`, `categoryCleanUpLabel` (s).
+Each returned staging row also carries `needsInfoCount` (u), the number of
+flagged rows on the returned page, after view filtering and paging. Empty
+pages have no flagged rows. Device1's `NeedsInfoCount` remains device-wide.
 Only staged media can be edited. `cleanUpLabel` is `Fix Metadata` when the
 action is available, including for groups with staged members. The
 `categoryCleanUpLabel` values are `Fix Songs Metadata`,

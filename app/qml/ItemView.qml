@@ -21,6 +21,7 @@ Item {
     property bool loaded: false
     readonly property bool hasRows: rows.length > 0
     readonly property string categoryCleanUpLabel: library ? "" : rows[0]?.categoryCleanUpLabel ?? ""
+    readonly property int needsInfoCount: library ? 0 : rows[0]?.needsInfoCount ?? 0
     readonly property bool offline: hasRows && rows.every(row => row.available === false)
     readonly property bool hasDestination: destinations?.rows.some(row => row.available === true) ?? false
     readonly property string plan: device?.planSummary ?? ""
