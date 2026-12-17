@@ -84,32 +84,22 @@ RowLayout {
         implicitWidth: Theme.ruleWidth
         color: Theme.rule
     }
-    ColumnLayout {
-        spacing: Theme.hairGap
-        Text {
-            Layout.leftMargin: Theme.smallGap
-            text: "eoe.works"
-            color: Theme.muted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.tinySize
+    RowLayout {
+        spacing: Theme.zero
+        Repeater {
+            model: picker.part === "body" ? App.Palette.bodyFeatured : App.Palette.wheelFeatured
+            delegate: Swatch {
+                required property var modelData
+                sample: modelData.hex
+                text: modelData.label
+                material: modelData.material
+                onClicked: picker.picked(modelData.hex)
+            }
         }
-        RowLayout {
-            spacing: Theme.zero
-            Repeater {
-                model: picker.part === "body" ? App.Palette.bodyFeatured : App.Palette.wheelFeatured
-                delegate: Swatch {
-                    required property var modelData
-                    sample: modelData.hex
-                    text: modelData.label
-                    material: modelData.material
-                    onClicked: picker.picked(modelData.hex)
-                }
-            }
-            App.ActionButton {
-                Layout.leftMargin: Theme.rowPadding
-                text: "More colors..."
-                onClicked: more.openForDevice()
-            }
+        App.ActionButton {
+            Layout.leftMargin: Theme.rowPadding
+            text: "More colors..."
+            onClicked: more.openForDevice()
         }
     }
     App.OverlayDialog {

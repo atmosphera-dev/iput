@@ -289,45 +289,61 @@ ColumnLayout {
                 }
                 FormRow {
                     Layout.fillWidth: true
-                    label: "Body color"
+                    label: screen.device?.appearanceLabels.body ?? ""
                     verticalPadding: Theme.gap
                     controls: ColorPicker {
                         device: screen.device
-                        part: "body"; title: "Body color"; defaultName: "iPut Sky"
+                        part: "body"; title: screen.device?.appearanceLabels.body ?? ""; defaultName: "iPut Sky"
                         defaultColor: Theme.sky; value: screen.bodyColor
                         onPicked: hex => screen.device?.setSetting("bodyColor", hex)
                     }
                 }
                 FormRow {
                     Layout.fillWidth: true
-                    label: "Wheel color"
+                    label: screen.device?.appearanceLabels.wheel ?? ""
                     verticalPadding: Theme.gap
                     controls: ColorPicker {
                         device: screen.device
-                        part: "wheel"; title: "Wheel color"; defaultName: "iPut White"
+                        part: "wheel"; title: screen.device?.appearanceLabels.wheel ?? ""; defaultName: "iPut White"
                         defaultColor: Theme.wheel; value: screen.wheelColor
                         onPicked: hex => screen.device?.setSetting("wheelColor", hex)
                     }
                 }
                 FormRow {
                     Layout.fillWidth: true
-                    label: "Accent"
-                    controls: Repeater {
-                        model: [{ key: "body", name: "Body", sample: screen.bodyColor },
-                                { key: "wheel", name: "Wheel", sample: screen.wheelColor }]
-                        delegate: ActionButton {
-                            id: accentButton
-                            required property var modelData
-                            text: modelData.name
-                            checkable: false
-                            enabled: screen.device?.settingsReady ?? false
-                            checked: screen.device !== null && screen.device.accent === modelData.key
-                            contentItem: RowLayout {
-                                spacing: Theme.gap
-                                Rectangle { Layout.preferredWidth: Theme.largeGap; Layout.preferredHeight: Theme.largeGap; radius: Theme.largeGap; color: accentButton.modelData.sample; border.width: Theme.ruleWidth; border.color: Theme.swatchEdge(color) }
-                                Text { text: accentButton.text; color: Theme.ink; font: accentButton.font }
+                    label: screen.device?.appearanceLabels.accent ?? ""
+                    labelLineHeight: Theme.buttonHeight
+                    controls: ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.gap
+                        RowLayout {
+                            spacing: Theme.gap
+                            Repeater {
+                                model: [{ key: "body", name: "Device", sample: screen.bodyColor },
+                                        { key: "wheel", name: "Click wheel", sample: screen.wheelColor }]
+                                delegate: ActionButton {
+                                    id: accentButton
+                                    required property var modelData
+                                    text: modelData.name
+                                    checkable: false
+                                    enabled: screen.device?.settingsReady ?? false
+                                    checked: screen.device !== null && screen.device.accent === modelData.key
+                                    contentItem: RowLayout {
+                                        spacing: Theme.gap
+                                        Rectangle { Layout.preferredWidth: Theme.largeGap; Layout.preferredHeight: Theme.largeGap; radius: Theme.largeGap; color: accentButton.modelData.sample; border.width: Theme.ruleWidth; border.color: Theme.swatchEdge(color) }
+                                        Text { text: accentButton.text; color: Theme.ink; font: accentButton.font }
+                                    }
+                                    onClicked: screen.device?.setSetting("accent", modelData.key)
+                                }
                             }
-                            onClicked: screen.device?.setSetting("accent", modelData.key)
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: screen.device?.appearanceLabels.credit ?? ""
+                            elide: Text.ElideRight
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallSize
                         }
                     }
                 }

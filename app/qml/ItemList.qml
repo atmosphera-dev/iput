@@ -92,12 +92,13 @@ ColumnLayout {
                 accent: browser.accent
                 library: browser.items.library
                 addText: browser.items.device?.addText ?? ""
-                highlighted: view.activeFocus && view.currentIndex === listRow.index
+                highlighted: view.currentIndex === listRow.index && (view.activeFocus || view.selected)
                 hasTarget: browser.items.ready && (browser.items.device?.ready ?? false)
                 hasDestination: browser.items.hasDestination
                 opensGroup: browser.items.isGroup(listRow.modelData)
                 onPicked: {
                     view.currentIndex = listRow.index
+                    view.selected = true
                     view.forceActiveFocus(Qt.MouseFocusReason)
                     browser.items.openGroup(listRow.index, listRow.modelData.id)
                 }
@@ -106,10 +107,13 @@ ColumnLayout {
                 onSaveRequested: itemId => browser.saveRequested(itemId)
                 onCleanUpRequested: browser.items.cleanUpItem(listRow.index, listRow.modelData.id)
                 onEditRequested: itemId => browser.editRequested(itemId)
+                onUndoRequested: browser.items.undoRow(listRow.index, listRow.modelData.id)
             }
         }
         Keys.onReturnPressed: (currentItem as ListEntry)?.activate()
         Keys.onEnterPressed: (currentItem as ListEntry)?.activate()
+        property bool selected: false
+        onModelChanged: selected = false
     }
     ColumnLayout {
         id: noticeStack

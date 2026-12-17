@@ -65,8 +65,8 @@ QtObject {
     readonly property int statusSize: 17 // .line, .tabrow h2
     readonly property int headerButtonSize: 16 // .hbtn
     readonly property int bodySize: 15 // .src .nn, .t1, .tab, .fr
-    readonly property int labelSize: 14 // .legend, .rbtn, .t2 (rounded)
-    readonly property int smallSize: 13 // .src .ns, .tab .n
+    readonly property int labelSize: 15 // .legend, .rbtn, .t2 (rounded)
+    readonly property int smallSize: 14 // .src .ns, .tab .n
     readonly property int tinySize: 11 // .gh, .opt .pm
     readonly property int swatchTextSize: 12 // .opt .pn (rounded)
 
@@ -144,11 +144,11 @@ QtObject {
     readonly property int thumbHeight: 36 // .thumb
     readonly property int coverSize: 48 // .cover
     readonly property int artRadius: 3 // .thumb, .cover
-    readonly property int artPlaceholder: 28 // Artwork tile placeholder
+    readonly property int editorCoverSize: 82
     readonly property int rowSubtitleHeight: 19 // Subtitle lane fits the status badge
     readonly property int measureWidth: 78 // Shared duration/count column
     readonly property int sizeMeasure: 72 // Library byte sizes
-    readonly property int rowStatusWidth: 220 // Shared trailing status column
+    readonly property int rowStatusWidth: 240 // Shared status and inline Undo column
     readonly property int markerHeight: 28 // .st
     readonly property int markerRadius: 14 // .st
     readonly property int undoRadius: 8 // .undo

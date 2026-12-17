@@ -57,7 +57,7 @@ ColumnLayout {
                                 entry: modelData
                                 actions: [
                                     ActionButton {
-                                        text: "Open"
+                                        text: libraryFolder.entry.openLabel ?? ""
                                         quiet: true
                                         enabled: libraryItems.ready
                                         onClicked: libraryItems.openGroup(libraryFolder.index, libraryFolder.entry.id,

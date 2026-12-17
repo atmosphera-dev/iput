@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import IPut.App
 
 Rectangle {
@@ -21,11 +20,10 @@ Rectangle {
         clip: true
         asynchronous: true
     }
-    Impl.IconImage {
-        anchors.centerIn: parent
-        width: Theme.artPlaceholder
-        height: width
-        color: Theme.muted
+    Image {
+        anchors.fill: parent
+        anchors.margins: Theme.hairGap
+        fillMode: Image.PreserveAspectFit
         visible: art.status !== Image.Ready
         source: Theme.assets + (tile.video ? "i-film.svg" : "i-disc.svg")
     }

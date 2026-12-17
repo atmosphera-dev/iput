@@ -38,6 +38,7 @@ Item {
     readonly property bool lightAccentText: values?.LightAccentText === true
     readonly property string addText: values?.AddText ?? ""
     readonly property string accent: values?.Accent ?? ""
+    readonly property var appearanceLabels: values?.AppearanceLabels ?? ({})
     readonly property string plugAction: values?.PlugAction ?? ""
     readonly property string videoFraming: values?.VideoFraming ?? ""
     readonly property string activeJob: values?.ActiveJob ?? "/"

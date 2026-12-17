@@ -14,14 +14,14 @@ OverlayDialog {
     property url pickedCover: ""
     readonly property string coverPath: LocalFile.path(pickedCover)
     readonly property url currentCover: initial?.image ?? ""
-    readonly property bool hasAlbum: initial?.kind === "song"
+    readonly property bool showSongFields: initial?.showTrackNumber === true
     readonly property bool artistChanged: artistField.text !== (initial?.artist ?? "")
     readonly property bool hasChanges: !!initial && (titleField.text !== initial.title || artistChanged
-        || (hasAlbum && albumField.text !== initial.album) || trackField.value !== initial.trackNumber
+        || (showSongFields && (albumField.text !== initial.album || trackField.value !== initial.trackNumber))
         || coverPath !== "")
     signal saveRequested(var fields, string label)
 
-    title: "Edit staged item"
+    title: initial?.editDialogTitle ?? ""
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape
@@ -45,9 +45,9 @@ OverlayDialog {
             fields.title = titleField.text
         if (artistChanged)
             fields.artist = artistField.text
-        if (hasAlbum && albumField.text !== initial.album)
+        if (showSongFields && albumField.text !== initial.album)
             fields.album = albumField.text
-        if (trackField.value !== initial.trackNumber)
+        if (showSongFields && trackField.value !== initial.trackNumber)
             fields.trackNumber = trackField.value
         if (coverPath !== "")
             fields.coverPath = coverPath
@@ -100,16 +100,19 @@ OverlayDialog {
         EditField { id: titleField; Accessible.name: "Title" }
         FieldLabel { text: "Artist" }
         EditField { id: artistField; Accessible.name: "Artist" }
-        FieldLabel { text: "Album"; visible: editor.hasAlbum }
-        EditField { id: albumField; Accessible.name: "Album"; visible: editor.hasAlbum }
-        FieldLabel { text: "Track number" }
+        FieldLabel { text: "Album"; visible: editor.showSongFields }
+        EditField { id: albumField; Accessible.name: "Album"; visible: editor.showSongFields }
+        FieldLabel { text: "Track number"; visible: editor.showSongFields }
         SpinBox {
             id: trackField
+            visible: editor.showSongFields
             Layout.fillWidth: true
             implicitHeight: Theme.buttonHeight
             padding: Theme.zero
             to: 2147483647
             editable: true
+            textFromValue: (value, locale) => value === 0 ? "" : Number(value).toLocaleString(locale, 'f', 0)
+            valueFromText: (text, locale) => text === "" ? 0 : Number.fromLocaleString(locale, text)
             Accessible.name: "Track number"
             background: InputFrame { focused: trackField.activeFocus }
             down.indicator: StepIndicator {
@@ -126,8 +129,12 @@ OverlayDialog {
                 symbol: "plus"
                 pressed: trackField.up.pressed
             }
-            contentItem: TextInput {
+            contentItem: TextField {
                 text: trackField.displayText
+                placeholderText: trackField.value === 0 ? editor.initial?.unsetTrackLabel ?? "" : ""
+                placeholderTextColor: Theme.muted
+                padding: Theme.zero
+                background: null
                 clip: true
                 font: trackField.font
                 color: Theme.ink
@@ -140,25 +147,35 @@ OverlayDialog {
                 selectByMouse: true
             }
         }
-        FieldLabel { text: "Cover image" }
+        FieldLabel { text: "Cover image"; Layout.alignment: Qt.AlignVCenter }
         RowLayout {
             Layout.preferredWidth: Theme.nameWidth
             spacing: Theme.gap
-            ArtworkTile { source: editor.coverPath !== "" ? editor.pickedCover : editor.currentCover }
-            FieldLabel {
-                id: coverLabel
-                Layout.fillWidth: true
-                text: editor.coverPath !== "" ? LocalFile.name(editor.pickedCover)
-                    : editor.currentCover.toString() !== "" ? "Current cover" : "No cover image"
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-                HoverHandler { id: coverHover }
-                ToolTip.visible: coverHover.hovered && coverLabel.truncated
-                ToolTip.text: coverLabel.text
+            ArtworkTile {
+                Layout.preferredWidth: Theme.editorCoverSize
+                Layout.preferredHeight: Theme.editorCoverSize
+                source: editor.coverPath !== "" ? editor.pickedCover : editor.currentCover
             }
-            ActionButton {
-                text: "Browse..."
-                onClicked: picker.open()
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.smallGap
+                FieldLabel {
+                    id: coverLabel
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    text: editor.coverPath !== "" ? LocalFile.name(editor.pickedCover)
+                        : editor.currentCover.toString() !== "" ? "" : editor.initial?.emptyCoverLabel ?? ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    HoverHandler { id: coverHover }
+                    ToolTip.visible: coverHover.hovered && coverLabel.truncated
+                    ToolTip.text: coverLabel.text
+                }
+                ActionButton {
+                    Layout.alignment: Qt.AlignLeft
+                    text: editor.initial?.chooseCoverLabel ?? ""
+                    onClicked: picker.open()
+                }
             }
         }
     }
@@ -189,7 +206,7 @@ OverlayDialog {
 
     FileDialog {
         id: picker
-        title: "Choose cover image"
+        title: editor.initial?.chooseCoverLabel ?? ""
         nameFilters: ["JPEG and PNG images (*.jpg *.jpeg *.png *.JPG *.JPEG *.PNG)"]
         onAccepted: {
             if (editor.visible && editor.currentSelection)

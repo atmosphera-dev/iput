@@ -174,6 +174,11 @@ Item {
         if (undoToken)
             sendDevice("UndoUnstage", [undoToken], "Undo removal", false)
     }
+    function undoRow(index, id) {
+        const row = rows[index]
+        if (ready && !library && row?.id === id && row.canUndo && row.undoToken)
+            sendDevice("UndoUnstage", [row.undoToken], row.undoLabel, false)
+    }
     function dismissUndo() { dismissedUndoToken = undoToken }
     function sync() {
         if (device?.canSync)

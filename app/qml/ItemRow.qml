@@ -5,7 +5,7 @@ import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
-Item {
+FocusScope {
     id: row
     required property var entry
     required property color accent
@@ -21,6 +21,7 @@ Item {
     signal saveRequested(string itemId)
     signal cleanUpRequested()
     signal editRequested(string itemId)
+    signal undoRequested()
     implicitHeight: layout.implicitHeight
     readonly property bool reveal: hover.hovered || highlighted || activeFocus
     readonly property bool showDeviceActions: !library && reveal
@@ -32,6 +33,8 @@ Item {
             picked()
         else if (addButton.visible && addButton.enabled)
             addButton.click()
+        else if (undoButton.visible && undoButton.enabled)
+            undoButton.forceActiveFocus(Qt.TabFocusReason)
         else if (editButton.visible && editButton.enabled)
             editButton.forceActiveFocus(Qt.TabFocusReason)
         else if (saveButton.visible && saveButton.enabled)
@@ -95,7 +98,7 @@ Item {
                 }
                 Label {
                     visible: row.showNeedsInfo
-                    text: "Needs info"
+                    text: row.entry.needsInfoLabel ?? ""
                     color: Theme.ink
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallSize
@@ -144,6 +147,12 @@ Item {
                 enabled: row.hasTarget && row.hasDestination
                 text: "Save to library..."
                 onClicked: row.saveRequested(row.entry.id)
+            }
+            Rectangle {
+                visible: removeButton.visible && (editButton.visible || saveButton.visible || row.entry.canCleanUp)
+                implicitWidth: Theme.ruleWidth
+                implicitHeight: Theme.markerIcon
+                color: Theme.ruleStrong
             }
             ActionButton {
                 id: removeButton
@@ -215,6 +224,14 @@ Item {
                     }
                     ProgressLine { fraction: row.entry.progress; accent: row.accent }
                 }
+            }
+            ActionButton {
+                id: undoButton
+                visible: !row.library && row.entry.canUndo === true
+                enabled: row.hasTarget
+                quiet: true
+                text: row.entry.undoLabel ?? ""
+                onClicked: row.undoRequested()
             }
             Text {
                 visible: !row.library && row.entry.showSize

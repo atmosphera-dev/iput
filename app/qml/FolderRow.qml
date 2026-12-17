@@ -34,7 +34,7 @@ ColumnLayout {
         }
         Text {
             Layout.fillWidth: true
-            text: folder.entry.path
+            text: folder.entry.displayPath ?? folder.entry.path
             elide: Text.ElideRight
             color: Theme.muted
             opacity: folder.entry.available ? 1 : Theme.offlineOpacity
