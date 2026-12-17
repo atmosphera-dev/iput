@@ -88,8 +88,6 @@ ColumnLayout {
     ItemList {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.leftMargin: Theme.listInset
-        Layout.rightMargin: Theme.listInset
         items: libraryItems
         accent: screen.accent
         summaryRight: screen.tab === "albums" && libraryItems.hasRows && !libraryItems.groupTitle

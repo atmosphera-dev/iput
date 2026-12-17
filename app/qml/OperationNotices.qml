@@ -9,7 +9,8 @@ import IPut.App
 ScrollView {
     id: notices
     required property ListModel modelSource
-    visible: modelSource.count > Theme.zero
+    property bool active: true
+    visible: active && modelSource.count > Theme.zero
     implicitHeight: Math.min(contentHeight, Theme.diagramHeight)
     contentWidth: availableWidth
     contentHeight: messages.implicitHeight

@@ -10,6 +10,8 @@ ColumnLayout {
     required property ItemView items
     property color accent: Theme.sky
     property string summaryRight: items.plan
+    property alias footerActions: footer.actions
+    property alias notices: noticeStack.data
     signal saveRequested(string itemId)
     signal editRequested(string itemId)
     spacing: Theme.zero
@@ -18,6 +20,8 @@ ColumnLayout {
         visible: browser.items.group !== null
         Layout.fillWidth: true
         Layout.margins: Theme.rowPadding
+        Layout.leftMargin: Theme.contentInset
+        Layout.rightMargin: Theme.contentInset
         spacing: Theme.gap
         ActionButton {
             text: "Back"
@@ -38,56 +42,8 @@ ColumnLayout {
             font.bold: true
         }
     }
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.rowPadding
-        Layout.rightMargin: Theme.rowPadding
-        Layout.topMargin: Theme.buttonPadding
-        Layout.bottomMargin: Theme.summaryBottom
-        spacing: Theme.largeGap
-        Text {
-            Layout.fillWidth: true
-            text: browser.items.summary
-            elide: Text.ElideRight
-            color: Theme.muted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.labelSize
-        }
-        Text {
-            Layout.maximumWidth: implicitWidth
-            text: browser.summaryRight
-            elide: Text.ElideRight
-            color: Theme.muted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.labelSize
-        }
-        RowLayout {
-            visible: browser.items.needsInfoCount > Theme.zero
-            spacing: Theme.smallGap
-            Text {
-                text: "Needs info:"
-                color: Theme.ink
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelSize
-            }
-            Text {
-                text: browser.items.needsInfoCount
-                color: Theme.ink
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelSize
-            }
-        }
-        ActionButton {
-            text: browser.items.categoryCleanUpLabel
-            visible: text !== ""
-            quiet: true
-            enabled: browser.items.device?.canCleanUp ?? false
-            onClicked: browser.items.cleanUpCategory()
-        }
-    }
-    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
     Text {
-        Layout.leftMargin: Theme.rowPadding
+        Layout.leftMargin: Theme.contentInset
         visible: text !== ""
         text: browser.items.readError
         color: Theme.ink
@@ -95,7 +51,7 @@ ColumnLayout {
         font.pixelSize: Theme.bodySize
     }
     Text {
-        Layout.leftMargin: Theme.rowPadding
+        Layout.leftMargin: Theme.contentInset
         visible: browser.items.loaded && !browser.items.hasRows
         text: "Nothing here yet."
         color: Theme.muted
@@ -106,6 +62,8 @@ ColumnLayout {
         id: view
         Layout.fillWidth: true
         Layout.fillHeight: true
+        Layout.leftMargin: Theme.listInset
+        Layout.rightMargin: Theme.listInset
         clip: true
         model: browser.items.rows
         activeFocusOnTab: count > 0
@@ -152,5 +110,23 @@ ColumnLayout {
         }
         Keys.onReturnPressed: (currentItem as ListEntry)?.activate()
         Keys.onEnterPressed: (currentItem as ListEntry)?.activate()
+    }
+    ColumnLayout {
+        id: noticeStack
+        Layout.fillWidth: true
+        Layout.fillHeight: false
+        Layout.leftMargin: Theme.contentInset
+        Layout.rightMargin: Theme.contentInset
+        spacing: Theme.gap
+    }
+    OperationNotices {
+        Layout.fillWidth: true
+        modelSource: IputBus.notices
+    }
+    ListFooterBar {
+        id: footer
+        Layout.fillWidth: true
+        summary: browser.items.summary
+        summaryRight: browser.summaryRight
     }
 }

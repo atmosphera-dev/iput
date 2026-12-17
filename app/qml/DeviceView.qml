@@ -34,14 +34,15 @@ ColumnLayout {
             spacing: Theme.zero
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: Theme.bandTop
+                Layout.topMargin: Theme.gap
                 Layout.leftMargin: Theme.contentInset
                 Layout.rightMargin: Theme.contentInset
                 spacing: Theme.bandGap
                 IpodDrawing {
                     visible: screen.device !== null
                     Layout.alignment: Qt.AlignBottom
-                    Layout.preferredHeight: Theme.diagramHeight
+                    Layout.preferredHeight: Theme.compactDiagramHeight
+                    statusText: screen.device?.statusText ?? ""
                     bodyColor: screen.device && screen.device.bodyColor ? screen.device.bodyColor : Theme.sky
                     wheelColor: screen.device && screen.device.wheelColor ? screen.device.wheelColor : Theme.wheel
                     accentColor: screen.accent
@@ -50,7 +51,6 @@ ColumnLayout {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.bottomMargin: Theme.bandTop
                     spacing: Theme.smallGap
                     Text {
                         Layout.fillWidth: true
@@ -62,38 +62,20 @@ ColumnLayout {
                         font.letterSpacing: Theme.titleTracking
                         font.bold: true
                     }
-                    RowLayout {
-                        spacing: Theme.gap
-                        Rectangle {
-                            visible: screen.device !== null
-                            implicitWidth: Theme.dot
-                            implicitHeight: Theme.dot
-                            radius: Theme.dot
-                            color: screen.disconnected ? Theme.clear : screen.accent
-                            border.width: screen.disconnected ? Theme.outlineWidth : Theme.ruleWidth
-                            border.color: screen.disconnected ? Theme.disabledInk : Theme.accentRing
-                        }
-                        Text {
-                            Layout.maximumWidth: implicitWidth
-                            text: screen.device ? screen.device.status : "No iPods yet."
-                            elide: Text.ElideRight
-                            color: Theme.ink
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.statusSize
-                        }
-                        ProgressLine {
-                            Layout.preferredWidth: Theme.statusProgressWidth
-                            fraction: screen.device?.connectionState === "syncing"
-                                ? screen.device.syncProgress : screen.device?.conversionProgress ?? -1
-                            accent: screen.accent
-                        }
-                        Item { Layout.fillWidth: true }
+                    Text {
+                        visible: text !== ""
+                        Layout.fillWidth: true
+                        text: screen.device ? screen.device.storageHeadline : "No iPods yet."
+                        elide: Text.ElideRight
+                        color: Theme.ink
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.bodySize
+                        font.bold: true
                     }
                     Canvas {
                         id: meter
                         visible: screen.hasStorage
                         Layout.fillWidth: true
-                        Layout.topMargin: Theme.meterTop
                         implicitHeight: Theme.meterHeight
                         antialiasing: true
                         readonly property real musicShare: screen.hasStorage ? screen.device.musicBytes / screen.device.capacityBytes : Theme.zero
@@ -138,26 +120,16 @@ ColumnLayout {
                             id: legendKey
                             required property color swatch
                             required property string label
-                            property bool outlined: false
                             spacing: Theme.smallGap
                             Rectangle {
                                 implicitWidth: Theme.dot; implicitHeight: Theme.dot
                                 radius: Theme.hairGap; color: legendKey.swatch
-                                border.width: legendKey.outlined ? Theme.ruleWidth : Theme.zero
-                                border.color: Theme.storageLine
                             }
                             Text { text: legendKey.label; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.labelSize }
                         }
                         Key { swatch: Theme.music; label: screen.hasStorage ? "Music " + screen.device.musicText : "" }
                         Key { swatch: screen.videoSwatch; label: screen.hasStorage ? "Videos " + screen.device.videoText : "" }
-                        Key { swatch: Theme.free; outlined: true; label: screen.hasStorage ? "Free " + screen.device.freeText : "" }
                         Item { Layout.fillWidth: true }
-                        Text {
-                            text: screen.hasStorage ? screen.device.capacityText + " total" : ""
-                            color: Theme.muted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.labelSize
-                        }
                     }
                 }
                 ColumnLayout {
@@ -165,7 +137,6 @@ ColumnLayout {
                     Layout.minimumWidth: Theme.toolWidth
                     Layout.preferredWidth: Theme.toolWidth
                     Layout.maximumWidth: Theme.toolWidth
-                    Layout.bottomMargin: Theme.bandTop
                     spacing: Theme.mediumGap
                     ActionButton {
                         Layout.fillWidth: true
@@ -188,14 +159,6 @@ ColumnLayout {
                         enabled: screen.device !== null && screen.device.canEject
                         onClicked: stagingItems.eject()
                     }
-                    ActionButton {
-                        Layout.fillWidth: true
-                        large: true
-                        quiet: true
-                        text: "Fix Metadata"
-                        enabled: screen.device?.canCleanUp ?? false
-                        onClicked: stagingItems.cleanUpAll(text)
-                    }
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
@@ -214,10 +177,40 @@ ColumnLayout {
         visible: screen.device !== null
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.leftMargin: Theme.listInset
-        Layout.rightMargin: Theme.listInset
         items: stagingItems
         accent: screen.accent
+        footerActions: [
+            ActionButton {
+                text: stagingItems.categoryCleanUpLabel
+                visible: text !== ""
+                quiet: true
+                enabled: screen.device?.canCleanUp ?? false
+                onClicked: stagingItems.cleanUpCategory()
+            },
+            ActionButton {
+                text: screen.device?.fixAllLabel ?? ""
+                visible: text !== "" && (screen.device?.canCleanUp ?? false)
+                quiet: true
+                onClicked: stagingItems.cleanUpAll()
+            }
+        ]
+        notices: [
+            NoticeStrip {
+                visible: stagingItems.undoMessage !== ""
+                Layout.fillWidth: true
+                radius: Theme.undoRadius
+                color: Theme.ink
+                foreground: Theme.page
+                actionEdge: Theme.undoLine
+                message: stagingItems.undoMessage
+                symbol: "trash"
+                actionText: "Undo"
+                dismissText: "Close"
+                actionEnabled: stagingItems.ready
+                onActed: stagingItems.undo()
+                onDismissed: stagingItems.dismissUndo()
+            }
+        ]
         onSaveRequested: itemId => {
             if (stagingItems.startSave(itemId))
                 saveDialog.open()
@@ -235,25 +228,6 @@ ColumnLayout {
         Layout.bottomMargin: Theme.pageBottom
         text: "Reconnect"
         onClicked: IputBus.activate()
-    }
-
-    NoticeStrip {
-        visible: stagingItems.undoMessage !== ""
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.contentInset
-        Layout.rightMargin: Theme.contentInset
-        Layout.bottomMargin: Theme.pageBottom
-        radius: Theme.undoRadius
-        color: Theme.ink
-        foreground: Theme.page
-        actionEdge: Theme.undoLine
-        message: stagingItems.undoMessage
-        symbol: "trash"
-        actionText: "Undo"
-        dismissText: "Close"
-        actionEnabled: stagingItems.ready
-        onActed: stagingItems.undo()
-        onDismissed: stagingItems.dismissUndo()
     }
 
     OverlayDialog {

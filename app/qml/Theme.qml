@@ -98,6 +98,8 @@ QtObject {
     readonly property int tabGap: 28 // .tabrow
     readonly property int toolWidth: 132 // .band
     readonly property int diagramHeight: 226 // .diagram
+    readonly property int compactDiagramHeight: 188
+    readonly property int footerBodyHeight: 34
     readonly property int previewHeight: 262 // .preview .diagram
     readonly property int diagramWidthUnits: 140 // #dia-plugged viewBox
     readonly property int diagramHeightUnits: 262 // #dia-plugged viewBox

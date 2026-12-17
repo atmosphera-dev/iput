@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Shapes
 import IPut.App
 
@@ -12,8 +13,10 @@ Item {
     property bool mini: false
     property string connection: "ready"
     property real progress: Theme.zero
+    property string statusText: ""
     readonly property bool plugged: connection !== "disconnected" && connection !== "safe-to-unplug"
     readonly property bool syncing: connection === "syncing"
+    readonly property bool safeToUnplug: connection === "safe-to-unplug"
     readonly property real unitWidth: mini ? Theme.miniWidthUnits : Theme.diagramWidthUnits
     readonly property real unitHeight: mini ? Theme.miniHeightUnits : Theme.diagramHeightUnits
     readonly property real fit: Math.min(width / unitWidth, height / unitHeight)
@@ -24,6 +27,23 @@ Item {
     clip: true
     layer.enabled: visible && width > 0 && height > 0
     layer.samples: 4
+    activeFocusOnTab: statusText !== ""
+    Accessible.role: Accessible.Graphic
+    Accessible.description: statusText
+    Accessible.ignored: statusText === ""
+    HoverHandler { id: hover; enabled: drawing.statusText !== "" }
+    ToolTip.visible: statusText !== "" && (hover.hovered || activeFocus)
+    ToolTip.text: statusText
+    ToolTip.delay: 350
+
+    Rectangle {
+        anchors.fill: parent
+        visible: drawing.activeFocus
+        color: Theme.clear
+        border.color: Theme.orange
+        border.width: Theme.outlineWidth
+        radius: Theme.buttonRadius
+    }
 
     component Fill: ShapePath {
         id: fill
@@ -65,7 +85,7 @@ Item {
                     PathSvg { path: "M16.5 1.5h87a15 15 0 0 1 15 15v167a15 15 0 0 1-15 15h-87a15 15 0 0 1-15-15v-167a15 15 0 0 1 15-15z" }
                 }
                 Fill { fillColor: Theme.podBezel; geometry: "M16 11h88a5 5 0 0 1 5 5v68a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5V16a5 5 0 0 1 5-5z" }
-                Fill { fillColor: drawing.plugged ? Theme.podScreen : Theme.podOff; geometry: "M17 15h86a2 2 0 0 1 2 2v66a2 2 0 0 1-2 2H17a2 2 0 0 1-2-2V17a2 2 0 0 1 2-2z" }
+                Fill { fillColor: drawing.plugged || drawing.safeToUnplug ? Theme.podScreen : Theme.podOff; geometry: "M17 15h86a2 2 0 0 1 2 2v66a2 2 0 0 1-2 2H17a2 2 0 0 1-2-2V17a2 2 0 0 1 2-2z" }
                 ShapePath {
                     strokeColor: drawing.edgeColor; strokeWidth: 1; fillColor: drawing.wheelColor
                     PathSvg { path: "M20 143a40 40 0 1 0 80 0a40 40 0 1 0-80 0z" }
@@ -115,6 +135,14 @@ Item {
                 }
                 Fill { fillColor: Theme.menuBar; geometry: "M29.5 66h61a2.5 2.5 0 0 1 0 5h-61a2.5 2.5 0 0 1 0-5z" }
             }
+            Shape {
+                visible: drawing.safeToUnplug
+                ShapePath {
+                    fillColor: Theme.clear; strokeColor: Theme.syncGlyph; strokeWidth: 3
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    PathSvg { path: "M47 49l9 9 17-19" }
+                }
+            }
             Rectangle {
                 visible: drawing.syncing && drawing.progress > Theme.zero
                 x: Theme.screenProgressX
@@ -145,7 +173,7 @@ Item {
             ShapePath {
                 fillColor: Theme.clear; strokeColor: Theme.off; strokeWidth: 1.3
                 strokeStyle: ShapePath.DashLine; dashPattern: [2.7, 2.3]
-                PathSvg { path: "M56 205v20M84 205v20" }
+                PathSvg { path: drawing.safeToUnplug ? "" : "M56 205v20M84 205v20" }
             }
             ShapePath {
                 fillColor: Theme.clear; strokeColor: Theme.ink; strokeWidth: 1.6

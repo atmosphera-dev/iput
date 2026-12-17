@@ -65,7 +65,11 @@ ApplicationWindow {
                 LibraryView { devices: window.devices; defaultDevice: window.selectedDevice; folders: folderItems }
                 SettingsView { devices: window.devices; folders: folderItems; appIcon: icons }
             }
-            OperationNotices { Layout.fillWidth: true; modelSource: IputBus.notices }
+            OperationNotices {
+                active: window.page === 2 || (window.page === 0 && window.selectedDevice === null)
+                Layout.fillWidth: true
+                modelSource: IputBus.notices
+            }
         }
     }
 }

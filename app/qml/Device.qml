@@ -15,7 +15,7 @@ Item {
     readonly property string name: values?.Name ?? ""
     readonly property string guid: values?.Guid ?? ""
     readonly property string connectionState: values?.State ?? "disconnected"
-    readonly property string status: values?.StatusText ?? ""
+    readonly property string statusText: values?.StatusText ?? ""
     readonly property string shortStatus: values?.ShortStatusText ?? ""
     readonly property string planSummary: values?.PlanSummary ?? ""
     readonly property string undoText: values?.UndoText ?? ""
@@ -23,13 +23,13 @@ Item {
     readonly property real conversionProgress: values?.ConversionProgress ?? -1
     readonly property string musicText: values?.MusicText ?? ""
     readonly property string videoText: values?.VideoText ?? ""
-    readonly property string freeText: values?.FreeText ?? ""
-    readonly property string capacityText: values?.CapacityText ?? ""
+    readonly property string storageHeadline: values?.StorageHeadline ?? ""
     readonly property real musicBytes: Number(values?.MusicBytes ?? 0)
     readonly property real videoBytes: Number(values?.VideoBytes ?? 0)
     readonly property real capacityBytes: Number(values?.CapacityBytes ?? 0)
     readonly property bool canSync: values?.CanSync === true
     readonly property bool canCleanUp: values?.CanCleanUp === true
+    readonly property string fixAllLabel: values?.FixAllLabel ?? ""
     readonly property int needsInfoCount: values?.NeedsInfoCount ?? 0
     readonly property bool canEject: values?.CanEject === true
     readonly property string bodyColor: values?.BodyColor ?? ""
