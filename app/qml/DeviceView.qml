@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -238,51 +237,23 @@ ColumnLayout {
         onClicked: IputBus.activate()
     }
 
-    Rectangle {
+    NoticeStrip {
         visible: stagingItems.undoMessage !== ""
         Layout.fillWidth: true
         Layout.leftMargin: Theme.contentInset
         Layout.rightMargin: Theme.contentInset
         Layout.bottomMargin: Theme.pageBottom
-        implicitHeight: undoBar.implicitHeight + Theme.undoPadding * 2
         radius: Theme.undoRadius
         color: Theme.ink
-        RowLayout {
-            id: undoBar
-            anchors.fill: parent
-            anchors.leftMargin: Theme.undoInset
-            anchors.rightMargin: Theme.gap
-            anchors.topMargin: Theme.undoPadding
-            anchors.bottomMargin: Theme.undoPadding
-            spacing: Theme.largeGap
-            Impl.IconImage {
-                Layout.preferredWidth: Theme.tabIcon
-                Layout.preferredHeight: Theme.tabIcon
-                source: Theme.assets + "i-trash.svg"
-                color: Theme.page
-            }
-            Text {
-                Layout.fillWidth: true
-                text: stagingItems.undoMessage
-                elide: Text.ElideRight
-                color: Theme.page
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodySize
-            }
-            ActionButton {
-                text: "Undo"
-                surface: Theme.clear; foreground: Theme.page; edge: Theme.undoLine
-                enabled: stagingItems.ready
-                onClicked: stagingItems.undo()
-            }
-            ActionButton {
-                text: "Close"
-                display: AbstractButton.IconOnly
-                glyph: Theme.assets + "i-close.svg"
-                surface: Theme.clear; foreground: Theme.page; edge: Theme.clear
-                onClicked: stagingItems.dismissUndo()
-            }
-        }
+        foreground: Theme.page
+        actionEdge: Theme.undoLine
+        message: stagingItems.undoMessage
+        symbol: "trash"
+        actionText: "Undo"
+        dismissText: "Close"
+        actionEnabled: stagingItems.ready
+        onActed: stagingItems.undo()
+        onDismissed: stagingItems.dismissUndo()
     }
 
     OverlayDialog {

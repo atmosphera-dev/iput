@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
+import QtQuick.Layouts
+import IPut.App
+
+Rectangle {
+    id: strip
+    required property string message
+    property string symbol: ""
+    property string actionText: ""
+    property string dismissText: "Dismiss"
+    property bool actionEnabled: true
+    property color foreground: Theme.ink
+    property color actionEdge: Theme.buttonLine
+    signal acted()
+    signal dismissed()
+
+    color: Theme.clear
+    implicitHeight: body.implicitHeight + 2 * Theme.undoPadding
+    RowLayout {
+        anchors.fill: parent
+        spacing: Theme.zero
+        RowLayout {
+            id: body
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.undoInset
+            spacing: Theme.largeGap
+            Impl.IconImage {
+                visible: strip.symbol !== ""
+                Layout.preferredWidth: Theme.tabIcon
+                Layout.preferredHeight: Theme.tabIcon
+                source: strip.symbol ? Theme.assets + "i-" + strip.symbol + ".svg" : ""
+                color: strip.foreground
+            }
+            Text {
+                Layout.fillWidth: true
+                text: strip.message
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: strip.foreground
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodySize
+            }
+            ActionButton {
+                visible: strip.actionText !== ""
+                text: strip.actionText
+                surface: Theme.clear
+                foreground: strip.foreground
+                edge: strip.actionEdge
+                enabled: strip.actionEnabled
+                onClicked: strip.acted()
+            }
+        }
+        ActionButton {
+            Layout.fillHeight: true
+            Layout.minimumWidth: strip.height
+            Layout.maximumWidth: strip.height
+            Layout.preferredWidth: strip.height
+            padding: Theme.zero
+            leftPadding: Theme.zero
+            topPadding: Theme.zero
+            text: strip.dismissText
+            display: AbstractButton.IconOnly
+            glyph: Theme.assets + "i-close.svg"
+            surface: Theme.clear
+            foreground: strip.foreground
+            edge: Theme.clear
+            onClicked: strip.dismissed()
+        }
+    }
+}

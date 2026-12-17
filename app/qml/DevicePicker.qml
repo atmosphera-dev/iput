@@ -19,7 +19,7 @@ ColumnLayout {
     }
 
     Text {
-        Layout.alignment: Qt.AlignRight
+        Layout.alignment: Qt.AlignLeft
         text: "Adding to"
         color: Theme.muted
         font.family: Theme.fontFamily
@@ -29,6 +29,8 @@ ColumnLayout {
         id: trigger
         Layout.fillWidth: true
         large: true
+        rightPadding: Theme.zero
+        topPadding: Theme.zero
         text: picker.selectedDevice?.name ?? ""
         font.bold: true
         contentItem: RowLayout {
@@ -47,11 +49,18 @@ ColumnLayout {
                 color: Theme.ink
                 font: trigger.font
             }
-            Impl.IconImage {
-                Layout.preferredWidth: Theme.markerIcon
-                Layout.preferredHeight: Theme.markerIcon
-                color: Theme.muted
-                source: Theme.assets + "i-chev-down.svg"
+            Item {
+                Layout.minimumWidth: height
+                Layout.maximumWidth: height
+                Layout.preferredWidth: height
+                Layout.fillHeight: true
+                Impl.IconImage {
+                    anchors.centerIn: parent
+                    width: Theme.markerIcon
+                    height: width
+                    color: Theme.muted
+                    source: Theme.assets + "i-chev-down.svg"
+                }
             }
         }
         onClicked: picker.expanded = !picker.expanded

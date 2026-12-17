@@ -128,7 +128,6 @@ QtObject {
     readonly property int icon: 20 // .icon, .frow svg
     readonly property int tabIcon: 18 // .tab svg, .st .b
     readonly property int markerIcon: 16 // .st svg.f
-    readonly property int markerGlyph: 12 // .st .b svg
     readonly property int tabMiniWidth: 14 // .tab svg.m
     readonly property int tabMiniHeight: 22 // .tab svg.m
     readonly property int pickerMiniWidth: 16 // .hbtn .mini
@@ -140,11 +139,11 @@ QtObject {
     readonly property int thumbHeight: 36 // .thumb
     readonly property int coverSize: 48 // .cover
     readonly property int artRadius: 3 // .thumb, .cover
-    readonly property int videoMeasure: 52 // .row
-    readonly property int groupMeasure: 96 // .row.alb, .row.pl
+    readonly property int artPlaceholder: 28 // Artwork tile placeholder
+    readonly property int rowSubtitleHeight: 19 // Subtitle lane fits the status badge
+    readonly property int measureWidth: 78 // Shared duration/count column
     readonly property int sizeMeasure: 72 // Library byte sizes
-    readonly property int videoSlot: 196 // .row
-    readonly property int groupSlot: 220 // .row.alb, .row.pl
+    readonly property int rowStatusWidth: 220 // Shared trailing status column
     readonly property int markerHeight: 28 // .st
     readonly property int markerRadius: 14 // .st
     readonly property int undoRadius: 8 // .undo

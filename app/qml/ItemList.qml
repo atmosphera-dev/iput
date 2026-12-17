@@ -85,6 +85,7 @@ ColumnLayout {
             onClicked: browser.items.cleanUpCategory()
         }
     }
+    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
     Text {
         Layout.leftMargin: Theme.rowPadding
         visible: text !== ""
@@ -110,31 +111,46 @@ ColumnLayout {
         activeFocusOnTab: count > 0
         keyNavigationEnabled: true
         ScrollBar.vertical: ScrollBar {}
-        delegate: ItemRow {
+        delegate: ListEntry {}
+        component ListEntry: ColumnLayout {
+            id: listRow
             required property var modelData
             required property int index
             width: view.width
-            entry: modelData
-            accent: browser.accent
-            lightAccentText: browser.items.device?.lightAccentText ?? false
-            library: browser.items.library
-            addText: browser.items.device?.addText ?? ""
-            highlighted: view.activeFocus && view.currentIndex === index
-            hasTarget: browser.items.ready && (browser.items.device?.ready ?? false)
-            hasDestination: browser.items.hasDestination
-            opensGroup: browser.items.isGroup(modelData)
-            onPicked: {
-                view.currentIndex = index
-                view.forceActiveFocus(Qt.MouseFocusReason)
-                browser.items.openGroup(index, modelData.id)
+            spacing: Theme.zero
+
+            function activate() { itemRow.activate() }
+
+            Rectangle {
+                visible: listRow.index > Theme.zero
+                Layout.fillWidth: true
+                implicitHeight: Theme.ruleWidth
+                color: Theme.rule
             }
-            onAddRequested: browser.items.add(index, modelData.id)
-            onRemoveRequested: browser.items.remove(index, modelData.id)
-            onSaveRequested: itemId => browser.saveRequested(itemId)
-            onCleanUpRequested: browser.items.cleanUpItem(index, modelData.id)
-            onEditRequested: itemId => browser.editRequested(itemId)
+            ItemRow {
+                id: itemRow
+                Layout.fillWidth: true
+                entry: listRow.modelData
+                accent: browser.accent
+                library: browser.items.library
+                addText: browser.items.device?.addText ?? ""
+                highlighted: view.activeFocus && view.currentIndex === listRow.index
+                hasTarget: browser.items.ready && (browser.items.device?.ready ?? false)
+                hasDestination: browser.items.hasDestination
+                opensGroup: browser.items.isGroup(listRow.modelData)
+                onPicked: {
+                    view.currentIndex = listRow.index
+                    view.forceActiveFocus(Qt.MouseFocusReason)
+                    browser.items.openGroup(listRow.index, listRow.modelData.id)
+                }
+                onAddRequested: browser.items.add(listRow.index, listRow.modelData.id)
+                onRemoveRequested: browser.items.remove(listRow.index, listRow.modelData.id)
+                onSaveRequested: itemId => browser.saveRequested(itemId)
+                onCleanUpRequested: browser.items.cleanUpItem(listRow.index, listRow.modelData.id)
+                onEditRequested: itemId => browser.editRequested(itemId)
+            }
         }
-        Keys.onReturnPressed: (currentItem as ItemRow)?.activate()
-        Keys.onEnterPressed: (currentItem as ItemRow)?.activate()
+        Keys.onReturnPressed: (currentItem as ListEntry)?.activate()
+        Keys.onEnterPressed: (currentItem as ListEntry)?.activate()
     }
 }

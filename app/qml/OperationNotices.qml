@@ -28,24 +28,10 @@ ScrollView {
                 Layout.fillWidth: true
                 spacing: Theme.zero
                 Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
-                RowLayout {
+                NoticeStrip {
                     Layout.fillWidth: true
-                    Layout.margins: Theme.rowPadding
-                    spacing: Theme.gap
-                    Text {
-                        Layout.fillWidth: true
-                        text: notice.message
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        color: Theme.ink
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.bodySize
-                    }
-                    ActionButton {
-                        text: "Dismiss"
-                        quiet: true
-                        onClicked: notices.modelSource.remove(notice.index)
-                    }
+                    message: notice.message
+                    onDismissed: notices.modelSource.remove(notice.index)
                 }
             }
         }

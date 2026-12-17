@@ -13,7 +13,6 @@ Item {
     property bool hasTarget: true
     property bool hasDestination: true
     property bool library: false
-    property bool lightAccentText: false
     property bool opensGroup: false
     property string addText
     signal picked()
@@ -27,9 +26,6 @@ Item {
     readonly property bool showDeviceActions: !library && reveal
     readonly property bool showNeedsInfo: !library && entry.needsInfo === true
     readonly property bool showSubtitle: (entry.subtitle ?? "") !== ""
-    readonly property int actionSlotWidth: entry.video ? Theme.videoSlot : Theme.groupSlot
-    readonly property color onAccent: accent === Theme.sky ? Theme.skyInk
-        : lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
 
     function activate() {
         if (opensGroup)
@@ -56,43 +52,17 @@ Item {
         radius: Theme.rowRadius
         visible: row.reveal
     }
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: Theme.ruleWidth
-        color: Theme.rule
-        visible: !row.reveal
-    }
     RowLayout {
         id: layout
         anchors.fill: parent
         spacing: Theme.rowGap
 
-        Rectangle {
+        ArtworkTile {
             Layout.leftMargin: Theme.rowPadding
             Layout.topMargin: Theme.gap
             Layout.bottomMargin: Theme.gap
-            Layout.preferredWidth: row.entry.video ? Theme.thumbWidth : Theme.coverSize
-            Layout.preferredHeight: row.entry.video ? Theme.thumbHeight : Theme.coverSize
-            color: Theme.free
-            radius: Theme.artRadius
-            Image {
-                id: art
-                anchors.fill: parent
-                source: row.entry.image
-                fillMode: Image.PreserveAspectCrop
-                clip: true
-                asynchronous: true
-            }
-            Impl.IconImage {
-                anchors.centerIn: parent
-                width: Theme.icon
-                height: Theme.icon
-                color: Theme.muted
-                visible: art.status !== Image.Ready
-                source: Theme.assets + (row.entry.video ? "i-film.svg" : "i-disc.svg")
-            }
+            video: row.entry.video
+            source: row.entry.image
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -111,7 +81,18 @@ Item {
             RowLayout {
                 visible: row.showNeedsInfo || row.showSubtitle
                 Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
+                Layout.minimumHeight: Theme.rowSubtitleHeight
                 spacing: Theme.gap
+                Text {
+                    Layout.fillWidth: true
+                    text: row.entry.subtitle ?? ""
+                    visible: row.showSubtitle
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.labelSize
+                }
                 Label {
                     visible: row.showNeedsInfo
                     text: "Needs info"
@@ -135,15 +116,6 @@ Item {
                         palette.toolTipText: Theme.ink
                         padding: Theme.gap
                     }
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: row.entry.subtitle ?? ""
-                    visible: row.showSubtitle
-                    elide: Text.ElideRight
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.labelSize
                 }
             }
         }
@@ -183,18 +155,20 @@ Item {
             }
         }
         Text {
-            Layout.preferredWidth: row.entry.video ? Theme.videoMeasure : Theme.groupMeasure
+            Layout.preferredWidth: Theme.measureWidth
+            Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
             text: row.entry.countText || row.entry.durationText
+            elide: Text.ElideRight
             horizontalAlignment: Text.AlignRight
             color: Theme.muted
             font.family: Theme.fontFamily
             font.pixelSize: Theme.labelSize
         }
         RowLayout {
-            visible: row.library || !row.entry.showSize
-            Layout.preferredWidth: row.actionSlotWidth
-            Layout.maximumWidth: row.actionSlotWidth
+            Layout.preferredWidth: Theme.rowStatusWidth
+            Layout.minimumWidth: Layout.preferredWidth
+            Layout.maximumWidth: Layout.preferredWidth
             Layout.rightMargin: row.library ? Theme.zero : Theme.rowPadding
             spacing: Theme.gap
             Item { Layout.fillWidth: true }
@@ -209,8 +183,8 @@ Item {
             }
             Rectangle {
                 visible: row.entry.marker !== ""
-                Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.preferredWidth: row.entry.progress >= Theme.zero ? Theme.rowStatusWidth : implicitWidth
+                Layout.maximumWidth: Theme.rowStatusWidth
                 implicitWidth: marker.implicitWidth + Theme.rowPadding * 2
                 implicitHeight: Theme.markerHeight
                 radius: Theme.markerRadius
@@ -224,22 +198,11 @@ Item {
                     anchors.margins: Theme.rowPadding
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.gap
-                    Rectangle {
-                        Layout.preferredWidth: Theme.tabIcon
-                        Layout.preferredHeight: Theme.tabIcon
-                        radius: Theme.markerRadius
-                        color: row.entry.markerIcon === "plus" ? row.accent
-                            : row.entry.markerIcon === "minus" ? Theme.muted : Theme.clear
-                        border.width: row.entry.markerIcon === "check" ? Theme.ruleWidth : Theme.zero
-                        border.color: row.accent
-                        Impl.IconImage {
-                            anchors.centerIn: parent
-                            width: Theme.markerGlyph
-                            height: Theme.markerGlyph
-                            source: row.entry.markerIcon ? Theme.assets + "i-" + row.entry.markerIcon + ".svg" : ""
-                            color: row.entry.markerIcon === "plus" ? row.onAccent
-                                : row.entry.markerIcon === "minus" ? Theme.page : Theme.muted
-                        }
+                    Impl.IconImage {
+                        Layout.preferredWidth: Theme.markerIcon
+                        Layout.preferredHeight: Theme.markerIcon
+                        source: row.entry.markerIcon ? Theme.assets + "i-" + row.entry.markerIcon + ".svg" : ""
+                        color: Theme.muted
                     }
                     Text {
                         Layout.fillWidth: true
@@ -253,10 +216,19 @@ Item {
                     ProgressLine { fraction: row.entry.progress; accent: row.accent }
                 }
             }
+            Text {
+                visible: !row.library && row.entry.showSize
+                text: row.entry.sizeText
+                horizontalAlignment: Text.AlignRight
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelSize
+            }
         }
         Text {
-            visible: row.library || row.entry.showSize
-            Layout.preferredWidth: row.library ? Theme.sizeMeasure : row.actionSlotWidth
+            visible: row.library
+            Layout.preferredWidth: Theme.sizeMeasure
+            Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
             Layout.rightMargin: Theme.rowPadding
             horizontalAlignment: Text.AlignRight
