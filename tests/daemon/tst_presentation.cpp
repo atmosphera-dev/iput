@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.h"
+#include "media/cleanup.h"
 
+#include <QDir>
 #include <QJsonObject>
 #include <QtTest>
 
@@ -32,6 +34,8 @@ private slots:
         QCOMPARE(deviceStatus(u"syncing"_s, 12, 40), u"Syncing 12 of 40..."_s);
         QCOMPARE(deviceStatus(u"syncing"_s, 55, 40), u"Syncing 40 of 40..."_s);
         QCOMPARE(deviceStatus(u"syncing"_s, 0, 0), u"Syncing..."_s);
+        QCOMPARE(deviceStatus(u"syncing"_s, 1, 3, true), u"Syncing 1 of 3"_s);
+        QCOMPARE(deviceStatus(u"syncing"_s, 0, 0, true), u"Syncing"_s);
         QCOMPARE(deviceStatus(u"disconnected"_s, 0, 0),
                  u"Not connected - changes will sync next time"_s);
         QCOMPARE(deviceStatus(u"disconnected"_s, 0, 0, true), u"Not connected"_s);
@@ -40,6 +44,63 @@ private slots:
         QCOMPARE(deviceStatus(u"first-connect"_s, 0, 0), u"Backing up..."_s);
         QCOMPARE(deviceStatus(u"problem"_s, 0, 0), u"This iPod needs attention"_s);
         QVERIFY(deviceStatus({}, 0, 0).isEmpty());
+    }
+
+    void polishLabels() {
+        using iput::core::InfoIssue;
+        QCOMPARE(needsInfoLabel({}), QString());
+        QCOMPARE(needsInfoLabel({InfoIssue::Cover}), u"Missing cover"_s);
+        QCOMPARE(needsInfoLabel({InfoIssue::Title}), u"Missing title"_s);
+        QCOMPARE(needsInfoLabel({InfoIssue::Artist}), u"Missing artist"_s);
+        QCOMPARE(needsInfoLabel({InfoIssue::SuspiciousArtist}), u"Check artist"_s);
+        QCOMPARE(needsInfoLabel({InfoIssue::Artist, InfoIssue::Cover}), u"Needs info"_s);
+        QCOMPARE(stagingTitle({}, u"Music Videos/Artist/VID.0427.mp4"_s), u"VID.0427"_s);
+        QCOMPARE(stagingTitle(u"Real title"_s, u"unused.mp3"_s), u"Real title"_s);
+        QCOMPARE(storageHeadline(4000000000ULL, 4300000000ULL), u"4 GB free of 4.3 GB"_s);
+        QCOMPARE(storageHeadline(0, 4300000000ULL), u"0 B free of 4.3 GB"_s);
+        QVERIFY(storageHeadline(0, 0).isEmpty());
+        QCOMPARE(fixAllLabel(6), u"Fix All Metadata (6)"_s);
+        QCOMPARE(fixAllLabel(0), u"Fix All Metadata"_s);
+        QCOMPARE(categoryCleanUpLabel(u"music-videos"_s, 3), u"Fix Music Videos Metadata (3)"_s);
+        QCOMPARE(categoryCleanUpLabel(u"songs"_s, 1), u"Fix Songs Metadata (1)"_s);
+        QCOMPARE(categoryCleanUpLabel(u"artists"_s, 2), u"Fix Artists Metadata (2)"_s);
+        QCOMPARE(categoryCleanUpLabel(u"albums"_s, 2), u"Fix Albums Metadata (2)"_s);
+        QVERIFY(categoryCleanUpLabel(u"songs"_s, 0).isEmpty());
+        QVERIFY(categoryCleanUpLabel(u"playlists"_s, 3).isEmpty());
+        QCOMPARE(appearanceLabels().value(u"body"_s), u"Device color"_s);
+        QCOMPARE(appearanceLabels().value(u"wheel"_s), u"Click wheel color"_s);
+        QCOMPARE(appearanceLabels().value(u"accent"_s), u"Use color from"_s);
+        QCOMPARE(appearanceLabels().value(u"credit"_s),
+                 u"Hardware colors referenced from eoe.works"_s);
+    }
+
+    void groupedCategoryCount() {
+        const QVariantMap first{{u"needsInfoMemberIds"_s, QStringList{u"a"_s, u"b"_s}}};
+        const QVariantMap second{{u"needsInfoMemberIds"_s, QStringList{u"b"_s, u"c"_s}}};
+        const auto page = presentStagingRows({first, second}, u"albums"_s);
+        for (const auto &row : page) {
+            QCOMPARE(row.value(u"needsInfoCount"_s).toUInt(), 3u);
+            QCOMPARE(row.value(u"categoryCleanUpLabel"_s).toString(), u"Fix Albums Metadata (3)"_s);
+            QVERIFY(!row.contains(u"needsInfoMemberIds"_s));
+        }
+    }
+
+    void editorAndUndo() {
+        const auto video = presentRow({{u"kind"_s, u"music-video"_s}, {u"canEdit"_s, true}});
+        QCOMPARE(video.value(u"editDialogTitle"_s), u"Edit music video"_s);
+        QVERIFY(!video.value(u"showTrackNumber"_s).toBool());
+        QCOMPARE(video.value(u"emptyCoverLabel"_s), u"No cover yet"_s);
+        QCOMPARE(video.value(u"chooseCoverLabel"_s), u"Choose cover..."_s);
+        const auto song = presentRow({{u"kind"_s, u"song"_s}, {u"canEdit"_s, true}});
+        QCOMPARE(song.value(u"editDialogTitle"_s), u"Edit song"_s);
+        QVERIFY(song.value(u"showTrackNumber"_s).toBool());
+        QCOMPARE(song.value(u"unsetTrackLabel"_s), u"Not set"_s);
+        const QVariantMap pending{{u"state"_s, u"will-be-removed"_s}, {u"undoToken"_s, u"a"_s}};
+        QVERIFY(presentRow(pending).value(u"canUndo"_s).toBool());
+        QCOMPARE(presentRow(pending).value(u"undoLabel"_s), u"Undo"_s);
+        QVERIFY(!presentRow({{u"state"_s, u"will-be-removed"_s}}).value(u"canUndo"_s).toBool());
+        QVERIFY(!presentRow({{u"state"_s, u"none"_s}, {u"undoToken"_s, u"a"_s}})
+                     .contains(u"undoToken"_s));
     }
 
     void plan() {
@@ -135,7 +196,7 @@ private slots:
                                      {{u"state"_s, u"none"_s}, {u"sizeBytes"_s, 8000000ULL}},
                                      {{u"state"_s, u"none"_s}}};
         const auto library = presentRows(raw, RowSurface::Library);
-        QCOMPARE(library.at(0).value(u"marker"_s).toString(), u"On Blue iPod"_s);
+        QCOMPARE(library.at(0).value(u"marker"_s).toString(), u"On iPod"_s);
         QCOMPARE(library.at(0).value(u"sizeText"_s).toString(), u"8 MB"_s);
         QVERIFY(library.at(0).value(u"showSize"_s).toBool());
         QVERIFY(library.at(1).value(u"showSize"_s).toBool());
@@ -170,7 +231,7 @@ private slots:
     }
 
     void folders() {
-        const auto path = u"/demo/Music"_s;
+        const auto path = QDir::homePath() + u"/Music"_s;
         const auto online = QVariantMap{{u"id"_s, path},
                                         {u"title"_s, path},
                                         {u"kind"_s, u"folder"_s},
@@ -183,6 +244,12 @@ private slots:
             presentRows({online, offline}, RowSurface::Library,
                         {QJsonObject{{u"path"_s, path}, {u"videoKind"_s, u"movies"_s}}});
         QCOMPARE(rendered.at(0).value(u"title"_s).toString(), u"Music"_s);
+        QCOMPARE(rendered.at(0).value(u"path"_s).toString(), path);
+        QCOMPARE(rendered.at(0).value(u"displayPath"_s).toString(), u"~/Music"_s);
+        QCOMPARE(rendered.at(0).value(u"openLabel"_s).toString(), u"Open folder"_s);
+        QCOMPARE(folderDisplayPath(QDir::homePath() + u"-other/Music"_s),
+                 QDir::homePath() + u"-other/Music"_s);
+        QCOMPARE(folderDisplayPath(QDir::homePath()), u"~"_s);
         QCOMPARE(rendered.at(0).value(u"videoKind"_s).toString(), u"movies"_s);
         QCOMPARE(rendered.at(0).value(u"detail"_s).toString(), u"1 item"_s);
         QCOMPARE(rendered.at(1).value(u"detail"_s).toString(),

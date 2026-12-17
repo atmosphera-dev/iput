@@ -527,14 +527,17 @@ Rows groups(const Rows &tracks, bool artists, bool library) {
         if (!artists)
             row.insert(u"artwork"_s, albumGroupArtwork(group));
         if (!library) {
-            QStringList ids;
+            QStringList ids, flagged;
             for (const auto &member : group) {
                 const auto state = member.value(u"state"_s).toString();
                 const auto id = member.value(u"id"_s).toString();
                 if (state != u"will-be-removed"_s && state != u"converting"_s && !ids.contains(id))
                     ids.append(id);
+                if (member.value(u"needsInfo"_s).toBool())
+                    flagged.append(id);
             }
             row.insert(u"memberIds"_s, ids);
+            row.insert(u"needsInfoMemberIds"_s, flagged);
             row.insert(u"canCleanUp"_s,
                        std::any_of(group.cbegin(), group.cend(), [](const auto &member) {
                            return member.value(u"canCleanUp"_s).toBool();

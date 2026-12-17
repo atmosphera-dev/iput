@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.h"
+#include "media/cleanup.h"
 
+#include <QDir>
 #include <QSet>
 #include <QDateTime>
 #include <QFileInfo>
@@ -54,11 +56,58 @@ QString formatDuration(qulonglong milliseconds) {
            QString::number(seconds / 60 % 60).rightJustified(2, u'0') + u':' + tail;
 }
 
+QString storageHeadline(qulonglong free, qulonglong capacity) {
+    return capacity ? u"%1 free of %2"_s.arg(formatSize(free), formatSize(capacity)) : QString();
+}
+
+QString needsInfoLabel(const QList<core::InfoIssue> &issues) {
+    using core::InfoIssue;
+    if (issues.isEmpty())
+        return {};
+    if (issues.size() == 1) {
+        switch (issues.first()) {
+        case InfoIssue::Title:
+            return u"Missing title"_s;
+        case InfoIssue::Artist:
+            return u"Missing artist"_s;
+        case InfoIssue::SuspiciousArtist:
+            return u"Check artist"_s;
+        case InfoIssue::Cover:
+            return u"Missing cover"_s;
+        }
+    }
+    return u"Needs info"_s;
+}
+
+QString stagingTitle(const QString &title, const QString &path) {
+    return title.trimmed().isEmpty() || core::isYouTubeVideoId(title)
+               ? QFileInfo(path).completeBaseName()
+               : title;
+}
+
+QString folderDisplayPath(const QString &path) {
+    const auto home = QDir::homePath();
+    if (path == home)
+        return u"~"_s;
+    const auto prefix = home.endsWith(u'/') ? home : home + u'/';
+    return path.startsWith(prefix) ? u"~/"_s + path.mid(prefix.size()) : path;
+}
+
+QVariantMap appearanceLabels() {
+    return {{u"body"_s, u"Device color"_s},
+            {u"wheel"_s, u"Click wheel color"_s},
+            {u"accent"_s, u"Use color from"_s},
+            {u"credit"_s, u"Hardware colors referenced from eoe.works"_s}};
+}
+
 QString deviceStatus(const QString &state, uint done, uint total, bool shortForm) {
     if (state == u"disconnected"_s)
         return shortForm ? u"Not connected"_s : u"Not connected - changes will sync next time"_s;
-    if (state == u"syncing"_s)
-        return total ? u"Syncing %1 of %2..."_s.arg(qMin(done, total)).arg(total) : u"Syncing..."_s;
+    if (state == u"syncing"_s) {
+        const auto sync =
+            total ? u"Syncing %1 of %2"_s.arg(qMin(done, total)).arg(total) : u"Syncing"_s;
+        return shortForm ? sync : sync + u"..."_s;
+    }
     if (state == u"safe-to-unplug"_s)
         return u"Safe to unplug"_s;
     if (state == u"ejecting"_s)
@@ -143,7 +192,9 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
         icon = u"sync"_s;
     } else if (state == u"added"_s || state == u"on-device"_s) {
         marker = state == u"added"_s ? u"Added"_s
-                                     : u"On %1"_s.arg(row.value(u"deviceName"_s).toString());
+                 : surface == RowSurface::Library
+                     ? u"On iPod"_s
+                     : u"On %1"_s.arg(row.value(u"deviceName"_s).toString());
         icon = u"check"_s;
     } else if (state == u"converting"_s || state == u"copying"_s) {
         marker = state == u"converting"_s ? u"Converting"_s : u"Copying"_s;
@@ -194,35 +245,64 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
         const bool canEdit = row.value(u"canEdit"_s).toBool();
         result.insert(u"needsInfo"_s, row.value(u"needsInfo"_s).toBool());
         result.insert(u"needsInfoReason"_s, row.value(u"needsInfoReason"_s).toString());
+        result.insert(u"needsInfoLabel"_s, row.value(u"needsInfoLabel"_s).toString());
+        result.remove(u"needsInfoMemberIds"_s);
         result.insert(u"canCleanUp"_s, canClean);
         result.insert(u"canEdit"_s, canEdit);
         result.insert(u"cleanUpLabel"_s, canClean ? u"Fix Metadata"_s : QString());
         result.insert(u"editLabel"_s, canEdit ? u"Edit..."_s : QString());
+        if (canEdit) {
+            const bool song = kind == u"song"_s;
+            result.insert(u"editDialogTitle"_s, song ? u"Edit song"_s : u"Edit music video"_s);
+            result.insert(u"showTrackNumber"_s, song);
+            result.insert(u"unsetTrackLabel"_s, song ? u"Not set"_s : QString());
+            result.insert(u"emptyCoverLabel"_s, u"No cover yet"_s);
+            result.insert(u"chooseCoverLabel"_s, u"Choose cover..."_s);
+        }
+        const auto undoToken = result.take(u"undoToken"_s).toString();
+        const bool canUndo = state == u"will-be-removed"_s && !undoToken.isEmpty();
+        result.insert(u"canUndo"_s, canUndo);
+        if (canUndo) {
+            result.insert(u"undoToken"_s, undoToken);
+            result.insert(u"undoLabel"_s, u"Undo"_s);
+        }
     }
     return result;
 }
 
-QString categoryCleanUpLabel(const QString &view) {
+QString categoryCleanUpLabel(const QString &view, uint count) {
+    if (!count)
+        return {};
     if (view == u"songs"_s)
-        return u"Fix Songs Metadata"_s;
+        return u"Fix Songs Metadata (%1)"_s.arg(count);
     if (view == u"music-videos"_s)
-        return u"Fix Music Videos Metadata"_s;
+        return u"Fix Music Videos Metadata (%1)"_s.arg(count);
     if (view == u"albums"_s)
-        return u"Fix Albums Metadata"_s;
+        return u"Fix Albums Metadata (%1)"_s.arg(count);
     if (view == u"artists"_s)
-        return u"Fix Artists Metadata"_s;
+        return u"Fix Artists Metadata (%1)"_s.arg(count);
     return {};
 }
 
+QString fixAllLabel(uint count) {
+    return count ? u"Fix All Metadata (%1)"_s.arg(count) : u"Fix All Metadata"_s;
+}
+
 uint needsInfoCount(const QList<QVariantMap> &rows) {
-    return uint(std::count_if(rows.cbegin(), rows.cend(),
-                              [](const auto &row) { return row.value(u"needsInfo"_s).toBool(); }));
+    QSet<QString> ids;
+    for (const auto &row : rows) {
+        const auto members = row.value(u"needsInfoMemberIds"_s).toStringList();
+        ids.unite(QSet<QString>(members.cbegin(), members.cend()));
+        if (row.value(u"needsInfo"_s).toBool())
+            ids.insert(row.value(u"id"_s).toString());
+    }
+    return uint(ids.size());
 }
 
 QList<QVariantMap> presentStagingRows(const QList<QVariantMap> &rows, const QString &view) {
     auto result = presentRows(rows, RowSurface::Staging);
-    const auto label = categoryCleanUpLabel(view);
-    const auto flagged = needsInfoCount(result);
+    const auto flagged = needsInfoCount(rows);
+    const auto label = categoryCleanUpLabel(view, flagged);
     for (auto &row : result) {
         row.insert(u"categoryCleanUpLabel"_s, label);
         row.insert(u"needsInfoCount"_s, flagged);
@@ -238,6 +318,8 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
         if (raw.value(u"kind"_s) == u"folder"_s) {
             const auto id = raw.value(u"id"_s).toString();
             row.insert(u"path"_s, id);
+            row.insert(u"displayPath"_s, folderDisplayPath(id));
+            row.insert(u"openLabel"_s, u"Open folder"_s);
             if (raw.value(u"title"_s) == id && !QFileInfo(id).fileName().isEmpty())
                 row.insert(u"title"_s, QFileInfo(id).fileName());
             const auto available = raw.value(u"available"_s, true).toBool();

@@ -33,11 +33,12 @@ void DeviceQueueTest::keepsFilesUntilSyncFinishes() {
     const auto guid = u"000A27000000F00D"_s;
     const auto root = dir.filePath(u"Device"_s);
     Settings state(paths.deviceState(guid));
-    QVERIFY(state.save({{u"StagingPath"_s, root}}).ok());
     core::StagingFolder staging(root);
     QVERIFY(staging.initialize({guid, {}, {}}));
     const auto list = staging.stagePlaylist(u"Stay until sync ends"_s, {});
     QVERIFY(list);
+    QVERIFY(state.save({{u"StagingPath"_s, root}, {u"PlaylistIds"_s, QJsonObject{{*list, u"7"_s}}}})
+                .ok());
     const auto playlist = QDir(root).filePath(*list);
 
     const QDBusConnection bus(u"device-queue-test"_s);
@@ -87,6 +88,11 @@ void DeviceQueueTest::keepsFilesUntilSyncFinishes() {
     const auto token = jobs[2]->property("UndoToken").toString();
     QVERIFY(!token.isEmpty());
     QCOMPARE(device.property("UndoToken").toString(), token);
+    const auto removed = device.ListStaging(u"playlists"_s, {});
+    QCOMPARE(removed.size(), 1);
+    QCOMPARE(removed.first().value(u"state"_s), u"will-be-removed"_s);
+    QCOMPARE(removed.first().value(u"undoToken"_s), token);
+    QVERIFY(removed.first().value(u"canUndo"_s).toBool());
     QSignalSpy stagingChanged(&device, &DeviceObject::StagingChanged);
     QSignalSpy targetChanged(&device, &DeviceObject::LibraryTargetChanged);
     QString revision;
@@ -97,6 +103,9 @@ void DeviceQueueTest::keepsFilesUntilSyncFinishes() {
     QCOMPARE(targetChanged.size(), 1);
     device.UndoUnstage(token);
     QTRY_VERIFY(QFile::exists(playlist) && device.property("UndoToken").toString().isEmpty());
+    const auto restored = device.ListStaging(u"playlists"_s, {});
+    QCOMPARE(restored.size(), 1);
+    QVERIFY(!restored.first().value(u"canUndo"_s).toBool());
 }
 
 void DeviceQueueTest::ejectImmediatelyReturnsQueuedJob() {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "logic.h"
+#include "presentation.h"
 #include "settings.h"
 #include "work.h"
 #include "job-object.h"
@@ -88,6 +89,15 @@ void LogicTest::offlineRemovalSummary() {
     const auto result = worker.run(request, std::atomic_bool{false}, [](const Progress &) {});
     QVERIFY2(result.result.ok(), qPrintable(result.result.message));
     QCOMPARE(result.summaryRemovals, 2u);
+    QCOMPARE(result.tracks.size(), 1);
+    QCOMPARE(result.tracks.first().value(u"state"_s), u"will-be-removed"_s);
+    QCOMPARE(result.tracks.first().value(u"title"_s), u"missing"_s);
+    QVERIFY(!presentRow(result.tracks.first()).value(u"canUndo"_s).toBool());
+    const auto listings = presentStagingRows(result.playlists, u"playlists"_s);
+    QVERIFY(std::any_of(listings.cbegin(), listings.cend(), [&](const auto &row) {
+        return row.value(u"id"_s) == removedList && row.value(u"state"_s) == u"will-be-removed"_s &&
+               !row.value(u"canUndo"_s).toBool();
+    }));
 }
 
 void LogicTest::albumGroupArtwork() {

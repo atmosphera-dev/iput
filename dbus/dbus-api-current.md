@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # iPut D-Bus API v1: current surface
 
-This reference includes addenda 1-7. The session bus service is `org.iput.IPut1`.
+This reference includes addenda 1-10. The session bus service is `org.iput.IPut1`.
 Its root is `/org/iput/IPut1`; Device1 objects are below `devices/<GUID>` (16
 uppercase hexadecimal digits), Job1 objects below `jobs/<n>` (monotonic within
 one owner). `/` is the sentinel for an absent object. Bind intents and watched
@@ -58,15 +58,17 @@ is an empty object. Successful edits can remember a new alias in this object.
 | Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
 | Property | `CanSync` | `b` | - | Daemon permits Sync |
 | Property | `NeedsInfoCount` | `u` | - | Staged media with missing or suspicious information |
+| Property | `FixAllLabel` | `s` | - | `Fix All Metadata` with a parenthesized nonzero device-wide count |
 | Property | `CanCleanUp` | `b` | - | At least one media item in staging |
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
 | Property | `StatusText` | `s` | - | Display status including active sync progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status |
-| Property | `PlanSummary` | `s` | - | Display text for planned and live changes, including pending track and playlist removals even while disconnected |
+| Property | `PlanSummary` | `s` | - | Short status while syncing; otherwise planned and live changes, including pending track and playlist removals even while disconnected |
 | Property | `ConversionProgress` | `d` | - | Batch fraction 0..1, -1 when inactive or unknown |
 | Property | `UndoText` | `s` | - | Display text for the latest Trash operation, otherwise empty |
 | Property | `UndoToken` | `s` | - | Latest unexpired Trash token, otherwise empty |
 | Property | `CapacityText` | `s` | - | Formatted capacity |
+| Property | `StorageHeadline` | `s` | - | Formatted free space and capacity; empty if capacity is unknown |
 | Property | `FreeText` | `s` | - | Formatted free space |
 | Property | `MusicText` | `s` | - | Formatted music size |
 | Property | `VideoText` | `s` | - | Formatted video size |
@@ -80,6 +82,7 @@ is an empty object. Successful edits can remember a new alias in this object.
 | Property | `BodyColor` | `s` | - | `#RRGGBB` |
 | Property | `WheelColor` | `s` | - | `#RRGGBB` |
 | Property | `Accent` | `s` | - | `body`, `wheel` |
+| Property | `AppearanceLabels` | `a{sv}` | - | Display labels (`s`) for `body`, `wheel`, `accent`, and palette `credit` |
 | Property | `PlugAction` | `s` | - | `nothing`, `open`, `sync-eject` |
 | Property | `VideoFraming` | `s` | - | `fill`, `whole` |
 | Property | `StagingPath` | `s` | - | Absolute staging folder path, or empty before initialization |
@@ -180,7 +183,7 @@ album IDs encode album artist and album as a compact JSON array.
 | artists | `artist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) and when available `stageIds` (as) in library; `memberIds` (as) in staging |
 | albums | `album` | Same as artists, plus `albumArtist` (s) |
 | playlists | `playlist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) in library; `memberIds` (as), `pendingAdds`, `skippedCount` (u) in staging |
-| folders | `folder` | `title`, `path`, `videoKind`, `reason`, `detail` (s), `available` (b), `count` (u) |
+| folders | `folder` | `title`, `path`, `displayPath`, `openLabel`, `videoKind`, `reason`, `detail` (s), `available` (b), `count` (u) |
 
 Rows also publish `state`, `marker`, `markerIcon`, `durationText`, `countText`,
 `sizeText`, `subtitle`, `image` (s); `progress` (d, -1 when unknown);
@@ -188,7 +191,9 @@ Rows also publish `state`, `marker`, `markerIcon`, `durationText`, `countText`,
 size is available and the row is in Library or has no state marker.
 `image` is a file URL or empty; `artwork`
 is a filesystem path or empty. Folder `state` is empty. Targeted library rows
-can carry `deviceName` (s). Addable leaf library rows carry `stageIds` (as).
+can carry `deviceName` (s); their on-device marker reads `On iPod`. Folder
+`displayPath` uses `~` for the home directory; use `path` for filesystem actions.
+Addable leaf library rows carry `stageIds` (as).
 Use `memberIds` as the argument to Unstage when removing a staging group:
 album/artist groups contain distinct removable media paths, and playlists
 contain only their own `.m3u8` path. To browse group members use the group's
@@ -196,16 +201,22 @@ contain only their own `.m3u8` path. To browse group members use the group's
 member totals; playlist occurrences contribute individually. `skippedCount`
 counts unresolved or incompatible staging playlist entries, not pending writes.
 
-Staging rows include `needsInfo`, `canCleanUp`, `canEdit` (b) and
-`needsInfoReason`, `cleanUpLabel`, `editLabel`, `categoryCleanUpLabel` (s).
+Staging rows include `needsInfo`, `canCleanUp`, `canEdit`, `canUndo` (b) and
+`needsInfoLabel`, `needsInfoReason`, `cleanUpLabel`, `editLabel`, `categoryCleanUpLabel` (s).
+`needsInfoLabel` is the compact badge and `needsInfoReason` the detailed diagnosis.
+Untitled media use the original filename stem for `title` without clearing the diagnosis.
 Each returned staging row also carries `needsInfoCount` (u), the number of
-flagged rows on the returned page, after view filtering and paging. Empty
-pages have no flagged rows. Device1's `NeedsInfoCount` remains device-wide.
+distinct flagged media represented on the returned page, after view filtering and paging.
+Empty pages have no flagged media. Device1's `NeedsInfoCount` remains device-wide.
 Only staged media can be edited. `cleanUpLabel` is `Fix Metadata` when the
 action is available, including for groups with staged members. The
 `categoryCleanUpLabel` values are `Fix Songs Metadata`,
 `Fix Music Videos Metadata`, `Fix Albums Metadata`, and `Fix Artists Metadata`;
-the label is empty in other views.
+each with the count in parentheses. It is empty when zero or in other views.
+Editable rows include `editDialogTitle`, `unsetTrackLabel`, `emptyCoverLabel`,
+`chooseCoverLabel` (s) and `showTrackNumber` (b, true for songs).
+Recoverable pending-removal rows include `undoToken` and `undoLabel` (s).
+The token restores the entire associated Unstage operation, not just one row.
 
 The CLI command `iput fix-metadata` calls `CleanUp`. The method accepts `all`
 with no IDs, `category` with exactly one of `songs`,
@@ -222,7 +233,7 @@ Both jobs run serially on the device worker and only modify staged copies.
 | Neutral library | `none`, `offline` |
 | Targeted library | `none`, `on-device`, `will-be-added`, `converting`, `offline` |
 | Staging tracks | `none`, `will-be-added`, `will-be-updated`, `will-be-removed`, `converting`, `needs-conversion`, `not-in-library`, `copying`, `added` |
-| Staging groups | `none`, `copying`, `added`, `will-be-added`; playlists can also be `will-be-updated` |
+| Staging groups | `none`, `copying`, `added`, `will-be-added`; playlists can also be `will-be-updated` or `will-be-removed` |
 
 `missing` has a presentation mapping but no current row producer. Copying and
 added rows are transient, not a claim of database publication. For staging

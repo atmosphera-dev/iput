@@ -85,21 +85,24 @@ private slots:
         QVERIFY(service.start(u"disconnected"_s));
         auto *device = blueDevice(service);
         QVERIFY(device);
-        const auto removedState = [device] {
+        const auto removedRow = [device] {
             for (const auto &row : device->ListStaging(u"playlists"_s, {})) {
                 if (row.value(u"title"_s) == u"Дорожная"_s)
-                    return row.value(u"state"_s).toString();
+                    return row;
             }
-            return QString();
+            return QVariantMap{};
         };
-        QCOMPARE(removedState(), u"will-be-removed"_s);
+        QCOMPARE(removedRow().value(u"state"_s), u"will-be-removed"_s);
         QCOMPARE(device->property("PendingRemoves").toUInt(), 0u); // Tracks only.
         QCOMPARE(device->property("PlanSummary").toString(),
                  u"3 will be added, 1 will be removed, 1 is converting"_s);
         const auto token = device->property("UndoToken").toString();
         QVERIFY(!token.isEmpty());
+        QCOMPARE(removedRow().value(u"undoToken"_s), token);
+        QVERIFY(removedRow().value(u"canUndo"_s).toBool());
         device->UndoUnstage(token);
-        QCOMPARE(removedState(), u"none"_s);
+        QCOMPARE(removedRow().value(u"state"_s), u"none"_s);
+        QVERIFY(!removedRow().value(u"canUndo"_s).toBool());
         QCOMPARE(device->property("PlanSummary").toString(), u"3 will be added, 1 is converting"_s);
         QVERIFY(device->property("UndoToken").toString().isEmpty());
     }
@@ -110,7 +113,9 @@ private slots:
         auto *device = blueDevice(service);
         QVERIFY(device);
         QVERIFY(device->property("CanCleanUp").toBool());
-        QCOMPARE(device->property("NeedsInfoCount").toUInt(), 1u);
+        QCOMPARE(device->property("NeedsInfoCount").toUInt(), 4u);
+        QCOMPARE(device->property("FixAllLabel").toString(), u"Fix All Metadata (4)"_s);
+        QCOMPARE(device->property("StorageHeadline").toString(), u"161.7 GB free of 476.7 GB"_s);
         QString summary;
         const auto pageCount = [&](const QString &view, const QVariantMap &query = {}) {
             return device->BrowseStaging(view, query, summary)
@@ -118,8 +123,9 @@ private slots:
                 .value(u"needsInfoCount"_s, -1)
                 .toInt();
         };
-        QCOMPARE(pageCount(u"music-videos"_s), 1);
-        QCOMPARE(pageCount(u"music-videos"_s, {{u"offset"_s, 1u}}), 0);
+        QCOMPARE(pageCount(u"music-videos"_s), 4);
+        QCOMPARE(pageCount(u"music-videos"_s, {{u"limit"_s, 1u}}), 1);
+        QCOMPARE(pageCount(u"music-videos"_s, {{u"offset"_s, 4u}}), 0);
         QCOMPARE(pageCount(u"songs"_s), 0);
         const auto videos = [&] { return device->ListStaging(u"music-videos"_s, {}); };
         const auto find = [](const Rows &rows, const QString &title) -> QVariantMap {
@@ -137,7 +143,10 @@ private slots:
         QVERIFY(dirty.value(u"needsInfo"_s).toBool());
         QCOMPARE(dirty.value(u"needsInfoReason"_s).toString(), u"Missing cover art"_s);
         QCOMPARE(dirty.value(u"cleanUpLabel"_s).toString(), u"Fix Metadata"_s);
-        QCOMPARE(dirty.value(u"categoryCleanUpLabel"_s).toString(), u"Fix Music Videos Metadata"_s);
+        QCOMPARE(dirty.value(u"categoryCleanUpLabel"_s).toString(),
+                 u"Fix Music Videos Metadata (4)"_s);
+        QCOMPARE(dirty.value(u"needsInfoLabel"_s), u"Missing cover"_s);
+        QCOMPARE(find(videos(), u"VID_0427"_s).value(u"needsInfoLabel"_s), u"Missing title"_s);
         const auto oldId = dirty.value(u"id"_s).toString();
         const auto done = [&](const QDBusObjectPath &job, const QString &kind) {
             const auto props = jobProperties(service, job);
@@ -175,7 +184,7 @@ private slots:
         QCOMPARE(edited.value(u"trackNumber"_s).toUInt(), 7u);
         QCOMPARE(edited.value(u"artwork"_s).toString(), cover);
         QVERIFY(!edited.value(u"needsInfo"_s).toBool());
-        QCOMPARE(device->property("NeedsInfoCount").toUInt(), 0u);
+        QCOMPARE(device->property("NeedsInfoCount").toUInt(), 3u);
         QString revision;
         const auto app = QJsonDocument::fromJson(service.GetSettings(revision).toUtf8()).object();
         QCOMPARE(app.value(u"artistAliases"_s).toObject().value(oldArtist).toString(), artist);
@@ -188,7 +197,7 @@ private slots:
         }
         QVERIFY(foundMember);
         done(device->CleanUp(u"all"_s, {}), u"cleanup"_s);
-        QCOMPARE(find(videos(), u"Shadow of the Moon"_s).value(u"artist"_s).toString(), artist);
+        QCOMPARE(find(videos(), u"Under a Violet Moon"_s).value(u"artist"_s).toString(), artist);
     }
 
     void startupSyncRunsAndRetires() {

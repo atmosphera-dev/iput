@@ -96,6 +96,7 @@ void DeviceObject::applySettings() {
              {u"Accent"_s,
               settings.value(u"accent"_s)
                   .toString(look.accent == core::AccentChoice::Wheel ? u"wheel"_s : u"body"_s)},
+             {u"AppearanceLabels"_s, appearanceLabels()},
              {u"PlugAction"_s, settings.value(u"plugAction"_s).toString(u"open"_s)},
              {u"VideoFraming"_s, settings.value(u"videoFraming"_s).toString(u"fill"_s)},
              {u"SettingsRevision"_s, m_settings.revision}});
@@ -149,10 +150,15 @@ void DeviceObject::publishDisplay() {
     publish({{u"StatusText"_s, deviceStatus(state, done, total)},
              {u"ShortStatusText"_s, deviceStatus(state, done, total, true)},
              {u"PlanSummary"_s,
-              planSummary(adds, updates, m_summaryRemovals, !m_converting.isEmpty(),
-                          uint(m_added.size()), !m_copying.isEmpty(),
-                          m_state == DeviceState::Disconnected, m_conversionProgress)},
+              m_state == DeviceState::Syncing
+                  ? deviceStatus(state, done, total, true)
+                  : planSummary(adds, updates, m_summaryRemovals, !m_converting.isEmpty(),
+                                uint(m_added.size()), !m_copying.isEmpty(),
+                                m_state == DeviceState::Disconnected, m_conversionProgress)},
              {u"ConversionProgress"_s, m_conversionProgress},
+             {u"FixAllLabel"_s, fixAllLabel(property("NeedsInfoCount").toUInt())},
+             {u"StorageHeadline"_s, storageHeadline(property("FreeBytes").toULongLong(),
+                                                    property("CapacityBytes").toULongLong())},
              {u"CapacityText"_s, formatSize(property("CapacityBytes").toULongLong())},
              {u"FreeText"_s, formatSize(property("FreeBytes").toULongLong())},
              {u"MusicText"_s, formatSize(property("MusicBytes").toULongLong())},

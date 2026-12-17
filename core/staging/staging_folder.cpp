@@ -864,6 +864,23 @@ std::optional<QUuid> StagingFolder::unstage(const QString &relativePath, QString
     return id;
 }
 
+bool StagingFolder::canUndoUnstage(const QUuid &token) const {
+    const auto it = m_undo.constFind(token);
+    if (it == m_undo.cend())
+        return false;
+    const QFileInfo source(it->trashPath);
+    const QFileInfo target(QDir(m_root).filePath(it->relativePath));
+    auto parent = parentPart(it->relativePath);
+    while (!parent.isEmpty()) {
+        const QFileInfo directory(QDir(m_root).filePath(parent));
+        if (directory.exists() || directory.isSymLink())
+            break;
+        parent = parent.contains(u'/') ? parentPart(parent) : QString();
+    }
+    return source.isFile() && !source.isSymLink() && !target.exists() && !target.isSymLink() &&
+           safeDirectory(m_root, parent, false);
+}
+
 bool StagingFolder::undoUnstage(const QUuid &token, QString *error) {
     if (!readDevice(error))
         return false;

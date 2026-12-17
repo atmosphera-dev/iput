@@ -133,13 +133,18 @@ private:
     Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel);
     Result ensureStaging(const DeviceRequest &request);
     Result readStaging(WorkResult &out);
+    QString undoForPath(const QString &path) const;
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
 
     Paths m_paths;
     QString m_guid;
     Settings m_state;
     std::unique_ptr<core::StagingFolder> m_staging;
-    QMap<QString, QList<QUuid>> m_undo;
+    struct TrashOperation {
+        QString token;
+        QMap<QString, QUuid> files;
+    };
+    QList<TrashOperation> m_undo;
     QByteArray m_raw;
     QString m_mount;
     quint64 m_mountId = 0;

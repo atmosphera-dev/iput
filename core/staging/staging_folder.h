@@ -86,6 +86,7 @@ public:
                    const CoverNormalizer &normalizer = normalizeCoverArt,
                    QString *error = nullptr) const;
     std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr);
+    bool canUndoUnstage(const QUuid &token) const;
     bool undoUnstage(const QUuid &token, QString *error = nullptr);
     std::optional<SavedLibraryTrack> saveToLibrary(const QString &relativePath,
                                                    const QString &folder, const LibraryIndex &index,

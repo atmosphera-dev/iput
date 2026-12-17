@@ -11,6 +11,7 @@
     <property name="State" type="s" access="read"/>
     <property name="CanSync" type="b" access="read"/>
     <property name="NeedsInfoCount" type="u" access="read"/>
+    <property name="FixAllLabel" type="s" access="read"/>
     <property name="CanCleanUp" type="b" access="read"/>
     <property name="CanEject" type="b" access="read"/>
     <property name="StatusText" type="s" access="read"/>
@@ -20,6 +21,7 @@
     <property name="UndoText" type="s" access="read"/>
     <property name="UndoToken" type="s" access="read"/>
     <property name="CapacityText" type="s" access="read"/>
+    <property name="StorageHeadline" type="s" access="read"/>
     <property name="FreeText" type="s" access="read"/>
     <property name="MusicText" type="s" access="read"/>
     <property name="VideoText" type="s" access="read"/>
@@ -33,6 +35,9 @@
     <property name="BodyColor" type="s" access="read"/>
     <property name="WheelColor" type="s" access="read"/>
     <property name="Accent" type="s" access="read"/>
+    <property name="AppearanceLabels" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+    </property>
     <property name="PlugAction" type="s" access="read"/>
     <property name="VideoFraming" type="s" access="read"/>
     <property name="StagingPath" type="s" access="read"/>

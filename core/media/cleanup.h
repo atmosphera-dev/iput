@@ -18,6 +18,8 @@ struct CleanupInput {
     QByteArray cover;
 };
 
+enum class InfoIssue { Title, Artist, SuspiciousArtist, Cover };
+
 struct CleanupProposal {
     TrackTags tags;
     QByteArray cover;
@@ -25,6 +27,7 @@ struct CleanupProposal {
     QStringList warnings;
     bool needsInfo = false;
     QString needsInfoReason;
+    QList<InfoIssue> infoIssues;
 };
 
 class CleanupProvider {

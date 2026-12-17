@@ -5,6 +5,10 @@
 #include <QVariantMap>
 #include <QJsonArray>
 
+namespace iput::core {
+enum class InfoIssue;
+}
+
 namespace iput::daemon {
 
 QString lastSyncText(qint64 seconds);
@@ -14,6 +18,11 @@ QString discoveryText(bool available);
 
 QString formatSize(qulonglong bytes);
 QString formatDuration(qulonglong milliseconds);
+QString storageHeadline(qulonglong free, qulonglong capacity);
+QString needsInfoLabel(const QList<core::InfoIssue> &issues);
+QString stagingTitle(const QString &title, const QString &path);
+QString folderDisplayPath(const QString &path);
+QVariantMap appearanceLabels();
 QString deviceStatus(const QString &state, uint done, uint total, bool shortForm = false);
 QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,
                     uint copying, bool disconnected, double conversionProgress = -1.0);
@@ -24,7 +33,8 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface = RowSurface::
 QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surface,
                                const QJsonArray &folders = {});
 QString itemSummary(const QString &view, const QList<QVariantMap> &rows);
-QString categoryCleanUpLabel(const QString &view);
+QString categoryCleanUpLabel(const QString &view, uint count);
+QString fixAllLabel(uint count);
 uint needsInfoCount(const QList<QVariantMap> &rows);
 QList<QVariantMap> presentStagingRows(const QList<QVariantMap> &rows, const QString &view);
 QString librarySummary(qsizetype folders);

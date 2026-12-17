@@ -976,18 +976,14 @@ Result DeviceWork::readStaging(WorkResult &out) {
         auto &tags = read.tags;
         tags.kind = mediaKindForStagingPath(it.key()).value_or(MediaKind::Music);
         const auto assessment = cleanTrackTags({tags, {}, {}, read.cover});
-        if (tags.title.isEmpty() || isYouTubeVideoId(tags.title)) {
-            tags.title =
-                cleanTitle(parseMetadataFromFilename(absolute, tags.kind).title, tags.artist);
-            if (tags.title.isEmpty())
-                tags.title = u"Unknown title"_s;
-        }
+        tags.title = stagingTitle(tags.title, it.key());
         auto row =
             trackRow(it.key(), tags, it->sizeBytes, quint64(std::max<qint64>(0, it->durationMs)),
                      trackThumbnail(m_paths, absolute, tags.kind, read.cover));
         const bool eligible = playableStagingTrack(*it);
         row.insert(u"needsInfo"_s, assessment.needsInfo);
         row.insert(u"needsInfoReason"_s, assessment.needsInfoReason);
+        row.insert(u"needsInfoLabel"_s, needsInfoLabel(assessment.infoIssues));
         row.insert(u"canCleanUp"_s, true);
         row.insert(u"canEdit"_s, true);
         if (!eligible) {
@@ -1014,19 +1010,34 @@ Result DeviceWork::readStaging(WorkResult &out) {
     }
     out.properties.insert(u"NeedsInfoCount"_s, needsInfoCount(out.tracks));
     out.properties.insert(u"CanCleanUp"_s, !tracks.isEmpty());
-    if (out.hasPlan) {
-        for (auto it = m_previous.cbegin(); it != m_previous.cend(); ++it) {
-            if (!m_plan.removes.contains(it->dbid) || !m_tracks.contains(it->dbid))
-                continue;
-            const auto track = m_tracks.value(it->dbid);
-            const auto artwork =
-                trackThumbnail(m_paths, track.mediaPath, track.tags.kind,
-                               readTags(track.mediaPath).value_or(ReadTagsResult{}).cover);
-            auto row = trackRow(it.key(), track.tags, quint64(std::max<qint64>(0, track.sizeBytes)),
-                                quint64(std::max<qint64>(0, track.durationMs)), artwork);
-            row[u"state"_s] = u"will-be-removed"_s;
-            out.tracks.append(row);
-        }
+    if (!out.hasPlan) {
+        for (const auto &[state, property] : {std::pair{u"will-be-added"_s, u"PendingAdds"_s},
+                                              std::pair{u"will-be-updated"_s, u"PendingUpdates"_s}})
+            out.properties.insert(property,
+                                  uint(std::count_if(out.tracks.cbegin(), out.tracks.cend(),
+                                                     [&state](const auto &row) {
+                                                         return row.value(u"state"_s) == state;
+                                                     })));
+    }
+    for (auto it = m_previous.cbegin(); it != m_previous.cend(); ++it) {
+        if (out.hasPlan ? !m_plan.removes.contains(it->dbid) : tracks.contains(it.key()))
+            continue;
+        const auto kind = mediaKindForStagingPath(it.key());
+        if (!kind)
+            continue;
+        auto track = m_tracks.value(it->dbid);
+        track.tags.kind = *kind;
+        track.tags.title = stagingTitle(track.tags.title, it.key());
+        const auto artwork =
+            out.hasPlan && !track.mediaPath.isEmpty()
+                ? trackThumbnail(m_paths, track.mediaPath, *kind,
+                                 readTags(track.mediaPath).value_or(ReadTagsResult{}).cover)
+                : QString();
+        auto row = trackRow(it.key(), track.tags, quint64(std::max<qint64>(0, track.sizeBytes)),
+                            quint64(std::max<qint64>(0, track.durationMs)), artwork);
+        row.insert(u"state"_s, u"will-be-removed"_s);
+        row.insert(u"undoToken"_s, undoForPath(it.key()));
+        out.tracks.append(row);
     }
     out.playlists = playlistRows(*lists, byPath, dir, false);
     m_playlists.clear();
@@ -1062,9 +1073,33 @@ Result DeviceWork::readStaging(WorkResult &out) {
         row.insert(u"libraryIds"_s,
                    verifiedLinks(libraryIds.value(path), links, sha256File(dir.filePath(path))));
     }
+    for (auto it = ids.cbegin(); it != ids.cend(); ++it) {
+        const auto list = m_devicePlaylists.value(it.value());
+        if (m_playlists.contains(it.key()) ||
+            (out.hasPlan && (!list.id || list.master || list.special)))
+            continue;
+        const auto count =
+            out.hasPlan ? list.trackIds.size() : savedLists.value(it.key()).toArray().size();
+        out.playlists.append({{u"id"_s, it.key()},
+                              {u"kind"_s, u"playlist"_s},
+                              {u"title"_s, stagingTitle(list.name, it.key())},
+                              {u"count"_s, uint(count)},
+                              {u"state"_s, u"will-be-removed"_s},
+                              {u"memberIds"_s, QStringList{}},
+                              {u"undoToken"_s, undoForPath(it.key())}});
+    }
     out.summaryRemovals = summaryRemovals(m_previous, m_snapshot, ids, m_playlists,
                                           out.hasPlan ? &m_plan : nullptr, m_devicePlaylists);
     out.stagingChanged = true;
+    return {};
+}
+
+QString DeviceWork::undoForPath(const QString &path) const {
+    for (auto it = m_undo.crbegin(); it != m_undo.crend(); ++it) {
+        const auto file = it->files.constFind(path);
+        if (file != it->files.cend() && m_staging->canUndoUnstage(file.value()))
+            return it->token;
+    }
     return {};
 }
 
@@ -1179,38 +1214,43 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             if (!m_staging->containsItem(id))
                 return {u"NotFound"_s, u"Staging item not found: "_s + id};
         }
-        QList<QUuid> tokens;
+        QMap<QString, QUuid> tokens;
         for (const auto &id : unique) {
             const auto token = m_staging->unstage(id, &error);
             if (!token) {
                 result = failed(error);
                 break;
             }
-            tokens.append(*token);
+            tokens.insert(id, *token);
         }
         if (!result.ok()) {
-            for (auto it = tokens.rbegin(); it != tokens.rend(); ++it) {
+            for (auto it = tokens.end(); it != tokens.begin();) {
+                --it;
                 QString rollback;
                 if (!m_staging->undoUnstage(*it, &rollback))
                     result.message += u"; file remains in Trash: "_s + rollback;
             }
         } else {
             out.undo = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            m_undo.insert(out.undo, tokens);
+            m_undo.append({out.undo, tokens});
         }
     } else if (operation == Operation::Undo) {
-        auto tokens = m_undo.take(request.argument);
-        if (tokens.isEmpty())
+        const auto batch = std::find_if(m_undo.begin(), m_undo.end(), [&request](const auto &undo) {
+            return undo.token == request.argument;
+        });
+        if (batch == m_undo.end())
             return {u"NotFound"_s, u"Undo token expired or not found"_s};
-        QList<QUuid> remaining;
-        for (const auto &token : tokens) {
-            if (!m_staging->undoUnstage(token, &error)) {
-                remaining.append(token);
+        auto &files = batch->files;
+        for (auto file = files.begin(); file != files.end();) {
+            if (m_staging->undoUnstage(file.value(), &error)) {
+                file = files.erase(file);
+            } else {
                 result = {u"NotFound"_s, error};
+                ++file;
             }
         }
-        if (!remaining.isEmpty())
-            m_undo.insert(request.argument, remaining);
+        if (files.isEmpty())
+            m_undo.erase(batch);
     } else if (operation == Operation::Save) {
         uint done = 0;
         for (const auto &id : request.ids) {

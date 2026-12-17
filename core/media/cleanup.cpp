@@ -261,6 +261,10 @@ CleanupProposal cleanTrackTags(const CleanupInput &input) {
     }
 
     QStringList reasons;
+    if (tags.title.isEmpty())
+        result.infoIssues.append(InfoIssue::Title);
+    if (tags.artist.isEmpty())
+        result.infoIssues.append(InfoIssue::Artist);
     if (tags.title.isEmpty() && tags.artist.isEmpty())
         reasons.append(u"Missing artist and title"_s);
     else if (tags.title.isEmpty())
@@ -268,11 +272,15 @@ CleanupProposal cleanTrackTags(const CleanupInput &input) {
     else if (tags.artist.isEmpty())
         reasons.append(u"Missing artist"_s);
     for (const auto &warning : std::as_const(result.warnings)) {
-        if (warning != u"Placeholder cover removed")
+        if (warning != u"Placeholder cover removed") {
             reasons.append(warning);
+            result.infoIssues.append(InfoIssue::SuspiciousArtist);
+        }
     }
-    if (coverFormat(result.cover) == CoverFormat::Unknown)
+    if (coverFormat(result.cover) == CoverFormat::Unknown) {
         reasons.append(u"Missing cover art"_s);
+        result.infoIssues.append(InfoIssue::Cover);
+    }
     result.needsInfo = !reasons.isEmpty();
     result.needsInfoReason = reasons.join(u"; "_s);
     return result;
