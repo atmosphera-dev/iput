@@ -2,6 +2,7 @@
 #pragma once
 
 #include "library/library_index.h"
+#include "media/cleanup.h"
 #include "media/converter.h"
 #include "model/sync_types.h"
 
@@ -21,11 +22,15 @@ enum class StageAction { Copy, Convert, Reject };
 StageAction decideStagingAction(const ProbeResult &probe, MediaKind kind);
 QString conversionRecipeId(Framing framing, VideoEncoder encoder);
 
+using CoverNormalizer = std::function<QByteArray(const QByteArray &, int, const QString &)>;
+
 struct StageOptions {
     QString cacheDirectory;
     FramingPreference framing = FramingPreference::Fill;
     ConvertOptions conversion;
     std::function<void(const QString &relativePath)> converting;
+    ArtistAliases artistAliases;
+    CoverNormalizer coverNormalizer = normalizeCoverArt;
 };
 
 struct StagingMedia {
@@ -36,6 +41,17 @@ struct StagingMedia {
 struct SavedLibraryTrack {
     QString absolutePath;
     QString libraryItemId; // Empty if publication succeeded but indexing failed (error explains).
+};
+
+struct StagedItemEdits {
+    std::optional<QString> title, artist, album, albumArtist;
+    std::optional<int> trackNumber, discNumber;
+    QString coverPath;
+};
+
+struct StagedItemChange {
+    QString relativePath;
+    QString oldArtist, artist;
 };
 
 // Call on a serialized worker. Undo tokens belong to this instance and expire at commit of sync.
@@ -59,6 +75,14 @@ public:
     // Successful add/import returns the relative staging path.
     std::optional<QString> stageFromLibrary(const LibraryItem &item, const StageOptions &options,
                                             QString *error = nullptr) const;
+    std::optional<StagedItemChange>
+    cleanUpStagedItem(const QString &relativePath, const ArtistAliases &aliases,
+                      const CoverNormalizer &normalizer = normalizeCoverArt,
+                      QString *error = nullptr) const;
+    std::optional<StagedItemChange>
+    editStagedItem(const QString &relativePath, const StagedItemEdits &edits,
+                   const CoverNormalizer &normalizer = normalizeCoverArt,
+                   QString *error = nullptr) const;
     std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr);
     bool undoUnstage(const QUuid &token, QString *error = nullptr);
     std::optional<SavedLibraryTrack> saveToLibrary(const QString &relativePath,
@@ -68,6 +92,11 @@ public:
                                              bool sourceIsBackup, QString *error = nullptr) const;
 
 private:
+    std::optional<StagedItemChange> rewriteStagedItem(const QString &relativePath,
+                                                      const ArtistAliases &aliases,
+                                                      const StagedItemEdits *edits,
+                                                      const CoverNormalizer &normalizer,
+                                                      QString *error) const;
     struct RemovedFile {
         QString relativePath;
         QString trashPath;

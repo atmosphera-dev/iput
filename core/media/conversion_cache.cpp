@@ -85,16 +85,25 @@ QByteArray sha256File(const QString &path) {
     return hash.result();
 }
 
-bool renameNewFile(const QString &src, const QString &dst, QString *error) {
+static bool renameWithFlags(const QString &src, const QString &dst, unsigned flags,
+                            QString *error) {
     if (!src.contains(u'\0') && !dst.contains(u'\0') &&
         ::syscall(SYS_renameat2, AT_FDCWD, QFile::encodeName(src).constData(), AT_FDCWD,
-                  QFile::encodeName(dst).constData(), RENAME_NOREPLACE) == 0)
+                  QFile::encodeName(dst).constData(), flags) == 0)
         return true;
     if (error)
         *error = src.contains(u'\0') || dst.contains(u'\0')
                      ? QStringLiteral("Invalid file path")
                      : QString::fromLocal8Bit(std::strerror(errno));
     return false;
+}
+
+bool renameNewFile(const QString &src, const QString &dst, QString *error) {
+    return renameWithFlags(src, dst, RENAME_NOREPLACE, error);
+}
+
+bool exchangeFiles(const QString &a, const QString &b, QString *error) {
+    return renameWithFlags(a, b, RENAME_EXCHANGE, error);
 }
 
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy) {

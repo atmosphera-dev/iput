@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/artwork.h"
+#include "media/cleanup.h"
 #include "media/tag_writer.h"
 
 #include <QCryptographicHash>
@@ -23,7 +24,8 @@ QByteArray readSidecar(const QString &path) {
     if (!info.isFile() || !file.open(QIODevice::ReadOnly) || file.size() > maxBytes)
         return {};
     const auto bytes = file.read(maxBytes + 1);
-    return coverFormat(bytes) == CoverFormat::Unknown ? QByteArray() : bytes;
+    return coverFormat(bytes) == CoverFormat::Unknown || isDummyCoverHash(bytes) ? QByteArray()
+                                                                                 : bytes;
 }
 
 QByteArray renderArtworkThumbnail(const QByteArray &cover, CoverFormat format) {
@@ -77,7 +79,7 @@ ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, boo
 }
 
 QByteArray readArtworkCover(const QString &trackPath, MediaKind kind, const QByteArray &embedded) {
-    if (coverFormat(embedded) != CoverFormat::Unknown)
+    if (coverFormat(embedded) != CoverFormat::Unknown && !isDummyCoverHash(embedded))
         return embedded;
     if (!QDir::isAbsolutePath(trackPath) || !QFileInfo(trackPath).isFile())
         return {};

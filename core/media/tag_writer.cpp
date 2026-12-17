@@ -163,7 +163,8 @@ std::optional<ReadTagsResult> readMp3(const QByteArray &nativePath) {
     return result;
 }
 
-bool writeMp3(const QByteArray &nativePath, const TrackTags &tags, const QByteArray &cover) {
+bool writeMp3(const QByteArray &nativePath, const TrackTags &tags, const QByteArray &cover,
+              bool replaceCover) {
     TL::MPEG::File file(nativePath.constData(), false);
     if (!file.isValid() || file.readOnly())
         return false;
@@ -175,6 +176,8 @@ bool writeMp3(const QByteArray &nativePath, const TrackTags &tags, const QByteAr
     setId3Text(*tag, "TCMP", tags.compilation ? QStringLiteral("1") : QString());
     tag->setGenre(toTag(tags.genre));
     tag->removeFrames("GEOB");
+    if (replaceCover)
+        tag->removeFrames("APIC");
     if (!cover.isEmpty())
         setId3Cover(*tag, cover);
     return file.save(TL::MPEG::File::ID3v2, TL::File::StripNone, TL::ID3v2::v3,
@@ -218,7 +221,8 @@ std::optional<ReadTagsResult> readMp4(const QByteArray &nativePath) {
     return result;
 }
 
-bool writeMp4(const QByteArray &nativePath, const TrackTags &tags, const QByteArray &cover) {
+bool writeMp4(const QByteArray &nativePath, const TrackTags &tags, const QByteArray &cover,
+              bool replaceCover) {
     MP::File file(nativePath.constData(), false);
     auto *tag = file.tag();
     if (!file.isValid() || file.readOnly() || !tag || tags.trackNumber > 32767 ||
@@ -248,7 +252,8 @@ bool writeMp4(const QByteArray &nativePath, const TrackTags &tags, const QByteAr
         images.append(MP::CoverArt(
             format, TL::ByteVector(cover.constData(), static_cast<unsigned int>(cover.size()))));
         tag->setItem("covr", MP::Item(images));
-    }
+    } else if (replaceCover)
+        tag->removeItem("covr");
     return file.save();
 }
 
@@ -304,7 +309,8 @@ std::optional<ReadTagsResult> readTags(const QString &path, Container container)
     return readGeneric(nativePath);
 }
 
-bool writeTags(const QString &path, const TrackTags &tags, const QByteArray &cover) {
+static bool writeStagingTags(const QString &path, const TrackTags &tags, const QByteArray &cover,
+                             bool replaceCover) {
     const QFileInfo info(path);
     if (path.contains(u'\0') || !info.isFile() || info.isSymLink() || tags.trackNumber < 0 ||
         tags.discNumber < 0 || (!cover.isEmpty() && coverFormat(cover) == CoverFormat::Unknown))
@@ -312,11 +318,19 @@ bool writeTags(const QString &path, const TrackTags &tags, const QByteArray &cov
     const auto nativePath = QFile::encodeName(info.absoluteFilePath());
     const auto ext = info.suffix().toLower();
     if (tags.kind == MediaKind::Music && ext == QStringLiteral("mp3"))
-        return writeMp3(nativePath, tags, cover);
+        return writeMp3(nativePath, tags, cover, replaceCover);
     if (tags.kind == MediaKind::MusicVideo &&
         (ext == QStringLiteral("m4v") || ext == QStringLiteral("mp4")))
-        return writeMp4(nativePath, applyMusicVideoRules(tags), cover);
+        return writeMp4(nativePath, applyMusicVideoRules(tags), cover, replaceCover);
     return false;
+}
+
+bool writeTags(const QString &path, const TrackTags &tags, const QByteArray &cover) {
+    return writeStagingTags(path, tags, cover, false);
+}
+
+bool writeTagsReplacingCover(const QString &path, const TrackTags &tags, const QByteArray &cover) {
+    return writeStagingTags(path, tags, cover, true);
 }
 
 bool tagsMatch(const TrackTags &actual, const TrackTags &expected) {

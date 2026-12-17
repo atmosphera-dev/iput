@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/conversion_cache.h"
 #include "media/probe.h"
+#include "planner/planner.h"
 #include "staging/staging_folder.h"
 #include "../media/ffmpeg_fixture.h"
 
@@ -178,13 +179,17 @@ private slots:
         const StagingFolder stage(stageRoot, {{fakeProbe, read}, write});
         QVERIFY(stage.initialize(device));
         const auto item = songItem(source);
+        StageOptions options;
+        options.coverNormalizer = [](const QByteArray &bytes, int, const QString &) {
+            return bytes;
+        };
         QString error;
-        const auto staged = stage.stageFromLibrary(item, {}, &error);
+        const auto staged = stage.stageFromLibrary(item, options, &error);
         QVERIFY2(staged, qPrintable(error));
         QCOMPARE(*staged, u"Music/Album Artist/Album/03 Song.mp3"_s);
         QCOMPARE(sha256File(source), item.contentHash);
         QVERIFY(sha256File(QDir(stageRoot).filePath(*staged)) != item.contentHash);
-        const auto second = stage.stageFromLibrary(item, {});
+        const auto second = stage.stageFromLibrary(item, options);
         QVERIFY(second && second->endsWith(u"03 Song (2).mp3"_s));
         const auto saved = stage.saveToLibrary(*staged, library, index, &error);
         QVERIFY2(saved && !saved->libraryItemId.isEmpty(), qPrintable(error));
@@ -198,6 +203,114 @@ private slots:
 
         QVERIFY(writeFile(source, "replaced"));
         QVERIFY(!stage.stageFromLibrary(item, {}));
+    }
+
+    void cleansAndEditsStagingCopies() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.filePath(u"stage"_s));
+        StagingFolder staging(root.path());
+        QVERIFY(staging.initialize(device));
+        const auto source = dir.filePath(u"07 - Old Artist - Filename title.mp3"_s);
+        auto image = dir.filePath(u"wide.png"_s);
+        QByteArray detail;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s,
+                                     u"sine=sample_rate=44100:duration=0.3"_s, source},
+                                    detail),
+                 detail.constData());
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"color=green:s=64x36"_s,
+                                     u"-frames:v"_s, u"1"_s, u"-threads:v"_s, u"1"_s, u"-update"_s,
+                                     u"1"_s, image},
+                                    detail),
+                 detail.constData());
+        QFile file(image);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto png = file.readAll();
+        file.close();
+        TrackTags raw;
+        raw.title = u"Old Artist - SHOUTING TITLE!!!"_s;
+        raw.artist = u"Old Artist"_s;
+        raw.genre = u"People & Blogs"_s;
+        raw.sortArtist = u"obsolete"_s;
+        QVERIFY(writeTags(source, raw, png));
+        auto item = songItem(source);
+        item.tags = raw;
+        StageOptions options;
+        options.artistAliases.insert(u"old artist"_s, u"New Artist"_s);
+        QString error;
+        const auto staged = staging.stageFromLibrary(item, options, &error);
+        QVERIFY2(staged, qPrintable(error));
+        QCOMPARE(*staged, u"Music/New Artist/_/07 Shouting title.mp3"_s);
+        QCOMPARE(sha256File(source), item.contentHash);
+        const auto cleaned = readTags(root.filePath(*staged));
+        QVERIFY(cleaned && cleaned->tags.genre.isEmpty() && cleaned->tags.sortArtist.isEmpty());
+        QCOMPARE(coverFormat(cleaned->cover), CoverFormat::Jpeg);
+
+        const auto old = u"Music/Loose.mp3"_s;
+        QVERIFY(QFile::copy(source, root.filePath(old)));
+        QVERIFY(staging.writeLastSync({{old, {17, "recorded-old-hash"}}}));
+        QVERIFY(root.mkpath(u"Playlists/Nested"_s));
+        const auto playlist = root.filePath(u"Playlists/Nested/Test.m3u8"_s);
+        QVERIFY(writeFile(
+            playlist,
+            "\xef\xbb\xbf#EXTM3U\r\n#KEEP\r\n#EXTINF:12,Hint\r\n../../Music/Loose.mp3\r\n../../"
+            "Music/./Loose.mp3\r\nhttps://example.test/unchanged\r\n"));
+        const auto result =
+            staging.cleanUpStagedItem(old, options.artistAliases, normalizeCoverArt, &error);
+        QVERIFY2(result, qPrintable(error));
+        QCOMPARE(result->relativePath, u"Music/New Artist/_/00 Shouting title.mp3"_s);
+        QVERIFY(!staging.containsItem(old));
+        auto lastSync = staging.readLastSync();
+        QVERIFY(lastSync && !lastSync->contains(old));
+        QCOMPARE(lastSync->value(result->relativePath).dbid, 17);
+        QCOMPARE(lastSync->value(result->relativePath).fingerprint, "recorded-old-hash");
+        QFile list(playlist);
+        QVERIFY(list.open(QIODevice::ReadOnly));
+        QCOMPARE(list.readAll(),
+                 QByteArray("\xef\xbb\xbf#EXTM3U\r\n#KEEP\r\n#EXTINF:12,Hint\r\n../../Music/New "
+                            "Artist/_/00 Shouting title.mp3\r\n../../Music/New Artist/_/00 "
+                            "Shouting title.mp3\r\nhttps://example.test/unchanged\r\n"));
+        list.close();
+
+        StagedItemEdits edits;
+        edits.title = u"User Title"_s;
+        edits.artist = u"User Artist"_s;
+        edits.album = u"User Album"_s;
+        edits.trackNumber = 3;
+        edits.discNumber = 2;
+        edits.coverPath = image;
+        const auto edited =
+            staging.editStagedItem(result->relativePath, edits, normalizeCoverArt, &error);
+        QVERIFY2(edited, qPrintable(error));
+        QCOMPARE(edited->relativePath, u"Music/User Artist/User Album/03 User Title.mp3"_s);
+        QCOMPARE(edited->oldArtist, u"New Artist"_s);
+        QCOMPARE(edited->artist, u"User Artist"_s);
+        QVERIFY(!staging.containsItem(result->relativePath));
+        const auto saved = readTags(root.filePath(edited->relativePath));
+        QVERIFY(saved);
+        QCOMPARE(saved->tags.title, *edits.title);
+        QCOMPARE(saved->tags.discNumber, 2);
+        QCOMPARE(saved->cover, cleaned->cover);
+        lastSync = staging.readLastSync();
+        QVERIFY(lastSync && lastSync->size() == 1);
+        QCOMPARE(lastSync->value(edited->relativePath).dbid, 17);
+        QCOMPARE(lastSync->value(edited->relativePath).fingerprint, "recorded-old-hash");
+        const auto contents = staging.scanPlaylists();
+        QVERIFY(contents && contents->size() == 1);
+        QCOMPARE(contents->first().content.entries.first().spelling,
+                 u"../../Music/User Artist/User Album/03 User Title.mp3"_s);
+
+        StagedItemEdits samePath;
+        samePath.discNumber = 6;
+        const auto inPlace =
+            staging.editStagedItem(edited->relativePath, samePath, normalizeCoverArt, &error);
+        QVERIFY2(inPlace, qPrintable(error));
+        QCOMPARE(inPlace->relativePath, edited->relativePath);
+        QCOMPARE(readTags(root.filePath(inPlace->relativePath))->tags.discNumber, 6);
+        samePath.coverPath = dir.filePath(u"missing.jpg"_s);
+        const auto hash = sha256File(root.filePath(inPlace->relativePath));
+        QVERIFY(!staging.editStagedItem(inPlace->relativePath, samePath));
+        QCOMPARE(sha256File(root.filePath(inPlace->relativePath)), hash);
     }
 
     void importAndRefuseTraversal() {

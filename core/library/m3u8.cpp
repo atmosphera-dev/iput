@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "library/m3u8.h"
 
+#include <QDir>
 #include <QRegularExpression>
 #include <QStringConverter>
 #include <QUrl>
@@ -88,11 +89,30 @@ PlaylistReadResult parseM3u8(const QByteArray &utf8, const QString &playlistDire
             if (path.isEmpty())
                 result.issues.append({PlaylistIssueKind::UnsupportedPath, i + 1, line});
             else
-                result.entries.append({line, path, hint});
+                result.entries.append({line, path, hint, i + 1});
             hint.reset();
         }
     }
     return result;
+}
+
+QByteArray replaceM3u8Path(const QByteArray &utf8, const QString &directory, const QString &oldPath,
+                           const QString &newPath) {
+    const auto parsed = parseM3u8(utf8, directory);
+    if (!isLocalPlaylist(parsed))
+        return utf8;
+    auto lines = utf8.split('\n');
+    const auto replacement = QDir(directory).relativeFilePath(newPath).toUtf8();
+    for (const auto &entry : parsed.entries) {
+        if (QDir::cleanPath(entry.localPath) != oldPath)
+            continue;
+        auto &line = lines[entry.line - 1];
+        const auto bom =
+            entry.line == 1 && line.startsWith("\xef\xbb\xbf") ? line.first(3) : QByteArray();
+        const auto ending = line.endsWith('\r') ? QByteArray("\r") : QByteArray();
+        line = bom + replacement + ending;
+    }
+    return lines.join('\n');
 }
 
 bool isLocalPlaylist(const PlaylistReadResult &result) {

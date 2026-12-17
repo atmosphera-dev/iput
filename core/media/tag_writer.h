@@ -22,6 +22,8 @@ std::optional<ReadTagsResult> readTags(const QString &path,
                                        Container container = Container::Unknown);
 // Edits in place. Only call this on a private working copy, never a library original.
 bool writeTags(const QString &path, const TrackTags &tags, const QByteArray &cover = {});
+// Empty cover explicitly clears existing embedded artwork.
+bool writeTagsReplacingCover(const QString &path, const TrackTags &tags, const QByteArray &cover);
 bool tagsMatch(const TrackTags &actual, const TrackTags &expected);
 
 } // namespace iput::core

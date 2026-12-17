@@ -126,7 +126,7 @@ TrackTags parseMetadataFromFilename(const QString &fileName, MediaKind kind) {
     if (isYouTubeVideoId(stem))
         return tags;
     static const QRegularExpression numbered(u"^([0-9]{1,3})(?: *- +|\\. +| +)(.+)$"_s);
-    static const QRegularExpression credited(u"^(.+?)(?: +- +|\\. +)(.+)$"_s);
+    static const QRegularExpression credited(u"^([^()]+?)(?: +- +|\\. +)(.+)$"_s);
     const auto track = numbered.match(stem);
     if (track.hasMatch()) {
         tags.trackNumber = track.captured(1).toInt();
@@ -137,7 +137,7 @@ TrackTags parseMetadataFromFilename(const QString &fileName, MediaKind kind) {
         tags.artist = pair.captured(1).trimmed();
         stem = pair.captured(2).trimmed();
     }
-    if (!isYouTubeVideoId(stem))
+    if (stem != u"_" && !isYouTubeVideoId(stem))
         tags.title = stem;
     return tags;
 }
