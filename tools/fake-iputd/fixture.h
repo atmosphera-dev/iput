@@ -19,6 +19,8 @@ public:
     Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);
     QDBusObjectPath Stage(const QStringList &ids);
     QDBusObjectPath StagePaths(const QStringList &);
+    QDBusObjectPath CleanUp(const QString &scope, const QStringList &ids);
+    QDBusObjectPath EditItem(const QString &stagingId, const QVariantMap &fields);
     QDBusObjectPath Unstage(const QStringList &ids);
     void UndoUnstage(const QString &token);
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);

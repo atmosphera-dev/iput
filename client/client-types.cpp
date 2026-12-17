@@ -61,15 +61,29 @@ QList<Item> decodeItems(const QVariantList &rows) {
     items.reserve(rows.size());
     for (const auto &value : rows) {
         const auto row = value.toMap();
-        items.append(Item{row.value("id").toString(), row.value("kind").toString(),
-                          row.value("title").toString(), row.value("artist").toString(),
-                          row.value("album").toString(), row.value("albumArtist").toString(),
-                          row.value("trackNumber").toUInt(), row.value("discNumber").toUInt(),
+        items.append(Item{row.value("id").toString(),
+                          row.value("kind").toString(),
+                          row.value("title").toString(),
+                          row.value("artist").toString(),
+                          row.value("album").toString(),
+                          row.value("albumArtist").toString(),
+                          row.value("trackNumber").toUInt(),
+                          row.value("discNumber").toUInt(),
                           row.value("durationMs").toULongLong(),
-                          row.value("sizeBytes").toULongLong(), row.value("count").toUInt(),
-                          row.value("state").toString(), row.value("progress", -1.0).toDouble(),
-                          row.value("artwork").toString(), row.value("available", true).toBool(),
-                          row.value("reason").toString()});
+                          row.value("sizeBytes").toULongLong(),
+                          row.value("count").toUInt(),
+                          row.value("state").toString(),
+                          row.value("progress", -1.0).toDouble(),
+                          row.value("artwork").toString(),
+                          row.value("available", true).toBool(),
+                          row.value("reason").toString(),
+                          row.value("needsInfo").toBool(),
+                          row.value("canCleanUp").toBool(),
+                          row.value("canEdit").toBool(),
+                          row.value("needsInfoReason").toString(),
+                          row.value("cleanUpLabel").toString(),
+                          row.value("editLabel").toString(),
+                          row.value("categoryCleanUpLabel").toString()});
     }
     return items;
 }

@@ -19,6 +19,8 @@ enum class Command {
     AddLibrary,
     RemoveLibrary,
     Stage,
+    CleanUp,
+    Edit,
     Backup,
     ListBackups,
     Restore
@@ -30,6 +32,8 @@ struct Arguments {
     QStringList values;
     bool verbose = false;
     QString videoKind = {};
+    QString cleanupScope = {};
+    QVariantMap fields = {};
 };
 
 enum class DeviceMatch { Found, NotFound, Ambiguous };

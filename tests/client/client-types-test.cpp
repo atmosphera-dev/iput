@@ -14,6 +14,7 @@ private slots:
     void unpackWireTypes();
     void mergePartialProperties();
     void decodeItemRows();
+    void decodeCleanupRows();
     void typePaginationArguments();
     void sortDevicesByNameAndPath();
     void detectTerminalJobs();
@@ -92,6 +93,27 @@ void ClientTypesTest::decodeItemRows() {
     QVERIFY(items.last().available);
     QCOMPARE(items.last().progress, -1.0);
     QVERIFY(decodeItems({}).isEmpty());
+}
+
+void ClientTypesTest::decodeCleanupRows() {
+    const DictionaryList wire{{{"id", "Music/track.mp3"},
+                               {"kind", "song"},
+                               {"needsInfo", true},
+                               {"needsInfoReason", "Missing cover art"},
+                               {"canCleanUp", true},
+                               {"canEdit", true},
+                               {"cleanUpLabel", "Clean up"},
+                               {"editLabel", "Edit..."},
+                               {"categoryCleanUpLabel", "Clean up Songs"}},
+                              {{"id", "Playlists/Empty.m3u8"}, {"kind", "playlist"}}};
+    const auto items = decodeItems(unpack(QVariant::fromValue(wire)).toList());
+    QCOMPARE(items.size(), 2);
+    QVERIFY(items[0].needsInfo && items[0].canCleanUp && items[0].canEdit);
+    QCOMPARE(items[0].needsInfoReason, QStringLiteral("Missing cover art"));
+    QCOMPARE(items[0].cleanUpLabel, QStringLiteral("Clean up"));
+    QCOMPARE(items[0].editLabel, QStringLiteral("Edit..."));
+    QCOMPARE(items[0].categoryCleanUpLabel, QStringLiteral("Clean up Songs"));
+    QVERIFY(!items[1].needsInfo && !items[1].canCleanUp && !items[1].canEdit);
 }
 
 void ClientTypesTest::typePaginationArguments() {

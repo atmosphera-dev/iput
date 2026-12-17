@@ -10,6 +10,8 @@
     <property name="Serial" type="s" access="read"/>
     <property name="State" type="s" access="read"/>
     <property name="CanSync" type="b" access="read"/>
+    <property name="NeedsInfoCount" type="u" access="read"/>
+    <property name="CanCleanUp" type="b" access="read"/>
     <property name="CanEject" type="b" access="read"/>
     <property name="StatusText" type="s" access="read"/>
     <property name="ShortStatusText" type="s" access="read"/>
@@ -73,6 +75,17 @@
       <arg name="job" type="o" direction="out"/>
     </method>
     <method name="UndoUnstage"><arg name="undoToken" type="s" direction="in"/></method>
+    <method name="CleanUp">
+      <arg name="scope" type="s" direction="in"/>
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <method name="EditItem">
+      <arg name="stagingId" type="s" direction="in"/>
+      <arg name="fields" type="a{sv}" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In1" value="QVariantMap"/>
+    </method>
     <method name="SaveToLibrary">
       <arg name="stagingIds" type="as" direction="in"/>
       <arg name="libraryFolder" type="s" direction="in"/>

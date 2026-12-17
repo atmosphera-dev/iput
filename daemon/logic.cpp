@@ -308,6 +308,17 @@ bool validView(const QString &view, bool library) {
            view == u"albums"_s || view == u"songs"_s || view == u"music-videos"_s;
 }
 
+bool validCleanupRequest(const QString &scope, const QStringList &ids) {
+    if (scope == u"all"_s)
+        return ids.isEmpty();
+    if (scope == u"items"_s)
+        return !ids.isEmpty() && std::none_of(ids.cbegin(), ids.cend(), [](const QString &id) {
+            return id.isEmpty() || id.contains(u'\0');
+        });
+    return scope == u"category"_s && ids.size() == 1 && validView(ids.first(), false) &&
+           ids.first() != u"playlists"_s;
+}
+
 QString queryDeviceGuid(const QVariant &device) {
     QString guid;
     if (device.metaType() == QMetaType::fromType<QDBusObjectPath>()) {
@@ -513,6 +524,10 @@ Rows groups(const Rows &tracks, bool artists, bool library) {
                     ids.append(id);
             }
             row.insert(u"memberIds"_s, ids);
+            row.insert(u"canCleanUp"_s,
+                       std::any_of(group.cbegin(), group.cend(), [](const auto &member) {
+                           return member.value(u"canCleanUp"_s).toBool();
+                       }));
             row.insert(u"state"_s, stagingGroupState(group, u"none"_s));
         } else if (!row.value(u"available"_s, true).toBool()) {
             row.remove(u"stageIds"_s);
@@ -530,6 +545,62 @@ Rows groups(const Rows &tracks, bool artists, bool library) {
     return rows;
 }
 } // namespace
+
+std::optional<QStringList> cleanupSelection(const Rows &tracks, const Rows &playlists,
+                                            const QString &scope, const QStringList &ids) {
+    if (!validCleanupRequest(scope, ids))
+        return std::nullopt;
+    QSet<QString> selected;
+    QMap<QString, QVariantMap> media;
+    for (const auto &track : tracks) {
+        if (const auto state = track.value(u"state"_s).toString();
+            state != u"will-be-removed"_s && state != u"converting"_s)
+            media.insert(track.value(u"id"_s).toString(), track);
+    }
+    const auto rows = media.values();
+    if (scope == u"all"_s)
+        return media.keys();
+    const auto artists = groups(rows, true, false);
+    const auto albums = groups(rows, false, false);
+    const auto addMembers = [&](const Rows &groups, const QString &id, const QString &key) {
+        bool found = false;
+        for (const auto &row : groups) {
+            if (!id.isEmpty() && row.value(u"id"_s) != id)
+                continue;
+            for (const auto &member : row.value(key).toStringList()) {
+                if (media.contains(member)) {
+                    selected.insert(member);
+                    found = true;
+                }
+            }
+        }
+        return found;
+    };
+    if (scope == u"category"_s) {
+        const auto cat = ids.first();
+        if (cat == u"artists"_s || cat == u"albums"_s) {
+            addMembers(cat == u"artists"_s ? artists : albums, {}, u"memberIds"_s);
+        } else {
+            const auto kind = cat == u"songs"_s ? u"song"_s : u"music-video"_s;
+            for (const auto &row : rows) {
+                if (row.value(u"kind"_s) == kind)
+                    selected.insert(row.value(u"id"_s).toString());
+            }
+        }
+    } else {
+        for (const auto &id : ids) {
+            if (media.contains(id))
+                selected.insert(id);
+            else if (!addMembers(artists, id, u"memberIds"_s) &&
+                     !addMembers(albums, id, u"memberIds"_s) &&
+                     !addMembers(playlists, id, u"itemIds"_s))
+                return std::nullopt;
+        }
+    }
+    auto ordered = selected.values();
+    ordered.sort();
+    return ordered;
+}
 
 Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
               const QVariantMap &query, bool library) {
@@ -553,6 +624,10 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
                 continue;
             if (!library && view == u"playlists"_s) {
                 const auto ordered = orderedMembers(tracks, members);
+                row.insert(u"canCleanUp"_s,
+                           std::any_of(ordered.cbegin(), ordered.cend(), [](const auto &member) {
+                               return member.value(u"canCleanUp"_s).toBool();
+                           }));
                 row.insert(u"memberIds"_s, QStringList{id});
                 row.insert(u"state"_s,
                            stagingGroupState(ordered, row.value(u"state"_s).toString()));

@@ -586,6 +586,17 @@ quint64 ServiceConnection::stagePaths(const QString &device, const QStringList &
                                    [&](auto &proxy) { return proxy.StagePaths(absolutePaths); });
 }
 
+quint64 ServiceConnection::cleanUp(const QString &device, const QString &scope,
+                                   const QStringList &ids) {
+    return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.CleanUp(scope, ids); });
+}
+
+quint64 ServiceConnection::editItem(const QString &device, const QString &stagingId,
+                                    const QVariantMap &fields) {
+    return invoke<IPutDEVICEProxy>(device,
+                                   [&](auto &proxy) { return proxy.EditItem(stagingId, fields); });
+}
+
 quint64 ServiceConnection::unstage(const QString &device, const QStringList &ids) {
     return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.Unstage(ids); });
 }

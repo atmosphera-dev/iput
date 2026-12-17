@@ -27,6 +27,8 @@ struct Item {
     QString artwork;
     bool available = true;
     QString reason;
+    bool needsInfo = false, canCleanUp = false, canEdit = false;
+    QString needsInfoReason, cleanUpLabel, editLabel, categoryCleanUpLabel;
 };
 
 struct JobResult {

@@ -50,6 +50,7 @@ struct WorkResult {
     bool graphical = false;
     QString undo;
     QByteArray stagingStamp;
+    std::optional<QPair<QString, QString>> rememberedAlias;
 };
 
 QByteArray stagingStamp(const QString &root);
@@ -61,6 +62,8 @@ enum class Operation {
     Stage,
     StagePaths,
     Unstage,
+    CleanUp,
+    Edit,
     Undo,
     Save,
     Sync,
@@ -72,6 +75,12 @@ enum class Operation {
 };
 bool queuesBehindSync(Operation operation);
 
+struct EditFields {
+    core::StagedItemEdits edits;
+    bool rememberArtistAlias = false;
+};
+std::optional<EditFields> parseEditFields(const QVariantMap &fields);
+
 struct DeviceRequest {
     Operation operation;
     Disk disk;
@@ -80,6 +89,7 @@ struct DeviceRequest {
     QJsonObject appSettings;
     QStringList ids;
     QString argument;
+    std::optional<EditFields> edit;
 };
 
 using Report = std::function<void(const Progress &)>;
@@ -110,6 +120,8 @@ private:
                  const Report &report);
     Result stage(const DeviceRequest &request, const std::atomic_bool &cancel,
                  const Report &report);
+    Result rewrite(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
+                   const Report &report);
     Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 bool import, const QString &backup = {});
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,

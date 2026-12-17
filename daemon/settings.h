@@ -2,6 +2,7 @@
 #pragma once
 
 #include "logic.h"
+#include "media/cleanup.h"
 
 #include <QJsonObject>
 #include <functional>
@@ -38,5 +39,7 @@ bool validDeviceSettings(const QJsonObject &object);
 bool validAppSettings(const QJsonObject &object);
 QString appIconStyle(const QJsonObject &object);
 QJsonObject effectiveAppSettings(const QJsonObject &object);
+core::ArtistAliases artistAliases(const QJsonObject &settings);
+Result rememberArtistAlias(Settings &settings, const QString &oldArtist, const QString &artist);
 
 } // namespace iput::daemon

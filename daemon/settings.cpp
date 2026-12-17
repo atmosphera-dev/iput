@@ -130,10 +130,55 @@ QString appIconStyle(const QJsonObject &object) {
 QJsonObject effectiveAppSettings(const QJsonObject &object) {
     auto effective = object;
     effective.insert(u"appIconStyle"_s, appIconStyle(object));
+    effective.insert(u"artistAliases"_s, object.value(u"artistAliases"_s).toObject());
     return effective;
 }
 
+core::ArtistAliases artistAliases(const QJsonObject &settings) {
+    const auto raw = settings.value(u"artistAliases"_s).toObject();
+    core::ArtistAliases aliases;
+    for (auto it = raw.begin(); it != raw.end(); ++it) {
+        const auto key = core::stripTransportChars(it.key()).toCaseFolded();
+        const auto canonical = core::stripTransportChars(it.value().toString());
+        if (!key.isEmpty() && !canonical.isEmpty())
+            aliases.insert(key, canonical);
+    }
+    return aliases;
+}
+
+Result rememberArtistAlias(Settings &settings, const QString &oldArtist, const QString &artist) {
+    const auto oldKey = core::stripTransportChars(oldArtist).toCaseFolded();
+    if (oldKey.isEmpty() || artist.isEmpty() || oldArtist == artist)
+        return {};
+    if (const auto loaded = settings.load(); !loaded.ok())
+        return loaded;
+    auto next = settings.value;
+    auto aliases = next.value(u"artistAliases"_s).toObject();
+    for (const auto &key : aliases.keys()) {
+        if (core::stripTransportChars(key).toCaseFolded() == oldKey)
+            aliases.remove(key);
+    }
+    aliases.insert(oldArtist, artist);
+    next.insert(u"artistAliases"_s, aliases);
+    return settings.save(next);
+}
+
 bool validAppSettings(const QJsonObject &object) {
+    const auto aliases = object.value(u"artistAliases"_s);
+    if (!aliases.isUndefined()) {
+        if (!aliases.isObject())
+            return false;
+        const auto entries = aliases.toObject();
+        QSet<QString> keys;
+        for (auto it = entries.begin(); it != entries.end(); ++it) {
+            const auto key = core::stripTransportChars(it.key()).toCaseFolded();
+            if (key.isEmpty() || it.key().contains(u'\0') || keys.contains(key) ||
+                !it.value().isString() || it.value().toString().contains(u'\0') ||
+                core::stripTransportChars(it.value().toString()).isEmpty())
+                return false;
+            keys.insert(key);
+        }
+    }
     const auto style = object.value(u"appIconStyle"_s);
     if (!style.isUndefined() && !validIconStyle(style.toString()))
         return false;

@@ -15,12 +15,51 @@ private slots:
     void rejectMalformedCommands();
     void parseLibraryVideoKind();
     void makeStagePathsAbsolute();
+    void cleanupAndEdit();
     void selectDevice();
     void encodePlugActionPatch();
     void renderJobProgress();
     void renderJobCompletion();
     void renderBackups();
 };
+
+void CliArgumentsTest::cleanupAndEdit() {
+    const auto all = parseArguments({"cleanup", "iPod"});
+    QCOMPARE(all.command, Command::CleanUp);
+    QCOMPARE(all.cleanupScope, QString("all"));
+    QCOMPARE(parseArguments({"cleanup", "iPod", "--all"}).cleanupScope, all.cleanupScope);
+    const auto category = parseArguments({"cleanup", "iPod", "--category", "music-videos"});
+    QCOMPARE(category.cleanupScope, QString("category"));
+    QCOMPARE(category.values, QStringList{"music-videos"});
+    const auto items = parseArguments({"cleanup", "iPod", "Music/a.mp3", "Artist"});
+    QCOMPARE(items.cleanupScope, QString("items"));
+    QCOMPARE(items.values, (QStringList{"Music/a.mp3", "Artist"}));
+
+    const auto edit =
+        parseArguments({"edit", "iPod", "Music/a.mp3", "--title", "Title", "--artist", "Artist",
+                        "--album", "", "--album-artist", "Album Artist", "--track", "10", "--disc",
+                        "2", "--cover", "album.jpg", "--remember-alias"});
+    QCOMPARE(edit.command, Command::Edit);
+    QCOMPARE(edit.values, QStringList{"Music/a.mp3"});
+    QCOMPARE(edit.fields, (QVariantMap{{"title", "Title"},
+                                       {"artist", "Artist"},
+                                       {"album", ""},
+                                       {"albumArtist", "Album Artist"},
+                                       {"trackNumber", 10u},
+                                       {"discNumber", 2u},
+                                       {"coverPath", "album.jpg"},
+                                       {"rememberArtistAlias", true}}));
+    QCOMPARE(edit.fields.value("trackNumber").metaType().id(), QMetaType::UInt);
+    for (const auto &args :
+         QList<QStringList>{{"cleanup", "iPod", "--all", "item"},
+                            {"cleanup", "iPod", "--category", "playlists"},
+                            {"edit", "iPod", "id"},
+                            {"edit", "iPod", "id", "--title", "--artist", "X"},
+                            {"edit", "iPod", "id", "--track", "-1"},
+                            {"edit", "iPod", "id", "--disc", "4294967296"},
+                            {"edit", "iPod", "id", "--title", "X", "--remember-alias"}})
+        QCOMPARE(parseArguments(args).command, Command::Invalid);
+}
 
 void CliArgumentsTest::parseAllCommands() {
     const struct {

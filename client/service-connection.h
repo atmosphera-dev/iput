@@ -48,6 +48,8 @@ public:
     quint64 stagePaths(const QString &device, const QStringList &absolutePaths);
     quint64 unstage(const QString &device, const QStringList &stagingIds);
     quint64 undoUnstage(const QString &device, const QString &undoToken);
+    quint64 cleanUp(const QString &device, const QString &scope, const QStringList &ids);
+    quint64 editItem(const QString &device, const QString &stagingId, const QVariantMap &fields);
     quint64 saveToLibrary(const QString &device, const QStringList &stagingIds,
                           const QString &folder);
     quint64 sync(const QString &device);

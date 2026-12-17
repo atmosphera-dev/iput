@@ -163,6 +163,45 @@ Result rememberLibraryLink(Settings &settings, const QString &root, const QStrin
     return settings.save(state);
 }
 
+QMap<QString, QByteArray> rewriteFingerprints(const Settings &settings, const QDir &root,
+                                              const QString &relative) {
+    QMap<QString, QByteArray> hashes;
+    hashes.insert(relative, sha256File(root.filePath(relative)));
+    const auto links = settings.value.value(u"LibraryLinks"_s).toObject();
+    for (auto it = links.begin(); it != links.end(); ++it) {
+        const auto path = it.value().toObject().value(u"path"_s).toString();
+        if (isStagingPlaylistPath(path) && !hashes.contains(path))
+            hashes.insert(path, sha256File(root.filePath(path)));
+    }
+    return hashes;
+}
+
+Result migrateRewriteState(Settings &settings, const QDir &root, const QString &oldPath,
+                           const QString &newPath, const QMap<QString, QByteArray> &previous) {
+    auto state = settings.value;
+    auto links = state.value(u"LibraryLinks"_s).toObject();
+    const auto before = links;
+    for (auto it = before.begin(); it != before.end(); ++it) {
+        const auto link = it.value().toObject();
+        const auto path = link.value(u"path"_s).toString();
+        if (linkedStagingPath(link, previous.value(path)).isEmpty())
+            continue;
+        const auto target = path == oldPath ? newPath : path;
+        const auto hash = sha256File(root.filePath(target));
+        if (hash.isEmpty())
+            return failed(u"Cannot fingerprint edited staging item: "_s + target);
+        links.insert(it.key(), stagingLink(target, hash));
+    }
+    state.insert(u"LibraryLinks"_s, links);
+    auto imported = state.value(u"Imported"_s).toArray();
+    for (qsizetype i = 0; i < imported.size(); ++i) {
+        if (imported.at(i).toString() == oldPath)
+            imported.replace(i, newPath);
+    }
+    state.insert(u"Imported"_s, imported);
+    return state == settings.value ? Result{} : settings.save(state);
+}
+
 QJsonArray orderedTrackIds(const QList<quint64> &tracks) {
     QJsonArray result;
     for (const auto id : tracks)
@@ -445,7 +484,45 @@ QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint
 
 bool queuesBehindSync(Operation operation) {
     return operation == Operation::Stage || operation == Operation::StagePaths ||
-           operation == Operation::Unstage || operation == Operation::Save;
+           operation == Operation::Unstage || operation == Operation::Save ||
+           operation == Operation::CleanUp || operation == Operation::Edit;
+}
+
+std::optional<EditFields> parseEditFields(const QVariantMap &fields) {
+    if (fields.isEmpty())
+        return std::nullopt;
+    static const QMap<QString, std::optional<QString> StagedItemEdits::*> text{
+        {u"title"_s, &StagedItemEdits::title},
+        {u"artist"_s, &StagedItemEdits::artist},
+        {u"album"_s, &StagedItemEdits::album},
+        {u"albumArtist"_s, &StagedItemEdits::albumArtist}};
+    EditFields result;
+    for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+        const auto type = it.value().metaType().id();
+        const auto key = it.key();
+        if (const auto member = text.value(key);
+            member && type == QMetaType::QString && !it.value().toString().contains(u'\0')) {
+            result.edits.*member = it.value().toString();
+        } else if (key == u"coverPath"_s && type == QMetaType::QString &&
+                   absolutePath(it.value().toString())) {
+            result.edits.coverPath = it.value().toString();
+        } else if (key == u"rememberArtistAlias"_s && type == QMetaType::Bool) {
+            result.rememberArtistAlias = it.value().toBool();
+        } else if ((key == u"trackNumber"_s || key == u"discNumber"_s) && type == QMetaType::UInt &&
+                   it.value().toUInt() <= uint(std::numeric_limits<int>::max())) {
+            (key == u"trackNumber"_s ? result.edits.trackNumber : result.edits.discNumber) =
+                int(it.value().toUInt());
+        } else {
+            return std::nullopt;
+        }
+    }
+    if ((result.rememberArtistAlias &&
+         (!result.edits.artist || stripTransportChars(*result.edits.artist).isEmpty())) ||
+        (!result.edits.title && !result.edits.artist && !result.edits.album &&
+         !result.edits.albumArtist && !result.edits.trackNumber && !result.edits.discNumber &&
+         result.edits.coverPath.isEmpty()))
+        return std::nullopt;
+    return result;
 }
 
 Worker::Worker() : m_runner(new QObject) {
@@ -869,17 +946,28 @@ Result DeviceWork::readStaging(WorkResult &out) {
     const auto libraryIds = reverseStagingLinks(m_state.value);
     QMap<QString, QVariantMap> byPath;
     const auto tracks = m_snapshot;
+    uint needsInfo = 0;
     for (auto it = tracks.begin(); it != tracks.end(); ++it) {
         const auto absolute = dir.filePath(it.key());
         auto read = readTags(absolute).value_or(ReadTagsResult{});
         auto &tags = read.tags;
         tags.kind = mediaKindForStagingPath(it.key()).value_or(MediaKind::Music);
-        if (tags.title.isEmpty())
-            tags.title = QFileInfo(absolute).completeBaseName();
+        const auto assessment = cleanTrackTags({tags, {}, {}, read.cover});
+        if (tags.title.isEmpty() || isYouTubeVideoId(tags.title)) {
+            tags.title =
+                cleanTitle(parseMetadataFromFilename(absolute, tags.kind).title, tags.artist);
+            if (tags.title.isEmpty())
+                tags.title = u"Unknown title"_s;
+        }
         auto row =
             trackRow(it.key(), tags, it->sizeBytes, quint64(std::max<qint64>(0, it->durationMs)),
                      trackThumbnail(m_paths, absolute, tags.kind, read.cover));
         const bool eligible = playableStagingTrack(*it);
+        row.insert(u"needsInfo"_s, assessment.needsInfo);
+        row.insert(u"needsInfoReason"_s, assessment.needsInfoReason);
+        row.insert(u"canCleanUp"_s, true);
+        row.insert(u"canEdit"_s, true);
+        needsInfo += uint(assessment.needsInfo);
         if (!eligible) {
             row[u"state"_s] = u"needs-conversion"_s;
             row[u"reason"_s] = it->conversionReason;
@@ -902,6 +990,8 @@ Result DeviceWork::readStaging(WorkResult &out) {
         byPath.insert(absolute, row);
         out.tracks.append(row);
     }
+    out.properties.insert(u"NeedsInfoCount"_s, needsInfo);
+    out.properties.insert(u"CanCleanUp"_s, !tracks.isEmpty());
     if (out.hasPlan) {
         for (auto it = m_previous.cbegin(); it != m_previous.cend(); ++it) {
             if (!m_plan.removes.contains(it->dbid) || !m_tracks.contains(it->dbid))
@@ -967,6 +1057,7 @@ Result DeviceWork::stage(const DeviceRequest &request, const std::atomic_bool &c
         return {request.operation == Operation::StagePaths ? u"InvalidArgument"_s : u"NotFound"_s,
                 u"Select available, supported files indexed in a library folder"_s};
     StageOptions options;
+    options.artistAliases = artistAliases(request.appSettings);
     options.cacheDirectory = m_paths.cache + u"/converted"_s;
     if (request.settings.value(u"videoFraming"_s).toString() == u"whole"_s)
         options.framing = FramingPreference::ShowWholePicture;
@@ -1056,6 +1147,8 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     const LibraryIndex index(m_paths.library());
     if (operation == Operation::Stage || operation == Operation::StagePaths) {
         result = stage(request, cancel, report);
+    } else if (operation == Operation::CleanUp || operation == Operation::Edit) {
+        result = rewrite(request, out, cancel, report);
     } else if (operation == Operation::Unstage) {
         const QSet<QString> unique(request.ids.cbegin(), request.ids.cend());
         for (const auto &id : unique) {
@@ -1151,6 +1244,71 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         return result;
     }
     return result.ok() ? refreshed : result;
+}
+
+Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
+                           const std::atomic_bool &cancel, const Report &report) {
+    const QDir root(m_state.value.value(u"StagingPath"_s).toString());
+    QString error;
+    QStringList paths;
+    if (request.operation == Operation::Edit) {
+        if (request.ids.size() != 1 || !request.edit)
+            return {u"InvalidArgument"_s,
+                    u"Expected one staged media item and valid edit fields"_s};
+        const auto id = request.ids.first();
+        if (!mediaKindForStagingPath(id) || !m_staging->containsItem(id))
+            return {u"NotFound"_s, u"Staging media item not found: "_s + id};
+        paths = {id};
+    } else {
+        const auto snapshot = m_staging->scan(&error);
+        if (!snapshot)
+            return failed(error);
+        const auto lists = m_staging->scanPlaylists(&error);
+        if (!lists)
+            return failed(error);
+        Rows tracks;
+        QMap<QString, QVariantMap> byPath;
+        for (auto it = snapshot->cbegin(); it != snapshot->cend(); ++it) {
+            const auto absolute = root.filePath(it.key());
+            auto tags = readTags(absolute).value_or(ReadTagsResult{}).tags;
+            tags.kind = *mediaKindForStagingPath(it.key());
+            const auto row = trackRow(it.key(), tags, it->sizeBytes, 0);
+            tracks.append(row);
+            byPath.insert(absolute, row);
+        }
+        const auto selected = cleanupSelection(tracks, playlistRows(*lists, byPath, root, false),
+                                               request.argument, request.ids);
+        if (!selected)
+            return {u"NotFound"_s, u"Cleanup selection contains an unknown or empty group"_s};
+        paths = *selected;
+    }
+
+    const auto aliases = artistAliases(request.appSettings);
+    uint done = 0;
+    QStringList problems;
+    for (const auto &path : paths) {
+        if (cancel.load())
+            return cancelled();
+        report({path, done, uint(paths.size())});
+        const auto previous = rewriteFingerprints(m_state, root, path);
+        const auto change =
+            request.edit
+                ? m_staging->editStagedItem(path, request.edit->edits, normalizeCoverArt, &error)
+                : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error);
+        if (!change) {
+            problems.append(path + u": "_s + error);
+        } else {
+            if (request.edit && request.edit->rememberArtistAlias &&
+                change->oldArtist != change->artist)
+                out.rememberedAlias = {change->oldArtist, change->artist};
+            const auto migrated =
+                migrateRewriteState(m_state, root, path, change->relativePath, previous);
+            if (!migrated.ok())
+                problems.append(path + u": "_s + migrated.message);
+        }
+        report({path, ++done, uint(paths.size())});
+    }
+    return problems.isEmpty() ? Result{} : failed(problems.join(u"; "_s));
 }
 
 Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,

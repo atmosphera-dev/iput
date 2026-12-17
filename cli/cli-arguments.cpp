@@ -4,14 +4,87 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTextStream>
+#include <algorithm>
+#include <limits>
 
 namespace IPut::Cli {
+namespace {
+Arguments cleanupArguments(const QStringList &values) {
+    const auto device = values.first();
+    const auto operands = values.mid(1);
+    Arguments result{Command::CleanUp, device, {}};
+    if (operands.isEmpty() || operands == QStringList{"--all"}) {
+        result.cleanupScope = "all";
+    } else if (operands.size() == 2 && operands.first() == "--category" &&
+               QStringList{"songs", "music-videos", "artists", "albums"}.contains(
+                   operands.last())) {
+        result.cleanupScope = "category";
+        result.values = {operands.last()};
+    } else if (std::none_of(operands.cbegin(), operands.cend(), [](const QString &id) {
+                   return id.isEmpty() || id.startsWith("--");
+               })) {
+        result.cleanupScope = "items";
+        result.values = operands;
+    } else {
+        return {};
+    }
+    return result;
+}
+
+Arguments editArguments(const QStringList &values) {
+    if (values.size() < 4 || values[1].isEmpty() || values[1].startsWith("--"))
+        return {};
+    Arguments result{Command::Edit, values.first(), {values[1]}};
+    static const QMap<QString, QString> keys{
+        {"--title", "title"},       {"--artist", "artist"},
+        {"--album", "album"},       {"--album-artist", "albumArtist"},
+        {"--track", "trackNumber"}, {"--disc", "discNumber"},
+        {"--cover", "coverPath"},   {"--remember-alias", "rememberArtistAlias"}};
+    for (qsizetype i = 2; i < values.size(); ++i) {
+        const auto key = keys.value(values[i]);
+        if (key.isEmpty() || result.fields.contains(key))
+            return {};
+        if (key == "rememberArtistAlias") {
+            result.fields.insert(key, true);
+            continue;
+        }
+        if (++i == values.size() || values[i].startsWith("--"))
+            return {};
+        const auto &value = values[i];
+        if (key == "trackNumber" || key == "discNumber") {
+            bool ok = false;
+            const auto number = value.toUInt(&ok);
+            if (!ok || number > uint(std::numeric_limits<int>::max()) ||
+                !std::all_of(value.cbegin(), value.cend(),
+                             [](QChar ch) { return ch >= u'0' && ch <= u'9'; }))
+                return {};
+            result.fields.insert(key, number);
+        } else if (key == "coverPath" && value.isEmpty()) {
+            return {};
+        } else {
+            result.fields.insert(key, value);
+        }
+    }
+    if (result.fields.contains("rememberArtistAlias") &&
+        result.fields.value("artist").toString().trimmed().isEmpty())
+        return {};
+    return result;
+}
+} // namespace
 
 Arguments parseArguments(const QStringList &args) {
-    if (args.isEmpty() || args.contains(QString()))
+    if (args.isEmpty())
         return {};
     const auto &verb = args.first();
     const auto values = args.mid(1);
+    if (!values.isEmpty() && !values.first().isEmpty() && !values.first().startsWith("--")) {
+        if (verb == "cleanup")
+            return cleanupArguments(values);
+        if (verb == "edit")
+            return editArguments(values);
+    }
+    if (args.contains(QString()))
+        return {};
     if (values.isEmpty()) {
         if (verb == "--help" || verb == "-h")
             return {Command::Help, {}, {}};

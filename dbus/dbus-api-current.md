@@ -42,6 +42,10 @@ merge-patch value) resolves to `plastic`; other values are rejected. The app
 combines this setting with the desktop color scheme; the scheme is not stored in
 the daemon's settings.
 
+`artistAliases` is a JSON object mapping raw artist names to canonical names,
+matched case-insensitively after removing transport characters. The default
+is an empty object. Successful edits can remember a new alias in this object.
+
 ## org.iput.IPut1.Device1
 
 | Member | Name | In/type | Out | Meaning |
@@ -53,6 +57,8 @@ the daemon's settings.
 | Property | `Serial` | `s` | - | Hardware serial |
 | Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
 | Property | `CanSync` | `b` | - | Daemon permits Sync |
+| Property | `NeedsInfoCount` | `u` | - | Staged media with missing or suspicious information |
+| Property | `CanCleanUp` | `b` | - | At least one media item in staging |
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
 | Property | `StatusText` | `s` | - | Display status including active sync progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status |
@@ -88,6 +94,8 @@ the daemon's settings.
 | Property | `ActiveJob` | `o` | - | Running device job or `/` |
 | Method | `ListStaging` | `sa{sv}` | `aa{sv}` | view, query -> rows |
 | Method | `BrowseStaging` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
+| Method | `CleanUp` | `sas` | `o` | scope, ids -> cleanup job |
+| Method | `EditItem` | `sa{sv}` | `o` | stagingId, fields -> edit job |
 | Method | `Stage` | `as` | `o` | library IDs (media or playlists) -> stage job; use a library group's `stageIds` |
 | Method | `StagePaths` | `as` | `o` | absolute indexed media paths -> stage job |
 | Method | `Unstage` | `as` | `o` | staging-relative paths -> Trash job; read its UndoToken |
@@ -113,7 +121,7 @@ staging changes. Undo tokens expire when Sync commits the last-sync record.
 
 | Member | Name | In/type | Out | Meaning |
 |---|---|---|---|---|
-| Property | `Kind` | `s` | - | `scan`, `stage`, `unstage`, `sync`, `eject`, `backup`, `restore`, `save-to-library` |
+| Property | `Kind` | `s` | - | `scan`, `stage`, `unstage`, `sync`, `eject`, `backup`, `restore`, `save-to-library`, `cleanup`, `edit` |
 | Property | `Device` | `o` | - | device path or `/` |
 | Property | `State` | `s` | - | `queued`, `running`, `done`, `failed`, `cancelled` |
 | Property | `ErrorCode` | `s` | - | Unqualified result code, empty on success |
@@ -187,6 +195,20 @@ contain only their own `.m3u8` path. To browse group members use the group's
 `id` as the query's `parent`, not `memberIds`. Group size and duration sum
 member totals; playlist occurrences contribute individually. `skippedCount`
 counts unresolved or incompatible staging playlist entries, not pending writes.
+
+Staging rows include `needsInfo`, `canCleanUp`, `canEdit` (b) and
+`needsInfoReason`, `cleanUpLabel`, `editLabel`, `categoryCleanUpLabel` (s).
+Only staged media can be edited. Groups with staged members can be cleaned
+up. `categoryCleanUpLabel` is empty outside the four cleanup categories.
+
+`CleanUp` accepts `all` with no IDs, `category` with exactly one of `songs`,
+`music-videos`, `albums`, or `artists`, and `items` with one or more staged
+track or group IDs. Group members shared by multiple IDs are processed once.
+`EditItem` accepts `title`, `artist`, `album`, `albumArtist`, `coverPath` (s),
+`trackNumber` and `discNumber` (u), and `rememberArtistAlias` (b). Omitted
+fields are unchanged except for music-video album grouping rules. `coverPath`
+is an absolute local JPEG or PNG path. A number of zero clears that number.
+Both jobs run serially on the device worker and only modify staged copies.
 
 | Context | State strings |
 |---|---|

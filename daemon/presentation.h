@@ -24,6 +24,8 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface = RowSurface::
 QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surface,
                                const QJsonArray &folders = {});
 QString itemSummary(const QString &view, const QList<QVariantMap> &rows);
+QString categoryCleanUpLabel(const QString &view);
+QList<QVariantMap> presentStagingRows(const QList<QVariantMap> &rows, const QString &view);
 QString librarySummary(qsizetype folders);
 QString addText(const QString &device);
 QString progressText(const QVariantMap &job);

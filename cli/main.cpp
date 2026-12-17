@@ -15,14 +15,19 @@ using namespace IPut::Cli;
 using namespace IPut::Client;
 
 void printUsage(FILE *stream) {
-    QTextStream(stream) << "usage: iput status [--verbose] | devices | log\n"
-                        << "       iput sync <dev> | eject <dev>\n"
-                        << "       iput plug-action <dev> nothing|open|sync-eject\n"
-                        << "       iput library add <folder> [--video-kind music-videos|movies]\n"
-                        << "       iput library remove <folder>\n"
-                        << "       iput stage <dev> <paths...>\n"
-                        << "       iput backup <dev> | backups <dev> | restore <dev> <backup-id>\n"
-                        << "<dev> is a GUID or an exact device name.\n";
+    QTextStream(stream)
+        << "usage: iput status [--verbose] | devices | log\n"
+        << "       iput sync <dev> | eject <dev>\n"
+        << "       iput plug-action <dev> nothing|open|sync-eject\n"
+        << "       iput library add <folder> [--video-kind music-videos|movies]\n"
+        << "       iput library remove <folder>\n"
+        << "       iput stage <dev> <paths...>\n"
+        << "       iput cleanup <dev> [--all | --category <cat> | <staging-ids...>]\n"
+        << "       iput edit <dev> <staging-id> [--title ...] [--artist ...]\n"
+        << "           [--album ...] [--album-artist ...] [--track N] [--disc N]\n"
+        << "           [--cover <path>] [--remember-alias]\n"
+        << "       iput backup <dev> | backups <dev> | restore <dev> <backup-id>\n"
+        << "<dev> is a GUID or an exact device name.\n";
 }
 
 int failure(const QString &error, const QString &message = {}) {
@@ -229,6 +234,19 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
         returnsJob = true;
         id = service.stagePaths(path, absolutePaths(args.values, QDir::current()));
         break;
+    case Command::CleanUp:
+        returnsJob = true;
+        id = service.cleanUp(path, args.cleanupScope, args.values);
+        break;
+    case Command::Edit: {
+        returnsJob = true;
+        auto fields = args.fields;
+        if (fields.contains("coverPath"))
+            fields["coverPath"] =
+                QDir::current().absoluteFilePath(fields.value("coverPath").toString());
+        id = service.editItem(path, args.values.first(), fields);
+        break;
+    }
     case Command::Backup:
         returnsJob = true;
         id = service.backup(path);

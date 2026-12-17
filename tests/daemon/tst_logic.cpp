@@ -5,6 +5,7 @@
 #include "job-object.h"
 #include "service.h"
 #include "backup/backup.h"
+#include "../media/ffmpeg_fixture.h"
 
 #include <QDir>
 #include <QDBusMetaType>
@@ -53,7 +54,122 @@ private slots:
     void mixedMembers();
     void stagingStampTracksExternalEdits();
     void staleLibraryAvailability();
+    void cleanupRequestsAndGroups();
+    void stagingCleanupAndEditJobs();
 };
+
+void LogicTest::cleanupRequestsAndGroups() {
+    QVERIFY(validCleanupRequest(u"all"_s, {}));
+    QVERIFY(!validCleanupRequest(u"all"_s, {u"anything"_s}));
+    QVERIFY(!validCleanupRequest(u"category"_s, {u"playlists"_s}));
+    QVERIFY(!validCleanupRequest(u"items"_s, {}));
+    QVERIFY(queuesBehindSync(Operation::CleanUp));
+    QVERIFY(queuesBehindSync(Operation::Edit));
+    const auto a = u"Music/a.mp3"_s, b = u"Music Videos/b.m4v"_s, c = u"Music/c.mp3"_s;
+    const auto playlist = u"Playlists/Example.m3u8"_s;
+    TrackTags tags;
+    tags.artist = u"Artist"_s;
+    tags.album = u"Album"_s;
+    tags.albumArtist = tags.artist;
+    auto song = trackRow(a, tags, 123, 5);
+    song.insert(u"canCleanUp"_s, true);
+    tags.kind = MediaKind::MusicVideo;
+    tags.album.clear();
+    auto removed = trackRow(c, tags, 123, 5);
+    removed.insert(u"state"_s, u"will-be-removed"_s);
+    const Rows tracks{song, trackRow(b, tags, 123, 5), removed};
+    const Rows lists{{{u"id"_s, playlist}, {u"itemIds"_s, QStringList{a, c, a}}}};
+    QCOMPARE(cleanupSelection(tracks, lists, u"all"_s, {}).value(), (QStringList{b, a}));
+    QCOMPARE(cleanupSelection(tracks, lists, u"category"_s, {u"albums"_s}).value(), QStringList{a});
+    QCOMPARE(cleanupSelection(tracks, lists, u"items"_s, {u"Artist"_s, a, playlist}).value(),
+             (QStringList{b, a}));
+    QVERIFY(!cleanupSelection(tracks, lists, u"items"_s, {c}));
+    const auto albums = itemView(tracks, {}, {}, u"albums"_s, {});
+    QCOMPARE(albums.size(), 1);
+    QVERIFY(albums.first().value(u"canCleanUp"_s).toBool());
+    QVERIFY(!albums.first().value(u"canEdit"_s).toBool());
+
+    QVERIFY(!parseEditFields({{u"trackNumber"_s, 1}}));
+    QVERIFY(!parseEditFields({{u"coverPath"_s, u"relative.jpg"_s}}));
+    QVERIFY(!parseEditFields({{u"rememberArtistAlias"_s, true}}));
+    const auto edit = parseEditFields(
+        {{u"artist"_s, u"Canonical"_s}, {u"rememberArtistAlias"_s, true}, {u"discNumber"_s, 2u}});
+    QVERIFY(edit && edit->rememberArtistAlias);
+    QCOMPARE(edit->edits.discNumber.value(), 2);
+}
+
+void LogicTest::stagingCleanupAndEditJobs() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"staging"_s)};
+    const QDir root(dir.filePath(u"root"_s));
+    StagingFolder staging(root.path());
+    QVERIFY(staging.initialize({guid, {}, {}}));
+    QVERIFY(root.mkpath(u"Music"_s));
+    const auto old = u"Music/loose.mp3"_s;
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s,
+                                 u"sine=sample_rate=44100:duration=0.3"_s, root.filePath(old)},
+                                error),
+             error.constData());
+    TrackTags tags;
+    tags.artist = u"@Uploader"_s;
+    tags.title = u"TITLE GOES HERE!!!"_s;
+    QVERIFY(writeTags(root.filePath(old), tags));
+    Settings state(paths.deviceState(guid));
+    QVERIFY(state.save({{u"StagingPath"_s, root.path()}, {u"Imported"_s, QJsonArray{old}}}).ok());
+    QVERIFY(staging.writeLastSync({{old, {7, "previous-fingerprint"}}}));
+    DeviceWork worker(paths, guid);
+    const std::atomic_bool cancel{false};
+    const auto ignore = [](const Progress &) {};
+    DeviceRequest request{Operation::Refresh};
+    auto result = worker.run(request, cancel, ignore);
+    QVERIFY2(result.result.ok(), qPrintable(result.result.message));
+    QCOMPARE(result.properties.value(u"NeedsInfoCount"_s).toUInt(), 1u);
+    QVERIFY(result.properties.value(u"CanCleanUp"_s).toBool());
+    QVERIFY(result.tracks.first().value(u"needsInfoReason"_s).toString().contains(u"channel"));
+
+    request.operation = Operation::CleanUp;
+    request.argument = u"category"_s;
+    request.ids = {u"songs"_s};
+    request.appSettings = {{u"artistAliases"_s, QJsonObject{{u"@uploader"_s, u"Known Artist"_s}}}};
+    result = worker.run(request, cancel, ignore);
+    QVERIFY2(result.result.ok(), qPrintable(result.result.message));
+    QCOMPARE(result.tracks.size(), 1);
+    const auto row = result.tracks.first();
+    QCOMPARE(row.value(u"title"_s).toString(), u"Title goes here"_s);
+    QCOMPARE(row.value(u"needsInfoReason"_s).toString(), u"Missing cover art"_s);
+    QCOMPARE(row.value(u"state"_s).toString(), u"will-be-updated"_s);
+    QVERIFY(row.value(u"canEdit"_s).toBool());
+    QVERIFY(!staging.containsItem(old));
+
+    request.operation = Operation::Edit;
+    request.ids = {row.value(u"id"_s).toString()};
+    request.edit =
+        parseEditFields({{u"artist"_s, u"Better Artist"_s}, {u"rememberArtistAlias"_s, true}});
+    result = worker.run(request, cancel, ignore);
+    QVERIFY2(result.result.ok(), qPrintable(result.result.message));
+    QVERIFY(result.rememberedAlias);
+    QCOMPARE(result.rememberedAlias->first, u"Known Artist"_s);
+    QCOMPARE(result.rememberedAlias->second, u"Better Artist"_s);
+    const auto last = staging.readLastSync();
+    QVERIFY(last && last->size() == 1);
+    QCOMPARE(last->first().dbid, 7);
+    QCOMPARE(last->first().fingerprint, "previous-fingerprint");
+
+    Settings app(dir.filePath(u"settings.json"_s));
+    QVERIFY(app.save(request.appSettings).ok());
+    QVERIFY(rememberArtistAlias(app, result.rememberedAlias->first, result.rememberedAlias->second)
+                .ok());
+    QVERIFY(app.load().ok());
+    QCOMPARE(artistAliases(app.value).value(u"known artist"_s), u"Better Artist"_s);
+    QCOMPARE(artistAliases(app.value).value(u"@uploader"_s), u"Known Artist"_s);
+    QVERIFY(!validAppSettings({{u"artistAliases"_s, QJsonObject{{u"Artist"_s, 1}}}}));
+    QVERIFY(!validAppSettings(
+        {{u"artistAliases"_s, QJsonObject{{u"Artist"_s, u"A"_s}, {u"artist"_s, u"B"_s}}}}));
+}
 
 void LogicTest::playlistSelectionAndRows() {
     LibrarySnapshot snapshot;
@@ -369,11 +485,15 @@ void LogicTest::deviceSettings() {
 
 void LogicTest::appSettings() {
     const auto icon = u"appIconStyle"_s;
+    const auto aliases = u"artistAliases"_s;
     QCOMPARE(effectiveAppSettings({}).value(icon).toString(), u"plastic"_s);
+    QCOMPARE(effectiveAppSettings({}).value(aliases), QJsonValue(QJsonObject{}));
     for (const auto &style : {u"plastic"_s, u"neon"_s, u"drawing"_s}) {
         const QJsonObject settings{{icon, style}, {u"stagingRoot"_s, u"/staging"_s}};
         QVERIFY(validAppSettings(settings));
-        QCOMPARE(effectiveAppSettings(settings), settings);
+        auto expected = settings;
+        expected.insert(aliases, QJsonObject{});
+        QCOMPARE(effectiveAppSettings(settings), expected);
     }
     QVERIFY(!validAppSettings({{icon, u"dark"_s}}));
     QVERIFY(!validAppSettings({{icon, 5}}));

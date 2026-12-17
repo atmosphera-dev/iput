@@ -211,10 +211,19 @@ void FakeDevice::updateDisplay() {
                                        m_state == DeviceState::Syncing && !m_ejectQueued);
     const auto adds = rowIds(m_tracks, u"will-be-added"_s).size();
     const auto removes = rowIds(m_tracks, u"will-be-removed"_s).size();
+    const auto actual = [](const QVariantMap &row) {
+        return row.value(u"state"_s) != u"converting"_s &&
+               row.value(u"state"_s) != u"will-be-removed"_s;
+    };
+    const auto needsInfo = std::count_if(m_tracks.cbegin(), m_tracks.cend(), [&](const auto &row) {
+        return actual(row) && row.value(u"artwork"_s).toString().isEmpty();
+    });
     publish(
         {{u"State"_s, state},
          {u"ActiveJob"_s, QVariant::fromValue(active)},
          {u"CanSync"_s, actions.canSync},
+         {u"NeedsInfoCount"_s, uint(needsInfo)},
+         {u"CanCleanUp"_s, std::any_of(m_tracks.cbegin(), m_tracks.cend(), actual)},
          {u"CanEject"_s, actions.canEject},
          {u"StatusText"_s, deviceStatus(state, done, total)},
          {u"ShortStatusText"_s, deviceStatus(state, done, total, true)},
@@ -297,12 +306,18 @@ Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool
     }
     auto tracks = withSyncRows(m_tracks, m_copying, m_added);
     for (auto &row : tracks) {
+        const bool actual = row.value(u"state"_s) != u"converting"_s &&
+                            row.value(u"state"_s) != u"will-be-removed"_s;
+        const bool needsInfo = actual && row.value(u"artwork"_s).toString().isEmpty();
+        row.insert(u"canCleanUp"_s, actual);
+        row.insert(u"canEdit"_s, actual);
+        row.insert(u"needsInfo"_s, needsInfo);
+        row.insert(u"needsInfoReason"_s, needsInfo ? u"Missing cover art"_s : QString());
         if (row.value(u"state"_s) == u"copying"_s && m_active) {
             row.insert(u"progress"_s, 0.4);
         }
     }
-    return presentRows(itemView(tracks, stagingPlaylists(tracks), {}, view, query),
-                       RowSurface::Staging);
+    return presentStagingRows(itemView(tracks, stagingPlaylists(tracks), {}, view, query), view);
 }
 
 Rows FakeDevice::BrowseStaging(const QString &view, const QVariantMap &query, QString &summary) {
@@ -607,6 +622,14 @@ void FakeDevice::unsupported() {
     sendError(notSimulated);
 }
 QDBusObjectPath FakeDevice::StagePaths(const QStringList &) {
+    unsupported();
+    return noObject();
+}
+QDBusObjectPath FakeDevice::CleanUp(const QString &, const QStringList &) {
+    unsupported();
+    return noObject();
+}
+QDBusObjectPath FakeDevice::EditItem(const QString &, const QVariantMap &) {
     unsupported();
     return noObject();
 }

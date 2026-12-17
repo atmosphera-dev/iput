@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device-object.h"
+#include "staging/media_kind.h"
 #include "presentation.h"
 #include "device_adaptor.h"
 #include "device/device_look.h"
@@ -24,6 +25,10 @@ QString jobKind(Operation op) {
         return u"stage"_s;
     case Unstage:
         return u"unstage"_s;
+    case CleanUp:
+        return u"cleanup"_s;
+    case Edit:
+        return u"edit"_s;
     case Sync:
         return u"sync"_s;
     case Eject:
@@ -58,6 +63,8 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
                        {u"PendingAdds"_s, 0u},
                        {u"PendingUpdates"_s, 0u},
                        {u"PendingRemoves"_s, 0u},
+                       {u"NeedsInfoCount"_s, 0u},
+                       {u"CanCleanUp"_s, false},
                        {u"Problems"_s, QVariant::fromValue(Rows{})}};
     for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s})
         values.insert(key, state.value.value(key).toString());
@@ -358,8 +365,10 @@ Result DeviceObject::available(Operation op) const {
 }
 
 QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QString &argument,
-                                  bool automatic) {
-    const bool queued = queuesBehindSync(op) && (m_syncRunning || !m_queue.isEmpty());
+                                  bool automatic, const std::optional<EditFields> &edit) {
+    const bool queued =
+        queuesBehindSync(op) && (m_syncRunning || !m_queue.isEmpty() ||
+                                 (m_job && (op == Operation::CleanUp || op == Operation::Edit)));
     if (!queued) {
         if (const auto result = available(op); !result.ok()) {
             sendError(result);
@@ -371,7 +380,7 @@ QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QS
         sendError({u"Failed"_s, u"Cannot export job"_s});
         return noObject();
     }
-    QueuedJob next{op, ids, argument, object, automatic};
+    QueuedJob next{op, ids, argument, object, automatic, edit};
     if (queued)
         m_queue.enqueue(std::move(next));
     else
@@ -392,7 +401,7 @@ QString DeviceObject::removalTitle(const QStringList &ids) const {
 }
 
 void DeviceObject::startJob(QueuedJob queued) {
-    const auto &[op, ids, argument, object, automatic] = queued;
+    const auto &[op, ids, argument, object, automatic, edit] = queued;
     m_syncRunning = op == Operation::Sync;
     setBusy(true);
     m_job = object;
@@ -403,7 +412,8 @@ void DeviceObject::startJob(QueuedJob queued) {
         changeState(DeviceEvent::Sync);
     else if (op == Operation::Eject)
         changeState(DeviceEvent::Eject);
-    const auto req = request(op, ids, argument);
+    auto req = request(op, ids, argument);
+    req.edit = edit;
     const auto title = op == Operation::Unstage ? removalTitle(ids) : QString();
     object->start();
     submit(req, object, [this, live = req.live, op, object, automatic, title](WorkResult out) {
@@ -453,6 +463,12 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     }
     if (current || (!mountedOperation(op) && op != Operation::Prepare && op != Operation::Eject))
         apply(out);
+    if (out.rememberedAlias && m_callbacks.rememberAlias) {
+        const auto &[oldArtist, artist] = *out.rememberedAlias;
+        const auto result = m_callbacks.rememberAlias(oldArtist, artist);
+        if (!result.ok() && out.result.ok())
+            out.result = result;
+    }
     if (current && !out.result.ok() && out.result.code != u"Cancelled"_s &&
         (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore)) {
         auto problems = out.properties.value(u"Problems"_s).value<Rows>();
@@ -569,9 +585,9 @@ Rows DeviceObject::stagingView(const QString &view, const QVariantMap &query) co
     auto tracks = withConvertingTrack(m_tracks, m_converting);
     for (const auto &row : m_copyRows)
         tracks = withConvertingTrack(std::move(tracks), row);
-    return presentRows(
+    return presentStagingRows(
         itemView(withSyncRows(std::move(tracks), m_copying, m_added), m_playlists, {}, view, query),
-        RowSurface::Staging);
+        view);
 }
 
 Rows DeviceObject::libraryTargetRows() const {
@@ -614,6 +630,26 @@ QDBusObjectPath DeviceObject::Unstage(const QStringList &ids) {
 void DeviceObject::UndoUnstage(const QString &token) {
     m_callbacks.activity();
     localCall(Operation::Undo, {}, token);
+}
+
+QDBusObjectPath DeviceObject::CleanUp(const QString &scope, const QStringList &ids) {
+    m_callbacks.activity();
+    if (!validCleanupRequest(scope, ids)) {
+        sendError(
+            {u"InvalidArgument"_s, u"Select all staging, a cleanup category, or staging IDs"_s});
+        return noObject();
+    }
+    return job(Operation::CleanUp, ids, scope);
+}
+
+QDBusObjectPath DeviceObject::EditItem(const QString &stagingId, const QVariantMap &fields) {
+    m_callbacks.activity();
+    const auto edit = parseEditFields(fields);
+    if (!core::mediaKindForStagingPath(stagingId) || !edit) {
+        sendError({u"InvalidArgument"_s, u"Expected a staged media ID and valid edit fields"_s});
+        return noObject();
+    }
+    return job(Operation::Edit, {stagingId}, {}, false, edit);
 }
 
 QDBusObjectPath DeviceObject::SaveToLibrary(const QStringList &ids, const QString &folder) {

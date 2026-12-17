@@ -114,6 +114,15 @@ DeviceObject *Service::addDevice(const QString &guid) {
     };
     callbacks.pendingCalls = [this](int delta) { pendingCalls(delta); };
     callbacks.appSettings = [this] { return m_settings.value; };
+    callbacks.rememberAlias = [this](const QString &oldArtist, const QString &artist) {
+        const auto revision = m_settings.revision;
+        const auto result = rememberArtistAlias(m_settings, oldArtist, artist);
+        if (result.ok() && revision != m_settings.revision) {
+            publishSummary();
+            emit SettingsChanged(m_settings.revision);
+        }
+        return result;
+    };
     callbacks.addJob = [this](const auto &kind, const auto &path) { return addJob(kind, path); };
     callbacks.finishJob = [this](auto *job, const auto &result) { finishJob(job, result); };
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };

@@ -87,6 +87,9 @@ IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCall
                           bool graceElapsed, bool confirmed);
 
 bool validView(const QString &view, bool library);
+bool validCleanupRequest(const QString &scope, const QStringList &ids);
+std::optional<QStringList> cleanupSelection(const Rows &tracks, const Rows &playlists,
+                                            const QString &scope, const QStringList &ids);
 bool validQuery(const QVariantMap &query, bool library = false);
 bool validItemRequest(const QString &view, const QVariantMap &query, bool library, bool browse);
 QString queryDeviceGuid(const QVariant &device);

@@ -10,6 +10,7 @@ struct DeviceCallbacks {
     std::function<void()> activity, libraryChanged, refreshLibrary;
     std::function<void(int)> pendingCalls;
     std::function<QJsonObject()> appSettings;
+    std::function<Result(const QString &, const QString &)> rememberAlias;
     std::function<JobObject *(const QString &, const QDBusObjectPath &)> addJob;
     std::function<void(JobObject *, const Result &)> finishJob;
     std::function<void(const QString &, quint64)> forgotten;
@@ -35,6 +36,8 @@ public:
     QDBusObjectPath Stage(const QStringList &ids);
     QDBusObjectPath StagePaths(const QStringList &paths);
     QDBusObjectPath Unstage(const QStringList &ids);
+    QDBusObjectPath CleanUp(const QString &scope, const QStringList &ids);
+    QDBusObjectPath EditItem(const QString &stagingId, const QVariantMap &fields);
     void UndoUnstage(const QString &token);
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
@@ -58,10 +61,12 @@ private:
         QString argument;
         JobObject *object;
         bool automatic;
+        std::optional<EditFields> edit;
     };
     DeviceRequest request(Operation operation, const QStringList &ids, const QString &argument);
     QDBusObjectPath job(Operation operation, const QStringList &ids = {},
-                        const QString &argument = {}, bool automatic = false);
+                        const QString &argument = {}, bool automatic = false,
+                        const std::optional<EditFields> &edit = {});
     void startJob(QueuedJob job);
     void startQueuedJob();
     void localCall(Operation operation, const QStringList &ids = {}, const QString &argument = {});
