@@ -110,6 +110,7 @@ TrackTags snapshotTags(const Itdb_Track &track) {
     tags.artist = QString::fromUtf8(track.artist);
     tags.album = QString::fromUtf8(track.album);
     tags.albumArtist = QString::fromUtf8(track.albumartist);
+    tags.genre = QString::fromUtf8(track.genre);
     tags.trackNumber = track.track_nr;
     tags.discNumber = track.cd_nr;
     tags.compilation = track.compilation != 0;
@@ -134,6 +135,7 @@ void applyFields(Itdb_Track &track, const TrackInput &input) {
     // NULL is the empty album on disk and avoids an untitled album group.
     setText(track.album, tags.album);
     setText(track.albumartist, tags.albumArtist);
+    setText(track.genre, tags.genre);
     setText(track.filetype, video ? u"MPEG-4 video file"_s : u"MPEG audio file"_s);
     setText(track.sort_artist, tags.sortArtist);
     setText(track.sort_title, tags.sortTitle);

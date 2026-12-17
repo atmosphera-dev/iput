@@ -20,6 +20,8 @@ struct TrackTags {
     QString sortAlbum;
     QString sortAlbumArtist;
     MediaKind kind = MediaKind::Music;
+    QString genre;
+    bool fromYouTube = false;
 };
 
 } // namespace iput::core

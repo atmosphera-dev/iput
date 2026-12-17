@@ -55,6 +55,8 @@ QByteArray encodeTags(const TrackTags &tags) {
                              {u"artist"_s, tags.artist},
                              {u"album"_s, tags.album},
                              {u"albumArtist"_s, tags.albumArtist},
+                             {u"genre"_s, tags.genre},
+                             {u"fromYouTube"_s, tags.fromYouTube},
                              {u"track"_s, tags.trackNumber},
                              {u"disc"_s, tags.discNumber},
                              {u"compilation"_s, tags.compilation},
@@ -72,6 +74,8 @@ TrackTags decodeTags(const QByteArray &bytes, LibraryKind kind) {
     tags.artist = object.value(u"artist"_s).toString();
     tags.album = object.value(u"album"_s).toString();
     tags.albumArtist = object.value(u"albumArtist"_s).toString();
+    tags.genre = object.value(u"genre"_s).toString();
+    tags.fromYouTube = object.value(u"fromYouTube"_s).toBool();
     tags.trackNumber = object.value(u"track"_s).toInt();
     tags.discNumber = object.value(u"disc"_s).toInt();
     tags.compilation = object.value(u"compilation"_s).toBool();

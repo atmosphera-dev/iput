@@ -11,6 +11,7 @@ add_library(iput-core STATIC
     library/library_index.cpp
     library/m3u8.cpp
     media/artwork.cpp
+    media/cleanup.cpp
     media/compatibility.cpp
     media/conversion_cache.cpp
     media/converter.cpp

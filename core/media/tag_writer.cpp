@@ -4,6 +4,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <taglib/attachedpictureframe.h>
 #include <taglib/fileref.h>
 #include <taglib/id3v2tag.h>
@@ -122,9 +123,25 @@ void readBasicTags(TrackTags &result, const TL::Tag &tag) {
     result.title = fromTag(tag.title());
     result.artist = fromTag(tag.artist());
     result.album = fromTag(tag.album());
+    result.genre = fromTag(tag.genre());
     const auto track = tag.track();
     if (track <= static_cast<unsigned int>(std::numeric_limits<int>::max()))
         result.trackNumber = static_cast<int>(track);
+}
+
+bool hasYouTubeSource(const TL::PropertyMap &properties) {
+    static const QRegularExpression url(
+        QStringLiteral("https?://(?:[a-z0-9-]+\\.)?(?:youtube\\.com|youtu\\.be)/"),
+        QRegularExpression::CaseInsensitiveOption);
+    for (const auto *key : {"COMMENT", "PURL", "URL", "WEBSITE", "DESCRIPTION", "WOAS", "WOAF"}) {
+        if (properties.contains(key)) {
+            for (const auto &text : properties[key]) {
+                if (url.match(fromTag(text)).hasMatch())
+                    return true;
+            }
+        }
+    }
+    return false;
 }
 
 std::optional<ReadTagsResult> readMp3(const QByteArray &nativePath) {
@@ -142,6 +159,7 @@ std::optional<ReadTagsResult> readMp3(const QByteArray &nativePath) {
     } else if (const auto *tag = file.tag()) {
         readBasicTags(result.tags, *tag);
     }
+    result.tags.fromYouTube = hasYouTubeSource(file.properties());
     return result;
 }
 
@@ -155,6 +173,8 @@ bool writeMp3(const QByteArray &nativePath, const TrackTags &tags, const QByteAr
     tag->setTrack(static_cast<unsigned int>(tags.trackNumber));
     setId3Text(*tag, "TPOS", tags.discNumber ? QString::number(tags.discNumber) : QString());
     setId3Text(*tag, "TCMP", tags.compilation ? QStringLiteral("1") : QString());
+    tag->setGenre(toTag(tags.genre));
+    tag->removeFrames("GEOB");
     if (!cover.isEmpty())
         setId3Cover(*tag, cover);
     return file.save(TL::MPEG::File::ID3v2, TL::File::StripNone, TL::ID3v2::v3,
@@ -177,6 +197,13 @@ std::optional<ReadTagsResult> readMp4(const QByteArray &nativePath) {
         result.tags.discNumber = tag->item("disk").toIntPair().first;
     if (tag->contains("cpil"))
         result.tags.compilation = tag->item("cpil").toBool();
+    result.tags.genre = fromTag(tag->genre());
+    result.tags.fromYouTube = hasYouTubeSource(file.properties());
+    if (!result.tags.fromYouTube && tag->contains("purl")) {
+        TL::PropertyMap source;
+        source.insert("PURL", tag->item("purl").toStringList());
+        result.tags.fromYouTube = hasYouTubeSource(source);
+    }
     if (tag->contains("stik"))
         result.mp4MediaType = tag->item("stik").toByte();
     if (result.mp4MediaType == 6)
@@ -213,6 +240,7 @@ bool writeMp4(const QByteArray &nativePath, const TrackTags &tags, const QByteAr
         tag->removeItem("disk");
     tag->setItem("cpil", MP::Item(tags.compilation));
     tag->setItem("stik", MP::Item(static_cast<unsigned char>(6)));
+    tag->setGenre(toTag(tags.genre));
     if (!cover.isEmpty()) {
         MP::CoverArtList images;
         const auto format =
@@ -231,6 +259,7 @@ std::optional<ReadTagsResult> readGeneric(const QByteArray &nativePath) {
     ReadTagsResult result;
     readBasicTags(result.tags, *file.tag());
     const auto properties = file.file()->properties();
+    result.tags.fromYouTube = hasYouTubeSource(properties);
     for (const auto &field : textFields) {
         if (properties.contains(field.property))
             result.tags.*(field.value) = firstText(properties[field.property]);
@@ -296,7 +325,8 @@ bool tagsMatch(const TrackTags &actual, const TrackTags &expected) {
             return false;
     }
     return actual.kind == expected.kind && actual.trackNumber == expected.trackNumber &&
-           actual.discNumber == expected.discNumber && actual.compilation == expected.compilation;
+           actual.discNumber == expected.discNumber && actual.compilation == expected.compilation &&
+           actual.genre == expected.genre;
 }
 
 } // namespace iput::core
