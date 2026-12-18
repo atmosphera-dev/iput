@@ -88,6 +88,17 @@ QList<Item> decodeItems(const QVariantList &rows) {
     return items;
 }
 
+DeviceBattery decodeDeviceBattery(const QVariantMap &properties) {
+    bool ok = false;
+    const auto percent = properties.value("BatteryPercent").toInt(&ok);
+    if (!ok || percent < 0 || percent > 100)
+        return {};
+    return {percent, properties.value("BatteryState", QStringLiteral("unknown")).toString(),
+            properties.value("BatteryText").toString(),
+            properties.value("BatteryDetail").toString(),
+            properties.value("BatteryIcon").toString()};
+}
+
 QStringList sortedDevicePaths(const ObjectProperties &devices) {
     auto paths = devices.keys();
     std::sort(paths.begin(), paths.end(), [&devices](const QString &left, const QString &right) {

@@ -2,6 +2,7 @@
 #include "fixture.h"
 #include "fake_device_adaptor.h"
 #include "fake_root_adaptor.h"
+#include "device/battery.h"
 #include "media/tag_writer.h"
 #include "presentation.h"
 #include "staging/media_kind.h"
@@ -232,6 +233,10 @@ void FakeDevice::updateSettings() {
 
 void FakeDevice::updateDisplay() {
     const auto state = deviceStateName(m_state);
+    const bool attached =
+        m_state != DeviceState::Disconnected && m_state != DeviceState::SafeToUnplug;
+    publish(batteryProperties(attached ? BatteryReading{82, BatteryState::Charging}
+                                       : BatteryReading{}));
     const auto active = m_active ? m_active->path() : noObject();
     const uint done = m_active ? m_active->property("ItemsDone").toUInt() : 0;
     const uint total = m_active ? m_active->property("ItemsTotal").toUInt() : 0;

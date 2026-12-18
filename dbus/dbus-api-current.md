@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # iPut D-Bus API v1: current surface
 
-This reference includes addenda 1-10. The session bus service is `org.iput.IPut1`.
+This reference includes addenda 1-12. The session bus service is `org.iput.IPut1`.
 Its root is `/org/iput/IPut1`; Device1 objects are below `devices/<GUID>` (16
 uppercase hexadecimal digits), Job1 objects below `jobs/<n>` (monotonic within
 one owner). `/` is the sentinel for an absent object. Bind intents and watched
@@ -63,6 +63,11 @@ is an empty object. Successful edits can remember a new alias in this object.
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
 | Property | `StatusText` | `s` | - | Display status including active sync, preparation, backup or staging scan progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
+| Property | `BatteryPercent` | `i` | - | Charge from 0 to 100, or -1 when unknown or disconnected |
+| Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging` |
+| Property | `BatteryText` | `s` | - | Compact display text, e.g. `82%`; empty if charge is unknown |
+| Property | `BatteryDetail` | `s` | - | Detail, e.g. `Charging (82%)`, `Charged (100%)`, or `Battery 82%`; empty if charge is unknown |
+| Property | `BatteryIcon` | `s` | - | Tabler icon stem: `battery-charging`, `battery-4` (80+), `battery-3` (55+), `battery-2` (30+), `battery-1` (10+), `battery` (below 10); empty if charge is unknown |
 | Property | `PlanSummary` | `s` | - | Short status while syncing; otherwise planned and live changes, including pending track and playlist removals even while disconnected |
 | Property | `ConversionProgress` | `d` | - | Batch fraction 0..1, -1 when inactive or unknown |
 | Property | `UndoText` | `s` | - | Display text for the latest Trash operation, otherwise empty |
@@ -116,6 +121,9 @@ is an empty object. Successful edits can remember a new alias in this object.
 
 UDisks2 unavailability blocks new mounted-device work; offline staging does
 not need UDisks2. `safe-to-unplug` is only published after eject completes.
+Battery readings come only from a power supply associated with this USB device.
+They are read on attachment and every 60 seconds while attached, not cached
+across attachments. A valid percentage may be available without a known state.
 ListStaging and BrowseStaging do not wait for preparation or staging scans.
 The first reply can be empty; fetch again after `StagingChanged`.
 Stage, StagePaths, Unstage and SaveToLibrary received during Sync queue in

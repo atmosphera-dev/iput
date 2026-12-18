@@ -115,7 +115,7 @@ QString sysBlock(quint64 number) {
         .canonicalFilePath();
 }
 
-QVariantMap usbProperties(QVariantMap drive, const QString &sysPath) {
+QString readUsbProperties(QVariantMap &drive, const QString &sysPath) {
     auto parent = sysPath;
     while (parent.startsWith(u"/sys/devices/"_s)) {
         const auto vendor = sysAttribute(parent, u"idVendor"_s);
@@ -124,11 +124,11 @@ QVariantMap usbProperties(QVariantMap drive, const QString &sysPath) {
             drive.insert(u"UsbVendor"_s, QString::fromLatin1(vendor));
             drive.insert(u"UsbProduct"_s, QString::fromLatin1(product));
             drive.insert(u"UsbSerial"_s, QString::fromLatin1(sysAttribute(parent, u"serial"_s)));
-            break;
+            return parent;
         }
         parent = QFileInfo(parent).path();
     }
-    return drive;
+    return {};
 }
 
 QStringList mountPoints(const QVariant &value) {
@@ -153,10 +153,10 @@ QList<Disk> findDisks(const Objects &objects, const QString &owner,
         if (sysPath.isEmpty())
             continue;
         const auto drivePath = qdbus_cast<QDBusObjectPath>(block.value(u"Drive"_s));
-        const auto drive = objects.value(drivePath).value(driveInterface);
-        const auto recognized =
-            recognizeDevice(usbProperties(drive, sysPath),
-                            qdbus_cast<QList<QByteArray>>(block.value(u"Symlinks"_s)), rules);
+        auto drive = objects.value(drivePath).value(driveInterface);
+        const auto usbPath = readUsbProperties(drive, sysPath);
+        const auto recognized = recognizeDevice(
+            drive, qdbus_cast<QList<QByteArray>>(block.value(u"Symlinks"_s)), rules);
         if (!recognized)
             continue;
         Disk disk;
@@ -171,6 +171,7 @@ QList<Disk> findDisks(const Objects &objects, const QString &owner,
             disk.seat = u"seat0"_s;
         disk.number = number;
         disk.sysPath = sysPath;
+        disk.usbSysPath = usbPath;
         disk.sequence = sysAttribute(sysPath, u"diskseq"_s).toULongLong();
         disk.canPowerOff = drive.value(u"CanPowerOff"_s).toBool();
         int candidates = 0;

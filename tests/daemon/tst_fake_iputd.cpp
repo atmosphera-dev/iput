@@ -31,6 +31,32 @@ private slots:
         qDBusRegisterMetaType<QList<QDBusObjectPath>>();
     }
 
+    void batteryPropertiesByState_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("attached");
+        QTest::newRow("idle") << u"idle"_s << true;
+        QTest::newRow("syncing") << u"syncing"_s << true;
+        QTest::newRow("backup") << u"backup"_s << true;
+        QTest::newRow("disconnected") << u"disconnected"_s << false;
+    }
+
+    void batteryPropertiesByState() {
+        QFETCH(QString, mode);
+        QFETCH(bool, attached);
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(mode));
+        const auto *device = blueDevice(service);
+        QVERIFY(device);
+        const auto properties = service.GetManagedObjects()
+                                    .value(device->path())
+                                    .value(QString::fromLatin1(iput::dbus::DeviceInterface));
+        QCOMPARE(properties.value(u"BatteryPercent"_s), attached ? 82 : -1);
+        QCOMPARE(properties.value(u"BatteryState"_s), attached ? u"charging"_s : u"unknown"_s);
+        QCOMPARE(properties.value(u"BatteryText"_s), attached ? u"82%"_s : QString());
+        QCOMPARE(properties.value(u"BatteryDetail"_s), attached ? u"Charging (82%)"_s : QString());
+        QCOMPARE(properties.value(u"BatteryIcon"_s), attached ? u"battery-charging"_s : QString());
+    }
+
     void backupPreviewPublishesLiveProgress() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"backup"_s));

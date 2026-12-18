@@ -3,6 +3,7 @@ pkg_check_modules(GOBJECT REQUIRED IMPORTED_TARGET gobject-2.0)
 
 add_library(iput-core STATIC
     backup/backup.cpp
+    device/battery.cpp
     device/device_identity.cpp
     device/device_look.cpp
     device/gpod_database.cpp

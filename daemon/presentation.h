@@ -7,7 +7,8 @@
 
 namespace iput::core {
 enum class InfoIssue;
-}
+struct BatteryReading;
+} // namespace iput::core
 
 namespace iput::daemon {
 
@@ -19,6 +20,10 @@ QString discoveryText(bool available);
 QString formatSize(qulonglong bytes);
 QString formatDuration(qulonglong milliseconds);
 QString storageHeadline(qulonglong free, qulonglong capacity);
+QString batteryText(const core::BatteryReading &reading);
+QString batteryDetail(const core::BatteryReading &reading);
+QString batteryIconName(const core::BatteryReading &reading);
+QVariantMap batteryProperties(const core::BatteryReading &reading);
 QString needsInfoLabel(const QList<core::InfoIssue> &issues);
 QString stagingTitle(const QString &title, const QString &path);
 QString folderDisplayPath(const QString &path);

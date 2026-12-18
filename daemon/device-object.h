@@ -87,6 +87,8 @@ private:
     bool startPrepareIfReady();
     void scheduleStagingRefresh();
     void checkSession();
+    void refreshBattery();
+    void clearBattery();
     Result available(Operation operation) const;
     Rows browseStaging(const QString &view, const QVariantMap &query, QString *summary);
     Rows stagingView(const QString &view, const QVariantMap &query) const;
@@ -97,9 +99,11 @@ private:
     Settings m_settings;
     std::shared_ptr<DeviceWork> m_work;
     std::unique_ptr<Worker> m_worker;
-    std::unique_ptr<Worker> m_sessionWorker;
+    std::unique_ptr<Worker> m_deviceProbeWorker;
     Disk m_disk;
     Attachment m_live;
+    Attachment m_batteryPending;
+    QTimer m_batteryTimer;
     DeviceState m_state = DeviceState::Disconnected;
     Rows m_tracks, m_playlists;
     uint m_summaryRemovals = 0;

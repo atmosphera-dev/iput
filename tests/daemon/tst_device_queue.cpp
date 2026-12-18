@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device-object.h"
+#include "device/battery.h"
+#include "presentation.h"
 
 #include <QDBusPendingCallWatcher>
 #include <QDBusMetaType>
@@ -18,7 +20,32 @@ private slots:
     void ejectImmediatelyReturnsQueuedJob();
     void udisksUnavailableBlocksMountedWork();
     void browsesCachedRowsDuringBackgroundWork();
+    void detachClearsBattery();
 };
+
+void DeviceQueueTest::detachClearsBattery() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    DeviceObject device(QDBusConnection::sessionBus(), paths, u"000A27000000F00D"_s, callbacks,
+                        nullptr);
+    QCOMPARE(device.property("BatteryPercent").toInt(), -1);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.m_batteryPending = device.m_live;
+    device.m_batteryTimer.start();
+    device.publish(batteryProperties({82, core::BatteryState::Charging}));
+    QCOMPARE(device.property("BatteryPercent").toInt(), 82);
+    device.detach();
+    QCOMPARE(device.property("BatteryPercent").toInt(), -1);
+    QCOMPARE(device.property("BatteryState").toString(), u"unknown"_s);
+    QVERIFY(device.property("BatteryText").toString().isEmpty());
+    QVERIFY(device.property("BatteryDetail").toString().isEmpty());
+    QVERIFY(device.property("BatteryIcon").toString().isEmpty());
+    QVERIFY(!device.m_batteryPending);
+    QVERIFY(!device.m_batteryTimer.isActive());
+}
 
 void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
     const auto bus = QDBusConnection::sessionBus();

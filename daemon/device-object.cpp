@@ -3,6 +3,7 @@
 #include "staging/media_kind.h"
 #include "presentation.h"
 #include "device_adaptor.h"
+#include "device/battery.h"
 #include "device/device_look.h"
 #include "device/plug_action.h"
 
@@ -10,6 +11,7 @@
 #include <QFileInfo>
 #include <QTimer>
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace iput::daemon {
@@ -76,6 +78,9 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
     values.insert(u"HasInitialBackup"_s, false);
     values.insert(u"LastSync"_s, state.value.value(u"LastSync"_s).toString().toLongLong());
     publish(values);
+    clearBattery();
+    m_batteryTimer.setInterval(std::chrono::seconds(60));
+    connect(&m_batteryTimer, &QTimer::timeout, this, &DeviceObject::refreshBattery);
     applySettings();
     publishActions();
     publishDisplay();
@@ -87,7 +92,7 @@ DeviceObject::~DeviceObject() {
     if (m_job)
         m_job->cancel->store(true);
     m_worker.reset();
-    m_sessionWorker.reset();
+    m_deviceProbeWorker.reset();
 }
 
 void DeviceObject::applySettings() {
@@ -178,9 +183,11 @@ void DeviceObject::publishDisplay() {
 }
 
 void DeviceObject::updateDisk(const Disk &disk) {
-    if (!m_live || !m_disk.sameAttachment(disk) ||
+    const bool attached =
+        !m_live || !m_disk.sameAttachment(disk) ||
         (!m_disk.filesystem.isEmpty() && (m_disk.filesystem != disk.filesystem ||
-                                          m_disk.filesystemNumber != disk.filesystemNumber))) {
+                                          m_disk.filesystemNumber != disk.filesystemNumber));
+    if (attached) {
         // During PowerOff, a disappearing partition is not a new connection.
         if (m_disk.sameAttachment(disk) && (m_state == DeviceState::Ejecting || m_ejected)) {
             m_disk = disk;
@@ -188,6 +195,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
         }
         if (m_live)
             m_live->store(false);
+        clearBattery();
         m_live = std::make_shared<std::atomic_bool>(true);
         m_ready = false;
         m_ejected = false;
@@ -200,6 +208,10 @@ void DeviceObject::updateDisk(const Disk &disk) {
     }
     const auto hadMount = !m_disk.mounts.value(m_disk.filesystem).isEmpty();
     m_disk = disk;
+    if (attached) {
+        m_batteryTimer.start();
+        refreshBattery();
+    }
     if (hadMount && disk.mounts.value(disk.filesystem).isEmpty() && m_ready &&
         m_state != DeviceState::Ejecting && !m_ejected) {
         m_ready = false;
@@ -217,11 +229,48 @@ void DeviceObject::detach(const QString &objectPath) {
     m_live->store(false);
     m_live.reset();
     m_disk = {};
+    clearBattery();
     m_stagingStamp
         .clear(); // Offline target state comes from the last-sync record, not the connected plan.
     m_ready = m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
     publish({{u"HasInitialBackup"_s, false}});
     changeState(DeviceEvent::Detach);
+}
+
+void DeviceObject::clearBattery() {
+    m_batteryTimer.stop();
+    m_batteryPending.reset();
+    publish(batteryProperties({}));
+}
+
+void DeviceObject::refreshBattery() {
+    if (!m_live || m_ejected || m_disk.usbSysPath.isEmpty() || m_batteryPending == m_live)
+        return;
+    if (!m_deviceProbeWorker)
+        m_deviceProbeWorker = std::make_unique<Worker>();
+    const auto live = m_live;
+    m_batteryPending = live;
+    m_deviceProbeWorker->submit(
+        this,
+        [disk = m_disk, live](const auto &, const auto &) {
+            core::BatteryReading reading;
+            if (attachmentPresent(disk, live)) {
+                reading = core::readSysfsBattery(core::findDevicePowerSupply(disk.usbSysPath));
+                if (!attachmentPresent(disk, live))
+                    reading = {};
+            }
+            WorkResult out;
+            out.properties = batteryProperties(reading);
+            return out;
+        },
+        [this, live](WorkResult out) {
+            if (m_batteryPending != live)
+                return;
+            m_batteryPending.reset();
+            if (m_live == live && !m_ejected)
+                publish(out.properties);
+        },
+        live);
 }
 
 DeviceRequest DeviceObject::request(Operation operation, const QStringList &ids,
@@ -288,11 +337,11 @@ void DeviceObject::apply(WorkResult &out) {
 
 void DeviceObject::checkSession() {
     m_checkingSession = true;
-    if (!m_sessionWorker)
-        m_sessionWorker = std::make_unique<Worker>();
+    if (!m_deviceProbeWorker)
+        m_deviceProbeWorker = std::make_unique<Worker>();
     const auto live = m_live;
     m_callbacks.pendingCalls(1);
-    m_sessionWorker->submit(
+    m_deviceProbeWorker->submit(
         this,
         [disk = m_disk, live, checkGui = m_waitForGui](const auto &, const auto &) {
             return checkDeviceSession(disk, live, checkGui);
@@ -539,6 +588,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     } else if (current && op == Operation::Eject) {
         m_ready = false;
         m_ejected = out.result.ok();
+        if (m_ejected)
+            clearBattery();
         changeState(m_ejected ? DeviceEvent::Safe : DeviceEvent::Fail);
     } else if (current && (op == Operation::Sync || op == Operation::Restore)) {
         if (out.result.ok())

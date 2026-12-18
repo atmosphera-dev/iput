@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.h"
+#include "device/battery.h"
 #include "media/cleanup.h"
 #include "work.h"
 
@@ -59,6 +60,61 @@ QString formatDuration(qulonglong milliseconds) {
 
 QString storageHeadline(qulonglong free, qulonglong capacity) {
     return capacity ? u"%1 free of %2"_s.arg(formatSize(free), formatSize(capacity)) : QString();
+}
+
+QString batteryText(const core::BatteryReading &reading) {
+    return reading.percent < 0 ? QString() : QString::number(reading.percent) + u'%';
+}
+
+QString batteryDetail(const core::BatteryReading &reading) {
+    const auto text = batteryText(reading);
+    if (text.isEmpty())
+        return {};
+    if (reading.state == core::BatteryState::Charging)
+        return u"Charging (%1)"_s.arg(text);
+    if (reading.state == core::BatteryState::Charged)
+        return u"Charged (%1)"_s.arg(text);
+    return u"Battery %1"_s.arg(text);
+}
+
+QString batteryIconName(const core::BatteryReading &reading) {
+    if (reading.percent < 0)
+        return {};
+    if (reading.state == core::BatteryState::Charging)
+        return u"battery-charging"_s;
+    if (reading.percent >= 80)
+        return u"battery-4"_s;
+    if (reading.percent >= 55)
+        return u"battery-3"_s;
+    if (reading.percent >= 30)
+        return u"battery-2"_s;
+    if (reading.percent >= 10)
+        return u"battery-1"_s;
+    return u"battery"_s;
+}
+
+QVariantMap batteryProperties(const core::BatteryReading &reading) {
+    auto state = u"unknown"_s;
+    if (reading.percent >= 0) {
+        switch (reading.state) {
+        case core::BatteryState::Unknown:
+            break;
+        case core::BatteryState::Charging:
+            state = u"charging"_s;
+            break;
+        case core::BatteryState::Charged:
+            state = u"charged"_s;
+            break;
+        case core::BatteryState::Discharging:
+            state = u"discharging"_s;
+            break;
+        }
+    }
+    return {{u"BatteryPercent"_s, reading.percent},
+            {u"BatteryState"_s, state},
+            {u"BatteryText"_s, batteryText(reading)},
+            {u"BatteryDetail"_s, batteryDetail(reading)},
+            {u"BatteryIcon"_s, batteryIconName(reading)}};
 }
 
 QString needsInfoLabel(const QList<core::InfoIssue> &issues) {

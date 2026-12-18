@@ -16,6 +16,7 @@ class Worker;
 
 struct Disk {
     QString guid, owner, drive, block, filesystem, node, seat, sysPath;
+    QString usbSysPath;
     quint64 number = 0, sequence = 0, filesystemNumber = 0;
     bool canPowerOff = false;
     QMap<QString, QStringList> mounts;

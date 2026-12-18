@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.h"
+#include "device/battery.h"
 #include "media/cleanup.h"
 #include "work.h"
 
 #include <QDir>
 #include <QJsonObject>
 #include <QtTest>
+#include <tuple>
 
 using namespace iput::daemon;
 using namespace Qt::StringLiterals;
@@ -45,6 +47,33 @@ private slots:
         QCOMPARE(deviceStatus(u"first-connect"_s, 0, 0), u"Backing up..."_s);
         QCOMPARE(deviceStatus(u"problem"_s, 0, 0), u"This iPod needs attention"_s);
         QVERIFY(deviceStatus({}, 0, 0).isEmpty());
+    }
+
+    void batteryPresentation() {
+        using iput::core::BatteryState;
+        QCOMPARE(batteryText({82, BatteryState::Charging}), u"82%"_s);
+        QCOMPARE(batteryText({100, BatteryState::Charged}), u"100%"_s);
+        QCOMPARE(batteryDetail({82, BatteryState::Charging}), u"Charging (82%)"_s);
+        QCOMPARE(batteryDetail({100, BatteryState::Charged}), u"Charged (100%)"_s);
+        QCOMPARE(batteryDetail({82, BatteryState::Discharging}), u"Battery 82%"_s);
+        QCOMPARE(batteryDetail({0, BatteryState::Unknown}), u"Battery 0%"_s);
+        QVERIFY(batteryText({}).isEmpty());
+        QVERIFY(batteryDetail({}).isEmpty());
+        QVERIFY(batteryIconName({}).isEmpty());
+        QCOMPARE(batteryIconName({100, BatteryState::Charging}), u"battery-charging"_s);
+        for (const auto &[threshold, below, at] : {std::tuple{10, u"battery"_s, u"battery-1"_s},
+                                                   {30, u"battery-1"_s, u"battery-2"_s},
+                                                   {55, u"battery-2"_s, u"battery-3"_s},
+                                                   {80, u"battery-3"_s, u"battery-4"_s}}) {
+            QCOMPARE(batteryIconName({threshold - 1, BatteryState::Discharging}), below);
+            QCOMPARE(batteryIconName({threshold, BatteryState::Discharging}), at);
+        }
+        QCOMPARE(batteryProperties({}).value(u"BatteryPercent"_s), -1);
+        QCOMPARE(batteryProperties({}).value(u"BatteryState"_s), u"unknown"_s);
+        QCOMPARE(batteryProperties({100, BatteryState::Charged}).value(u"BatteryState"_s),
+                 u"charged"_s);
+        QCOMPARE(batteryProperties({82, BatteryState::Discharging}).value(u"BatteryState"_s),
+                 u"discharging"_s);
     }
 
     void polishLabels() {

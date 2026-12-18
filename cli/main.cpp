@@ -162,6 +162,8 @@ void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose) {
             << "  Plan: " << row.value("PlanSummary").toString() << '\n'
             << "  Plug action: " << row.value("PlugAction").toString() << '\n'
             << "  Last sync: " << row.value("LastSyncText").toString() << '\n';
+        if (const auto battery = decodeDeviceBattery(row); !battery.detail.isEmpty())
+            out << "  Battery: " << battery.detail << '\n';
         for (const auto &problem : row.value("Problems").toList()) {
             const auto detail = problem.toMap();
             out << "  Problem: " << detail.value("code").toString() << " ("

@@ -13,6 +13,7 @@ class ClientTypesTest : public QObject {
 private slots:
     void unpackWireTypes();
     void mergePartialProperties();
+    void decodeBattery();
     void decodeItemRows();
     void decodeCleanupRows();
     void typePaginationArguments();
@@ -50,6 +51,32 @@ void ClientTypesTest::mergePartialProperties() {
     QCOMPARE(snapshot, expected);
     mergeProperties(snapshot, {}, {});
     QCOMPARE(snapshot, expected);
+}
+
+void ClientTypesTest::decodeBattery() {
+    QVariantMap properties;
+    QCOMPARE(decodeDeviceBattery(properties).percent, -1);
+    QCOMPARE(decodeDeviceBattery(properties).state, QStringLiteral("unknown"));
+    mergeProperties(properties,
+                    {{"BatteryPercent", 82},
+                     {"BatteryState", QStringLiteral("charging")},
+                     {"BatteryText", QStringLiteral("82%")},
+                     {"BatteryDetail", QStringLiteral("Charging (82%)")},
+                     {"BatteryIcon", QStringLiteral("battery-charging")}},
+                    {});
+    const auto charged = decodeDeviceBattery(properties);
+    QCOMPARE(charged.percent, 82);
+    QCOMPARE(charged.state, QStringLiteral("charging"));
+    QCOMPARE(charged.text, QStringLiteral("82%"));
+    QCOMPARE(charged.detail, QStringLiteral("Charging (82%)"));
+    QCOMPARE(charged.icon, QStringLiteral("battery-charging"));
+    mergeProperties(properties, {{"BatteryPercent", -1}}, {});
+    const auto detached = decodeDeviceBattery(properties);
+    QCOMPARE(detached.percent, -1);
+    QCOMPARE(detached.state, QStringLiteral("unknown"));
+    QVERIFY(detached.text.isEmpty());
+    QVERIFY(detached.detail.isEmpty());
+    QVERIFY(detached.icon.isEmpty());
 }
 
 void ClientTypesTest::decodeItemRows() {

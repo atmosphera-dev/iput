@@ -35,11 +35,18 @@ struct JobResult {
     QString state, errorCode, message;
 };
 
+struct DeviceBattery {
+    int percent = -1;
+    QString state = QStringLiteral("unknown");
+    QString text, detail, icon;
+};
+
 // Converts the wire types used in property maps to QtCore/QML-friendly values.
 QVariant unpack(const QVariant &value);
 void mergeProperties(QVariantMap &snapshot, const QVariantMap &changed,
                      const QStringList &invalidated);
 QList<Item> decodeItems(const QVariantList &rows);
+DeviceBattery decodeDeviceBattery(const QVariantMap &properties);
 QVariantMap libraryQuery(QVariantMap query);
 QStringList sortedDevicePaths(const ObjectProperties &devices);
 bool isTerminalJobState(const QString &state);
