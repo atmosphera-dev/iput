@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import IPut.App
 
@@ -38,15 +37,9 @@ RowLayout {
         enabled: control.canChoose && !PortalChooser.busy
         onClicked: control.chooseFolder()
     }
-    ComboBox {
+    FolderKindPicker {
         id: kind
-        Layout.minimumWidth: Theme.folderTitleWidth
-        Layout.preferredHeight: Theme.buttonHeight
-        implicitContentWidthPolicy: ComboBox.WidestText
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.labelSize
         Accessible.name: "Video kind for the new folder"
-        model: ["Music videos", "Movies"]
         enabled: control.canChoose && control.requestId === 0
     }
     Connections {
@@ -56,7 +49,7 @@ RowLayout {
                 return
             control.requestId = 0
             if (control.currentSession)
-                control.folders.addFolder(path, kind.currentIndex === 1 ? "movies" : "music-videos")
+                control.folders.addFolder(path, kind.videoKind(kind.currentIndex))
         }
         function onFailed(requestId: int, message: string) {
             if (requestId === control.requestId) {

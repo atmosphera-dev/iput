@@ -227,38 +227,6 @@ ColumnLayout {
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
-            ColumnLayout {
-                id: backgroundProgress
-                visible: screen.device?.showBackgroundProgress ?? false
-                Layout.fillWidth: true
-                Layout.leftMargin: Theme.contentInset
-                Layout.rightMargin: Theme.contentInset
-                Layout.topMargin: Theme.smallGap
-                Layout.bottomMargin: Theme.gap
-                spacing: Theme.smallGap
-
-                Text {
-                    Layout.fillWidth: true
-                    text: screen.device?.statusText ?? ""
-                    elide: Text.ElideRight
-                    color: Theme.ink
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodySize
-                    font.bold: true
-                }
-                ProgressLine {
-                    Layout.fillWidth: true
-                    fraction: screen.device?.backgroundProgress ?? -1
-                    accent: screen.accent
-                    animated: true
-                }
-            }
-            Rectangle {
-                visible: backgroundProgress.visible
-                Layout.fillWidth: true
-                implicitHeight: Theme.ruleWidth
-                color: Theme.rule
-            }
         }
     }
 
@@ -276,6 +244,12 @@ ColumnLayout {
         Layout.fillHeight: true
         items: stagingItems
         accent: screen.accent
+        beforeFooter: BackgroundProgressStrip {
+            id: backgroundProgress
+            Layout.fillWidth: true
+            device: screen.device
+            accent: screen.accent
+        }
         footerActions: [
             ActionButton {
                 text: stagingItems.categoryCleanUpLabel

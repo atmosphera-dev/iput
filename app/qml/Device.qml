@@ -52,6 +52,8 @@ Item {
     readonly property bool showBackgroundProgress: runningJob?.running === true
         && ["backup", "prepare", "scan", "sync", "restore"].includes(runningJob.kind)
     readonly property real backgroundProgress: showBackgroundProgress ? runningJob.progress : -1
+    readonly property bool canRetryInitialBackup: ready && activeJob === "/"
+        && connectionState === "problem" && values?.HasInitialBackup === false
     readonly property bool settingsReady: ready && !!snapshot.SettingsRevision
     readonly property bool hasPendingSettings: editingSettings
     signal settingsInterrupted()
@@ -63,6 +65,11 @@ Item {
 
     function cleanUp(scope: string, ids: var, label: string) {
         App.IputBus.send(device, "CleanUp", [scope, ids], label, true)
+    }
+
+    function retryInitialBackup() {
+        if (canRetryInitialBackup)
+            App.IputBus.send(device, "Backup", [], "Retry initial backup", true)
     }
 
     function editItem(stagingId: string, fields: var, label: string) {

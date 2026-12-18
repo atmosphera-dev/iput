@@ -11,7 +11,8 @@ set(qml_files
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/IputBus.qml qml/DevicePicker.qml
     qml/Device.qml qml/ItemView.qml qml/IputSession.qml qml/Job.qml qml/OperationNotices.qml
     qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml qml/NoticeStrip.qml
-    qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml)
+    qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
+    qml/BackgroundProgressStrip.qml)
 # dbus/ is configured first; read the same definitions as its C++ header.
 foreach(variable IN ITEMS IPUT_ROOT_PATH IPUT_DEVICES_PATH IPUT_JOBS_PATH
                           IPUT_DEVICE_INTERFACE IPUT_JOB_INTERFACE)

@@ -12,6 +12,7 @@ ColumnLayout {
     property string summaryRight: items.plan
     property alias footerActions: footer.actions
     property alias notices: noticeStack.data
+    property alias beforeFooter: footerStack.data
     signal saveRequested(string itemId)
     signal editRequested(string itemId)
     spacing: Theme.zero
@@ -117,6 +118,11 @@ ColumnLayout {
     OperationNotices {
         Layout.fillWidth: true
         modelSource: IputBus.notices
+    }
+    ColumnLayout {
+        id: footerStack
+        Layout.fillWidth: true
+        spacing: Theme.zero
     }
     ListFooterBar {
         id: footer

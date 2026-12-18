@@ -461,14 +461,13 @@ ColumnLayout {
                     Layout.rightMargin: Theme.contentInset
                     entry: modelData
                     actions: [
-                        ComboBox {
+                        FolderKindPicker {
                             id: kind
                             readonly property int committedIndex: folder.modelData.videoKind === "movies" ? 1 : 0
-                            model: ["Music videos", "Movies"]
                             currentIndex: committedIndex
                             onActivated: index => {
                                 currentIndex = Qt.binding(() => kind.committedIndex)
-                                screen.folders.changeVideoKind(folder.modelData.id, index === 1 ? "movies" : "music-videos")
+                                screen.folders.changeVideoKind(folder.modelData.id, kind.videoKind(index))
                             }
                         },
                         ActionButton { text: "Remove"; quiet: true; onClicked: screen.folders.removeFolder(folder.modelData.id) }
