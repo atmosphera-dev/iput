@@ -39,6 +39,7 @@ class BackupTest : public QObject {
 private slots:
     void smallBackupAndScopedRestore();
     void initialBackupAndExactRestore();
+    void initialBackupProgress();
     void restorePreservesOnDeviceIdentity();
     void corruptBackupCannotBeRestored();
     void refusesPartialCollisionAndNestedBackup();
@@ -139,6 +140,52 @@ void BackupTest::initialBackupAndExactRestore() {
     QVERIFY(!mount.exists(extra));
     QVERIFY(!mount.exists(u"iPod_Control/Music/F99"_s));
     QVERIFY(!mount.exists(device + u"/SysInfoExtended"_s));
+}
+
+void BackupTest::initialBackupProgress() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    const QByteArray song(3 * 1024 * 1024, 'x');
+    const QByteArray capture("raw capture");
+    QVERIFY(putFile(mount, db, "db"));
+    QVERIFY(putFile(mount, media, song));
+    QVERIFY(putFile(mount, artwork, {}));
+    const auto backup = temp.filePath(u"backup"_s);
+    QMap<QString, QList<BackupProgress>> phases;
+    const ReportBackup report = [&phases](const BackupProgress &p) { phases[p.phase].append(p); };
+    QCOMPARE(createInitialBackup(mount.path(), backup, capture, {}, report), QString());
+    QCOMPARE(phases.keys(), (QStringList{u"copy"_s, u"read"_s, u"verify"_s}));
+    const auto assertPhase = [&](const QString &phase, quint32 files, quint64 bytes) {
+        const auto updates = phases.value(phase);
+        QVERIFY(!updates.isEmpty());
+        QCOMPARE(updates.first().itemsDone, 0);
+        QCOMPARE(updates.first().bytesDone, 0);
+        quint32 itemsDone = 0;
+        quint64 bytesDone = 0;
+        bool chunk = false;
+        for (const auto &p : updates) {
+            QCOMPARE(p.itemsTotal, files);
+            QCOMPARE(p.bytesTotal, bytes);
+            QVERIFY(itemsDone <= p.itemsDone && p.itemsDone <= files);
+            QVERIFY(bytesDone <= p.bytesDone && p.bytesDone <= bytes);
+            itemsDone = p.itemsDone;
+            bytesDone = p.bytesDone;
+            chunk |= p.currentItem == media && bytesDone > 0 && bytesDone < quint64(song.size());
+        }
+        QVERIFY(chunk);
+        QCOMPARE(itemsDone, files);
+        QCOMPARE(bytesDone, bytes);
+        QVERIFY(updates.last().currentItem.isEmpty());
+    };
+    assertPhase(u"read"_s, 3, song.size() + 2);
+    const auto bytes = song.size() + 2 + capture.size();
+    assertPhase(u"copy"_s, 4, bytes);
+    assertPhase(u"verify"_s, 4, bytes);
+    phases.clear();
+    QCOMPARE(verifyInitialBackup(backup, {}, nullptr, report), QString());
+    QCOMPARE(phases.keys(), QStringList{u"verify"_s});
+    assertPhase(u"verify"_s, 4, bytes);
 }
 
 void BackupTest::corruptBackupCannotBeRestored() {

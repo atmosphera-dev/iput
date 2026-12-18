@@ -12,16 +12,25 @@ namespace iput::core {
 // the guard checks the public mount point while I/O uses the anchored path.
 using BackupGuard = std::function<QString()>;
 
+struct BackupProgress {
+    QString phase;
+    quint32 itemsDone = 0, itemsTotal = 0;
+    quint64 bytesDone = 0, bytesTotal = 0;
+    QString currentItem;
+};
+// Counters are per phase: reading the source, copying, or verifying the backup.
+using ReportBackup = std::function<void(const BackupProgress &)>;
+
 // Empty string means success. Serialize these operations with sync on the same mount.
 QString createSmallBackup(const QString &mountPoint, const QString &dest,
                           const BackupGuard &guard = {});
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended = {},
-                            const BackupGuard &guard = {});
+                            const BackupGuard &guard = {}, const ReportBackup &progress = {});
 QString verifyBackup(const QString &dest, const BackupGuard &guard = {});
 using BackupSizes = QMap<QString, qint64>; // -1 denotes a directory.
 QString verifyInitialBackup(const QString &dest, const BackupGuard &guard = {},
-                            BackupSizes *sizes = nullptr);
+                            BackupSizes *sizes = nullptr, const ReportBackup &progress = {});
 QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
                                 const BackupGuard &guard = {});
 

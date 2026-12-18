@@ -3,6 +3,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -12,6 +13,7 @@
 #include <QSet>
 
 #include <filesystem>
+#include <optional>
 
 namespace iput::core {
 namespace {
@@ -88,26 +90,111 @@ bool inScope(const QString &path, bool directory, Scope scope) {
     return path == controlName || scope == Scope::Initial || smallEntry(path, directory);
 }
 
-QByteArray hashFile(const QString &path) {
+class BackupReporter {
+public:
+    explicit BackupReporter(const ReportBackup &report) : m_report(report) {}
+
+    void start(const QString &phase, const QString &root, const Inventory &files, Scope scope,
+               std::optional<quint64> captureSize = std::nullopt) {
+        if (!m_report)
+            return;
+        m_progress = {};
+        m_progress.phase = phase;
+        const QDir dir(root);
+        for (auto it = files.cbegin(); it != files.cend(); ++it) {
+            if (!it.value() && inScope(it.key(), false, scope)) {
+                ++m_progress.itemsTotal;
+                m_progress.bytesTotal += QFileInfo(dir.filePath(it.key())).size();
+            }
+        }
+        if (captureSize) {
+            ++m_progress.itemsTotal;
+            m_progress.bytesTotal += *captureSize;
+        }
+        publish();
+    }
+
+    void beginItem(const QString &path) {
+        if (!m_report)
+            return;
+        m_progress.currentItem = path;
+        if (m_progress.itemsDone == 0 || m_timer.elapsed() >= 100)
+            publish();
+    }
+
+    void advance(quint64 bytes) {
+        if (!m_report)
+            return;
+        m_progress.bytesDone += qMin(bytes, m_progress.bytesTotal - m_progress.bytesDone);
+        if (m_progress.bytesDone - m_publishedBytes >= 1024 * 1024 &&
+            (m_publishedBytes == 0 || m_timer.elapsed() >= 100))
+            publish();
+    }
+
+    void endItem() {
+        if (!m_report)
+            return;
+        ++m_progress.itemsDone;
+        if (m_progress.itemsDone == m_progress.itemsTotal) {
+            m_progress.bytesDone = m_progress.bytesTotal;
+            m_progress.currentItem.clear();
+            publish();
+        } else if (m_timer.elapsed() >= 100) {
+            publish();
+        }
+    }
+
+private:
+    void publish() {
+        m_timer.start();
+        m_publishedBytes = m_progress.bytesDone;
+        m_report(m_progress);
+    }
+
+    const ReportBackup &m_report;
+    BackupProgress m_progress;
+    quint64 m_publishedBytes = 0;
+    QElapsedTimer m_timer;
+};
+
+QByteArray hashFile(const QString &path, BackupReporter *progress = nullptr) {
     QFile file(path);
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file))
+    if (!file.open(QIODevice::ReadOnly))
         return {};
+    if (progress) {
+        char buffer[64 * 1024];
+        for (;;) {
+            const auto count = file.read(buffer, sizeof(buffer));
+            if (count < 0)
+                return {};
+            if (count == 0)
+                break;
+            hash.addData(QByteArrayView(buffer, count));
+            progress->advance(count);
+        }
+    } else if (!hash.addData(&file)) {
+        return {};
+    }
     return hash.result().toHex();
 }
 
 QString makeManifest(const QString &root, const Inventory &all, Scope scope, Manifest &manifest,
-                     const BackupGuard &guard) {
+                     const BackupGuard &guard, BackupReporter *progress = nullptr) {
     for (auto it = all.cbegin(); it != all.cend(); ++it) {
         if (!inScope(it.key(), it.value(), scope))
             continue;
         if (const auto error = check(guard); !error.isEmpty())
             return error;
         const auto path = QDir(root).filePath(it.key());
-        const QByteArray digest = it.value() ? QByteArray{} : hashFile(path);
+        if (!it.value() && progress)
+            progress->beginItem(it.key());
+        const QByteArray digest = it.value() ? QByteArray{} : hashFile(path, progress);
         if (!it.value() && digest.isEmpty())
             return u"Cannot hash %1 in %2"_s.arg(it.key(), root);
         manifest.insert(it.key(), digest);
+        if (!it.value() && progress)
+            progress->endItem();
     }
     return check(guard);
 }
@@ -120,7 +207,7 @@ QString writeBytes(const QString &path, const QByteArray &bytes) {
 }
 
 QString copyVerified(const QString &source, const QString &dest, const QByteArray &expected,
-                     const BackupGuard &guard) {
+                     const BackupGuard &guard, BackupReporter *progress = nullptr) {
     if (const auto error = check(guard); !error.isEmpty())
         return error;
     QFile input(source);
@@ -137,6 +224,8 @@ QString copyVerified(const QString &source, const QString &dest, const QByteArra
         if (count == 0)
             break;
         hash.addData(QByteArrayView(buffer, count));
+        if (progress)
+            progress->advance(count);
     }
     if (hash.result().toHex() != expected)
         return u"Source changed during copy: %1"_s.arg(source);
@@ -147,8 +236,26 @@ QString copyVerified(const QString &source, const QString &dest, const QByteArra
     return {};
 }
 
+QString copyBackupEntry(const QString &source, const QString &dest, const QString &relative,
+                        const QByteArray &expected, const BackupGuard &guard,
+                        BackupReporter *progress) {
+    if (progress)
+        progress->beginItem(relative);
+    QString error;
+    if (!isDatabase(relative) && hashFile(dest) == expected) {
+        if (progress)
+            progress->advance(QFileInfo(dest).size());
+    } else {
+        error = copyVerified(source, dest, expected, guard, progress);
+    }
+    if (progress && error.isEmpty())
+        progress->endItem();
+    return error;
+}
+
 QString copyManifest(const QString &from, const QString &to, const Manifest &manifest,
-                     const BackupGuard &guard, const QString &preserved = {}) {
+                     const BackupGuard &guard, const QString &preserved = {},
+                     BackupReporter *progress = nullptr) {
     QString database;
     for (auto it = manifest.cbegin(); it != manifest.cend(); ++it) {
         const QFileInfo target(QDir(to).filePath(it.key()));
@@ -167,18 +274,17 @@ QString copyManifest(const QString &from, const QString &to, const Manifest &man
             database = it.key();
             continue;
         }
-        if (hashFile(target.filePath()) == it.value())
-            continue;
         const auto source = QDir(from).filePath(it.key());
-        const auto error = copyVerified(source, target.filePath(), it.value(), guard);
+        const auto error =
+            copyBackupEntry(source, target.filePath(), it.key(), it.value(), guard, progress);
         if (!error.isEmpty())
             return error;
     }
     // Install the DB after the files it may reference.
     return database.isEmpty()
                ? QString{}
-               : copyVerified(QDir(from).filePath(database), QDir(to).filePath(database),
-                              manifest.value(database), guard);
+               : copyBackupEntry(QDir(from).filePath(database), QDir(to).filePath(database),
+                                 database, manifest.value(database), guard, progress);
 }
 
 QJsonObject manifestObject(const Manifest &manifest) {
@@ -189,7 +295,7 @@ QJsonObject manifestObject(const Manifest &manifest) {
 }
 
 QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
-                     const BackupGuard &guard) {
+                     const BackupGuard &guard, const ReportBackup &report = {}) {
     const QFileInfo root(dest);
     const QFileInfo manifestInfo(QDir(dest).filePath(manifestName));
     QFile file(manifestInfo.filePath());
@@ -205,16 +311,24 @@ QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
     Inventory all;
     if (const auto error = scanControl(dest, all, guard); !error.isEmpty())
         return error;
-    if (const auto error = makeManifest(dest, all, scope, manifest, guard); !error.isEmpty())
-        return error;
     const QFileInfo capture(QDir(dest).filePath(captureName));
-    if (capture.exists() || capture.isSymLink()) {
-        if (scope != Scope::Initial || capture.isSymLink() || !capture.isFile())
-            return u"Unexpected probe capture in %1"_s.arg(dest);
-        const auto digest = hashFile(capture.filePath());
+    const bool hasCapture = capture.exists() || capture.isSymLink();
+    if (hasCapture && (scope != Scope::Initial || capture.isSymLink() || !capture.isFile()))
+        return u"Unexpected probe capture in %1"_s.arg(dest);
+    BackupReporter progress(report);
+    progress.start(u"verify"_s, dest, all, scope,
+                   hasCapture ? std::optional<quint64>(capture.size()) : std::nullopt);
+    if (const auto error =
+            makeManifest(dest, all, scope, manifest, guard, report ? &progress : nullptr);
+        !error.isEmpty())
+        return error;
+    if (hasCapture) {
+        progress.beginItem(captureName);
+        const auto digest = hashFile(capture.filePath(), report ? &progress : nullptr);
         if (digest.isEmpty())
             return u"Cannot hash the probe capture in %1"_s.arg(dest);
         manifest.insert(captureName, digest);
+        progress.endItem();
     }
     for (auto it = all.cbegin(); it != all.cend(); ++it) {
         if (!it.value() && !manifest.contains(it.key()))
@@ -226,7 +340,8 @@ QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
 }
 
 QString createBackup(const QString &mountPoint, const QString &dest, Scope scope,
-                     const QByteArray &raw, const BackupGuard &guard) {
+                     const QByteArray &raw, const BackupGuard &guard,
+                     const ReportBackup &report = {}) {
     if (!QDir::isAbsolutePath(mountPoint) || !QDir::isAbsolutePath(dest) ||
         mountPoint.contains(u'\0') || dest.contains(u'\0'))
         return u"Backup requires absolute mount and destination paths"_s;
@@ -245,17 +360,29 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
     Manifest manifest;
     if (const auto error = scanControl(mountPoint, all, guard); !error.isEmpty())
         return error;
-    if (const auto error = makeManifest(mountPoint, all, scope, manifest, guard); !error.isEmpty())
+    BackupReporter progress(report);
+    progress.start(u"read"_s, mountPoint, all, scope);
+    if (const auto error =
+            makeManifest(mountPoint, all, scope, manifest, guard, report ? &progress : nullptr);
+        !error.isEmpty())
         return error;
     if (const auto error = check(guard); !error.isEmpty())
         return error;
     if (!QDir().mkdir(partial))
         return u"Cannot create new backup workspace: %1"_s.arg(partial);
-    QString error = copyManifest(mountPoint, partial, manifest, guard);
+    progress.start(u"copy"_s, mountPoint, all, scope,
+                   raw.isEmpty() ? std::nullopt : std::optional<quint64>(raw.size()));
+    QString error =
+        copyManifest(mountPoint, partial, manifest, guard, {}, report ? &progress : nullptr);
     if (error.isEmpty())
         error = check(guard);
     if (error.isEmpty() && !raw.isEmpty()) {
+        progress.beginItem(captureName);
         error = writeBytes(QDir(partial).filePath(captureName), raw);
+        if (error.isEmpty()) {
+            progress.advance(raw.size());
+            progress.endItem();
+        }
         const auto digest = QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex();
         manifest.insert(captureName, digest);
     }
@@ -267,8 +394,11 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
                                 {u"entries"_s, manifestObject(manifest)}};
         error = writeBytes(QDir(partial).filePath(manifestName), QJsonDocument(saved).toJson());
     }
-    if (error.isEmpty())
-        error = verifyBackup(partial, guard);
+    if (error.isEmpty()) {
+        Scope verifiedScope;
+        Manifest verified;
+        error = loadVerified(partial, verifiedScope, verified, guard, report);
+    }
     if (error.isEmpty())
         error = check(guard);
     if (error.isEmpty() && !QDir().rename(partial, final.filePath()))
@@ -321,8 +451,9 @@ QString createSmallBackup(const QString &mountPoint, const QString &dest,
 }
 
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
-                            const QByteArray &rawSysInfoExtended, const BackupGuard &guard) {
-    return createBackup(mountPoint, dest, Scope::Initial, rawSysInfoExtended, guard);
+                            const QByteArray &rawSysInfoExtended, const BackupGuard &guard,
+                            const ReportBackup &progress) {
+    return createBackup(mountPoint, dest, Scope::Initial, rawSysInfoExtended, guard, progress);
 }
 
 QString verifyBackup(const QString &dest, const BackupGuard &guard) {
@@ -331,10 +462,11 @@ QString verifyBackup(const QString &dest, const BackupGuard &guard) {
     return loadVerified(dest, scope, manifest, guard);
 }
 
-QString verifyInitialBackup(const QString &dest, const BackupGuard &guard, BackupSizes *sizes) {
+QString verifyInitialBackup(const QString &dest, const BackupGuard &guard, BackupSizes *sizes,
+                            const ReportBackup &progress) {
     Scope scope;
     Manifest manifest;
-    if (const auto error = loadVerified(dest, scope, manifest, guard); !error.isEmpty())
+    if (const auto error = loadVerified(dest, scope, manifest, guard, progress); !error.isEmpty())
         return error;
     if (scope != Scope::Initial || !manifest.contains(captureName))
         return u"Expected a full backup with raw SysInfoExtended"_s;

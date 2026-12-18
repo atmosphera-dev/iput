@@ -38,6 +38,12 @@ struct StagingMedia {
     std::function<bool(const QString &, const TrackTags &, const QByteArray &)> write;
 };
 
+struct ScanProgress {
+    quint32 itemsDone = 0, itemsTotal = 0;
+    QString currentItem;
+};
+using ReportScan = std::function<void(const ScanProgress &)>;
+
 struct SavedLibraryTrack {
     QString absolutePath;
     QString libraryItemId; // Empty if publication succeeded but indexing failed (error explains).
@@ -67,7 +73,8 @@ public:
     std::optional<StagingDevice> readDevice(QString *error = nullptr) const;
     std::optional<LastSyncRecord> readLastSync(QString *error = nullptr) const;
     bool writeLastSync(const LastSyncRecord &record, QString *error = nullptr);
-    std::optional<StagingSnapshot> scan(QString *error = nullptr) const;
+    std::optional<StagingSnapshot> scan(QString *error = nullptr,
+                                        const ReportScan &progress = {}) const;
     std::optional<QList<LibraryPlaylist>> scanPlaylists(QString *error = nullptr) const;
     std::optional<QString> stagePlaylist(const QString &name, const QStringList &members,
                                          const QString &replace = {},

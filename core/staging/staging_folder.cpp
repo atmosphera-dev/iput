@@ -549,17 +549,21 @@ bool StagingFolder::writeLastSync(const LastSyncRecord &record, QString *error) 
     return true;
 }
 
-std::optional<StagingSnapshot> StagingFolder::scan(QString *error) const {
-    const auto device = readDevice(error);
-    if (!device)
-        return std::nullopt;
-    StagingSnapshot result;
-    const QDir dir(m_root);
+namespace {
+
+struct StagingScanEntry {
+    QFileInfo file;
+    QString relative;
+    MediaKind kind;
+};
+
+std::optional<QList<StagingScanEntry>> stagingScanEntries(const QDir &dir, QString *error) {
+    QList<StagingScanEntry> entries;
     for (const auto &name : {u"Music"_s, u"Music Videos"_s}) {
         const QFileInfo typed(dir.filePath(name));
         if (!typed.exists() && !typed.isSymLink())
             continue;
-        const auto files = safeDirectory(m_root, name, false)
+        const auto files = safeDirectory(dir.absolutePath(), name, false)
                                ? detail::listLocalFiles(typed.absoluteFilePath())
                                : std::nullopt;
         if (!files) {
@@ -570,22 +574,48 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error) const {
             const QFileInfo info(path);
             const auto relative = dir.relativeFilePath(path);
             const auto kind = mediaKindForStagingPath(relative);
-            if (!kind || sidecarOrPlaylist(info))
-                continue;
-            const auto hash = sha256File(path);
-            if (hash.isEmpty()) {
-                fail(error, u"Cannot fingerprint staging file: "_s + relative);
-                return std::nullopt;
-            }
-            auto probed = m_media.readers.probe(path);
-            probed.inputPath = path;
-            result.insert(relative, {hash, quint64(info.size()), probed.durationMs, true,
-                                     mediaProblem(probed, *kind)});
+            if (kind && !sidecarOrPlaylist(info))
+                entries.append({info, relative, *kind});
         }
+    }
+    return entries;
+}
+
+} // namespace
+
+std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportScan &report) const {
+    const auto device = readDevice(error);
+    if (!device)
+        return std::nullopt;
+    const auto entries = stagingScanEntries(QDir(m_root), error);
+    if (!entries)
+        return std::nullopt;
+    StagingSnapshot result;
+    ScanProgress progress{0, quint32(entries->size()), {}};
+    for (const auto &[file, relative, kind] : *entries) {
+        if (report) {
+            progress.currentItem = file.fileName();
+            report(progress);
+        }
+        const auto path = file.filePath();
+        const auto hash = sha256File(path);
+        if (hash.isEmpty()) {
+            fail(error, u"Cannot fingerprint staging file: "_s + relative);
+            return std::nullopt;
+        }
+        auto probed = m_media.readers.probe(path);
+        probed.inputPath = path;
+        result.insert(relative, {hash, quint64(file.size()), probed.durationMs, true,
+                                 mediaProblem(probed, kind)});
+        ++progress.itemsDone;
     }
     if (readDevice(error) != device) {
         fail(error, u"Staging directory changed while scanning"_s);
         return std::nullopt;
+    }
+    if (report) {
+        progress.currentItem.clear();
+        report(progress);
     }
     return result;
 }

@@ -154,6 +154,29 @@ private slots:
         QVERIFY(!StagingFolder(dir.filePath(u"gone"_s)).scan());
     }
 
+    void scanProgress() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkpath(u"Music"_s));
+        QVERIFY(writeFile(dir.filePath(u"Music/a.mp3"_s), "song"));
+        QVERIFY(writeFile(dir.filePath(u"Music/b.mp3"_s), "song"));
+        QVERIFY(writeFile(dir.filePath(u"Music/cover.jpg"_s), "not media"));
+        QList<ScanProgress> progress;
+        const StagingFolder stage(dir.path(), {{fakeProbe, fakeTags}, {}});
+        QVERIFY(stage.initialize(device));
+        const auto snapshot = stage.scan(nullptr, [&](const ScanProgress &p) { progress << p; });
+        QVERIFY(snapshot);
+        QCOMPARE(snapshot->size(), 2);
+        QCOMPARE(progress.size(), 3);
+        for (qsizetype i = 0; i < progress.size(); ++i) {
+            QCOMPARE(progress[i].itemsDone, quint32(i));
+            QCOMPARE(progress[i].itemsTotal, 2);
+        }
+        QCOMPARE(progress[0].currentItem, u"a.mp3"_s);
+        QCOMPARE(progress[1].currentItem, u"b.mp3"_s);
+        QVERIFY(progress.last().currentItem.isEmpty());
+    }
+
     void stageAndSaveWithoutSourceEdits() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
