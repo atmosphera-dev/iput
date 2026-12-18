@@ -35,7 +35,7 @@ add_subdirectory(tools)
 add_subdirectory(data)
 
 include(GNUInstallDirs)
-install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/iput")
+install(FILES LICENSE LICENSES/MIT-tabler-icons.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/iput")
 
 if(BUILD_TESTING)
     add_subdirectory(tests)

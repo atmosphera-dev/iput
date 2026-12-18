@@ -131,6 +131,7 @@ QtObject {
     readonly property real offlineOpacity: 0.45 // .frow.offl
     readonly property real staleOpacity: 0.55 // .meter.stale
     readonly property int icon: 20 // .icon, .frow svg
+    readonly property int artPlaceholderSize: 28
     readonly property int tabIcon: 18 // .tab svg, .st .b
     readonly property int markerIcon: 16 // .st svg.f
     readonly property int tabMiniWidth: 14 // .tab svg.m
