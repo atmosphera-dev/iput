@@ -38,6 +38,15 @@ add_test(NAME iput-local-file COMMAND tst_local_file)
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 
+if(DBUS_RUN_SESSION)
+    add_executable(tst_portal_chooser tst_portal_chooser.cpp ../app/portal-chooser.h ../app/portal-chooser.cpp)
+    set_target_properties(tst_portal_chooser PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_portal_chooser PRIVATE "${PROJECT_SOURCE_DIR}/app")
+    target_link_libraries(tst_portal_chooser PRIVATE Qt6::DBus Qt6::Qml Qt6::Test)
+    add_test(NAME iput-portal-chooser COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- $<TARGET_FILE:tst_portal_chooser>)
+    set_tests_properties(iput-portal-chooser PROPERTIES TIMEOUT 30)
+endif()
+
 if(DBUS_RUN_SESSION AND IPUT_DBUS_QML_IMPORT_DIR)
     foreach(state IN ITEMS idle syncing disconnected backup)
         add_test(NAME iput-app-cold-load-${state}

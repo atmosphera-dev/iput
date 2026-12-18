@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Controls.impl as Impl
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import IPut.App
 
@@ -12,6 +11,7 @@ OverlayDialog {
     required property bool currentSelection
     property var initial: null
     property url pickedCover: ""
+    property int coverRequest: 0
     readonly property string coverPath: LocalFile.path(pickedCover)
     readonly property url currentCover: initial?.image ?? ""
     readonly property bool showSongFields: initial?.showTrackNumber === true
@@ -59,7 +59,10 @@ OverlayDialog {
         if (!currentSelection && visible)
             close()
     }
-    onAboutToHide: picker.close()
+    onAboutToHide: {
+        if (coverRequest !== 0)
+            PortalChooser.cancel(coverRequest)
+    }
 
     component FieldLabel: Label {
         color: Theme.ink
@@ -174,9 +177,15 @@ OverlayDialog {
                 ActionButton {
                     Layout.alignment: Qt.AlignLeft
                     text: editor.initial?.chooseCoverLabel ?? ""
-                    onClicked: picker.open()
+                    enabled: editor.currentSelection && !PortalChooser.busy
+                    onClicked: editor.coverRequest = PortalChooser.chooseImage(text)
                 }
             }
+        }
+        OperationNotices {
+            Layout.columnSpan: 2
+            Layout.fillWidth: true
+            modelSource: IputBus.notices
         }
     }
 
@@ -204,13 +213,24 @@ OverlayDialog {
         }
     }
 
-    FileDialog {
-        id: picker
-        title: editor.initial?.chooseCoverLabel ?? ""
-        nameFilters: ["JPEG and PNG images (*.jpg *.jpeg *.png *.JPG *.JPEG *.PNG)"]
-        onAccepted: {
+    Connections {
+        target: PortalChooser
+        function onImageChosen(requestId: int, path: string) {
+            if (requestId !== editor.coverRequest)
+                return
+            editor.coverRequest = 0
             if (editor.visible && editor.currentSelection)
-                editor.pickedCover = selectedFile
+                editor.pickedCover = LocalFile.fromPath(path)
+        }
+        function onFailed(requestId: int, message: string) {
+            if (requestId === editor.coverRequest) {
+                editor.coverRequest = 0
+                IputBus.notify(editor.initial?.chooseCoverLabel ?? "Choose cover image", message)
+            }
+        }
+        function onCancelled(requestId: int) {
+            if (requestId === editor.coverRequest)
+                editor.coverRequest = 0
         }
     }
 }

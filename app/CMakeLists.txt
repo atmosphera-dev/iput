@@ -35,7 +35,7 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/IPut/App"
     IMPORT_PATH "${CMAKE_BINARY_DIR}"
     QML_FILES ${qml_files}
-    SOURCES app-icon.h app-icon.cpp local-file.h)
+    SOURCES app-icon.h app-icon.cpp local-file.h portal-chooser.h portal-chooser.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork} assets/header-ipod-1x.png assets/header-ipod-2x.png data/eoe-colors.json)

@@ -2,14 +2,32 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import IPut.App
 
 RowLayout {
     id: control
     required property ItemView folders
+    property int requestId: 0
+    property string owner: ""
+    readonly property bool canChoose: visible && folders.ready
+    readonly property bool currentSession: canChoose && owner !== "" && owner === IputBus.owner
     spacing: Theme.gap
+
+    function chooseFolder() {
+        owner = IputBus.owner
+        if (currentSession)
+            requestId = PortalChooser.chooseFolder("Add folder...")
+    }
+
+    onCurrentSessionChanged: {
+        if (!currentSession && requestId !== 0)
+            PortalChooser.cancel(requestId)
+    }
+    Component.onDestruction: {
+        if (requestId !== 0)
+            PortalChooser.cancel(requestId)
+    }
 
     ActionButton {
         text: "Add folder..."
@@ -17,12 +35,8 @@ RowLayout {
         foreground: Theme.skyInk
         edge: Theme.accentLine
         font.bold: true
-        enabled: control.folders.ready && !chooser.visible
-        onClicked: {
-            chooser.owner = IputBus.owner
-            if (chooser.currentSession)
-                chooser.open()
-        }
+        enabled: control.canChoose && !PortalChooser.busy
+        onClicked: control.chooseFolder()
     }
     ComboBox {
         id: kind
@@ -33,21 +47,26 @@ RowLayout {
         font.pixelSize: Theme.labelSize
         Accessible.name: "Video kind for the new folder"
         model: ["Music videos", "Movies"]
-        enabled: control.folders.ready && !chooser.visible
+        enabled: control.canChoose && control.requestId === 0
     }
-    FolderDialog {
-        id: chooser
-        title: "Add folder..."
-        property string owner: ""
-        readonly property bool currentSession: control.visible && control.folders.ready
-                                               && owner !== "" && owner === IputBus.owner
-        onCurrentSessionChanged: {
-            if (!currentSession && visible)
-                close()
+    Connections {
+        target: PortalChooser
+        function onFolderChosen(requestId: int, path: string) {
+            if (requestId !== control.requestId)
+                return
+            control.requestId = 0
+            if (control.currentSession)
+                control.folders.addFolder(path, kind.currentIndex === 1 ? "movies" : "music-videos")
         }
-        onAccepted: {
-            if (currentSession)
-                control.folders.addFolder(LocalFile.path(selectedFolder), kind.currentIndex === 1 ? "movies" : "music-videos")
+        function onFailed(requestId: int, message: string) {
+            if (requestId === control.requestId) {
+                control.requestId = 0
+                IputBus.notify("Add library folder", message)
+            }
+        }
+        function onCancelled(requestId: int) {
+            if (requestId === control.requestId)
+                control.requestId = 0
         }
     }
 }
