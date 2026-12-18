@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.1] - 2026-12-17
+
+### Fix
+
+Fixed the real-hardware cold-connect stall where `iput-app` waited behind staging scans, initial backup, and full-frame video decoding before opening. `PlugAction::OpenIPut` now launches the GUI immediately on connect, `BrowseStaging` returns cached snapshots without blocking while background work runs, video cadence inspection uses non-decoding container packet timestamps backed by a persistent `(path, size, mtimeMs)` SQLite probe cache, and backup/verification/scan jobs report live byte and item progress directly in the app header and sidebar.
+
+- Use container packet timestamps and a persistent SQLite probe cache (`ce996fc`)
+- Report live byte and item progress during initial backup, verification, and staging scan (`5f877fc`)
+- Launch GUI immediately on iPod connect, return non-blocking `BrowseStaging` snapshots, and publish background progress (`78205df`)
+- Display live background progress strip in `DeviceView` for backup and preparation (`e39038e`)
+
+### Feature
+
+Unified all UI icons on Tabler Icons (with MIT license attribution), tightened the device header into a 104 px full-bleed layout with side-by-side icon-only `Sync`/`Eject` buttons and right-aligned free-space summary, switched row actions to square icon buttons with tooltips, replaced the `"On this iPod"` tab heading with a checkbox icon and vertical divider, and added end-to-end device battery charge reporting (`core` sysfs reader, D-Bus properties, CLI, and header indicator).
+
+- Switch all UI chrome, status, and missing-cover icons to Tabler Icons (`9e45e72`)
+- Use square Tabler icon buttons with tooltips for staging row actions (`866101b`)
+- Move free-space headline under the storage bar on the right and replace `"On this iPod"` with a checkbox icon and vertical divider (`ec023c7`)
+- Make `Sync` and `Eject` side-by-side square icon buttons (`271ad38`)
+- Adopt the 104 px compact full-bleed device header with swappable 1x/2x artwork (`f6cbe34`)
+- Add device battery charge sysfs reader, D-Bus properties, and presentation (`fc02e81`)
+- Show compact device battery charge indicator beside the device name in the header (`23d6d8e`)
+
 ## [0.1.0] - 2026-12-16
 
 ### Feature
