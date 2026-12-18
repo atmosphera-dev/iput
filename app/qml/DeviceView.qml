@@ -28,26 +28,46 @@ ColumnLayout {
         Layout.fillWidth: true
         implicitHeight: band.implicitHeight
         color: Theme.canvas
+        clip: true
         ColumnLayout {
             id: band
             anchors.fill: parent
             spacing: Theme.zero
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: Theme.smallGap
+                Layout.topMargin: screen.device === null ? Theme.smallGap : Theme.zero
                 Layout.leftMargin: Theme.contentInset
                 Layout.rightMargin: Theme.contentInset
                 spacing: Theme.bandGap
-                IpodDrawing {
+                Image {
+                    id: artwork
                     visible: screen.device !== null
-                    Layout.alignment: Qt.AlignBottom
-                    Layout.preferredHeight: Theme.compactDiagramHeight
-                    statusText: screen.device?.statusText ?? ""
-                    bodyColor: screen.device && screen.device.bodyColor ? screen.device.bodyColor : Theme.sky
-                    wheelColor: screen.device && screen.device.wheelColor ? screen.device.wheelColor : Theme.wheel
-                    accentColor: screen.accent
-                    connection: screen.device ? screen.device.connectionState : "disconnected"
-                    progress: screen.device ? screen.device.syncProgress : Theme.zero
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: Theme.headerArtworkWidth
+                    Layout.preferredHeight: Theme.headerArtworkHeight
+                    source: Theme.assets + (Screen.devicePixelRatio >= 1.5 ? "header-ipod-2x.png" : "header-ipod-1x.png")
+                    fillMode: Image.PreserveAspectFit
+                    mipmap: false
+                    smooth: true
+
+                    readonly property string statusText: screen.device?.statusText ?? ""
+                    activeFocusOnTab: statusText !== ""
+                    Accessible.role: Accessible.Graphic
+                    Accessible.description: statusText
+                    Accessible.ignored: statusText === ""
+                    HoverHandler { id: artworkHover; enabled: artwork.statusText !== "" }
+                    ToolTip.visible: statusText !== "" && (artworkHover.hovered || activeFocus)
+                    ToolTip.text: statusText
+                    ToolTip.delay: 350
+
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: artwork.activeFocus
+                        color: Theme.clear
+                        border.color: Theme.orange
+                        border.width: Theme.outlineWidth
+                        radius: Theme.buttonRadius
+                    }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -166,7 +186,9 @@ ColumnLayout {
                     }
                 }
             }
+            Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
             ColumnLayout {
+                id: backgroundProgress
                 visible: screen.device?.showBackgroundProgress ?? false
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.contentInset
@@ -191,7 +213,12 @@ ColumnLayout {
                     animated: true
                 }
             }
-            Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+            Rectangle {
+                visible: backgroundProgress.visible
+                Layout.fillWidth: true
+                implicitHeight: Theme.ruleWidth
+                color: Theme.rule
+            }
         }
     }
 

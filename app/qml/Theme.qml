@@ -97,7 +97,8 @@ QtObject {
     readonly property int legendGap: 21 // .legend
     readonly property int toolWidth: 132 // .band
     readonly property int diagramHeight: 226 // .diagram
-    readonly property int compactDiagramHeight: 164
+    readonly property int headerArtworkWidth: 84
+    readonly property int headerArtworkHeight: 104
     readonly property int footerBodyHeight: 34
     readonly property int previewHeight: 262 // .preview .diagram
     readonly property int diagramWidthUnits: 140 // #dia-plugged viewBox
