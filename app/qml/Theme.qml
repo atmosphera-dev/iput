@@ -138,6 +138,7 @@ QtObject {
     readonly property int tabMiniHeight: 22 // .tab svg.m
     readonly property int pickerMiniWidth: 16 // .hbtn .mini
     readonly property int pickerMiniHeight: 26 // .hbtn .mini
+    readonly property int pickerMaxWidth: 280
     readonly property int rowPadding: 12 // .row, .st, .tab
     readonly property int rowGap: 16 // .row
     readonly property int rowRadius: 6 // .row.hov

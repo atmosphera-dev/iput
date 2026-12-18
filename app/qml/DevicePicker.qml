@@ -11,6 +11,8 @@ ColumnLayout {
     required property var devices
     signal picked(string path)
     property bool expanded: false
+    Layout.maximumWidth: Theme.pickerMaxWidth
+    Layout.preferredWidth: Math.min(implicitWidth, Theme.pickerMaxWidth)
     spacing: Theme.smallGap
 
     function close() {
@@ -20,7 +22,7 @@ ColumnLayout {
 
     Text {
         Layout.alignment: Qt.AlignLeft
-        text: "Adding to"
+        text: "Adding to:"
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.labelSize
@@ -44,7 +46,9 @@ ColumnLayout {
             }
             Text {
                 Layout.fillWidth: true
+                Layout.minimumWidth: Theme.zero
                 text: trigger.text
+                textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: Theme.ink
                 font: trigger.font

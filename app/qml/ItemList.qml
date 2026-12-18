@@ -10,7 +10,6 @@ ColumnLayout {
     required property ItemView items
     property color accent: Theme.sky
     property string summaryRight: items.plan
-    property bool showEmptyMessage: true
     property alias footerActions: footer.actions
     property alias notices: noticeStack.data
     signal saveRequested(string itemId)
@@ -47,7 +46,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: title !== "" || description !== ""
         title: browser.items.readError
-        description: title === "" && browser.showEmptyMessage && browser.items.loaded && !browser.items.hasRows
+        description: title === "" && browser.items.loaded && !browser.items.hasRows
                      ? "Nothing here yet." : ""
     }
     ListView {

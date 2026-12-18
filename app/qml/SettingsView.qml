@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Controls.impl as Impl
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import IPut.App
 
@@ -450,11 +449,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 title: screen.folders.readError
                 description: screen.folders.loaded && !screen.folders.hasRows ? "No library folders yet." : ""
-                action: ActionButton {
-                    text: "Add folder..."
-                    enabled: screen.folders.ready
-                    onClicked: folderDialog.chooseFolder()
-                }
+                action: AddFolderControl { folders: screen.folders }
             }
             Repeater {
                 model: screen.folders.rows
@@ -480,28 +475,6 @@ ColumnLayout {
                     ]
                 }
             }
-        }
-    }
-    FolderDialog {
-        id: folderDialog
-        title: "Add folder..."
-        property string owner: ""
-        readonly property bool currentSession: owner !== "" && owner === IputBus.owner && screen.folders.ready
-
-        function chooseFolder() {
-            owner = IputBus.owner
-            if (currentSession)
-                open()
-        }
-
-        onCurrentSessionChanged: {
-            if (!currentSession && visible)
-                close()
-        }
-        onAccepted: {
-            if (currentSession)
-                screen.folders.addFolder(decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, "")),
-                                         "music-videos")
         }
     }
 }
