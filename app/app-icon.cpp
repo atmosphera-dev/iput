@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app-icon.h"
+#include "desktop-entry.h"
 #include "iput-dbus-contract.h"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,39 +14,90 @@
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <algorithm>
+#include <filesystem>
 
 namespace iput::app {
 using namespace Qt::StringLiterals;
 
-QString iconResourcePath(const QString &style, Qt::ColorScheme scheme, int size) {
-    if ((style != u"plastic" && style != u"neon" && style != u"drawing") ||
-        std::ranges::find(iconSizes, size) == iconSizes.end())
+namespace {
+QString variant(const QString &style, Qt::ColorScheme scheme) {
+    if (style != u"plastic" && style != u"neon" && style != u"drawing")
         return {};
     const auto theme = scheme == Qt::ColorScheme::Dark ? u"dark"_s : u"light"_s;
-    return u":/iput/icons/%1-%2/%3.png"_s.arg(style, theme).arg(size);
+    return style + u'-' + theme;
+}
+
+// Replace in place atomically, and leave identical files (and their mtimes) alone.
+IconFileUpdate updateFile(const QByteArray &bytes, const QString &destination) {
+    {
+        QFile current(destination);
+        if (current.open(QIODevice::ReadOnly) && current.readAll() == bytes &&
+            current.error() == QFileDevice::NoError)
+            return IconFileUpdate::Unchanged;
+    }
+    if (!QDir().mkpath(QFileInfo(destination).absolutePath()))
+        return IconFileUpdate::Failed;
+    QSaveFile file(destination);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit()
+               ? IconFileUpdate::Updated
+               : IconFileUpdate::Failed;
+}
+
+IconFileUpdate updateLauncherIcon(const QString &source, const QString &destination) {
+    QFile input(source);
+    if (!input.open(QIODevice::ReadOnly))
+        return IconFileUpdate::Failed;
+    const auto bytes = input.readAll();
+    if (bytes.isEmpty() || input.error() != QFileDevice::NoError)
+        return IconFileUpdate::Failed;
+    return updateFile(bytes, destination);
+}
+
+void touchHicolor(const QString &dataHome) {
+    const auto path = dataHome + u"/icons/hicolor"_s;
+    std::error_code error;
+    std::filesystem::last_write_time(QFile::encodeName(path).constData(),
+                                     std::filesystem::file_time_type::clock::now(), error);
+    if (error)
+        qWarning().noquote() << "Could not update the hicolor directory timestamp:" << path;
+}
+
+void broadcastIconChanged(const QString &name) {
+    auto message = QDBusMessage::createSignal(u"/org/atmosphera/IconResolver"_s,
+                                              u"org.atmosphera.IconResolver"_s, u"IconChanged"_s);
+    message << name;
+    QDBusConnection::sessionBus().send(message);
+}
+} // namespace
+
+QString iconResourcePath(const QString &style, Qt::ColorScheme scheme, int size) {
+    const auto set = variant(style, scheme);
+    if (set.isEmpty() || std::ranges::find(iconSizes, size) == iconSizes.end())
+        return {};
+    return u":/iput/icons/%1/%2.png"_s.arg(set).arg(size);
 }
 
 QString launcherIconPath(const QString &dataHome, const QString &appId, int size) {
     return u"%1/icons/hicolor/%2x%2/apps/%3.png"_s.arg(dataHome, QString::number(size), appId);
 }
 
-// Replace in place atomically, and leave identical files (and their mtimes) alone.
-static bool updateLauncherIcon(const QString &source, const QString &destination) {
-    QFile input(source);
-    if (!input.open(QIODevice::ReadOnly))
-        return false;
-    const auto bytes = input.readAll();
-    if (bytes.isEmpty() || input.error() != QFileDevice::NoError)
-        return false;
-    {
-        QFile current(destination);
-        if (current.open(QIODevice::ReadOnly) && current.readAll() == bytes)
-            return true;
-    }
-    if (!QDir().mkpath(QFileInfo(destination).absolutePath()))
-        return false;
-    QSaveFile file(destination);
-    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+QString variantIconName(const QString &appId, const QString &style, Qt::ColorScheme scheme) {
+    const auto set = variant(style, scheme);
+    return set.isEmpty() ? QString() : appId + u'-' + set;
+}
+
+QString userDesktopEntryPath(const QString &dataHome, const QString &appId) {
+    return u"%1/applications/%2.desktop"_s.arg(dataHome, appId);
+}
+
+QByteArray renderDesktopEntry(const QString &appId, const QString &iconName) {
+    return QByteArray(desktopEntryTemplate)
+        .replace("@IPUT_DESKTOP_ICON@", (iconName.isEmpty() ? appId : iconName).toUtf8());
+}
+
+IconFileUpdate updateUserDesktopEntry(const QString &dataHome, const QString &appId,
+                                      const QString &iconName) {
+    return updateFile(renderDesktopEntry(appId, iconName), userDesktopEntryPath(dataHome, appId));
 }
 
 AppIcon::AppIcon(QObject *parent) : QObject(parent) {
@@ -74,13 +128,30 @@ void AppIcon::updateIcons() {
     const auto scheme = qGuiApp->styleHints()->colorScheme();
     const auto appId = QString::fromLatin1(iput::dbus::App);
     const auto dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const auto iconName = variantIconName(appId, m_style, scheme);
+    bool changed = false;
+    if (!dataHome.isEmpty()) {
+        const auto result = updateUserDesktopEntry(dataHome, appId, iconName);
+        if (result == IconFileUpdate::Failed)
+            qWarning().noquote() << "Could not update the desktop entry:"
+                                 << userDesktopEntryPath(dataHome, appId);
+        changed = result == IconFileUpdate::Updated;
+    }
     QIcon windowIcon;
     for (const auto size : iconSizes) {
         const auto path = iconResourcePath(m_style, scheme, size);
         windowIcon.addFile(path, QSize(size, size));
-        if (!dataHome.isEmpty() &&
-            !updateLauncherIcon(path, launcherIconPath(dataHome, appId, size)))
-            qWarning().noquote() << "Could not update the launcher icon:" << path;
+        if (!dataHome.isEmpty()) {
+            const auto result = updateLauncherIcon(path, launcherIconPath(dataHome, appId, size));
+            if (result == IconFileUpdate::Failed)
+                qWarning().noquote() << "Could not update the launcher icon:" << path;
+            changed |= result == IconFileUpdate::Updated;
+        }
+    }
+    if (changed) {
+        touchHicolor(dataHome);
+        broadcastIconChanged(appId);
+        broadcastIconChanged(iconName);
     }
     qGuiApp->setWindowIcon(windowIcon);
     if (m_window)

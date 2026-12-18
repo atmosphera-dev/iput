@@ -39,13 +39,16 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork} assets/header-ipod-1x.png assets/header-ipod-2x.png data/eoe-colors.json)
-target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(iput-app PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::QuickControls2)
 
 set(icon_dir "${PROJECT_SOURCE_DIR}/data/icons")
 foreach(size IN ITEMS 16 32 48 64 128 256 512)
-    foreach(set IN ITEMS plastic-light plastic-dark neon-light neon-dark drawing-light drawing-dark)
-        list(APPEND app_icons "${icon_dir}/${set}/${size}.png")
+    foreach(variant IN ITEMS plastic-light plastic-dark neon-light neon-dark drawing-light drawing-dark)
+        list(APPEND app_icons "${icon_dir}/${variant}/${size}.png")
+        install(FILES "${icon_dir}/${variant}/${size}.png"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps"
+            RENAME "${IPUT_APP_ID}-${variant}.png")
     endforeach()
     install(FILES "${icon_dir}/plastic-light/${size}.png"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps"
@@ -55,7 +58,10 @@ qt_add_resources(iput-app app-icons PREFIX /iput/icons BASE "${icon_dir}" FILES 
 install(FILES "${icon_dir}/plastic-light/1024.png"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/iput/icons" RENAME "${IPUT_APP_ID}.png")
 
+set(IPUT_DESKTOP_ICON "${IPUT_APP_ID}")
 configure_file(org.iput.IPut.desktop "${IPUT_APP_ID}.desktop" @ONLY)
+file(READ org.iput.IPut.desktop iput_desktop_entry)
+configure_file(desktop-entry.h.in desktop-entry.h @ONLY)
 configure_file(org.iput.IPut.service "${IPUT_APP_ID}.service" @ONLY)
 install(TARGETS iput-app RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${IPUT_APP_ID}.desktop"

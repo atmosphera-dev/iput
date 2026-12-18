@@ -25,8 +25,9 @@ add_iput_core_test(gpod_roundtrip)
 
 add_executable(tst_app_icon tst_app_icon.cpp ../app/app-icon.h ../app/app-icon.cpp)
 set_target_properties(tst_app_icon PROPERTIES AUTOMOC ON)
-target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app")
-target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::Quick Qt6::Test)
+target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app" "${PROJECT_BINARY_DIR}/app")
+target_compile_definitions(tst_app_icon PRIVATE IPUT_TEST_DESKTOP_ENTRY="${PROJECT_BINARY_DIR}/app/org.iput.IPut.desktop")
+target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::Test)
 add_test(NAME iput-app-icon COMMAND tst_app_icon)
 
 add_executable(tst_local_file tst_local_file.cpp ../app/local-file.h)
