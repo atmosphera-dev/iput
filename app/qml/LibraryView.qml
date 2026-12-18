@@ -12,6 +12,7 @@ ColumnLayout {
     property string targetPath: ""
     readonly property Device targetDevice: IputBus.deviceAt(targetPath) ?? defaultDevice
     property string tab: "albums"
+    readonly property bool noFolders: folders.loaded && !folders.hasRows
     readonly property color accent: targetDevice && targetDevice.accentColor ? targetDevice.accentColor : Theme.sky
     spacing: Theme.zero
 
@@ -85,10 +86,16 @@ ColumnLayout {
         offlineVideos: videos.offline
         onPicked: key => screen.tab = key
     }
+    EmptyState {
+        Layout.fillWidth: true
+        visible: screen.noFolders
+        description: "No library folders yet."
+    }
     ItemList {
         Layout.fillWidth: true
         Layout.fillHeight: true
         items: libraryItems
+        showEmptyMessage: !screen.noFolders
         accent: screen.accent
         summaryRight: screen.tab === "albums" && libraryItems.hasRows && !libraryItems.groupTitle
                       ? "Sorted by artist" : ""

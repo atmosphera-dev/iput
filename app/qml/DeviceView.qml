@@ -122,9 +122,10 @@ ColumnLayout {
                         Item { Layout.fillWidth: true; Layout.preferredWidth: Theme.zero }
                     }
                     Text {
-                        visible: !screen.hasStorage
+                        visible: !screen.hasStorage && !backgroundProgress.visible && text !== ""
                         Layout.fillWidth: true
-                        text: "No iPods yet."
+                        text: screen.device === null ? "No iPods yet." : screen.device.shortStatus
+                        textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: Theme.ink
                         font.family: Theme.fontFamily

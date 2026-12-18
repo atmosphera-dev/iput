@@ -10,6 +10,7 @@ ColumnLayout {
     required property ItemView items
     property color accent: Theme.sky
     property string summaryRight: items.plan
+    property bool showEmptyMessage: true
     property alias footerActions: footer.actions
     property alias notices: noticeStack.data
     signal saveRequested(string itemId)
@@ -42,21 +43,12 @@ ColumnLayout {
             font.bold: true
         }
     }
-    Text {
-        Layout.leftMargin: Theme.contentInset
-        visible: text !== ""
-        text: browser.items.readError
-        color: Theme.ink
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.bodySize
-    }
-    Text {
-        Layout.leftMargin: Theme.contentInset
-        visible: browser.items.loaded && !browser.items.hasRows
-        text: "Nothing here yet."
-        color: Theme.muted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.bodySize
+    EmptyState {
+        Layout.fillWidth: true
+        visible: title !== "" || description !== ""
+        title: browser.items.readError
+        description: title === "" && browser.showEmptyMessage && browser.items.loaded && !browser.items.hasRows
+                     ? "Nothing here yet." : ""
     }
     ListView {
         id: view

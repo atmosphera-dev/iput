@@ -446,28 +446,15 @@ ColumnLayout {
             id: folderForm
             width: folderScroll.availableWidth
             spacing: Theme.gap
-            ActionButton {
-                Layout.leftMargin: Theme.contentInset
-                Layout.topMargin: Theme.bandTop
-                text: "Add folder..."
-                enabled: screen.folders.ready
-                onClicked: folderDialog.chooseFolder()
-            }
-            Text {
-                Layout.leftMargin: Theme.contentInset
-                visible: text !== ""
-                text: screen.folders.readError
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodySize
-                color: Theme.ink
-            }
-            Text {
-                Layout.leftMargin: Theme.contentInset
-                visible: screen.folders.loaded && !screen.folders.hasRows
-                text: "No library folders yet."
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodySize
-                color: Theme.muted
+            EmptyState {
+                Layout.fillWidth: true
+                title: screen.folders.readError
+                description: screen.folders.loaded && !screen.folders.hasRows ? "No library folders yet." : ""
+                action: ActionButton {
+                    text: "Add folder..."
+                    enabled: screen.folders.ready
+                    onClicked: folderDialog.chooseFolder()
+                }
             }
             Repeater {
                 model: screen.folders.rows
