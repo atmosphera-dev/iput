@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.h"
 #include "media/cleanup.h"
+#include "work.h"
 
 #include <QDir>
 #include <QJsonObject>
@@ -271,6 +272,27 @@ private slots:
                               {u"ItemsTotal"_s, 4u},         {u"BytesDone"_s, 6ULL},
                               {u"BytesTotal"_s, 8ULL}};
         QCOMPARE(progressText(job), u"running 75% - Song (3/4 items) (6 B/8 B)"_s);
+    }
+
+    void backgroundStatus() {
+        using enum BackgroundPhase;
+        QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Prepare)),
+                 u"Mounting iPod..."_s);
+        QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Refresh), true),
+                 u"Checking staging files"_s);
+        QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Backup)),
+                 u"Reading iPod files -- do not unplug"_s);
+        const auto copy =
+            backupJobProgress({u"copy"_s, 120, 341, 4200000000ULL, 14600000000ULL, {}});
+        const auto status = formatBackgroundProgress(copy);
+        QCOMPARE(status, u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QCOMPARE(formatBackgroundProgress(copy, true), u"Backing up iPod (4.2 GB of 14.6 GB)"_s);
+        QCOMPARE(deviceStatus(u"first-connect"_s, 120, 341, false, status), status);
+        QCOMPARE(formatBackgroundProgress(backupJobProgress({u"verify"_s, 120, 341})),
+                 u"Verifying backup (120 of 341)..."_s);
+        QCOMPARE(formatBackgroundProgress(stagingJobProgress({42, 337})),
+                 u"Checking staging files (42 of 337)..."_s);
+        QVERIFY(formatBackgroundProgress({}).isEmpty());
     }
 
     void undo() {

@@ -23,7 +23,10 @@ QString needsInfoLabel(const QList<core::InfoIssue> &issues);
 QString stagingTitle(const QString &title, const QString &path);
 QString folderDisplayPath(const QString &path);
 QVariantMap appearanceLabels();
-QString deviceStatus(const QString &state, uint done, uint total, bool shortForm = false);
+struct Progress;
+QString formatBackgroundProgress(const Progress &progress, bool shortForm = false);
+QString deviceStatus(const QString &state, uint done, uint total, bool shortForm = false,
+                     const QString &background = {});
 QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,
                     uint copying, bool disconnected, double conversionProgress = -1.0);
 QString accentColor(const QString &body, const QString &wheel, const QString &choice);

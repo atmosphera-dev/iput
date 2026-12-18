@@ -402,7 +402,8 @@ bool hasVerifiedInitialBackup(const QString &id, const QString &verifiedId) {
 }
 
 Result initialBackupGate(const QString &root, const QString &id, QString &verifiedId,
-                         BackupSizes &sizes, bool reverify, const std::atomic_bool &cancel) {
+                         BackupSizes &sizes, bool reverify, const std::atomic_bool &cancel,
+                         const ReportBackup &report) {
     if (cancel.load())
         return cancelled();
     if (!validBackupId(id) || !id.endsWith(u"-initial"_s) ||
@@ -412,7 +413,7 @@ Result initialBackupGate(const QString &root, const QString &id, QString &verifi
     }
     const auto guard = [&cancel] { return cancel.load() ? cancelled().message : QString(); };
     const auto path = QDir(root).filePath(id);
-    const auto error = reverify ? verifyInitialBackup(path, guard, &sizes)
+    const auto error = reverify ? verifyInitialBackup(path, guard, &sizes, report)
                                 : checkInitialBackupSizes(path, sizes, guard);
     if (cancel.load())
         return cancelled();
@@ -701,7 +702,7 @@ Result DeviceWork::ensureStaging(const DeviceRequest &request) {
 }
 
 Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &cancel,
-                          bool initial, QString *dest) {
+                          bool initial, QString *dest, const ReportBackup &report) {
     if (cancel.load())
         return cancelled();
     if (const auto result = checkMount(request, true); !result.ok())
@@ -724,10 +725,13 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
                     (initial ? u"-initial"_s : QString());
     const auto path = QDir(root).filePath(id);
     Result checked;
-    const auto error = createInitialBackup(mount.path(), path, m_raw, [&] {
-        checked = cancel.load() ? cancelled() : checkMount(request);
-        return checked.message;
-    });
+    const auto error = createInitialBackup(
+        mount.path(), path, m_raw,
+        [&] {
+            checked = cancel.load() ? cancelled() : checkMount(request);
+            return checked.message;
+        },
+        report);
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
@@ -738,7 +742,7 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
 }
 
 Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
-                           const std::atomic_bool &cancel) {
+                           const std::atomic_bool &cancel, const Report &report) {
     m_mount.clear();
     m_mountId = 0;
     m_verifiedInitial.clear();
@@ -793,6 +797,7 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     if (cancel.load())
         return cancelled();
     auto initial = state.value(u"InitialBackup"_s).toString();
+    const auto reportBackup = [&report](const BackupProgress &p) { report(backupJobProgress(p)); };
     out.firstConnect = initial.isEmpty() || !state.value(u"InitialImport"_s).toBool();
     auto source = initial.isEmpty() ? QString() : QDir(m_paths.backups(m_guid)).filePath(initial);
     if (initial.isEmpty() && !state.value(u"InitialImport"_s).toBool()) {
@@ -801,7 +806,7 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                     identityError.isEmpty()
                         ? u"Could not read raw SysInfoExtended for the first backup"_s
                         : identityError};
-        if (const auto result = backup(request, cancel, true, &source); !result.ok())
+        if (const auto result = backup(request, cancel, true, &source, reportBackup); !result.ok())
             return result;
         initial = QFileInfo(source).fileName();
         state.insert(u"InitialBackup"_s, initial);
@@ -810,14 +815,15 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
             return saved;
     }
     const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                            m_backupSizes, true, cancel);
+                                            m_backupSizes, true, cancel, reportBackup);
     out.initialBackupChecked = verified.code != u"Cancelled"_s;
     if (!out.initialBackupChecked)
         return verified;
     if (const auto result = ensureStaging(request); !result.ok())
         return result;
     const auto result = plan(request, out, cancel, verified.ok(),
-                             out.firstConnect && verified.ok() ? source : QString());
+                             out.firstConnect && verified.ok() ? source : QString(),
+                             [&report](const ScanProgress &p) { report(stagingJobProgress(p)); });
     if (!result.ok())
         return result;
     if (!verified.ok())
@@ -828,14 +834,12 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         if (const auto saved = m_state.save(state); !saved.ok())
             return saved;
     }
-    if (request.settings.value(u"plugAction"_s).toString(u"open"_s) == u"open"_s)
-        out.graphical =
-            attachmentPresent(request.disk, request.live) && graphicalSession(request.disk);
     return {};
 }
 
 Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
-                        const std::atomic_bool &cancel, bool import, const QString &backupPath) {
+                        const std::atomic_bool &cancel, bool import, const QString &backupPath,
+                        const ReportScan &report) {
     if (const auto result = checkMount(request); !result.ok())
         return result;
     QString error;
@@ -852,7 +856,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         return failed(error);
     m_previous = *previous;
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    const auto snapshot = m_staging->scan(&error);
+    const auto snapshot = m_staging->scan(&error, report);
     if (!snapshot)
         return failed(error);
     m_snapshot = *snapshot;
@@ -936,7 +940,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
             StagingFolder recordStore(state.value(u"StagingPath"_s).toString());
             if (!recordStore.writeLastSync(m_previous, &error))
                 return failed(error);
-            const auto rescanned = m_staging->scan(&error);
+            const auto rescanned = m_staging->scan(&error, report);
             if (!rescanned)
                 return failed(error);
             m_snapshot = *rescanned;
@@ -1201,6 +1205,10 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     if (const auto result = ensureStaging(request); !result.ok())
         return result;
     const auto operation = request.operation;
+    const ReportScan scanProgress =
+        operation == Operation::Refresh
+            ? ReportScan([&report](const ScanProgress &p) { report(stagingJobProgress(p)); })
+            : ReportScan{};
     QString error;
     Result result;
     const LibraryIndex index(m_paths.library());
@@ -1276,7 +1284,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     // Do not import in response to a local edit. In particular, undo stays valid until sync.
     if (checkMount(request).ok()) {
         const std::atomic_bool refreshCancel{false};
-        const auto refreshed = plan(request, out, refreshCancel, false);
+        const auto refreshed = plan(request, out, refreshCancel, false, {}, scanProgress);
         if (operation == Operation::Unstage && result.ok() && !refreshed.ok()) {
             qWarning().noquote() << refreshed.message;
             return result; // The move completed; the client must receive the undo token.
@@ -1284,7 +1292,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         return result.ok() ? refreshed : result;
     }
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    const auto snapshot = m_staging->scan(&error);
+    const auto snapshot = m_staging->scan(&error, scanProgress);
     if (!snapshot) {
         if (operation == Operation::Unstage && result.ok()) {
             qWarning().noquote() << error;
@@ -1693,10 +1701,50 @@ Result DeviceWork::restore(const DeviceRequest &request, const std::atomic_bool 
     return checkMount(request);
 }
 
+Progress backupJobProgress(const BackupProgress &backup) {
+    Progress result{QFileInfo(backup.currentItem).fileName(), backup.itemsDone, backup.itemsTotal,
+                    backup.bytesDone, backup.bytesTotal};
+    if (backup.phase == u"copy"_s)
+        result.phase = BackgroundPhase::CopyBackup;
+    else if (backup.phase == u"verify"_s)
+        result.phase = BackgroundPhase::VerifyBackup;
+    else if (backup.phase == u"read"_s)
+        result.phase = BackgroundPhase::ReadBackupSource;
+    if (result.phase != BackgroundPhase::VerifyBackup && backup.bytesTotal)
+        result.fraction = double(backup.bytesDone) / backup.bytesTotal;
+    return result;
+}
+
+Progress stagingJobProgress(const ScanProgress &scan) {
+    Progress result{scan.currentItem, scan.itemsDone, scan.itemsTotal};
+    result.phase = BackgroundPhase::ScanStaging;
+    return result;
+}
+
+Progress initialBackgroundProgress(Operation operation) {
+    Progress result;
+    if (operation == Operation::Prepare)
+        result.phase = BackgroundPhase::Mount;
+    else if (operation == Operation::Backup)
+        result.phase = BackgroundPhase::ReadBackupSource;
+    else if (operation == Operation::Refresh)
+        result.phase = BackgroundPhase::ScanStaging;
+    return result;
+}
+
+WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool checkGui) {
+    WorkResult out;
+    out.active = attachmentPresent(disk, live) && activeSeat(disk);
+    out.graphical = checkGui && out.active && graphicalSessionActive();
+    return out;
+}
+
 WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool &cancel,
                            const Report &report) {
     WorkResult out;
     const auto op = request.operation;
+    if (op == Operation::CheckSession)
+        return checkDeviceSession(request.disk, request.live, request.argument == u"graphical"_s);
     if (const auto result = m_state.load(); !result.ok()) {
         m_verifiedInitial.clear();
         out.properties.insert(u"HasInitialBackup"_s, false);
@@ -1706,16 +1754,12 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
     if (cancel.load())
         out.result = cancelled();
     else if (op == Operation::Prepare)
-        out.result = prepare(request, out, cancel);
-    else if (op == Operation::CheckSession) {
-        out.active = activeSeat(request.disk);
-        out.graphical = request.argument == u"graphical"_s && out.active &&
-                        attachmentPresent(request.disk, request.live) &&
-                        graphicalSession(request.disk);
-    } else if (op == Operation::Eject)
+        out.result = prepare(request, out, cancel, report);
+    else if (op == Operation::Eject)
         out.result = ejectDevice(request.disk, request.live);
     else if (op == Operation::Backup)
-        out.result = backup(request, cancel, false);
+        out.result = backup(request, cancel, false, nullptr,
+                            [&report](const BackupProgress &p) { report(backupJobProgress(p)); });
     else if (op == Operation::Restore) {
         out.result = restore(request, cancel);
         out.undoExpired = m_undo.isEmpty();

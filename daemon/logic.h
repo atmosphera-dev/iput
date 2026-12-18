@@ -46,6 +46,7 @@ QString problemCode(core::SyncProblemKind kind);
 Rows problemRows(const core::SyncPlan &plan, bool hasIdentity);
 core::PlugBehavior plannedPlugBehavior(core::PlugAction action, bool graphical,
                                        const Rows &problems, bool firstConnect);
+bool shouldOpenAppImmediately(core::PlugAction action, bool graphical, bool alreadyOpenedForAttach);
 
 enum class JobState { Queued, Running, Done, Failed, Cancelled };
 bool canTransition(JobState from, JobState to);

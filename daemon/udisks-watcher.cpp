@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
+#include <algorithm>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -234,9 +235,7 @@ bool activeSeat(const Disk &disk) {
     return !activeSession(disk).isEmpty();
 }
 
-bool graphicalSession(const Disk &disk) {
-    if (!activeSeat(disk))
-        return false;
+bool graphicalSessionActive() {
     const auto bus = QDBusConnection::sessionBus();
     const auto root = u"/org/freedesktop/systemd1"_s;
     const auto mgr = systemd + u".Manager"_s;
@@ -560,7 +559,9 @@ void UdisksWatcher::refresh() {
 }
 
 bool UdisksWatcher::discovering() const {
-    return m_pending || m_dirty;
+    return m_pending || m_dirty ||
+           std::any_of(m_probes.cbegin(), m_probes.cend(),
+                       [](const Probe &p) { return !p.done && !p.disk.filesystem.isEmpty(); });
 }
 
 void UdisksWatcher::setAvailable(bool available) {
@@ -615,7 +616,7 @@ void UdisksWatcher::finishSnapshot(quint64 generation, const QString &owner,
     }
     if (m_dirty)
         refresh();
-    else
+    else if (!discovering())
         emit settled();
 }
 

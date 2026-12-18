@@ -41,6 +41,7 @@ signals:
 private:
     void publishProgressText();
     JobState m_state = JobState::Queued;
+    QString m_backgroundText;
     std::function<void()> m_activity;
 };
 

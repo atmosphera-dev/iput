@@ -25,7 +25,8 @@ struct Disk {
 
 using Attachment = std::shared_ptr<std::atomic_bool>;
 bool activeSeat(const Disk &disk);
-bool graphicalSession(const Disk &disk);
+// Call only after verifying that the user's session is active on the device's seat.
+bool graphicalSessionActive();
 bool attachmentPresent(const Disk &disk, const Attachment &live);
 QString mountDevice(const Disk &disk, const Attachment &live, QString *error);
 bool matchesMount(const Disk &disk, const QString &mount);

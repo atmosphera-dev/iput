@@ -54,6 +54,7 @@ private:
     void pendingCalls(int delta);
     void decideIdle();
     void inventorySettled();
+    bool m_loadedStaging = false;
     void idleTimeout();
 
     Paths m_paths;

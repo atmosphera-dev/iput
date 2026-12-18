@@ -33,6 +33,8 @@ private slots:
     void configuredRecognition();
     void problems();
     void plannedPlugAction();
+    void immediateOpenDecision();
+    void backgroundProgressProperties();
     void jobTransitions();
     void jobResultProperties();
     void deviceTransitions();
@@ -60,6 +62,40 @@ private slots:
     void stagingCleanupAndEditJobs();
     void offlineRemovalSummary();
 };
+
+void LogicTest::immediateOpenDecision() {
+    QVERIFY(shouldOpenAppImmediately(PlugAction::OpenIPut, true, false));
+    QVERIFY(!shouldOpenAppImmediately(PlugAction::OpenIPut, false, false));
+    QVERIFY(!shouldOpenAppImmediately(PlugAction::OpenIPut, true, true));
+    QVERIFY(!shouldOpenAppImmediately(PlugAction::DoNothing, true, false));
+    QVERIFY(!shouldOpenAppImmediately(PlugAction::SyncAndEject, true, false));
+    QVERIFY(!checkDeviceSession({}, {}, true).graphical);
+}
+
+void LogicTest::backgroundProgressProperties() {
+    const QDBusConnection bus(u"background-job"_s);
+    JobObject job(bus, 1, u"backup"_s, noObject(), [] {}, nullptr);
+    job.start();
+    job.update(initialBackgroundProgress(Operation::Prepare));
+    QCOMPARE(job.property("ProgressText").toString(), u"Mounting iPod..."_s);
+    job.update(backupJobProgress({u"copy"_s, 1, 4, 4000, 8000, u"iPod_Control/song.mp3"_s}));
+    QCOMPARE(job.property("Progress").toDouble(), 0.5);
+    QCOMPARE(job.property("BytesDone").toULongLong(), 4000);
+    QCOMPARE(job.property("BytesTotal").toULongLong(), 8000);
+    QCOMPARE(job.property("CurrentItem").toString(), u"song.mp3"_s);
+    QCOMPARE(job.property("ProgressText").toString(),
+             u"Backing up iPod (4 KB of 8 KB) -- do not unplug"_s);
+    job.update(backupJobProgress({u"verify"_s, 3, 4, 4999, 8000, u"ArtworkDB"_s}));
+    QCOMPARE(job.property("Progress").toDouble(), 0.75);
+    QCOMPARE(job.property("ProgressText").toString(), u"Verifying backup (3 of 4)..."_s);
+    job.update(stagingJobProgress({2, 5, u"clip.m4v"_s}));
+    QCOMPARE(job.property("ItemsDone").toUInt(), 2);
+    QCOMPARE(job.property("ItemsTotal").toUInt(), 5);
+    QCOMPARE(job.property("BytesTotal").toULongLong(), 0);
+    QCOMPARE(job.property("ProgressText").toString(), u"Checking staging files (2 of 5)..."_s);
+    job.finish({});
+    QVERIFY(job.property("ProgressText").toString().startsWith(u"done"_s));
+}
 
 void LogicTest::offlineRemovalSummary() {
     const QTemporaryDir dir;

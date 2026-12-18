@@ -208,6 +208,11 @@ core::PlugBehavior plannedPlugBehavior(core::PlugAction action, bool graphical,
     return core::decidePlugBehavior(action, graphical, blocked, firstConnect);
 }
 
+bool shouldOpenAppImmediately(core::PlugAction action, bool graphical,
+                              bool alreadyOpenedForAttach) {
+    return action == core::PlugAction::OpenIPut && graphical && !alreadyOpenedForAttach;
+}
+
 bool canTransition(JobState from, JobState to) {
     using enum JobState;
     return (from == Queued && (to == Running || to == Cancelled || to == Failed)) ||

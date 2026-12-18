@@ -8,6 +8,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QTimer>
 #include <algorithm>
 #include <utility>
 
@@ -20,6 +21,8 @@ QString jobKind(Operation op) {
     case Prepare:
     case Backup:
         return u"backup"_s;
+    case Refresh:
+        return u"scan"_s;
     case Stage:
     case StagePaths:
         return u"stage"_s;
@@ -84,6 +87,7 @@ DeviceObject::~DeviceObject() {
     if (m_job)
         m_job->cancel->store(true);
     m_worker.reset();
+    m_sessionWorker.reset();
 }
 
 void DeviceObject::applySettings() {
@@ -147,8 +151,11 @@ void DeviceObject::publishDisplay() {
         if (pending == u"will-be-updated"_s && updates)
             --updates;
     }
-    publish({{u"StatusText"_s, deviceStatus(state, done, total)},
-             {u"ShortStatusText"_s, deviceStatus(state, done, total, true)},
+    const auto background = m_job && m_jobAttachment == m_live ? m_progress : Progress{};
+    publish({{u"StatusText"_s,
+              deviceStatus(state, done, total, false, formatBackgroundProgress(background))},
+             {u"ShortStatusText"_s,
+              deviceStatus(state, done, total, true, formatBackgroundProgress(background, true))},
              {u"PlanSummary"_s,
               m_state == DeviceState::Syncing
                   ? deviceStatus(state, done, total, true)
@@ -185,7 +192,9 @@ void DeviceObject::updateDisk(const Disk &disk) {
         m_ready = false;
         m_ejected = false;
         m_waitForSeat = true;
-        m_waitForGui = false;
+        m_seatReady = false;
+        m_waitForGui =
+            property("PlugAction").toString() == u"open"_s && disk.sequence != m_openedSequence;
         publish({{u"HasInitialBackup"_s, false}});
         changeState(DeviceEvent::Attach);
     }
@@ -195,10 +204,10 @@ void DeviceObject::updateDisk(const Disk &disk) {
         m_state != DeviceState::Ejecting && !m_ejected) {
         m_ready = false;
         m_waitForSeat = true;
+        m_seatReady = false;
         changeState(DeviceEvent::Attach);
     }
-    if (m_waitForSeat && !m_busy)
-        reconsider();
+    reconsider();
 }
 
 void DeviceObject::detach(const QString &objectPath) {
@@ -210,7 +219,7 @@ void DeviceObject::detach(const QString &objectPath) {
     m_disk = {};
     m_stagingStamp
         .clear(); // Offline target state comes from the last-sync record, not the connected plan.
-    m_ready = m_waitForSeat = m_waitForGui = m_retrySession = m_ejected = false;
+    m_ready = m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
     publish({{u"HasInitialBackup"_s, false}});
     changeState(DeviceEvent::Detach);
 }
@@ -239,6 +248,7 @@ void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
 }
 
 void DeviceObject::updateProgress(const Progress &progress) {
+    m_progress = progress;
     const bool conversionChanged = m_converting != progress.converting;
     m_converting = progress.converting;
     m_conversionProgress = progress.conversion;
@@ -277,40 +287,65 @@ void DeviceObject::apply(WorkResult &out) {
 }
 
 void DeviceObject::checkSession() {
-    if (m_busy || !m_live)
-        return;
-    setBusy(true);
-    const auto req =
-        request(Operation::CheckSession, {}, m_waitForGui ? u"graphical"_s : QString());
+    m_checkingSession = true;
+    if (!m_sessionWorker)
+        m_sessionWorker = std::make_unique<Worker>();
+    const auto live = m_live;
     m_callbacks.pendingCalls(1);
-    submit(req, nullptr, [this, live = req.live](WorkResult out) {
-        setBusy(false);
-        if (live == m_live && out.result.ok()) {
-            if (m_waitForSeat && out.active) {
-                m_waitForSeat = false;
-                job(Operation::Prepare);
-            } else if (m_waitForGui && out.graphical) {
-                plugAction(out);
-            }
-        }
-        m_callbacks.pendingCalls(-1);
-        if (std::exchange(m_retrySession, false) || live != m_live)
-            reconsider();
-    });
+    m_sessionWorker->submit(
+        this,
+        [disk = m_disk, live, checkGui = m_waitForGui](const auto &, const auto &) {
+            return checkDeviceSession(disk, live, checkGui);
+        },
+        [this, live](WorkResult out) { sessionChecked(live, out); }, live);
+}
+
+void DeviceObject::sessionChecked(const Attachment &live, const WorkResult &out) {
+    m_checkingSession = false;
+    m_callbacks.pendingCalls(-1);
+    if (live != m_live) {
+        reconsider();
+        return;
+    }
+    if (m_waitForGui && m_disk.sequence != 0 &&
+        shouldOpenAppImmediately(core::PlugAction::OpenIPut,
+                                 out.graphical && property("PlugAction").toString() == u"open"_s,
+                                 m_openedSequence == m_disk.sequence) &&
+        attachmentPresent(m_disk, live)) {
+        m_waitForGui = false;
+        m_openedSequence = m_disk.sequence;
+        activateApp(m_guid, this);
+    }
+    m_seatReady = out.active;
+    if (!startPrepareIfReady() && std::exchange(m_loadStaging, false))
+        refreshStaging();
+}
+
+bool DeviceObject::startPrepareIfReady() {
+    if (!m_waitForSeat || !m_seatReady || m_busy || m_checkingSession ||
+        m_disk.filesystem.isEmpty())
+        return false;
+    m_waitForSeat = false;
+    m_loadStaging = false;
+    job(Operation::Prepare);
+    return true;
 }
 
 void DeviceObject::reconsider() {
-    if (!m_discoveryAvailable || !m_live || m_ejected || m_disk.filesystem.isEmpty() ||
+    if (!m_discoveryAvailable || !m_live || m_ejected || m_checkingSession ||
         (!m_waitForSeat && !m_waitForGui))
         return;
-    if (m_busy)
-        m_retrySession = true;
-    else
+    if (!startPrepareIfReady())
         checkSession();
 }
 
 void DeviceObject::loadStaging() {
-    refreshStaging();
+    if (std::exchange(m_stagingLoadEnabled, true))
+        return;
+    if (m_checkingSession)
+        m_loadStaging = true;
+    else
+        refreshStaging();
 }
 
 void DeviceObject::setDiscoveryAvailable(bool available) {
@@ -323,8 +358,8 @@ void DeviceObject::setDiscoveryAvailable(bool available) {
 void DeviceObject::refreshStaging(std::function<void(Result)> done) {
     const auto root = property("StagingPath").toString();
     // During mutation, the worker owns the snapshot and publishes its refresh on completion.
-    if ((!m_refreshing && m_busy) || root.isEmpty() ||
-        (!m_refreshing && stagingStamp(root) == m_stagingStamp)) {
+    if (!m_stagingLoadEnabled || (!m_refreshing && (m_busy || m_checkingSession)) ||
+        root.isEmpty() || (!m_refreshing && stagingStamp(root) == m_stagingStamp)) {
         if (done)
             done({});
         return;
@@ -333,24 +368,20 @@ void DeviceObject::refreshStaging(std::function<void(Result)> done) {
         m_browseWaiters.append(std::move(done));
     if (m_refreshing)
         return;
-    m_refreshing = true;
-    setBusy(true);
-    m_callbacks.pendingCalls(1);
-    const auto req = request(Operation::Refresh, {}, {});
-    submit(req, nullptr, [this, live = req.live](WorkResult out) {
-        auto waiters = std::exchange(m_browseWaiters, {});
-        m_refreshing = false;
-        setBusy(false);
-        if (live == m_live) {
-            apply(out);
-            for (const auto &done : waiters)
-                done(out.result);
-        } else {
-            for (auto &done : waiters)
-                refreshStaging(std::move(done));
-        }
-        m_callbacks.pendingCalls(-1);
-        reconsider();
+    if (job(Operation::Refresh) == noObject()) {
+        const auto waiters = std::exchange(m_browseWaiters, {});
+        for (const auto &reply : waiters)
+            reply({u"Failed"_s, u"Cannot start staging refresh"_s});
+    }
+}
+
+void DeviceObject::scheduleStagingRefresh() {
+    if (!m_stagingLoadEnabled || m_busy || m_refreshScheduled || m_checkingSession)
+        return;
+    m_refreshScheduled = true;
+    QTimer::singleShot(0, this, [this] {
+        m_refreshScheduled = false;
+        refreshStaging();
     });
 }
 
@@ -411,8 +442,10 @@ QString DeviceObject::removalTitle(const QStringList &ids) const {
 void DeviceObject::startJob(QueuedJob queued) {
     const auto &[op, ids, argument, object, automatic, edit] = queued;
     m_syncRunning = op == Operation::Sync;
+    m_refreshing = op == Operation::Refresh;
     setBusy(true);
     m_job = object;
+    m_jobAttachment = m_live;
     publish({{u"ActiveJob"_s, QVariant::fromValue(object->path())}});
     if (op == Operation::Prepare && !property("HasInitialBackup").toBool())
         changeState(DeviceEvent::FirstConnect);
@@ -424,6 +457,11 @@ void DeviceObject::startJob(QueuedJob queued) {
     req.edit = edit;
     const auto title = op == Operation::Unstage ? removalTitle(ids) : QString();
     object->start();
+    if (op == Operation::Prepare || op == Operation::Refresh || op == Operation::Backup) {
+        const auto initial = initialBackgroundProgress(op);
+        object->update(initial);
+        updateProgress(initial);
+    }
     submit(req, object, [this, live = req.live, op, object, automatic, title](WorkResult out) {
         if (op == Operation::Unstage && out.result.ok()) {
             m_removedTitle = title;
@@ -454,8 +492,10 @@ void DeviceObject::startQueuedJob() {
 void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, bool current,
                                bool automatic) {
     m_syncRunning = false;
+    m_refreshing = false;
     setBusy(false);
     m_job = nullptr;
+    m_jobAttachment.reset();
     const bool hadLiveRows = !m_copying.isEmpty() || !m_added.isEmpty();
     m_copying.clear();
     m_added.clear();
@@ -469,7 +509,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         m_removedTitle.clear();
         m_undoToken.clear();
     }
-    if (current || (!mountedOperation(op) && op != Operation::Prepare && op != Operation::Eject))
+    if (current || (!mountedOperation(op) && op != Operation::Prepare && op != Operation::Eject &&
+                    op != Operation::Refresh))
         apply(out);
     if (out.rememberedAlias && m_callbacks.rememberAlias) {
         const auto &[oldArtist, artist] = *out.rememberedAlias;
@@ -493,6 +534,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     } else if (current && op == Operation::Prepare) {
         m_ready = out.result.ok() || (out.hasPlan && out.result.code == u"NeedsInitialBackup"_s);
         m_waitForSeat = !out.active && out.result.code != u"Cancelled"_s;
+        m_seatReady = out.active;
         changeState(out.result.ok() ? DeviceEvent::Prepared : DeviceEvent::Fail);
     } else if (current && op == Operation::Eject) {
         m_ready = false;
@@ -507,30 +549,33 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     }
     m_callbacks.finishJob(object, out.result);
     if (current && out.result.ok() && op == Operation::Prepare)
-        plugAction(out);
+        syncAndEjectAfterPrepare(out);
     else if (current && out.result.ok() && automaticEject && !m_ejectQueued)
         job(Operation::Eject);
-    startQueuedJob();
-    if (std::exchange(m_retrySession, false) || !current)
+    if (op == Operation::Refresh) {
+        const auto waiters = std::exchange(m_browseWaiters, {});
+        for (const auto &reply : waiters)
+            reply(current ? out.result : Result{});
+    }
+    if (!startPrepareIfReady())
+        startQueuedJob();
+    if (!current)
         reconsider();
+    if (!current && op == Operation::Refresh)
+        scheduleStagingRefresh();
 }
 
-void DeviceObject::plugAction(const WorkResult &out) {
+void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {
     if (!m_live || m_disk.sequence == 0 || m_disk.sequence == m_actedSequence)
         return;
-    const auto configured = property("PlugAction").toString();
-    const auto action = configured == u"nothing"_s      ? core::PlugAction::DoNothing
-                        : configured == u"sync-eject"_s ? core::PlugAction::SyncAndEject
-                                                        : core::PlugAction::OpenIPut;
-    const auto problems = property("Problems").value<Rows>();
-    const auto behavior = plannedPlugBehavior(action, out.graphical, problems, out.firstConnect);
-    m_waitForGui = action == core::PlugAction::OpenIPut && !out.graphical;
-    if (m_waitForGui)
+    if (property("PlugAction").toString() != u"sync-eject"_s ||
+        !property("HasInitialBackup").toBool() || !out.hasPlan)
         return;
+    const auto problems = property("Problems").value<Rows>();
+    const auto behavior =
+        plannedPlugBehavior(core::PlugAction::SyncAndEject, false, problems, out.firstConnect);
     m_actedSequence = m_disk.sequence;
-    if (behavior == core::PlugBehavior::OpenIPut && attachmentPresent(m_disk, m_live))
-        activateApp(m_guid, this);
-    else if (behavior == core::PlugBehavior::SyncThenEject && out.hasPlan)
+    if (behavior == core::PlugBehavior::SyncThenEject)
         job(Operation::Sync, {}, {}, true);
 }
 
@@ -555,7 +600,7 @@ void DeviceObject::localCall(Operation operation, const QStringList &ids, const 
                sendReply(call, out.result, args);
                setBusy(false);
                m_callbacks.pendingCalls(-1);
-               if (std::exchange(m_retrySession, false) || m_waitForSeat)
+               if (m_waitForSeat)
                    reconsider();
            });
 }
@@ -570,19 +615,8 @@ Rows DeviceObject::browseStaging(const QString &view, const QVariantMap &query, 
         sendError({u"InvalidArgument"_s, u"Unknown staging view or invalid query"_s});
         return {};
     }
-    const auto root = property("StagingPath").toString();
-    if (calledFromDBus() && !root.isEmpty() &&
-        (m_refreshing || (!m_busy && stagingStamp(root) != m_stagingStamp))) {
-        const auto call = deferReply();
-        refreshStaging([this, call, view, query, withSummary = summary != nullptr](Result result) {
-            const auto rows = stagingView(view, query);
-            QVariantList args{QVariant::fromValue(rows)};
-            if (withSummary)
-                args.append(itemSummary(view, rows));
-            sendReply(call, result, args);
-        });
-        return {};
-    }
+    if (calledFromDBus())
+        scheduleStagingRefresh();
     const auto rows = stagingView(view, query);
     if (summary)
         *summary = itemSummary(view, rows);

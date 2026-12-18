@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device-object.h"
 
+#include <QDBusPendingCallWatcher>
+#include <QDBusMetaType>
 #include <QFile>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -15,7 +17,51 @@ private slots:
     void keepsFilesUntilSyncFinishes();
     void ejectImmediatelyReturnsQueuedJob();
     void udisksUnavailableBlocksMountedWork();
+    void browsesCachedRowsDuringBackgroundWork();
 };
+
+void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
+    const auto bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected())
+        QSKIP("Requires a private session bus");
+    qDBusRegisterMetaType<Rows>();
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    Settings state(paths.deviceState(guid));
+    QVERIFY(state.save({{u"StagingPath"_s, dir.path()}}).ok());
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    QVERIFY(device.exportObject());
+    device.m_stagingLoadEnabled = true;
+    device.m_playlists = {{{u"id"_s, u"Playlists/Stored.m3u8"_s}, {u"title"_s, u"Stored"_s}}};
+    const auto clientName = u"browse-cache-client"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, clientName);
+    const auto disconnect =
+        qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
+    for (const auto refreshing : {false, true}) {
+        // Hold Prepare or Refresh open until both wire replies arrive. A deferred reply
+        // cannot complete because only this test releases the background job.
+        device.m_busy = true;
+        device.m_refreshing = refreshing;
+        for (const auto &method : {u"ListStaging"_s, u"BrowseStaging"_s}) {
+            auto call = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
+                                                       u"org.iput.IPut1.Device1"_s, method);
+            call.setArguments({u"playlists"_s, QVariantMap{}});
+            QDBusPendingCallWatcher reply(client.asyncCall(call));
+            QTRY_VERIFY(reply.isFinished());
+            QVERIFY2(reply.reply().type() == QDBusMessage::ReplyMessage,
+                     qPrintable(reply.reply().errorMessage()));
+            const auto rows = qdbus_cast<Rows>(reply.reply().arguments().first());
+            QCOMPARE(rows.size(), 1);
+            QCOMPARE(rows.first().value(u"title"_s).toString(), u"Stored"_s);
+            QCOMPARE(reply.reply().arguments().size(), method == u"BrowseStaging"_s ? 2 : 1);
+            QVERIFY(device.m_busy);
+        }
+    }
+}
 
 void DeviceQueueTest::keepsFilesUntilSyncFinishes() {
     const QTemporaryDir dir;

@@ -96,8 +96,6 @@ bool Service::start() {
     if (!registered.isValid() || registered.value() != QDBusConnectionInterface::ServiceRegistered)
         return false;
     QTimer::singleShot(0, this, [this] {
-        for (auto *device : std::as_const(m_devices))
-            device->loadStaging();
         refreshLibraryViews();
         decideIdle();
     });
@@ -172,6 +170,7 @@ void Service::updateInventory(const QList<Disk> &disks) {
             continue;
         m_forgotten.remove(disk.guid);
         auto *device = m_devices.value(disk.guid);
+        const bool added = !device;
         if (!device) {
             Settings settings(m_paths.deviceSettings(disk.guid));
             const auto loaded = settings.load();
@@ -188,8 +187,11 @@ void Service::updateInventory(const QList<Disk> &disks) {
             }
             device = addDevice(disk.guid);
         }
-        if (device)
+        if (device) {
             device->updateDisk(disk);
+            if (m_loadedStaging && added)
+                device->loadStaging();
+        }
     }
     if (m_attached != 0) {
         if (!m_sessionPoll.isActive())
@@ -312,6 +314,11 @@ void Service::decideIdle() {
 }
 
 void Service::inventorySettled() {
+    if (!std::exchange(m_loadedStaging, true)) {
+        // Give disks present at startup the first chance to Prepare; it scans staging itself.
+        for (auto *device : std::as_const(m_devices))
+            device->loadStaging();
+    }
     if (std::exchange(m_confirming, false)) {
         const auto epoch = m_confirmEpoch;
         QTimer::singleShot(0, this, [this, epoch] {

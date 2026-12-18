@@ -42,6 +42,7 @@ void JobObject::start() {
 void JobObject::update(const Progress &progress) {
     if (!running())
         return;
+    m_backgroundText = formatBackgroundProgress(progress);
     const auto fraction = progress.fraction >= 0 || progress.total == 0
                               ? progress.fraction
                               : double(progress.done) / progress.total;
@@ -56,7 +57,9 @@ void JobObject::update(const Progress &progress) {
 
 void JobObject::publishProgressText() {
     publish({{u"ProgressText"_s,
-              progressText(interfaces().value(QString::fromLatin1(dbus::JobInterface)))}});
+              m_state == JobState::Running && !m_backgroundText.isEmpty()
+                  ? m_backgroundText
+                  : progressText(interfaces().value(QString::fromLatin1(dbus::JobInterface)))}});
 }
 
 void JobObject::finish(const Result &result) {

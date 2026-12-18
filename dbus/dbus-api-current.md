@@ -61,8 +61,8 @@ is an empty object. Successful edits can remember a new alias in this object.
 | Property | `FixAllLabel` | `s` | - | `Fix All Metadata` with a parenthesized nonzero device-wide count |
 | Property | `CanCleanUp` | `b` | - | At least one media item in staging |
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
-| Property | `StatusText` | `s` | - | Display status including active sync progress |
-| Property | `ShortStatusText` | `s` | - | Compact display status |
+| Property | `StatusText` | `s` | - | Display status including active sync, preparation, backup or staging scan progress |
+| Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
 | Property | `PlanSummary` | `s` | - | Short status while syncing; otherwise planned and live changes, including pending track and playlist removals even while disconnected |
 | Property | `ConversionProgress` | `d` | - | Batch fraction 0..1, -1 when inactive or unknown |
 | Property | `UndoText` | `s` | - | Display text for the latest Trash operation, otherwise empty |
@@ -95,8 +95,8 @@ is an empty object. Successful edits can remember a new alias in this object.
 | Property | `HasInitialBackup` | `b` | - | Full hash verification for this attachment; failed Sync size/existence gate clears it |
 | Property | `SettingsRevision` | `s` | - | Opaque device settings revision |
 | Property | `ActiveJob` | `o` | - | Running device job or `/` |
-| Method | `ListStaging` | `sa{sv}` | `aa{sv}` | view, query -> rows |
-| Method | `BrowseStaging` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
+| Method | `ListStaging` | `sa{sv}` | `aa{sv}` | view, query -> cached rows |
+| Method | `BrowseStaging` | `sa{sv}` | `aa{sv}s` | view, query -> cached rows, daemon summary of returned rows |
 | Method | `CleanUp` | `sas` | `o` | scope, ids -> Fix Metadata job (`cleanup` kind) |
 | Method | `EditItem` | `sa{sv}` | `o` | stagingId, fields -> edit job |
 | Method | `Stage` | `as` | `o` | library IDs (media or playlists) -> stage job; use a library group's `stageIds` |
@@ -116,6 +116,8 @@ is an empty object. Successful edits can remember a new alias in this object.
 
 UDisks2 unavailability blocks new mounted-device work; offline staging does
 not need UDisks2. `safe-to-unplug` is only published after eject completes.
+ListStaging and BrowseStaging do not wait for preparation or staging scans.
+The first reply can be empty; fetch again after `StagingChanged`.
 Stage, StagePaths, Unstage and SaveToLibrary received during Sync queue in
 request order, behind any resulting eject. A cancelled queued job makes no
 staging changes. Undo tokens expire when Sync commits the last-sync record.
@@ -131,7 +133,7 @@ staging changes. Undo tokens expire when Sync commits the last-sync record.
 | Property | `Message` | `s` | - | Result detail, if any |
 | Property | `UndoToken` | `s` | - | Successful Unstage token; otherwise empty |
 | Property | `Progress` | `d` | - | 0..1; -1 means unknown |
-| Property | `ProgressText` | `s` | - | Readable state and progress |
+| Property | `ProgressText` | `s` | - | Readable state and progress, including the current background phase |
 | Property | `CurrentItem` | `s` | - | Current item title, when available |
 | Property | `ItemsDone` | `u` | - | Items completed |
 | Property | `ItemsTotal` | `u` | - | Total items; 0 when unknown |
@@ -143,6 +145,10 @@ staging changes. Undo tokens expire when Sync commits the last-sync record.
 Terminal job objects remain exported for up to 10 minutes while the daemon
 runs. A retained job does not keep the daemon alive. If its owner or job
 object disappears before the terminal result is observed, the result is unknown.
+
+Device preparation is a `backup` job; staging refreshes are device `scan`
+jobs. During preparation and backup, progress counts describe the current
+phase (mount, read source, copy, verify or scan), and can reset between phases.
 
 ## org.freedesktop.DBus.ObjectManager
 

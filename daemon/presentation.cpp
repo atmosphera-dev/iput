@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.h"
 #include "media/cleanup.h"
+#include "work.h"
 
 #include <QDir>
 #include <QSet>
@@ -100,7 +101,37 @@ QVariantMap appearanceLabels() {
             {u"credit"_s, u"Hardware colors referenced from eoe.works"_s}};
 }
 
-QString deviceStatus(const QString &state, uint done, uint total, bool shortForm) {
+QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
+    using enum BackgroundPhase;
+    const auto items = [&progress](const QString &label) {
+        return progress.total ? u"%1 (%2 of %3)"_s.arg(label).arg(progress.done).arg(progress.total)
+                              : label;
+    };
+    switch (progress.phase) {
+    case Mount:
+        return shortForm ? u"Mounting iPod"_s : u"Mounting iPod..."_s;
+    case ReadBackupSource:
+    case CopyBackup: {
+        auto text = progress.phase == CopyBackup ? u"Backing up iPod"_s : u"Reading iPod files"_s;
+        if (progress.totalBytes)
+            text +=
+                u" (%1 of %2)"_s.arg(formatSize(progress.bytes), formatSize(progress.totalBytes));
+        return shortForm ? text : text + u" -- do not unplug"_s;
+    }
+    case VerifyBackup:
+        return items(u"Verifying backup"_s) + (shortForm ? QString() : u"..."_s);
+    case ScanStaging:
+        return items(u"Checking staging files"_s) + (shortForm ? QString() : u"..."_s);
+    case None:
+        return {};
+    }
+    return {};
+}
+
+QString deviceStatus(const QString &state, uint done, uint total, bool shortForm,
+                     const QString &background) {
+    if (!background.isEmpty())
+        return background;
     if (state == u"disconnected"_s)
         return shortForm ? u"Not connected"_s : u"Not connected - changes will sync next time"_s;
     if (state == u"syncing"_s) {

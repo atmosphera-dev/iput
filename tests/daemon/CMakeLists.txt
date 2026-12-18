@@ -3,7 +3,12 @@ foreach(unit IN ITEMS logic sync presentation device_queue)
     add_executable(tst_daemon_${unit} tst_${unit}.cpp)
     set_target_properties(tst_daemon_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_daemon_${unit} PRIVATE iput-daemon Qt6::Test)
-    add_test(NAME iput-daemon-${unit} COMMAND tst_daemon_${unit})
+    if(unit STREQUAL "device_queue" AND DBUS_RUN_SESSION)
+        add_test(NAME iput-daemon-${unit} COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
+            $<TARGET_FILE:tst_daemon_${unit}>)
+    else()
+        add_test(NAME iput-daemon-${unit} COMMAND tst_daemon_${unit})
+    endif()
 endforeach()
 
 if(DBUS_RUN_SESSION)

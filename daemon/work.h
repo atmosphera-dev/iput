@@ -15,6 +15,8 @@
 
 namespace iput::daemon {
 
+enum class BackgroundPhase { None, Mount, ReadBackupSource, CopyBackup, VerifyBackup, ScanStaging };
+
 struct Progress {
     QString current;
     uint done = 0, total = 0;
@@ -25,7 +27,10 @@ struct Progress {
     QString copyPath;
     CopyEvent copyEvent = CopyEvent::Copying;
     QVariantMap copyRow;
+    BackgroundPhase phase = BackgroundPhase::None;
 };
+Progress backupJobProgress(const core::BackupProgress &backup);
+Progress stagingJobProgress(const core::ScanProgress &scan);
 
 QVariantMap trackRow(const QString &id, const core::TrackTags &tags, quint64 bytes,
                      quint64 duration, const QString &artwork = {});
@@ -75,6 +80,8 @@ enum class Operation {
     CheckSession
 };
 bool queuesBehindSync(Operation operation);
+Progress initialBackgroundProgress(Operation operation);
+WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool checkGui);
 
 struct EditFields {
     core::StagedItemEdits edits;
@@ -116,7 +123,8 @@ public:
                    const Report &report);
 
 private:
-    Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
+    Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
+                   const Report &report);
     Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
     Result stage(const DeviceRequest &request, const std::atomic_bool &cancel,
@@ -124,11 +132,11 @@ private:
     Result rewrite(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
-                bool import, const QString &backup = {});
+                bool import, const QString &backup = {}, const core::ReportScan &report = {});
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
-                  QString *dest = nullptr);
+                  QString *dest = nullptr, const core::ReportBackup &report = {});
     Result restore(const DeviceRequest &request, const std::atomic_bool &cancel);
     Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel);
     Result ensureStaging(const DeviceRequest &request);
@@ -176,7 +184,8 @@ QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint
 bool validBackupId(const QString &id);
 bool hasVerifiedInitialBackup(const QString &id, const QString &verifiedId);
 Result initialBackupGate(const QString &root, const QString &id, QString &verifiedId,
-                         core::BackupSizes &sizes, bool reverify, const std::atomic_bool &cancel);
+                         core::BackupSizes &sizes, bool reverify, const std::atomic_bool &cancel,
+                         const core::ReportBackup &report = {});
 QString deviceFolderName(const QString &name, const QString &guid);
 Result cancelled();
 
