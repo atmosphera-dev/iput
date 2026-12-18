@@ -4,7 +4,7 @@
 #include "library/sqlite_store.h"
 #include "media/conversion_cache.h"
 #include "media/primary_stream.h"
-#include "media/probe.h"
+#include "media/probe_cache.h"
 
 #include <QDir>
 #include <QFile>
@@ -193,7 +193,7 @@ LibraryIndex::LibraryIndex(const QString &dbPath, LibraryReaders readers)
     : m_dbPath(absolute(dbPath)), m_readers(std::move(readers)),
       m_requiresFfprobe(!m_readers.probe) {
     if (!m_readers.probe)
-        m_readers.probe = [](const QString &p) { return runProbe(p); };
+        m_readers.probe = probeWithDefaultCache;
     if (!m_readers.tags)
         m_readers.tags = readTags;
 }

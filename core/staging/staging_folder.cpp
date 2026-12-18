@@ -9,6 +9,7 @@
 #include "media/music_video.h"
 #include "media/primary_stream.h"
 #include "media/probe.h"
+#include "media/probe_cache.h"
 #include "staging/media_kind.h"
 #include "staging/staging_path.h"
 
@@ -448,7 +449,7 @@ QString conversionRecipeId(Framing framing, VideoEncoder encoder) {
 StagingFolder::StagingFolder(const QString &root, StagingMedia media)
     : m_root(absolute(root)), m_media(std::move(media)) {
     if (!m_media.readers.probe)
-        m_media.readers.probe = [](const QString &p) { return runProbe(p); };
+        m_media.readers.probe = probeWithDefaultCache;
     if (!m_media.readers.tags)
         m_media.readers.tags = readTags;
     if (!m_media.write)

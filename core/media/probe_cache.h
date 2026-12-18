@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "model/probe_result.h"
+
+#include <functional>
+
+namespace iput::core {
+
+ProbeResult cachedProbe(const QString &dbPath, const QString &filePath,
+                        const std::function<ProbeResult(const QString &)> &probeFn);
+ProbeResult probeWithDefaultCache(const QString &filePath);
+
+} // namespace iput::core

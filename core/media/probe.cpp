@@ -14,6 +14,7 @@
 #include <taglib/mpegheader.h>
 #include <taglib/mpegproperties.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -272,26 +273,109 @@ void readMpegProperties(ProbeResult &parsed, const ProbeStream &primary) {
     }
 }
 
+Ratio rateFromPeriod(qint64 ticks, Ratio timeBase) {
+    if (ticks <= 0 || timeBase.numerator <= 0 || timeBase.denominator <= 0 ||
+        ticks > std::numeric_limits<qint64>::max() / timeBase.numerator)
+        return {};
+    const qint64 period = ticks * timeBase.numerator;
+    // Allow one tick of timestamp quantization around 30 fps, on fine time bases only.
+    if (timeBase.numerator * 1000LL <= timeBase.denominator &&
+        period * 30.L < timeBase.denominator &&
+        (period + static_cast<long double>(timeBase.numerator)) * 30 >= timeBase.denominator)
+        return {30, 1};
+    const qint64 divisor = std::gcd(qint64(timeBase.denominator), period);
+    if (period / divisor > std::numeric_limits<int>::max())
+        return {};
+    return {static_cast<int>(timeBase.denominator / divisor), static_cast<int>(period / divisor)};
+}
+
+qint64 timestampDelta(qint64 previous, qint64 next) {
+    if (next <= previous || (previous < 0 && next > std::numeric_limits<qint64>::max() + previous))
+        return 0;
+    return next - previous;
+}
+
+qint64 shortestInterval(const QList<qint64> &timestamps) {
+    qint64 shortest = std::numeric_limits<qint64>::max();
+    for (qsizetype i = 1; i < timestamps.size(); ++i) {
+        const auto delta = timestampDelta(timestamps[i - 1], timestamps[i]);
+        if (delta == 0)
+            return 0;
+        shortest = qMin(shortest, delta);
+    }
+    return timestamps.size() >= 2 ? shortest : 0;
+}
+
+// nullopt means timing fields are absent; zero means present but invalid.
+std::optional<qint64> packetPeriod(const QByteArray &packetOutput) {
+    QList<qint64> pts, dts, durations;
+    qsizetype count = 0;
+    for (const auto &line : packetOutput.split('\n')) {
+        if (line != "packet" && !line.startsWith("packet|"))
+            continue;
+        ++count;
+        for (const auto &field : line.split('|')) {
+            const auto sep = field.indexOf('=');
+            const auto key = field.first(qMax<qsizetype>(0, sep));
+            auto *values = key == "pts"        ? &pts
+                           : key == "dts"      ? &dts
+                           : key == "duration" ? &durations
+                                               : nullptr;
+            if (!values)
+                continue;
+            const auto value = field.sliced(sep + 1).trimmed();
+            if (value == "N/A")
+                continue;
+            bool ok;
+            const auto ticks = value.toLongLong(&ok);
+            if (!ok)
+                return 0;
+            if (values != &durations || ticks > 0)
+                values->append(ticks);
+        }
+    }
+    // Presentation order matters for VFR, and can differ from demux order with B-frames.
+    if (count >= 2 && pts.size() == count) {
+        std::sort(pts.begin(), pts.end());
+        return shortestInterval(pts);
+    }
+    if (count >= 2 && dts.size() == count)
+        return shortestInterval(dts);
+    if (count >= 2 && durations.size() == count)
+        return *std::min_element(durations.cbegin(), durations.cend());
+    return std::nullopt;
+}
+
 void readVideoCadence(ProbeResult &parsed, const ProbeStream &primary, const QByteArray &json) {
     const auto objects = QJsonDocument::fromJson(json).object().value(u"streams"_s).toArray();
     for (const auto &entry : objects) {
         const auto obj = entry.toObject();
         if (integer(obj, "index", -1) != primary.index)
             continue;
-        const auto timestamps =
-            ffprobe({u"-v"_s, u"error"_s, u"-select_streams"_s, QString::number(primary.index),
-                     u"-show_frames"_s, u"-show_entries"_s, u"frame=best_effort_timestamp"_s,
-                     u"-of"_s, u"compact=p=1:nk=0"_s, u"-i"_s, parsed.inputPath},
-                    120000);
-        if (timestamps) {
-            for (auto &stream : parsed.streams) {
-                if (stream.index == primary.index) {
-                    stream.maxFrameRate =
-                        measureFrameRate(*timestamps, ratio(text(obj, "time_base"), u'/'));
-                    break;
-                }
-            }
+        const QStringList selector{u"-v"_s, u"error"_s, u"-select_streams"_s,
+                                   QString::number(primary.index)};
+        const QStringList input{u"-of"_s, u"compact=p=1:nk=0"_s, u"-i"_s, parsed.inputPath};
+        const auto packets = ffprobe(
+            selector +
+                QStringList{u"-show_packets"_s, u"-show_entries"_s, u"packet=pts,dts,duration"_s} +
+                input,
+            120000);
+        if (!packets)
+            return;
+        const auto timeBase = ratio(text(obj, "time_base"), u'/');
+        Ratio cadence = measurePacketFrameRate(*packets, timeBase);
+        if (cadence.denominator == 0 && !packetPeriod(*packets)) {
+            const auto frames = ffprobe(selector +
+                                            QStringList{u"-show_frames"_s, u"-show_entries"_s,
+                                                        u"frame=best_effort_timestamp"_s} +
+                                            input,
+                                        120000);
+            if (frames)
+                cadence = measureFrameRate(*frames, timeBase);
         }
+        for (auto &stream : parsed.streams)
+            if (stream.index == primary.index)
+                stream.maxFrameRate = cadence;
         return;
     }
 }
@@ -342,25 +426,18 @@ Ratio measureFrameRate(const QByteArray &frameTimestamps, Ratio timeBase) {
         if (!ok || (previous && ts <= *previous))
             return {};
         if (previous) {
-            if (*previous < 0 && ts > std::numeric_limits<qint64>::max() + *previous)
+            const auto delta = timestampDelta(*previous, ts);
+            if (delta == 0)
                 return {};
-            const auto delta = ts - *previous;
             shortest = qMin(shortest.value_or(delta), delta);
         }
         previous = ts;
     }
-    if (!shortest || *shortest > std::numeric_limits<qint64>::max() / timeBase.numerator)
-        return {};
-    const qint64 period = *shortest * timeBase.numerator;
-    // Allow one tick of timestamp quantization around 30 fps, on fine time bases only.
-    if (timeBase.numerator * 1000LL <= timeBase.denominator &&
-        period * 30.L < timeBase.denominator &&
-        (period + static_cast<long double>(timeBase.numerator)) * 30 >= timeBase.denominator)
-        return {30, 1};
-    const qint64 divisor = std::gcd(qint64(timeBase.denominator), period);
-    if (period / divisor > std::numeric_limits<int>::max())
-        return {};
-    return {static_cast<int>(timeBase.denominator / divisor), static_cast<int>(period / divisor)};
+    return rateFromPeriod(shortest.value_or(0), timeBase);
+}
+
+Ratio measurePacketFrameRate(const QByteArray &packetOutput, Ratio timeBase) {
+    return rateFromPeriod(packetPeriod(packetOutput).value_or(0), timeBase);
 }
 
 bool hasClassicMp4Layout(const QString &path) {

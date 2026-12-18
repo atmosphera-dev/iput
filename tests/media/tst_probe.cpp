@@ -2,6 +2,7 @@
 #include "ffmpeg_fixture.h"
 #include "media/primary_stream.h"
 #include "media/probe.h"
+#include "media/probe_cache.h"
 
 #include <QFile>
 #include <QStandardPaths>
@@ -141,6 +142,90 @@ private slots:
         QVERIFY(!hasClassicMp4Layout(path));
         QVERIFY(writeFile(path, movie(0, "avc1") + mdat.chopped(1)));
         QVERIFY(!hasClassicMp4Layout(path));
+    }
+
+    void packetCadence_data() {
+        QTest::addColumn<int>("ticks");
+        QTest::addColumn<int>("base");
+        QTest::addColumn<int>("numerator");
+        QTest::addColumn<int>("denominator");
+        QTest::newRow("24") << 1000 << 24000 << 24 << 1;
+        QTest::newRow("25") << 1000 << 25000 << 25 << 1;
+        QTest::newRow("29.97") << 1001 << 30000 << 30000 << 1001;
+        QTest::newRow("30") << 1000 << 30000 << 30 << 1;
+        QTest::newRow("50") << 1000 << 50000 << 50 << 1;
+        QTest::newRow("59.94") << 1001 << 60000 << 60000 << 1001;
+    }
+
+    void packetCadence() {
+        QFETCH(int, ticks);
+        QFETCH(int, base);
+        QFETCH(int, numerator);
+        QFETCH(int, denominator);
+        QByteArray packets;
+        for (const int n : {0, 3, 1, 2})
+            packets += "packet|pts=" + QByteArray::number(n * ticks) +
+                       "|dts=N/A|duration=" + QByteArray::number(ticks) + '\n';
+        const auto rate = measurePacketFrameRate(packets, {1, base});
+        QCOMPARE(rate.numerator, numerator);
+        QCOMPARE(rate.denominator, denominator);
+    }
+
+    void variableAndMissingPacketCadence() {
+        const auto vfr = "packet|pts=0|duration=40\npacket|pts=40|duration=40\n"
+                         "packet|pts=50|duration=40\n";
+        QCOMPARE(measurePacketFrameRate(vfr, {1, 1000}).numerator, 100);
+        const auto dts = "packet|pts=N/A|dts=-40\npacket|dts=0|pts=N/A\n";
+        QCOMPARE(measurePacketFrameRate(dts, {1, 1000}).numerator, 25);
+        const auto durations = "packet|duration=40\npacket|duration=20\n";
+        QCOMPARE(measurePacketFrameRate(durations, {1, 1000}).numerator, 50);
+        const auto malformed = "packet|pts=garbage|duration=40\npacket|pts=80|duration=40\n";
+        QCOMPARE(measurePacketFrameRate(malformed, {1, 1000}).denominator, 0);
+        const auto repeated = "packet|pts=0|dts=0\npacket|pts=0|dts=40\n";
+        QCOMPARE(measurePacketFrameRate(repeated, {1, 1000}).denominator, 0);
+    }
+
+    void probeCache() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto db = dir.filePath(u"cache/probe-cache.db"_s);
+        const auto path = dir.filePath(u"source.mp4"_s);
+        QVERIFY(writeFile(path, "one"));
+        int calls = 0;
+        const auto probe = [&calls](const QString &input) {
+            ++calls;
+            ProbeStream video;
+            video.index = 1;
+            video.type = StreamType::Video;
+            video.codec = u"h264"_s;
+            video.hasBFrames = false;
+            video.maxFrameRate = {30000, 1001};
+            video.bitRate = 9007199254740993LL;
+            return ProbeResult{input, Container::Mp4, QFileInfo(input).size(), 2345, true, {video}};
+        };
+        QCOMPARE(cachedProbe(db, path, probe).sizeBytes, 3);
+        QCOMPARE(calls, 1);
+        const auto hit = cachedProbe(db, path, probe);
+        QCOMPARE(calls, 1);
+        QCOMPARE(hit.inputPath, path);
+        QCOMPARE(hit.durationMs, 2345);
+        QCOMPARE(hit.ordinaryUnencryptedMp4, std::optional<bool>(true));
+        QCOMPARE(hit.streams.size(), 1);
+        QCOMPARE(hit.streams.first().bitRate, 9007199254740993LL);
+        QCOMPARE(hit.streams.first().hasBFrames, std::optional<bool>(false));
+        QCOMPARE(hit.streams.first().maxFrameRate.denominator, 1001);
+        QVERIFY(writeFile(path, "two more"));
+        QCOMPARE(cachedProbe(db, path, probe).sizeBytes, 8);
+        QCOMPARE(calls, 2);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.setFileTime(file.fileTime(QFileDevice::FileModificationTime).addSecs(5),
+                                 QFileDevice::FileModificationTime));
+        QCOMPARE(cachedProbe(db, path, probe).sizeBytes, 8);
+        QCOMPARE(calls, 3);
+        QVERIFY(writeFile(db, "corrupt database"));
+        QCOMPARE(cachedProbe(db, path, probe).sizeBytes, 8);
+        QCOMPARE(calls, 4);
     }
 };
 

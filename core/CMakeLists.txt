@@ -21,6 +21,7 @@ add_library(iput-core STATIC
     media/music_video.cpp
     media/primary_stream.cpp
     media/probe.cpp
+    media/probe_cache.cpp
     media/tag_writer.cpp
     planner/planner.cpp
     staging/media_kind.cpp
