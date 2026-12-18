@@ -9,6 +9,7 @@ ColumnLayout {
     required property var devices
     required property Device defaultDevice
     required property ItemView folders
+    signal closeRequested()
     property string targetPath: ""
     readonly property Device targetDevice: IputBus.deviceAt(targetPath) ?? defaultDevice
     property string tab: "albums"
@@ -76,12 +77,20 @@ ColumnLayout {
                         }
                     }
                 }
-                DevicePicker {
-                    visible: screen.targetDevice !== null
-                    Layout.alignment: Qt.AlignTop | Qt.AlignRight
-                    selectedDevice: screen.targetDevice
-                    devices: screen.devices
-                    onPicked: path => screen.targetPath = path
+                RowLayout {
+                    Layout.alignment: Qt.AlignTop
+                    spacing: Theme.mediumGap
+                    DevicePicker {
+                        visible: screen.targetDevice !== null
+                        Layout.alignment: Qt.AlignTop
+                        selectedDevice: screen.targetDevice
+                        devices: screen.devices
+                        onPicked: path => screen.targetPath = path
+                    }
+                    WindowCloseButton {
+                        Layout.alignment: Qt.AlignTop
+                        onCloseRequested: screen.closeRequested()
+                    }
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }

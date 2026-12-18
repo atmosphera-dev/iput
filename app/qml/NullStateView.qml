@@ -6,31 +6,42 @@ import IPut.App
 ColumnLayout {
     id: screen
     signal libraryRequested()
+    signal closeRequested()
     spacing: Theme.zero
 
     Rectangle {
         Layout.fillWidth: true
         implicitHeight: Theme.headerArtworkHeight + Theme.ruleWidth
         color: Theme.canvas
-        ColumnLayout {
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.left: parent.left
+        RowLayout {
+            anchors.fill: parent
             anchors.leftMargin: Theme.contentInset
-            spacing: Theme.tinyGap
-            Text {
-                text: "Welcome to iPut"
-                color: Theme.ink
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.titleSize
-                font.letterSpacing: Theme.titleTracking
-                font.bold: true
-                Accessible.role: Accessible.Heading
+            anchors.rightMargin: Theme.contentInset
+            spacing: Theme.bandGap
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Number.POSITIVE_INFINITY
+                spacing: Theme.tinyGap
+                Text {
+                    text: "Welcome to iPut"
+                    color: Theme.ink
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.titleSize
+                    font.letterSpacing: Theme.titleTracking
+                    font.bold: true
+                    Accessible.role: Accessible.Heading
+                }
+                Text {
+                    text: "Music and music videos for your iPod"
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodySize
+                }
             }
-            Text {
-                text: "Music and music videos for your iPod"
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodySize
+            WindowCloseButton {
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: Theme.bandTop
+                onCloseRequested: screen.closeRequested()
             }
         }
         Rectangle {

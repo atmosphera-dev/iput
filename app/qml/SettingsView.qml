@@ -11,6 +11,7 @@ ColumnLayout {
     required property var devices
     required property ItemView folders
     required property AppIcon appIcon
+    signal closeRequested()
     property string sectionPath: devices[0] ?? ""
     readonly property Device device: IputBus.deviceAt(sectionPath)
     readonly property color bodyColor: device && device.bodyColor ? device.bodyColor : Theme.sky
@@ -63,6 +64,7 @@ ColumnLayout {
             spacing: Theme.bandGap
             ColumnLayout {
                 Layout.fillWidth: true
+                Layout.maximumWidth: Number.POSITIVE_INFINITY
                 spacing: Theme.tinyGap
                 Text {
                     text: "Settings"
@@ -74,7 +76,15 @@ ColumnLayout {
                 }
                 Text { text: "Changes save as you make them."; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
             }
-            IconChoice {}
+            RowLayout {
+                Layout.alignment: Qt.AlignTop
+                spacing: Theme.mediumGap
+                IconChoice {}
+                WindowCloseButton {
+                    Layout.alignment: Qt.AlignTop
+                    onCloseRequested: screen.closeRequested()
+                }
+            }
         }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }

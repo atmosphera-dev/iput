@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
@@ -13,12 +14,16 @@ T.Button {
     property bool selected: false
     property bool keyboardCurrent: false
     readonly property color mark: device && device.accentColor ? Theme.sidebarAccent(device.accentColor) : Theme.orange
+    readonly property bool connected: (device?.connectionState ?? "disconnected") !== "disconnected"
+    readonly property string sourceDescription: detail ? text + " - " + detail : text
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     topPadding: Theme.sourceTop
     bottomPadding: Theme.sourceBottom
     leftPadding: Theme.mediumGap
     rightPadding: leftPadding
     hoverEnabled: true
+    display: T.AbstractButton.IconOnly
+    Accessible.name: sourceDescription
 
     background: Rectangle {
         color: control.selected && control.device ? Theme.deviceSelected
@@ -40,41 +45,37 @@ T.Button {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: Theme.railIcon
             Layout.preferredHeight: Theme.railMiniHeight
-            Layout.bottomMargin: Theme.smallGap
             mini: true
             visible: control.device !== null
             bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.sky
             wheelColor: control.device && control.device.wheelColor ? control.device.wheelColor : Theme.wheel
         }
+        Rectangle {
+            visible: control.device !== null
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: Theme.railStatusDot
+            implicitHeight: Theme.railStatusDot
+            radius: width / 2
+            color: control.connected ? control.mark : Theme.clear
+            border.width: control.connected ? Theme.zero : Theme.ruleWidth
+            border.color: Theme.railMuted
+        }
         Impl.IconImage {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: Theme.railIcon
             Layout.preferredHeight: Theme.railIcon
-            Layout.bottomMargin: Theme.smallGap
             visible: control.device === null
             source: control.symbol ? Theme.assets + "i-" + control.symbol + ".svg" : ""
             color: Theme.railInk
         }
-        Text {
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignHCenter
-            text: control.text
-            color: Theme.railInk
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.bodySize
-            font.bold: true
-            elide: Text.ElideRight
-        }
-        Text {
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignHCenter
-            text: control.detail
-            visible: text !== ""
-            color: Theme.railMuted
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.smallSize
-            elide: Text.ElideRight
-        }
+    }
+    Basic.ToolTip {
+        visible: control.sourceDescription !== "" && (control.hovered || control.visualFocus || control.keyboardCurrent)
+        text: control.sourceDescription
+        delay: 350
+        palette.toolTipBase: Theme.field
+        palette.toolTipText: Theme.ink
+        padding: Theme.gap
     }
     Keys.onReturnPressed: control.click()
     Keys.onEnterPressed: control.click()

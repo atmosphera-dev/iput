@@ -10,6 +10,7 @@ ColumnLayout {
     id: screen
     required property Device device
     required property ItemView folders
+    signal closeRequested()
     readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
     readonly property color videoSwatch: Theme.storageVideo(accent)
     readonly property bool disconnected: device !== null && device.connectionState === "disconnected"
@@ -37,7 +38,6 @@ ColumnLayout {
             spacing: Theme.zero
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: screen.device === null ? Theme.smallGap : Theme.zero
                 Layout.leftMargin: Theme.contentInset
                 Layout.rightMargin: Theme.contentInset
                 spacing: Theme.bandGap
@@ -203,28 +203,38 @@ ColumnLayout {
                     }
                 }
                 RowLayout {
-                    visible: screen.device !== null
-                    Layout.alignment: Qt.AlignVCenter
-                    spacing: Theme.gap
-                    ActionButton {
-                        display: AbstractButton.IconOnly
-                        large: true
-                        text: "Sync"
-                        glyph: Theme.assets + "h-sync.svg"
-                        surface: screen.accent
-                        foreground: screen.accent === Theme.sky ? Theme.skyInk
-                            : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
-                        edge: Theme.accentLine
-                        enabled: !screen.onboarding && (screen.device?.canSync ?? false)
-                        onClicked: stagingItems.sync()
+                    Layout.fillHeight: true
+                    Layout.maximumHeight: Number.POSITIVE_INFINITY
+                    spacing: Theme.mediumGap
+                    RowLayout {
+                        visible: screen.device !== null
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: Theme.gap
+                        ActionButton {
+                            display: AbstractButton.IconOnly
+                            large: true
+                            text: "Sync"
+                            glyph: Theme.assets + "h-sync.svg"
+                            surface: screen.accent
+                            foreground: screen.accent === Theme.sky ? Theme.skyInk
+                                : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
+                            edge: Theme.accentLine
+                            enabled: !screen.onboarding && (screen.device?.canSync ?? false)
+                            onClicked: stagingItems.sync()
+                        }
+                        ActionButton {
+                            display: AbstractButton.IconOnly
+                            large: true
+                            text: "Eject"
+                            glyph: Theme.assets + "h-eject.svg"
+                            enabled: screen.device !== null && screen.device.canEject
+                            onClicked: stagingItems.eject()
+                        }
                     }
-                    ActionButton {
-                        display: AbstractButton.IconOnly
-                        large: true
-                        text: "Eject"
-                        glyph: Theme.assets + "h-eject.svg"
-                        enabled: screen.device !== null && screen.device.canEject
-                        onClicked: stagingItems.eject()
+                    WindowCloseButton {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: Theme.bandTop
+                        onCloseRequested: screen.closeRequested()
                     }
                 }
             }

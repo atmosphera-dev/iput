@@ -61,7 +61,6 @@ QtObject {
     readonly property string fontFamily: "Liberation Sans" // body font-family
     readonly property int titleSize: 32 // h1
     readonly property real titleTracking: -1.12 // h1 letter-spacing
-    readonly property int brandSize: 21 // .brand
     readonly property int statusSize: 17 // .line, .tabrow h2
     readonly property int headerButtonSize: 16 // .hbtn
     readonly property int bodySize: 15 // .src .nn, .t1, .tab, .fr
@@ -74,18 +73,19 @@ QtObject {
     readonly property int windowHeight: 800 // .win
     readonly property int minimumWidth: 1100 // desktop layout: preserve authored columns
     readonly property int minimumHeight: 600 // desktop layout: list remains scrollable
-    readonly property int railWidth: 176 // .win grid-template-columns
+    readonly property int railWidth: 76
     readonly property real railDeviceShare: 0.55 // allow many devices to scroll without hiding Settings
     readonly property int brandIcon: 30 // .brand svg
     readonly property int appIconPreview: 40 // app icon choice: show artwork at a readable size
     readonly property int appIconSlot: appIconPreview + 2 * gap
     readonly property int railIcon: 26 // .src .ico, .src .mini
     readonly property int railMiniHeight: 42 // .src .mini
+    readonly property int railStatusDot: 7
     readonly property int brandTop: 26 // .brand
     readonly property int bandTop: 22 // .band
     readonly property int sourceTop: 16 // .src
     readonly property int sourceBottom: 14 // .src
-    readonly property int railDividerInset: 24 // .rail hr
+    readonly property int railDividerInset: 14
     readonly property int accentBar: 4 // .src.sel
     readonly property int tabBar: 3 // .tab.on
     readonly property int ruleWidth: 1 // .band, .row, .frow

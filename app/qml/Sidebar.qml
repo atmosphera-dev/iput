@@ -21,34 +21,36 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         spacing: Theme.zero
-        AbstractButton {
-            id: brand
+        Item {
             Layout.topMargin: Theme.brandTop
             Layout.bottomMargin: Theme.bandTop
             Layout.alignment: Qt.AlignHCenter
-            enabled: rail.devices.length === 0
-            text: "iPut"
-            Accessible.name: "iPut home"
-            contentItem: RowLayout {
-                spacing: Theme.mediumGap
-                Image {
-                    Layout.preferredWidth: Theme.brandIcon
-                    Layout.preferredHeight: Theme.brandIcon
+            implicitWidth: Theme.brandIcon
+            implicitHeight: Theme.brandIcon
+            AbstractButton {
+                id: brand
+                anchors.fill: parent
+                enabled: rail.devices.length === 0
+                padding: Theme.zero
+                Accessible.name: "iPut home"
+                contentItem: Image {
                     source: rail.appIconSource
                     fillMode: Image.PreserveAspectFit
                 }
-                Text {
-                    text: brand.text
-                    color: Theme.railInk
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.brandSize
-                    font.bold: true
-                }
+                background: InputFrame { visible: brand.visualFocus; color: Theme.clear; focused: true }
+                onClicked: rail.homePicked()
+                Keys.onReturnPressed: brand.click()
+                Keys.onEnterPressed: brand.click()
             }
-            background: InputFrame { visible: brand.visualFocus; color: Theme.clear; focused: true }
-            onClicked: rail.homePicked()
-            Keys.onReturnPressed: brand.click()
-            Keys.onEnterPressed: brand.click()
+            HoverHandler { id: brandHover }
+            ToolTip {
+                visible: brandHover.hovered || brand.visualFocus
+                text: "iPut"
+                delay: 350
+                palette.toolTipBase: Theme.field
+                palette.toolTipText: Theme.ink
+                padding: Theme.gap
+            }
         }
         ListView {
             id: deviceList

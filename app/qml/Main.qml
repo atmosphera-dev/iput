@@ -88,11 +88,30 @@ ApplicationWindow {
                 currentIndex: window.page
                 StackLayout {
                     currentIndex: window.showNullState ? 1 : 0
-                    DeviceView { id: deviceScreen; device: window.selectedDevice; folders: folderItems }
-                    NullStateView { id: emptyDevice; onLibraryRequested: window.page = 1 }
+                    DeviceView {
+                        id: deviceScreen
+                        device: window.selectedDevice
+                        folders: folderItems
+                        onCloseRequested: window.close()
+                    }
+                    NullStateView {
+                        id: emptyDevice
+                        onLibraryRequested: window.page = 1
+                        onCloseRequested: window.close()
+                    }
                 }
-                LibraryView { devices: window.devices; defaultDevice: window.selectedDevice; folders: folderItems }
-                SettingsView { devices: window.devices; folders: folderItems; appIcon: icons }
+                LibraryView {
+                    devices: window.devices
+                    defaultDevice: window.selectedDevice
+                    folders: folderItems
+                    onCloseRequested: window.close()
+                }
+                SettingsView {
+                    devices: window.devices
+                    folders: folderItems
+                    appIcon: icons
+                    onCloseRequested: window.close()
+                }
             }
             OperationNotices {
                 active: window.page === 2 || (window.page === 0 && window.selectedDevice === null)
