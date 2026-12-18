@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.2] - 2026-12-18
+
+### Feature
+
+Added a dedicated null state for when no iPods are known yet and a non-blocking 3-step onboarding wizard when a new iPod connects (naming and color customization with live preview, Library folder setup and video framing, and plug-in behavior with summary), while initial safety backup runs in the background. Narrowed the left sidebar into a 76 px icon rail with hover tooltips and device status dots, and added a consistent top-right window Close button across all screens.
+
+- Persist per-device setup state (`NeedsSetup`, `SetupStep`, `SuggestedName`) in `iputd` (`3ab46e0`)
+- Add null state view and 3-step new-iPod onboarding wizard (`ebe9490`)
+- Narrow the left sidebar to a 76 px icon rail and add a top-right window Close button (`62afb90`)
+
+### Fix
+
+Resolved desktop integration and layout issues observed on Ark: replaced Qt Quick's built-in fallback file dialogs with direct `xdg-desktop-portal` `FileChooser` D-Bus calls, installed named app-icon variants with live user desktop-entry updates and `org.atmosphera.IconResolver.IconChanged` broadcasts so docks and launchers refresh immediately, moved the background backup/scan progress strip out of the header to the bottom above the footer, added an inline folder-add action to empty Library views, constrained wide device picker labels, framed the folder video-kind selector, enforced consistent padding on empty states and text panels, and removed the spurious `"No iPods yet."` label while a connected device is still scanning.
+
+- Enforce consistent panel and empty-state padding and stop showing `"No iPods yet."` while a connected device is scanning (`057d350`)
+- Add inline `Add folder...` action to empty Library views and bound `DevicePicker` width (`cbca6a1`)
+- Use `xdg-desktop-portal` `FileChooser` for folder and cover-image selection (`70157e0`)
+- Install named app-icon variants, update the user `.desktop` entry, and broadcast `IconChanged` on icon updates (`b763d14`)
+- Move background progress strip to the bottom above the footer and frame the video-kind selector (`5ad6639`)
+
 ## [0.1.1] - 2026-12-17
 
 ### Fix
