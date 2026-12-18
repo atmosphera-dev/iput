@@ -13,6 +13,13 @@ Item {
     readonly property Bus.DBus endpoint: ready ? remote : null
     readonly property var values: ready ? snapshot : null
     readonly property string name: values?.Name ?? ""
+    readonly property bool needsSetup: values?.NeedsSetup === true
+    readonly property int setupStep: values?.SetupStep ?? 0
+    readonly property string suggestedName: values?.SuggestedName ?? name
+    readonly property string modelName: values?.ModelName ?? ""
+    readonly property string capacityText: values?.CapacityText ?? ""
+    property int furthestSetupStep: 0
+    onSetupStepChanged: furthestSetupStep = Math.max(furthestSetupStep, setupStep)
     readonly property string guid: values?.Guid ?? ""
     readonly property string connectionState: values?.State ?? "disconnected"
     readonly property string statusText: values?.StatusText ?? ""
@@ -100,9 +107,13 @@ Item {
     }
 
     function setSetting(key, value) {
+        setSettings({ [key]: value })
+    }
+
+    function setSettings(values: var) {
         if (!settingsReady)
             return
-        settingsQueue.push(JSON.stringify({ [key]: value }))
+        settingsQueue.push(JSON.stringify(values))
         if (editingSettings)
             return
         settingsError = ""

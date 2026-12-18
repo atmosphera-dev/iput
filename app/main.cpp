@@ -64,10 +64,8 @@ private:
             m_guid = guid;
         if (!m_window)
             return;
-        if (!guid.isEmpty()) {
-            m_window->setProperty("selectedGuid", guid);
-            m_window->setProperty("page", 0);
-        }
+        if (!guid.isEmpty())
+            QMetaObject::invokeMethod(m_window, "showDevice", Q_ARG(QString, guid));
         m_window->show();
         m_window->raise();
         m_window->requestActivate();

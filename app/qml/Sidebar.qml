@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import IPut.App
 
@@ -12,6 +13,7 @@ Rectangle {
     required property string folderCount
     required property url appIconSource
     signal devicePicked(string guid)
+    signal homePicked()
     signal libraryPicked()
     signal settingsPicked()
     color: Theme.rail
@@ -19,24 +21,34 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         spacing: Theme.zero
-        RowLayout {
+        AbstractButton {
+            id: brand
             Layout.topMargin: Theme.brandTop
             Layout.bottomMargin: Theme.bandTop
             Layout.alignment: Qt.AlignHCenter
-            spacing: Theme.mediumGap
-            Image {
-                Layout.preferredWidth: Theme.brandIcon
-                Layout.preferredHeight: Theme.brandIcon
-                source: rail.appIconSource
-                fillMode: Image.PreserveAspectFit
+            enabled: rail.devices.length === 0
+            text: "iPut"
+            Accessible.name: "iPut home"
+            contentItem: RowLayout {
+                spacing: Theme.mediumGap
+                Image {
+                    Layout.preferredWidth: Theme.brandIcon
+                    Layout.preferredHeight: Theme.brandIcon
+                    source: rail.appIconSource
+                    fillMode: Image.PreserveAspectFit
+                }
+                Text {
+                    text: brand.text
+                    color: Theme.railInk
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.brandSize
+                    font.bold: true
+                }
             }
-            Text {
-                text: "iPut"
-                color: Theme.railInk
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.brandSize
-                font.bold: true
-            }
+            background: InputFrame { visible: brand.visualFocus; color: Theme.clear; focused: true }
+            onClicked: rail.homePicked()
+            Keys.onReturnPressed: brand.click()
+            Keys.onEnterPressed: brand.click()
         }
         ListView {
             id: deviceList
@@ -53,8 +65,10 @@ Rectangle {
                 width: deviceList.width
                 device: IputBus.deviceAt(modelData)
                 enabled: device?.ready ?? false
-                text: device?.name ?? ""
-                detail: device?.shortStatus ?? ""
+                text: device?.needsSetup ? device.suggestedName : device?.name ?? ""
+                detail: device?.runningJob?.kind === "backup" && device.backgroundProgress >= 0
+                    ? "Backing up (" + Math.floor(100 * device.backgroundProgress) + "%)"
+                    : device?.shortStatus ?? ""
                 selected: rail.page === 0 && rail.selectedDevice?.objectPath === source.modelData
                 keyboardCurrent: ListView.isCurrentItem && deviceList.activeFocus
                 onClicked: rail.devicePicked(device.guid)

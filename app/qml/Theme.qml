@@ -177,6 +177,18 @@ QtObject {
     readonly property int zero: 0
 
     readonly property string assets: "qrc:/iput/assets/"
+    readonly property int wizardTitleSize: 26
+    readonly property int wizardSectionGap: 28
+    readonly property int wizardFramingWidth: 440
+    readonly property var plugActions: [
+        { key: "nothing", name: "Do nothing", description: "Wait for you to open iPut." },
+        { key: "open", name: "Open iPut", description: "Show what's on your iPod and let you decide when to sync." },
+        { key: "sync-eject", name: "Sync and eject", description: "Apply Library changes automatically, then eject your iPod." }
+    ]
+    readonly property var videoFramingChoices: [
+        { key: "fill", name: "Fill the screen" },
+        { key: "whole", name: "Show the whole picture" }
+    ]
 
     function linearChannel(channel: real): real {
         return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)

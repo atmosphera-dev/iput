@@ -49,7 +49,7 @@ if(DBUS_RUN_SESSION)
 endif()
 
 if(DBUS_RUN_SESSION AND IPUT_DBUS_QML_IMPORT_DIR)
-    foreach(state IN ITEMS idle syncing disconnected backup)
+    foreach(state IN ITEMS idle syncing disconnected backup null wizard)
         add_test(NAME iput-app-cold-load-${state}
             COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- bash
                 "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"

@@ -49,44 +49,6 @@ ColumnLayout {
         Rectangle { visible: field.divider; Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
     }
 
-    component Radio: RadioButton {
-        id: radio
-        checkable: false
-        autoExclusive: false
-        implicitHeight: Theme.radioHeight
-        padding: Theme.zero
-        spacing: Theme.mediumGap
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.bodySize
-        indicator: Rectangle {
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            implicitWidth: Theme.tabIcon
-            implicitHeight: Theme.tabIcon
-            radius: Theme.tabIcon
-            color: Theme.clear
-            border.width: Theme.ruleWidth
-            border.color: radio.visualFocus ? Theme.orange : radio.checked ? Theme.ink : Theme.ruleStrong
-            Rectangle {
-                anchors.centerIn: parent
-                width: Theme.summaryBottom
-                height: width
-                radius: width
-                color: Theme.ink
-                visible: radio.checked
-            }
-        }
-        contentItem: Text {
-            leftPadding: radio.indicator.width + radio.spacing
-            verticalAlignment: Text.AlignVCenter
-            color: Theme.ink
-            text: radio.text
-            font: radio.font
-        }
-        Keys.onReturnPressed: radio.click()
-        Keys.onEnterPressed: radio.click()
-    }
-
     Rectangle {
         Layout.fillWidth: true
         color: Theme.canvas
@@ -312,56 +274,21 @@ ColumnLayout {
                     Layout.fillWidth: true
                     label: screen.device?.appearanceLabels.accent ?? ""
                     labelLineHeight: Theme.buttonHeight
-                    controls: ColumnLayout {
+                    controls: AccentPicker {
                         Layout.fillWidth: true
-                        spacing: Theme.gap
-                        RowLayout {
-                            spacing: Theme.gap
-                            Repeater {
-                                model: [{ key: "body", name: "Device", sample: screen.bodyColor },
-                                        { key: "wheel", name: "Click wheel", sample: screen.wheelColor }]
-                                delegate: ActionButton {
-                                    id: accentButton
-                                    required property var modelData
-                                    text: modelData.name
-                                    checkable: false
-                                    enabled: screen.device?.settingsReady ?? false
-                                    checked: screen.device !== null && screen.device.accent === modelData.key
-                                    contentItem: RowLayout {
-                                        spacing: Theme.gap
-                                        Rectangle { Layout.preferredWidth: Theme.largeGap; Layout.preferredHeight: Theme.largeGap; radius: Theme.largeGap; color: accentButton.modelData.sample; border.width: Theme.ruleWidth; border.color: Theme.swatchEdge(color) }
-                                        Text { text: accentButton.text; color: Theme.ink; font: accentButton.font }
-                                    }
-                                    onClicked: screen.device?.setSetting("accent", modelData.key)
-                                }
-                            }
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: screen.device?.appearanceLabels.credit ?? ""
-                            elide: Text.ElideRight
-                            color: Theme.muted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.smallSize
-                        }
+                        device: screen.device
+                        bodyColor: screen.bodyColor
+                        wheelColor: screen.wheelColor
                     }
                 }
                 FormRow {
                     Layout.fillWidth: true
                     label: "When plugged in"
                     labelLineHeight: Theme.radioHeight
-                    controls: ColumnLayout {
-                        spacing: Theme.hairGap
-                        Repeater {
-                            model: [{ key: "nothing", name: "Do nothing" }, { key: "open", name: "Open iPut" }, { key: "sync-eject", name: "Sync and eject" }]
-                            delegate: Radio {
-                                required property var modelData
-                                text: modelData.name
-                                enabled: screen.device?.settingsReady ?? false
-                                checked: screen.device !== null && screen.device.plugAction === modelData.key
-                                onClicked: screen.device?.setSetting("plugAction", modelData.key)
-                            }
-                        }
+                    controls: PlugActionPicker {
+                        enabled: screen.device?.settingsReady ?? false
+                        value: screen.device?.plugAction ?? ""
+                        onPicked: value => screen.device?.setSetting("plugAction", value)
                     }
                 }
                 FormRow {
@@ -369,49 +296,11 @@ ColumnLayout {
                     label: "Video framing"
                     labelInset: Theme.frameCardInset
                     divider: false
-                    controls: RowLayout {
-                        spacing: Theme.rowGap
+                    controls: VideoFramingCards {
                         Layout.fillWidth: false
-                        uniformCellSizes: true
-                        Repeater {
-                            model: [{ key: "fill", name: "Fill the screen", crop: true }, { key: "whole", name: "Show the whole picture", crop: false }]
-                            delegate: ActionButton {
-                                id: frame
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: implicitWidth
-                                text: modelData.name
-                                checkable: false
-                                enabled: screen.device?.settingsReady ?? false
-                                checked: screen.device !== null && screen.device.videoFraming === modelData.key
-                                topPadding: Theme.frameCardInset
-                                bottomPadding: Theme.tinyGap
-                                contentItem: ColumnLayout {
-                                    spacing: Theme.gap
-                                    Rectangle {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        Layout.preferredWidth: Theme.frameWidth
-                                        Layout.preferredHeight: Theme.frameHeight
-                                        color: Theme.letterbox
-                                        radius: Theme.artRadius
-                                        Image {
-                                            anchors.fill: parent
-                                            source: Theme.assets + "scene.svg"
-                                            fillMode: frame.modelData.crop ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-                                            clip: true
-                                        }
-                                    }
-                                    Radio {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        text: frame.text
-                                        checked: frame.checked
-                                        enabled: false
-                                        focusPolicy: Qt.NoFocus
-                                    }
-                                }
-                                onClicked: screen.device?.setSetting("videoFraming", modelData.key)
-                            }
-                        }
+                        enabled: screen.device?.settingsReady ?? false
+                        value: screen.device?.videoFraming ?? ""
+                        onPicked: value => screen.device?.setSetting("videoFraming", value)
                     }
                 }
             }

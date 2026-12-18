@@ -7,14 +7,21 @@ import IPut.App
 
 ComboBox {
     id: picker
+    implicitWidth: Math.max(Theme.folderTitleWidth,
+                            Math.ceil(caption.advanceWidth) + leftPadding + rightPadding + Theme.buttonPadding)
     implicitHeight: Theme.buttonHeight
-    implicitContentWidthPolicy: ComboBox.WidestText
     leftPadding: Theme.buttonPadding
     rightPadding: height
     font.family: Theme.fontFamily
     font.pixelSize: Theme.labelSize
     model: ["Music videos", "Movies"]
     Accessible.name: "Video kind"
+
+    TextMetrics {
+        id: caption
+        font: picker.font
+        text: "Music videos"
+    }
 
     function videoKind(index: int): string {
         return index === 1 ? "movies" : "music-videos"

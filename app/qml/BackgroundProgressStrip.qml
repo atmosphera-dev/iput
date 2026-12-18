@@ -49,10 +49,7 @@ Rectangle {
                 }
                 Text {
                     visible: strip.running && strip.device?.runningJob?.kind === "backup" && text !== ""
-                    Layout.maximumWidth: implicitWidth
-                    Layout.fillWidth: true
                     text: strip.backupHint
-                    elide: Text.ElideRight
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallSize

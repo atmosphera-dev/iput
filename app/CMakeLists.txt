@@ -12,7 +12,8 @@ set(qml_files
     qml/Device.qml qml/ItemView.qml qml/IputSession.qml qml/Job.qml qml/OperationNotices.qml
     qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml qml/NoticeStrip.qml
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
-    qml/BackgroundProgressStrip.qml)
+    qml/BackgroundProgressStrip.qml qml/NullStateView.qml qml/DeviceWizard.qml
+    qml/ChoiceRadio.qml qml/VideoFramingCards.qml qml/PlugActionPicker.qml qml/AccentPicker.qml)
 # dbus/ is configured first; read the same definitions as its C++ header.
 foreach(variable IN ITEMS IPUT_ROOT_PATH IPUT_DEVICES_PATH IPUT_JOBS_PATH
                           IPUT_DEVICE_INTERFACE IPUT_JOB_INTERFACE)
@@ -39,7 +40,8 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     SOURCES app-icon.h app-icon.cpp local-file.h portal-chooser.h portal-chooser.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES ${artwork} assets/header-ipod-1x.png assets/header-ipod-2x.png data/eoe-colors.json)
+    FILES ${artwork} assets/header-ipod-1x.png assets/header-ipod-2x.png
+    assets/null-state-ipod-1x.png assets/null-state-ipod-2x.png data/eoe-colors.json)
 target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(iput-app PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::QuickControls2)
 

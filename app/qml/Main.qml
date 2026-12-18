@@ -16,10 +16,37 @@ ApplicationWindow {
 
     property int page: 0
     property string selectedGuid: ""
+    property string pendingDeviceGuid: ""
     readonly property var devices: IputBus.devices
     readonly property Device selectedDevice: IputBus.deviceAt(IputBus.devicePath(selectedGuid))
+    readonly property bool showNullState: IputBus.ready && devices.length === 0
     readonly property bool appLoaded: IputBus.ready && folderItems.loaded
-                                       && (selectedDevice === null || deviceScreen.loaded)
+                                       && (showNullState ? emptyDevice.visible
+                                           : selectedDevice !== null && deviceScreen.loaded)
+
+    function showDevice(guid: string) {
+        if (PortalChooser.busy) {
+            pendingDeviceGuid = guid
+            return
+        }
+        pendingDeviceGuid = ""
+        selectedGuid = guid
+        page = 0
+    }
+
+    function resumeDeviceRequest() {
+        if (pendingDeviceGuid !== "" && !PortalChooser.busy)
+            showDevice(pendingDeviceGuid)
+    }
+
+    Connections {
+        target: PortalChooser
+        function onBusyChanged() {
+            // The chooser signals busy=false just before it delivers the folder.
+            if (!PortalChooser.busy)
+                Qt.callLater(window.resumeDeviceRequest)
+        }
+    }
 
     AppIcon {
         id: icons
@@ -45,10 +72,8 @@ ApplicationWindow {
             page: window.page
             folderCount: IputBus.librarySummary
             appIconSource: icons.source
-            onDevicePicked: guid => {
-                window.selectedGuid = guid
-                window.page = 0
-            }
+            onDevicePicked: guid => window.showDevice(guid)
+            onHomePicked: window.page = 0
             onLibraryPicked: window.page = 1
             onSettingsPicked: window.page = 2
         }
@@ -61,7 +86,11 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 currentIndex: window.page
-                DeviceView { id: deviceScreen; device: window.selectedDevice; folders: folderItems }
+                StackLayout {
+                    currentIndex: window.showNullState ? 1 : 0
+                    DeviceView { id: deviceScreen; device: window.selectedDevice; folders: folderItems }
+                    NullStateView { id: emptyDevice; onLibraryRequested: window.page = 1 }
+                }
                 LibraryView { devices: window.devices; defaultDevice: window.selectedDevice; folders: folderItems }
                 SettingsView { devices: window.devices; folders: folderItems; appIcon: icons }
             }

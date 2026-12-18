@@ -14,7 +14,8 @@ ColumnLayout {
     readonly property color videoSwatch: Theme.storageVideo(accent)
     readonly property bool disconnected: device !== null && device.connectionState === "disconnected"
     readonly property bool hasStorage: device !== null && device.capacityBytes > Theme.zero
-    readonly property bool loaded: stagingItems.loaded
+    readonly property bool onboarding: device?.needsSetup ?? false
+    readonly property bool loaded: onboarding ? wizard.active && wizard.status === Loader.Ready : stagingItems.loaded
     property string chosenTab: ""
     spacing: Theme.zero
 
@@ -81,7 +82,8 @@ ColumnLayout {
                             Layout.minimumWidth: Theme.zero
                             Layout.maximumWidth: implicitWidth
                             Layout.alignment: Qt.AlignVCenter
-                            text: screen.device ? screen.device.name : "On this iPod"
+                            text: screen.onboarding ? screen.device.suggestedName : screen.device?.name ?? "On this iPod"
+                            textFormat: Text.PlainText
                             elide: Text.ElideRight
                             color: Theme.ink
                             font.family: Theme.fontFamily
@@ -213,7 +215,7 @@ ColumnLayout {
                         foreground: screen.accent === Theme.sky ? Theme.skyInk
                             : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
                         edge: Theme.accentLine
-                        enabled: screen.device !== null && screen.device.canSync
+                        enabled: !screen.onboarding && (screen.device?.canSync ?? false)
                         onClicked: stagingItems.sync()
                     }
                     ActionButton {
@@ -232,14 +234,14 @@ ColumnLayout {
 
     BrowserTabs {
         Layout.fillWidth: true
-        visible: screen.device !== null
+        visible: screen.device !== null && !screen.onboarding
         heading: "On this iPod"
         selected: stagingItems.view
         accent: screen.accent
         onPicked: key => screen.chosenTab = key
     }
     ItemList {
-        visible: screen.device !== null
+        visible: screen.device !== null && !screen.onboarding
         Layout.fillWidth: true
         Layout.fillHeight: true
         items: stagingItems
@@ -291,6 +293,14 @@ ColumnLayout {
             if (row)
                 editDialog.showItem(row)
         }
+    }
+    Loader {
+        id: wizard
+        Layout.fillHeight: true
+        Layout.fillWidth: true
+        active: screen.onboarding
+        visible: active
+        sourceComponent: DeviceWizard { device: screen.device; folders: screen.folders; accent: screen.accent }
     }
     Item { visible: screen.device === null; Layout.fillHeight: true }
     ActionButton {
