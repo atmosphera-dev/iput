@@ -259,8 +259,10 @@ void FakeDevice::updateDisplay() {
              {u"FixAllLabel"_s, fixAllLabel(uint(needsInfo))},
              {u"CanCleanUp"_s, std::any_of(m_tracks.cbegin(), m_tracks.cend(), stagedMedia)},
              {u"CanEject"_s, actions.canEject},
-             {u"StatusText"_s, deviceStatus(state, done, total)},
-             {u"ShortStatusText"_s, deviceStatus(state, done, total, true)},
+             {u"StatusText"_s,
+              deviceStatus(state, done, total, false, formatBackgroundProgress(m_background))},
+             {u"ShortStatusText"_s,
+              deviceStatus(state, done, total, true, formatBackgroundProgress(m_background, true))},
              {u"PendingAdds"_s, uint(adds)},
              {u"PendingUpdates"_s, uint(updates)},
              {u"PendingRemoves"_s, uint(removes)},
@@ -656,6 +658,37 @@ void FakeDevice::finishSync(JobObject *job, const Result &result) {
     drainQueue();
 }
 
+void FakeDevice::startBackupPreview() {
+    m_active = m_service->startJob(u"backup"_s, path());
+    if (!m_active)
+        return;
+    m_state = deviceTransition(DeviceState::Connected, DeviceEvent::FirstConnect);
+    publish({{u"HasInitialBackup"_s, false}});
+    m_active->start();
+    backupPreviewTick(4200000000ULL);
+}
+
+void FakeDevice::backupPreviewTick(quint64 bytes) {
+    constexpr quint64 totalBytes = 14600000000ULL;
+    constexpr uint totalItems = 341;
+    auto *job = m_active;
+    if (job->cancel->load() || bytes >= totalBytes) {
+        const bool complete = !job->cancel->load();
+        m_active = nullptr;
+        m_background = {};
+        m_state = deviceTransition(m_state, complete ? DeviceEvent::Prepared : DeviceEvent::Fail);
+        publish({{u"HasInitialBackup"_s, complete}});
+        updateDisplay();
+        m_service->finishJob(job, complete ? Result{} : cancelled());
+        return;
+    }
+    m_background = backupJobProgress({u"copy"_s, uint(bytes * totalItems / totalBytes), totalItems,
+                                      bytes, totalBytes, u"VID_0427.m4v"_s});
+    job->update(m_background);
+    updateDisplay();
+    QTimer::singleShot(2500, this, [this, bytes] { backupPreviewTick(bytes + 500000000ULL); });
+}
+
 Result FakeDevice::ejectNow() {
     m_state = deviceTransition(m_state, DeviceEvent::Eject);
     updateDisplay();
@@ -901,6 +934,8 @@ bool FakeService::start(const QString &state) {
         return false;
     if (state == u"syncing"_s)
         blue->Sync();
+    else if (state == u"backup"_s)
+        blue->startBackupPreview();
     return true;
 }
 

@@ -11,12 +11,12 @@ int main(int argc, char **argv) {
     QCommandLineParser parser;
     parser.addHelpOption();
     const QCommandLineOption mode(QStringLiteral("state"),
-                                  QStringLiteral("idle, syncing, or disconnected"),
+                                  QStringLiteral("idle, syncing, backup, or disconnected"),
                                   QStringLiteral("state"), QStringLiteral("idle"));
     parser.addOption(mode);
     parser.process(app);
     const auto state = parser.value(mode);
-    if (state != "idle" && state != "syncing" && state != "disconnected")
+    if (state != "idle" && state != "syncing" && state != "backup" && state != "disconnected")
         parser.showHelp(2);
 
     qDBusRegisterMetaType<Rows>();

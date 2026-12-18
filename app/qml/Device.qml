@@ -8,7 +8,7 @@ Item {
     required property string owner
     required property string objectPath
     required property bool current
-    property App.Job syncJob: null
+    property App.Job runningJob: null
     readonly property bool ready: current && remote.status === Bus.DBus.Ready && !!snapshot?.Guid
     readonly property Bus.DBus endpoint: ready ? remote : null
     readonly property var values: ready ? snapshot : null
@@ -41,8 +41,12 @@ Item {
     readonly property var appearanceLabels: values?.AppearanceLabels ?? ({})
     readonly property string plugAction: values?.PlugAction ?? ""
     readonly property string videoFraming: values?.VideoFraming ?? ""
-    readonly property string activeJob: values?.ActiveJob ?? "/"
-    readonly property real syncProgress: connectionState === "syncing" ? syncJob?.progress ?? -1 : -1
+    // dbusqml exposes object paths as value types, not JavaScript strings.
+    readonly property string activeJob: String(values?.ActiveJob ?? "/")
+    readonly property real syncProgress: connectionState === "syncing" ? runningJob?.progress ?? -1 : -1
+    readonly property bool showBackgroundProgress: runningJob?.running === true
+        && ["backup", "prepare", "scan", "sync", "restore"].includes(runningJob.kind)
+    readonly property real backgroundProgress: showBackgroundProgress ? runningJob.progress : -1
     readonly property bool settingsReady: ready && !!snapshot.SettingsRevision
     readonly property bool hasPendingSettings: editingSettings
     signal settingsInterrupted()

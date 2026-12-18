@@ -220,7 +220,7 @@ Item {
             owner: session.owner
             current: session.ready && session.devicePaths.includes(objectPath)
                      && session.deviceInstances[objectPath] === knownDevice
-            syncJob: session.jobAt(activeJob)
+            runningJob: session.jobAt(activeJob)
             onActiveJobChanged: Qt.callLater(session.updateJobs)
             onSettingsInterrupted: session.operationNotice("Settings", "Could not confirm all changes.")
         }

@@ -27,6 +27,7 @@ public:
     QDBusObjectPath Sync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
+    void startBackupPreview();
     Rows ListBackups();
     QDBusObjectPath Restore(const QString &);
     QString GetSettings(QString &revision);
@@ -53,6 +54,7 @@ private:
     void changedStaging();
     void syncTick(JobObject *job, const QStringList &paths, uint done);
     void finishSync(JobObject *job, const Result &result);
+    void backupPreviewTick(quint64 bytes);
     Rows stagingPlaylists(const Rows &tracks) const;
     Rows stagingView(const QString &view, const QVariantMap &query, bool browse);
     QDBusObjectPath mutation(const QString &kind, std::function<Result(JobObject *)> run,
@@ -80,6 +82,7 @@ private:
     QString m_removedTitle, m_undoToken, m_copying;
     QSet<QString> m_added;
     JobObject *m_active = nullptr;
+    iput::daemon::Progress m_background;
     bool m_ejectQueued = false;
 };
 

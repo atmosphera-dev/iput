@@ -31,6 +31,29 @@ private slots:
         qDBusRegisterMetaType<QList<QDBusObjectPath>>();
     }
 
+    void backupPreviewPublishesLiveProgress() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"backup"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QCOMPARE(device->property("State").toString(), u"first-connect"_s);
+        QVERIFY(!device->property("CanEject").toBool());
+        QVERIFY(!device->property("CanSync").toBool());
+        const auto active = device->property("ActiveJob").value<QDBusObjectPath>();
+        QVERIFY(active != noObject());
+        const auto initial = jobProperties(service, active);
+        QCOMPARE(initial.value(u"Kind"_s).toString(), u"backup"_s);
+        QCOMPARE(initial.value(u"Progress"_s).toDouble(), 4.2 / 14.6);
+        QCOMPARE(device->property("StatusText").toString(),
+                 u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QTRY_VERIFY(jobProperties(service, active).value(u"BytesDone"_s).toULongLong() >
+                    4200000000ULL);
+        const auto updated = jobProperties(service, active);
+        QCOMPARE(device->property("StatusText").toString(),
+                 updated.value(u"ProgressText"_s).toString());
+        QVERIFY(updated.value(u"ItemsDone"_s).toUInt() > initial.value(u"ItemsDone"_s).toUInt());
+    }
+
     void mixedPlaylistDrillDown() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"idle"_s));

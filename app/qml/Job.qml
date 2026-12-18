@@ -8,7 +8,9 @@ Item {
     required property string owner
     required property string objectPath
     property var outcome: null
-    readonly property real progress: remote.status === Bus.DBus.Ready ? remote["progress"] ?? -1 : -1
+    readonly property string kind: remote["kind"] ?? ""
+    readonly property bool running: remote["state"] === "running" && outcome === null
+    readonly property real progress: remote["progress"] ?? -1
 
     function finish(state, message) {
         if (outcome === null && ["done", "failed", "cancelled", "unknown"].includes(state))
@@ -26,16 +28,13 @@ Item {
     }
     Connections {
         target: remote
-        function onStatusChanged() {
-            if (remote.status === Bus.DBus.Ready) {
-                const state = remote["state"]
-                if (!state)
-                    job.markMissing()
-                else
-                    job.finish(state, remote["message"] ?? "")
-            } else if (remote.status === Bus.DBus.Error) {
+        function onIntrospectionCompleted() {
+            // dbusqml has inserted GetAll's values before this signal.
+            const state = remote["state"]
+            if (!state)
                 job.markMissing()
-            }
+            else
+                job.finish(state, remote["message"] ?? "")
         }
         function onSignalReceived(name, args) {
             if (name === "Finished")
