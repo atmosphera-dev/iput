@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -72,15 +73,53 @@ ColumnLayout {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Theme.tinyGap
-                    Text {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: screen.device ? screen.device.name : "On this iPod"
-                        elide: Text.ElideRight
-                        color: Theme.ink
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.titleSize
-                        font.letterSpacing: Theme.titleTracking
-                        font.bold: true
+                        spacing: Theme.gap
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: Theme.zero
+                            Layout.maximumWidth: implicitWidth
+                            Layout.alignment: Qt.AlignVCenter
+                            text: screen.device ? screen.device.name : "On this iPod"
+                            elide: Text.ElideRight
+                            color: Theme.ink
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.titleSize
+                            font.letterSpacing: Theme.titleTracking
+                            font.bold: true
+                        }
+                        RowLayout {
+                            id: batteryBadge
+                            visible: screen.device !== null && screen.device.batteryText !== ""
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: Theme.tinyGap
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: screen.device?.batteryDetail ?? ""
+                            Accessible.ignored: !visible
+                            HoverHandler { id: batteryHover }
+                            ToolTip.visible: batteryBadge.visible && batteryHover.hovered
+                            ToolTip.text: screen.device?.batteryDetail ?? ""
+                            ToolTip.delay: 350
+
+                            Impl.IconImage {
+                                Layout.preferredWidth: Theme.tabIcon
+                                Layout.preferredHeight: Theme.tabIcon
+                                Layout.alignment: Qt.AlignVCenter
+                                source: screen.device?.batteryIcon ? Theme.assets + "i-" + screen.device.batteryIcon + ".svg" : ""
+                                color: Theme.muted
+                                Accessible.ignored: true
+                            }
+                            Text {
+                                Layout.alignment: Qt.AlignVCenter
+                                text: screen.device?.batteryText ?? ""
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.smallSize
+                                Accessible.ignored: true
+                            }
+                        }
+                        Item { Layout.fillWidth: true; Layout.preferredWidth: Theme.zero }
                     }
                     Text {
                         visible: !screen.hasStorage

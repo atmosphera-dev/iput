@@ -17,6 +17,11 @@ Item {
     readonly property string connectionState: values?.State ?? "disconnected"
     readonly property string statusText: values?.StatusText ?? ""
     readonly property string shortStatus: values?.ShortStatusText ?? ""
+    readonly property int batteryPercent: values?.BatteryPercent ?? -1
+    readonly property string batteryState: values?.BatteryState ?? "unknown"
+    readonly property string batteryText: values?.BatteryText ?? ""
+    readonly property string batteryDetail: values?.BatteryDetail ?? ""
+    readonly property string batteryIcon: values?.BatteryIcon ?? ""
     readonly property string planSummary: values?.PlanSummary ?? ""
     readonly property string undoText: values?.UndoText ?? ""
     readonly property string undoToken: values?.UndoToken ?? ""
