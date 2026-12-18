@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
@@ -16,10 +17,12 @@ T.Button {
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
     readonly property color displayInk: enabled ? foreground : Theme.disabledInk
 
-    implicitWidth: implicitContentWidth + leftPadding + rightPadding
+    implicitWidth: display === T.AbstractButton.IconOnly ? implicitHeight
+        : implicitContentWidth + leftPadding + rightPadding
     implicitHeight: Math.max(large ? Theme.largeButton : Theme.buttonHeight,
                              implicitContentHeight + topPadding + bottomPadding)
-    leftPadding: large ? Theme.headerPadding : Theme.buttonPadding
+    leftPadding: display === T.AbstractButton.IconOnly ? topPadding
+        : large ? Theme.headerPadding : Theme.buttonPadding
     rightPadding: leftPadding
     topPadding: Theme.tinyGap
     bottomPadding: topPadding
@@ -28,6 +31,7 @@ T.Button {
     font.pixelSize: large ? Theme.headerButtonSize : Theme.labelSize
     icon.width: Theme.icon
     icon.height: Theme.icon
+    Accessible.name: control.text
 
     background: Rectangle {
         color: control.enabled ? control.surface : Theme.disabledSurface
@@ -45,11 +49,13 @@ T.Button {
     }
 
     contentItem: Item {
+        anchors.alignWhenCentered: control.display !== T.AbstractButton.IconOnly
         implicitWidth: content.implicitWidth
         implicitHeight: content.implicitHeight
         RowLayout {
             id: content
             anchors.centerIn: parent
+            anchors.alignWhenCentered: control.display !== T.AbstractButton.IconOnly
             width: Math.min(implicitWidth, parent.width)
             spacing: Theme.gap
             Impl.IconImage {
@@ -69,6 +75,14 @@ T.Button {
                 visible: control.display !== T.AbstractButton.IconOnly
             }
         }
+    }
+
+    Basic.ToolTip {
+        visible: control.hovered && control.display === T.AbstractButton.IconOnly && control.text !== ""
+        text: control.text
+        palette.toolTipBase: Theme.field
+        palette.toolTipText: Theme.ink
+        padding: Theme.gap
     }
 
     Keys.onReturnPressed: control.click()

@@ -130,6 +130,8 @@ FocusScope {
                 visible: row.entry.canCleanUp === true
                 enabled: row.hasTarget
                 text: row.entry.cleanUpLabel ?? ""
+                display: AbstractButton.IconOnly
+                glyph: Theme.assets + "i-wand.svg"
                 quiet: true
                 onClicked: row.cleanUpRequested()
             }
@@ -138,6 +140,8 @@ FocusScope {
                 visible: row.entry.canEdit === true
                 enabled: row.hasTarget
                 text: row.entry.editLabel ?? ""
+                display: AbstractButton.IconOnly
+                glyph: Theme.assets + "i-pencil.svg"
                 quiet: true
                 onClicked: row.editRequested(row.entry.id)
             }
@@ -146,6 +150,8 @@ FocusScope {
                 visible: row.entry.save
                 enabled: row.hasTarget && row.hasDestination
                 text: "Save to library..."
+                display: AbstractButton.IconOnly
+                glyph: Theme.assets + "i-folder-down.svg"
                 onClicked: row.saveRequested(row.entry.id)
             }
             Rectangle {
@@ -159,6 +165,8 @@ FocusScope {
                 visible: row.entry.remove
                 enabled: row.hasTarget
                 text: "Remove"
+                display: AbstractButton.IconOnly
+                glyph: Theme.assets + "i-trash.svg"
                 quiet: true
                 onClicked: row.removeRequested()
             }
