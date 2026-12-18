@@ -140,14 +140,12 @@ ColumnLayout {
                         }
                     }
                 }
-                ColumnLayout {
+                RowLayout {
                     visible: screen.device !== null
-                    Layout.minimumWidth: Theme.toolWidth
-                    Layout.preferredWidth: Theme.toolWidth
-                    Layout.maximumWidth: Theme.toolWidth
-                    spacing: Theme.mediumGap
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: Theme.gap
                     ActionButton {
-                        Layout.fillWidth: true
+                        display: AbstractButton.IconOnly
                         large: true
                         text: "Sync"
                         glyph: Theme.assets + "h-sync.svg"
@@ -155,12 +153,11 @@ ColumnLayout {
                         foreground: screen.accent === Theme.sky ? Theme.skyInk
                             : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
                         edge: Theme.accentLine
-                        font.bold: true
                         enabled: screen.device !== null && screen.device.canSync
                         onClicked: stagingItems.sync()
                     }
                     ActionButton {
-                        Layout.fillWidth: true
+                        display: AbstractButton.IconOnly
                         large: true
                         text: "Eject"
                         glyph: Theme.assets + "h-eject.svg"
