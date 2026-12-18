@@ -34,7 +34,7 @@ ColumnLayout {
             spacing: Theme.zero
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: Theme.gap
+                Layout.topMargin: Theme.smallGap
                 Layout.leftMargin: Theme.contentInset
                 Layout.rightMargin: Theme.contentInset
                 spacing: Theme.bandGap
@@ -51,7 +51,7 @@ ColumnLayout {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.smallGap
+                    spacing: Theme.tinyGap
                     Text {
                         Layout.fillWidth: true
                         text: screen.device ? screen.device.name : "On this iPod"
@@ -63,9 +63,9 @@ ColumnLayout {
                         font.bold: true
                     }
                     Text {
-                        visible: text !== ""
+                        visible: !screen.hasStorage
                         Layout.fillWidth: true
-                        text: screen.device ? screen.device.storageHeadline : "No iPods yet."
+                        text: "No iPods yet."
                         elide: Text.ElideRight
                         color: Theme.ink
                         font.family: Theme.fontFamily
@@ -115,6 +115,7 @@ ColumnLayout {
                     }
                     RowLayout {
                         visible: screen.hasStorage
+                        Layout.fillWidth: true
                         spacing: Theme.legendGap
                         component Key: RowLayout {
                             id: legendKey
@@ -130,6 +131,13 @@ ColumnLayout {
                         Key { swatch: Theme.music; label: screen.hasStorage ? "Music " + screen.device.musicText : "" }
                         Key { swatch: screen.videoSwatch; label: screen.hasStorage ? "Videos " + screen.device.videoText : "" }
                         Item { Layout.fillWidth: true }
+                        Text {
+                            text: screen.device?.storageHeadline ?? ""
+                            color: Theme.ink
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.labelSize
+                            font.bold: true
+                        }
                     }
                 }
                 ColumnLayout {

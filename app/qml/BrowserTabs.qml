@@ -19,14 +19,29 @@ ColumnLayout {
     RowLayout {
         Layout.leftMargin: Theme.contentInset
         Layout.rightMargin: Theme.contentInset
-        spacing: Theme.tabGap
-        Text {
-            text: bar.heading
-            visible: text !== ""
-            color: Theme.ink
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.statusSize
-            font.bold: true
+        spacing: Theme.smallGap
+        RowLayout {
+            visible: bar.heading !== ""
+            spacing: Theme.rowPadding
+            Impl.IconImage {
+                Layout.preferredWidth: Theme.tabIcon
+                Layout.preferredHeight: Theme.tabIcon
+                Layout.alignment: Qt.AlignVCenter
+                source: Theme.assets + "i-checkbox.svg"
+                color: Theme.ink
+                Accessible.role: Accessible.Graphic
+                Accessible.name: bar.heading
+                HoverHandler { id: headingHover }
+                ToolTip.visible: headingHover.hovered
+                ToolTip.text: bar.heading
+                ToolTip.delay: 350
+            }
+            Rectangle {
+                implicitWidth: Theme.ruleWidth
+                implicitHeight: Theme.tabIcon + Theme.gap
+                color: Theme.ruleStrong
+                Layout.alignment: Qt.AlignVCenter
+            }
         }
         RowLayout {
             spacing: Theme.hairGap
