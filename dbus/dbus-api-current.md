@@ -52,6 +52,9 @@ is an empty object. Successful edits can remember a new alias in this object.
 |---|---|---|---|---|
 | Property | `Guid` | `s` | - | FireWire GUID |
 | Property | `Name` | `s` | - | Display name |
+| Property | `NeedsSetup` | `b` | - | Device onboarding has not been completed |
+| Property | `SetupStep` | `u` | - | Persisted zero-based onboarding step (0 through 2) |
+| Property | `SuggestedName` | `s` | - | Custom name, or `My iPod` for an empty or generated name |
 | Property | `ModelNumber` | `s` | - | e.g. `MC297` |
 | Property | `ModelName` | `s` | - | Model display name |
 | Property | `Serial` | `s` | - | Hardware serial |
@@ -111,7 +114,7 @@ is an empty object. Successful edits can remember a new alias in this object.
 | Method | `SaveToLibrary` | `ass` | `o` | staging-relative media paths, absolute library folder -> save job |
 | Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
 | Method | `Eject` | `-` | `o` | returns eject job immediately; queues at the next safe boundary during Sync |
-| Method | `Backup` | `-` | `o` | full backup job |
+| Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |
 | Method | `Restore` | `s` | `o` | backup ID -> restore job |
 | Method | `GetSettings` | `-` | `ss` | settings JSON, revision |
@@ -129,6 +132,12 @@ The first reply can be empty; fetch again after `StagingChanged`.
 Stage, StagePaths, Unstage and SaveToLibrary received during Sync queue in
 request order, behind any resulting eject. A cancelled queued job makes no
 staging changes. Undo tokens expire when Sync commits the last-sync record.
+
+Device settings JSON includes `setupCompleted` (boolean, false for new devices)
+and `setupStep` (integer, clamped to 0 through 2). Older settings without
+`setupCompleted` are migrated as complete if the device has a custom name or
+its last initial import recorded a verified backup. Finish setup with
+`UpdateSettings`; the plug-in action applies on the next attachment.
 
 ## org.iput.IPut1.Job1
 
@@ -273,6 +282,6 @@ Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`,
 the unqualified result code `Cancelled`. Standard D-Bus transport/object
 errors are independent of iPut errors.
 
-The build-tree fake uses this same wire surface. Its unsimulated StagePaths,
-Backup, ListBackups, Restore and Forget calls return `Error.Failed` with
+The build-tree fake uses this same wire surface. Except for retrying the backup
+preview, its unsimulated StagePaths, Backup, ListBackups, Restore and Forget calls return `Error.Failed` with
 message `not simulated`. It operates only on in-memory fixtures.

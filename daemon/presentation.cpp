@@ -22,6 +22,15 @@ QString lastSyncText(qint64 seconds) {
                    : u"never"_s;
 }
 
+bool isDefaultDeviceName(const QString &name, const QString &guid) {
+    return name.trimmed().isEmpty() ||
+           name.trimmed().compare(u"iPod "_s + guid, Qt::CaseInsensitive) == 0;
+}
+
+QString suggestedDeviceName(const QString &name, const QString &guid) {
+    return isDefaultDeviceName(name, guid) ? u"My iPod"_s : name;
+}
+
 QString backupText(const QString &id, qint64 created, bool initial, quint64 bytes) {
     return u"%1: %2, %3 (%4)"_s.arg(id, initial ? u"initial backup"_s : u"backup"_s,
                                     lastSyncText(created), formatSize(bytes));

@@ -5,6 +5,9 @@
   <interface name="@IPUT_DEVICE_INTERFACE@">
     <property name="Guid" type="s" access="read"/>
     <property name="Name" type="s" access="read"/>
+    <property name="NeedsSetup" type="b" access="read"/>
+    <property name="SetupStep" type="u" access="read"/>
+    <property name="SuggestedName" type="s" access="read"/>
     <property name="ModelNumber" type="s" access="read"/>
     <property name="ModelName" type="s" access="read"/>
     <property name="Serial" type="s" access="read"/>

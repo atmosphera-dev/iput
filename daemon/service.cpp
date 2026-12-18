@@ -179,7 +179,7 @@ void Service::updateInventory(const QList<Disk> &disks) {
                 continue;
             }
             if (!QFileInfo::exists(m_paths.deviceSettings(disk.guid))) {
-                const auto result = settings.save({});
+                const auto result = settings.save(normalizedDeviceSetup({}));
                 if (!result.ok()) {
                     qWarning().noquote() << result.message;
                     continue;

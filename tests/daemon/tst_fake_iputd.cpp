@@ -40,6 +40,38 @@ private slots:
         QTest::newRow("disconnected") << u"disconnected"_s << false;
     }
 
+    void nullAndWizardFixtures() {
+        const auto bus = QDBusConnection::sessionBus();
+        {
+            FakeService service(bus);
+            QVERIFY(service.start(u"null"_s));
+            QVERIFY(service.GetManagedObjects().isEmpty());
+            QCOMPARE(service.property("LibrarySummary").toString(), u"0 folders"_s);
+        }
+        FakeService service(bus);
+        QVERIFY(service.start(u"wizard"_s));
+        const auto devices = service.findChildren<FakeDevice *>();
+        QCOMPARE(devices.size(), 1);
+        auto *device = devices.first();
+        QCOMPARE(device->property("Name"), u"iPod 000A270021397D25"_s);
+        const auto entries = service.GetManagedObjects();
+        const auto setup = entries.value(device->path()).value(iput::dbus::DeviceInterface);
+        QCOMPARE(setup.value(u"NeedsSetup"_s), true);
+        QCOMPARE(setup.value(u"SetupStep"_s), 0u);
+        QCOMPARE(setup.value(u"SuggestedName"_s), u"My iPod"_s);
+        const auto active = device->property("ActiveJob").value<QDBusObjectPath>();
+        QCOMPARE(jobProperties(service, active).value(u"BytesDone"_s).toULongLong(), 1800000000ULL);
+        QCOMPARE(jobProperties(service, active).value(u"BytesTotal"_s).toULongLong(),
+                 14600000000ULL);
+        QString revision;
+        device->GetSettings(revision);
+        QVERIFY(!device->UpdateSettings(revision, uR"({"setupStep":2,"setupCompleted":true})"_s)
+                     .isEmpty());
+        QCOMPARE(device->property("SetupStep"), 2u);
+        QCOMPARE(device->property("NeedsSetup"), false);
+        QCOMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), active);
+    }
+
     void batteryPropertiesByState() {
         QFETCH(QString, mode);
         QFETCH(bool, attached);

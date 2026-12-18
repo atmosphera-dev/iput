@@ -27,6 +27,7 @@ private slots:
     void revisions();
     void settingsRoundTrip();
     void deviceSettings();
+    void deviceSetup();
     void appSettings();
     void changes();
     void recognition();
@@ -578,6 +579,47 @@ void LogicTest::deviceSettings() {
     QVERIFY(!validDeviceSettings({{u"bodyColor"_s, u"red"_s}}));
     QVERIFY(!validDeviceSettings({{u"name"_s, u" "_s}}));
     QVERIFY(!validDeviceSettings({{u"guid"_s, u"000A270001020304"_s}}));
+}
+
+void LogicTest::deviceSetup() {
+    const auto guid = u"000A270021397D25"_s;
+    const auto generated = u"iPod "_s + guid;
+    const auto completed = u"setupCompleted"_s;
+    const auto step = u"setupStep"_s;
+    QCOMPARE(suggestedDeviceName({}, guid), u"My iPod"_s);
+    QCOMPARE(suggestedDeviceName(generated, guid), u"My iPod"_s);
+    QCOMPARE(suggestedDeviceName(u"Blue iPod"_s, guid), u"Blue iPod"_s);
+    QVERIFY(!migrateDeviceSetup({{u"name"_s, generated}}, guid, false).value(completed).toBool());
+    QVERIFY(migrateDeviceSetup({{u"name"_s, u"Classic"_s}}, guid, false).value(completed).toBool());
+    QVERIFY(migrateDeviceSetup({}, guid, true).value(completed).toBool());
+    QVERIFY(!migrateDeviceSetup({{completed, false}}, guid, true).value(completed).toBool());
+    QCOMPARE(normalizedDeviceSetup({}).value(step).toInt(-1), 0);
+    QCOMPARE(normalizedDeviceSetup({{step, -8}}).value(step).toInt(-1), 0);
+    QVERIFY(!validDeviceSettings({{step, 0.5}}));
+    QVERIFY(!validDeviceSettings({{step, u"2"_s}}));
+    QVERIFY(!validDeviceSettings({{completed, 0}}));
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto path = temp.filePath(u"device.json"_s);
+    Settings settings(path);
+    QVERIFY(settings.save(normalizedDeviceSetup({})).ok());
+    QVERIFY(settings
+                .update(settings.revision, uR"({"name":"Classic","setupStep":7})"_s,
+                        validDeviceSettings, normalizedDeviceSetup)
+                .ok());
+    Settings reopened(path);
+    QVERIFY(reopened.load().ok());
+    const auto draft = deviceSetupProperties(reopened.value, guid);
+    QCOMPARE(draft.value(u"NeedsSetup"_s), true);
+    QCOMPARE(draft.value(u"SetupStep"_s), 2u);
+    QCOMPARE(draft.value(u"SuggestedName"_s), u"Classic"_s);
+    QVERIFY(reopened
+                .update(reopened.revision, uR"({"setupCompleted":true})"_s, validDeviceSettings,
+                        normalizedDeviceSetup)
+                .ok());
+    QVERIFY(settings.load().ok());
+    QCOMPARE(deviceSetupProperties(settings.value, guid).value(u"NeedsSetup"_s), false);
 }
 
 void LogicTest::appSettings() {

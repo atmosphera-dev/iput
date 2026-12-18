@@ -24,6 +24,7 @@ using namespace iput::core;
 namespace {
 constexpr auto BlueGuid = "000A270021000001";
 constexpr auto TestGuid = "000A270021000002";
+constexpr auto WizardGuid = "000A270021397D25";
 const auto music = QDir::home().filePath(u"Music"_s);
 const auto nas = u"/mnt/NAS/Video/Music videos"_s;
 const Result notSimulated{u"Failed"_s, u"not simulated"_s};
@@ -52,15 +53,18 @@ QString json(const QJsonObject &object) {
 }
 
 Result updateFixtureSettings(QJsonObject &settings, uint &revision, const QString &expected,
-                             const QString &patch, bool (*valid)(const QJsonObject &)) {
+                             const QString &patch, bool (*valid)(const QJsonObject &),
+                             QJsonObject (*normalize)(QJsonObject) = nullptr) {
     if (expected != QString::number(revision))
         return {u"Conflict"_s, u"Settings revision changed"_s};
     const auto document = QJsonDocument::fromJson(patch.toUtf8());
     if (!document.isObject())
         return {u"InvalidArgument"_s, u"Expected a JSON merge patch object"_s};
-    const auto next = mergePatch(settings, document.object()).toObject();
+    auto next = mergePatch(settings, document.object()).toObject();
     if (!valid(next))
         return {u"InvalidArgument"_s, u"Invalid setting"_s};
+    if (normalize)
+        next = normalize(std::move(next));
     if (next != settings) {
         settings = next;
         ++revision;
@@ -110,27 +114,35 @@ bool mounted(DeviceState state) {
 }
 } // namespace
 
+static QString fixtureGuid(bool blue, const QString &state) {
+    return QString::fromLatin1(state == u"wizard"_s ? WizardGuid : blue ? BlueGuid : TestGuid);
+}
+
 FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool blue,
                        const QString &state)
-    : BusObject(bus, QString::fromLatin1(iput::dbus::Devices) + (blue ? BlueGuid : TestGuid),
+    : BusObject(bus, QString::fromLatin1(iput::dbus::Devices) + fixtureGuid(blue, state),
                 QString::fromLatin1(iput::dbus::DeviceInterface), service),
       m_service(service) {
     new FakeDeviceAdaptor(this);
-    const auto guid = QString::fromLatin1(blue ? BlueGuid : TestGuid);
-    m_settings = {{u"name"_s, blue ? u"Blue iPod"_s : u"Test iPod"_s},
+    const auto guid = fixtureGuid(blue, state);
+    const bool wizard = state == u"wizard"_s;
+    m_settings = {{u"setupCompleted"_s, !wizard},
+                  {u"setupStep"_s, 0},
                   {u"bodyColor"_s, blue ? u"#79C6EE"_s : u"#26272B"_s},
                   {u"wheelColor"_s, blue ? u"#F7F9FB"_s : u"#141517"_s},
                   {u"accent"_s, u"body"_s},
                   {u"plugAction"_s, u"open"_s},
                   {u"videoFraming"_s, u"fill"_s}};
+    if (!wizard)
+        m_settings.insert(u"name"_s, blue ? u"Blue iPod"_s : u"Test iPod"_s);
     publish({{u"Guid"_s, guid},
              {u"ModelNumber"_s, u"MC297"_s},
              {u"ModelName"_s, u"iPod Classic (7th generation)"_s},
              {u"Serial"_s, u"FAKE"_s},
              {u"CapacityBytes"_s, 476700000000ULL},
-             {u"FreeBytes"_s, 161700000000ULL},
-             {u"MusicBytes"_s, 229000000000ULL},
-             {u"VideoBytes"_s, 86000000000ULL},
+             {u"FreeBytes"_s, wizard ? 462100000000ULL : 161700000000ULL},
+             {u"MusicBytes"_s, wizard ? 14600000000ULL : 229000000000ULL},
+             {u"VideoBytes"_s, wizard ? 0ULL : 86000000000ULL},
              {u"StagingPath"_s, u"/mock/staging/"_s + guid},
              {u"Problems"_s, QVariant::fromValue(Rows{})},
              {u"LastSync"_s, 0LL},
@@ -139,7 +151,7 @@ FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool bl
         m_state =
             deviceTransition(deviceTransition(m_state, DeviceEvent::Attach), DeviceEvent::Prepared);
     updateSettings();
-    if (blue)
+    if (blue && !wizard)
         seedStaging(state);
     updateDisplay();
 }
@@ -211,6 +223,7 @@ void FakeDevice::seedStaging(const QString &state) {
 }
 
 void FakeDevice::updateSettings() {
+    publish(deviceSetupProperties(m_settings, property("Guid").toString()));
     const auto name =
         m_settings.value(u"name"_s).toString(u"iPod "_s + property("Guid").toString());
     const auto body = m_settings.value(u"bodyColor"_s).toString(u"#26272B"_s);
@@ -663,14 +676,16 @@ void FakeDevice::finishSync(JobObject *job, const Result &result) {
     drainQueue();
 }
 
-void FakeDevice::startBackupPreview() {
+QDBusObjectPath FakeDevice::startBackupPreview(quint64 bytes) {
     m_active = m_service->startJob(u"backup"_s, path());
     if (!m_active)
-        return;
+        return noObject();
     m_state = deviceTransition(DeviceState::Connected, DeviceEvent::FirstConnect);
     publish({{u"HasInitialBackup"_s, false}});
     m_active->start();
-    backupPreviewTick(4200000000ULL);
+    const auto active = m_active->path();
+    backupPreviewTick(bytes);
+    return active;
 }
 
 void FakeDevice::backupPreviewTick(quint64 bytes) {
@@ -825,6 +840,8 @@ QDBusObjectPath FakeDevice::EditItem(const QString &stagingId, const QVariantMap
     });
 }
 QDBusObjectPath FakeDevice::Backup() {
+    if (!m_active && m_state == DeviceState::Problem && !property("HasInitialBackup").toBool())
+        return startBackupPreview(1800000000ULL);
     unsupported();
     return noObject();
 }
@@ -846,8 +863,8 @@ QString FakeDevice::GetSettings(QString &revision) {
 }
 
 QString FakeDevice::UpdateSettings(const QString &expected, const QString &patch) {
-    const auto result =
-        updateFixtureSettings(m_settings, m_revision, expected, patch, validDeviceSettings);
+    const auto result = updateFixtureSettings(m_settings, m_revision, expected, patch,
+                                              validDeviceSettings, normalizedDeviceSetup);
     if (!result.ok()) {
         sendError(result);
         return {};
@@ -924,16 +941,25 @@ void FakeService::seedLibrary() {
 }
 
 bool FakeService::start(const QString &state) {
-    auto *blue = new FakeDevice(this, m_bus, true, state);
-    auto *test = new FakeDevice(this, m_bus, false, state);
-    if (!blue->exportObject() || !test->exportObject())
+    const auto addDevice = [&](bool blue) -> FakeDevice * {
+        auto *device = new FakeDevice(this, m_bus, blue, state);
+        if (!device->exportObject())
+            return nullptr;
+        m_devices.append(device->path());
+        m_byGuid.insert(fixtureGuid(blue, state), device);
+        connect(device, &FakeDevice::LibraryTargetChanged, this, &FakeService::LibraryChanged);
+        addManaged(device);
+        return device;
+    };
+    const bool wizard = state == u"wizard"_s;
+    const bool empty = state == u"null"_s;
+    if (wizard || empty) {
+        m_library = {};
+        m_settings.insert(u"libraryFolders"_s, QJsonArray{});
+    }
+    auto *blue = empty ? nullptr : addDevice(true);
+    if (!empty && (!blue || (!wizard && !addDevice(false))))
         return false;
-    m_devices = {blue->path(), test->path()};
-    m_byGuid = {{QString::fromLatin1(BlueGuid), blue}, {QString::fromLatin1(TestGuid), test}};
-    connect(blue, &FakeDevice::LibraryTargetChanged, this, &FakeService::LibraryChanged);
-    connect(test, &FakeDevice::LibraryTargetChanged, this, &FakeService::LibraryChanged);
-    addManaged(blue);
-    addManaged(test);
     updateRoot();
     if (!exportObject())
         return false;
@@ -941,6 +967,8 @@ bool FakeService::start(const QString &state) {
         blue->Sync();
     else if (state == u"backup"_s)
         blue->startBackupPreview();
+    else if (wizard)
+        blue->startBackupPreview(1800000000ULL);
     return true;
 }
 

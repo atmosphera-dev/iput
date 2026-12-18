@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings.h"
+#include "presentation.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -10,6 +11,8 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
+#include <algorithm>
+#include <cmath>
 
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
@@ -73,7 +76,8 @@ Result Settings::save(const QJsonObject &next) {
 }
 
 Result Settings::update(const QString &expected, const QString &patch,
-                        const std::function<bool(const QJsonObject &)> &valid) {
+                        const std::function<bool(const QJsonObject &)> &valid,
+                        const std::function<QJsonObject(QJsonObject)> &normalize) {
     if (const auto result = load(); !result.ok())
         return result;
     if (!revisionMatches(expected, revision))
@@ -84,7 +88,8 @@ Result Settings::update(const QString &expected, const QString &patch,
     const auto next = mergePatch(value, wrapped.first());
     if (!next.isObject() || !valid(next.toObject()))
         return {u"InvalidArgument"_s, u"Invalid settings values"_s};
-    return next == value ? Result{} : save(next.toObject());
+    const auto object = normalize ? normalize(next.toObject()) : next.toObject();
+    return object == value ? Result{} : save(object);
 }
 
 Result Settings::remove() {
@@ -111,11 +116,38 @@ bool validDeviceSettings(const QJsonObject &object) {
             (key == u"accent"_s && (text == u"body"_s || text == u"wheel"_s)) ||
             (key == u"plugAction"_s &&
              (text == u"nothing"_s || text == u"open"_s || text == u"sync-eject"_s)) ||
-            (key == u"videoFraming"_s && (text == u"fill"_s || text == u"whole"_s)))
+            (key == u"videoFraming"_s && (text == u"fill"_s || text == u"whole"_s)) ||
+            (key == u"setupCompleted"_s && it.value().isBool()) ||
+            (key == u"setupStep"_s && it.value().isDouble() &&
+             std::trunc(it.value().toDouble()) == it.value().toDouble()))
             continue;
         return false;
     }
     return true;
+}
+
+static uint setupStep(const QJsonObject &object) {
+    return uint(std::clamp(object.value(u"setupStep"_s).toDouble(), 0.0, 2.0));
+}
+
+QJsonObject normalizedDeviceSetup(QJsonObject object) {
+    object.insert(u"setupCompleted"_s, object.value(u"setupCompleted"_s).toBool());
+    object.insert(u"setupStep"_s, int(setupStep(object)));
+    return object;
+}
+
+QJsonObject migrateDeviceSetup(QJsonObject object, const QString &guid, bool verifiedBackup) {
+    if (!object.contains(u"setupCompleted"_s)) {
+        const auto name = object.value(u"name"_s).toString();
+        object.insert(u"setupCompleted"_s, verifiedBackup || !isDefaultDeviceName(name, guid));
+    }
+    return normalizedDeviceSetup(object);
+}
+
+QVariantMap deviceSetupProperties(const QJsonObject &object, const QString &guid) {
+    return {{u"NeedsSetup"_s, !object.value(u"setupCompleted"_s).toBool()},
+            {u"SetupStep"_s, setupStep(object)},
+            {u"SuggestedName"_s, suggestedDeviceName(object.value(u"name"_s).toString(), guid)}};
 }
 
 static bool validIconStyle(const QString &style) {

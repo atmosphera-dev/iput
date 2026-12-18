@@ -24,7 +24,8 @@ public:
     Result load();
     Result save(const QJsonObject &value);
     Result update(const QString &expected, const QString &patch,
-                  const std::function<bool(const QJsonObject &)> &valid);
+                  const std::function<bool(const QJsonObject &)> &valid,
+                  const std::function<QJsonObject(QJsonObject)> &normalize = {});
     Result remove();
     QJsonObject value;
     QString revision;
@@ -36,6 +37,9 @@ private:
 
 bool absolutePath(const QString &path);
 bool validDeviceSettings(const QJsonObject &object);
+QJsonObject normalizedDeviceSetup(QJsonObject object);
+QJsonObject migrateDeviceSetup(QJsonObject object, const QString &guid, bool verifiedBackup);
+QVariantMap deviceSetupProperties(const QJsonObject &object, const QString &guid);
 bool validAppSettings(const QJsonObject &object);
 QString appIconStyle(const QJsonObject &object);
 QJsonObject effectiveAppSettings(const QJsonObject &object);

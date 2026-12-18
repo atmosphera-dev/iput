@@ -59,9 +59,21 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
       m_guid(guid), m_callbacks(std::move(callbacks)), m_paths(paths),
       m_settings(paths.deviceSettings(guid)), m_work(std::make_shared<DeviceWork>(paths, guid)) {
     new DeviceAdaptor(this);
-    m_settings.load();
     Settings state(paths.deviceState(guid));
     state.load();
+    if (m_settings.load().ok()) {
+        // InitialImport is only committed after the initial backup has been hash-verified.
+        const auto initial = state.value.value(u"InitialBackup"_s).toString();
+        const auto migrated =
+            migrateDeviceSetup(m_settings.value, guid,
+                               validBackupId(initial) && initial.endsWith(u"-initial"_s) &&
+                                   state.value.value(u"InitialImport"_s).toBool());
+        if (migrated != m_settings.value) {
+            const auto result = m_settings.save(migrated);
+            if (!result.ok())
+                qWarning().noquote() << result.message;
+        }
+    }
     QVariantMap values{{u"Guid"_s, guid},
                        {u"State"_s, deviceStateName(m_state)},
                        {u"ActiveJob"_s, QVariant::fromValue(noObject())},
@@ -99,6 +111,7 @@ void DeviceObject::applySettings() {
     const auto look =
         core::defaultLook(property("ModelNumber").toString(), property("Serial").toString());
     const auto &settings = m_settings.value;
+    publish(deviceSetupProperties(settings, m_guid));
     publish({{u"Name"_s, settings.value(u"name"_s).toString(u"iPod "_s + m_guid)},
              {u"BodyColor"_s, settings.value(u"bodyColor"_s).toString(look.bodyColor)},
              {u"WheelColor"_s, settings.value(u"wheelColor"_s).toString(look.wheelColor)},
@@ -201,6 +214,8 @@ void DeviceObject::updateDisk(const Disk &disk) {
         m_ejected = false;
         m_waitForSeat = true;
         m_seatReady = false;
+        m_autoSyncOnAttachment = !property("NeedsSetup").toBool() &&
+                                 property("PlugAction").toString() == u"sync-eject"_s;
         m_waitForGui =
             property("PlugAction").toString() == u"open"_s && disk.sequence != m_openedSequence;
         publish({{u"HasInitialBackup"_s, false}});
@@ -617,7 +632,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
 }
 
 void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {
-    if (!m_live || m_disk.sequence == 0 || m_disk.sequence == m_actedSequence)
+    if (!m_autoSyncOnAttachment || !m_live || m_disk.sequence == 0 ||
+        m_disk.sequence == m_actedSequence)
         return;
     if (property("PlugAction").toString() != u"sync-eject"_s ||
         !property("HasInitialBackup").toBool() || !out.hasPlan)
@@ -778,6 +794,9 @@ QDBusObjectPath DeviceObject::Eject() {
 
 QDBusObjectPath DeviceObject::Backup() {
     m_callbacks.activity();
+    if (m_live && !m_ejected && m_state == DeviceState::Problem &&
+        !property("HasInitialBackup").toBool())
+        return job(Operation::Prepare);
     return job(Operation::Backup);
 }
 
@@ -811,7 +830,8 @@ QString DeviceObject::GetSettings(QString &revision) {
 
 QString DeviceObject::UpdateSettings(const QString &expected, const QString &patch) {
     m_callbacks.activity();
-    const auto result = m_settings.update(expected, patch, validDeviceSettings);
+    const auto result =
+        m_settings.update(expected, patch, validDeviceSettings, normalizedDeviceSetup);
     sendError(result);
     const auto previous = property("Name");
     applySettings();

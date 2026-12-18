@@ -14,6 +14,8 @@ namespace iput::daemon {
 
 QString lastSyncText(qint64 seconds);
 QString backupText(const QString &id, qint64 created, bool initial, quint64 bytes);
+bool isDefaultDeviceName(const QString &name, const QString &guid);
+QString suggestedDeviceName(const QString &name, const QString &guid);
 QString discoveryState(bool available);
 QString discoveryText(bool available);
 
