@@ -180,6 +180,8 @@ void DeviceListModel::update(const Snapshot &snapshot, bool reset) {
         const auto job = snapshot.jobs.value(values.value("ActiveJob").toString());
         if (auto *device = deviceAt(path)) {
             device->update(values, job);
+            const auto row = index(m_handles.indexOf(device));
+            emit dataChanged(row, row, {Name, Status});
         } else {
             device = new DeviceHandle(m_session, path, ++m_nextIncarnation);
             device->update(values, job);

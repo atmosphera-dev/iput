@@ -10,6 +10,27 @@ class AppStatusTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void existingDeviceEmitsNameAndStatusChanges() {
+        ServiceConnection service(QDBusConnection(u"app-status-unit"_s));
+        AppSession session(service);
+        auto *devices = session.devices();
+        Snapshot snapshot;
+        const auto path = u"/devices/1"_s;
+        snapshot.devices[path] = {{"Guid", "1"}, {"Name", "Old"}};
+        devices->update(snapshot, false);
+        const auto roles = devices->roleNames();
+        const auto name = roles.key("deviceName"), status = roles.key("deviceStatus");
+        QSignalSpy changed(devices, &QAbstractItemModel::dataChanged);
+        snapshot.devices[path]["Name"] = u"New"_s;
+        snapshot.devices[path]["StatusText"] = u"Searching"_s;
+        devices->update(snapshot, false);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(changed.first()[0].value<QModelIndex>(), devices->index(0));
+        QCOMPARE(changed.first()[1].value<QModelIndex>(), devices->index(0));
+        QCOMPARE(changed.first()[2].value<QList<int>>(), (QList<int>{name, status}));
+        QCOMPARE(devices->data(devices->index(0), name).toString(), u"New"_s);
+    }
+
     void preservesDeviceOrderAndProgressPriority() {
         ServiceConnection service(QDBusConnection(u"app-status-unit"_s));
         AppSession session(service);

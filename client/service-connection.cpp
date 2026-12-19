@@ -214,7 +214,9 @@ void ServiceConnection::adopt(const QString &owner, const QString &error) {
         return;
     }
     const auto oldOwner = m_owner;
+    const auto tracked = m_retainedJobs | m_followedJobs;
     const auto unknown = oldOwner.isEmpty() ? QStringList{} : retireJobNamespace(oldOwner);
+    const auto retired = m_retiredResults.value(oldOwner);
     if (!oldOwner.isEmpty())
         m_lastOwner = oldOwner;
     ++m_generation;
@@ -230,6 +232,10 @@ void ServiceConnection::adopt(const QString &owner, const QString &error) {
     m_followedJobs.clear();
     m_retainedJobs.clear();
     m_results.clear();
+    for (const auto &path : tracked) {
+        if (!oldOwner.isEmpty() && !unknown.contains(path) && !m_reportedJobs.contains(path))
+            reportJobOutcome(path, retired.value(path), oldOwner);
+    }
     for (const auto &path : unknown) {
         const auto result = unknownJobResult();
         reportJobOutcome(path, result, oldOwner);
@@ -297,7 +303,10 @@ void ServiceConnection::readProperties(const QString &path) {
             const auto name =
                 reply.isError() ? error : QString("org.iput.Client.Error.InvalidReply");
             m_readErrors.insert(path, name);
-            if (m_followedJobs.remove(path) && jobResult(path).state.isEmpty()) {
+            const auto saved = m_results.value(path);
+            if (!saved.state.isEmpty()) {
+                reportJobOutcome(path, saved, m_owner);
+            } else if (m_followedJobs.remove(path) && jobResult(path).state.isEmpty()) {
                 reportJobOutcome(path,
                                  {QStringLiteral("failed"), name,
                                   reply.isError() ? reply.error().message() : QString()},
@@ -331,6 +340,7 @@ void ServiceConnection::readProperties(const QString &path) {
                 m_snapshot.jobs.insert(path, props);
                 const auto terminal = jobResultFromProperties(props);
                 if (!terminal.state.isEmpty()) {
+                    m_results.insert(path, terminal);
                     rememberTerminal(path);
                     reportJobOutcome(path, terminal, m_owner);
                 }
@@ -427,6 +437,7 @@ void ServiceConnection::propertiesChanged(const QString &interface, const QVaria
         } else if (interface == IPutJOBProxy::staticInterfaceName()) {
             const auto terminal = jobResultFromProperties(*props);
             if (!terminal.state.isEmpty()) {
+                m_results.insert(path, terminal);
                 rememberTerminal(path);
                 reportJobOutcome(path, terminal, m_owner);
             }

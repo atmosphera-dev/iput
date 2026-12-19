@@ -343,6 +343,47 @@ private slots:
         QCOMPARE(plan.adds, QStringList{u"Music/Good.mp3"_s});
     }
 
+    void skipDetailsSurviveCancellation_data() {
+        QTest::addColumn<bool>("stage");
+        QTest::newRow("Stage") << true;
+        QTest::newRow("Save") << false;
+    }
+
+    void skipDetailsSurviveCancellation() {
+        QFETCH(bool, stage);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const auto folder = dir.filePath(u"library"_s);
+        QVERIFY(QDir().mkdir(folder));
+        const auto source = folder + u"/Song.mp3"_s;
+        QVERIFY(song(source, u"Song"_s, 600));
+        const LibraryIndex index(paths.library());
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto items = index.items();
+        QVERIFY(items && items->size() == 1);
+        const auto missing = stage ? folder + u"/Missing song.mp3"_s : u"Music/Missing song.mp3"_s;
+        DeviceWork worker(paths, guid);
+        DeviceRequest request{stage ? Operation::Stage : Operation::Save};
+        request.argument = folder;
+        request.ids = {missing, stage ? items->first().id : u"Music/Another.mp3"_s};
+        std::atomic_bool cancel{false};
+        const auto out = worker.run(request, cancel, [&](const auto &progress) {
+            if (stage || progress.done == 1)
+                cancel = true;
+        });
+        QCOMPARE(out.result.code, u"Cancelled"_s);
+        QCOMPARE(out.result.skippedCount, 1u);
+        QVERIFY(out.result.message.contains(u"Cancelled"_s));
+        QVERIFY(out.result.message.contains(missing));
+        QVERIFY(out.problems.staging && out.problems.staging->size() == 1);
+        const auto row = out.problems.staging->first();
+        QVERIFY(row.value(u"path"_s).toString().endsWith(missing));
+        const auto reason = row.value(u"reason"_s).toString();
+        QVERIFY(!reason.isEmpty());
+        QVERIFY(out.result.message.contains(reason));
+    }
+
     void stagesIndependentFilesAndPreservesAnExistingPlaylist() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -403,8 +444,12 @@ private slots:
         const auto fixed = stage();
         QVERIFY2(fixed.result.ok(), qPrintable(fixed.result.message));
         const auto full = readFile(stagedList);
-        QVERIFY(full.indexOf("Last") < full.indexOf("Middle"));
-        QVERIFY(full.indexOf("Middle") < full.indexOf("First"));
+        const auto lastPosition = full.indexOf("Last");
+        const auto middlePosition = full.indexOf("Middle");
+        const auto firstPosition = full.indexOf("First");
+        QVERIFY(lastPosition >= 0 && middlePosition >= 0 && firstPosition >= 0);
+        QVERIFY(lastPosition < middlePosition);
+        QVERIFY(middlePosition < firstPosition);
 
         const auto savedPath = dir.filePath(u"saved"_s);
         QVERIFY(QDir().mkdir(savedPath));

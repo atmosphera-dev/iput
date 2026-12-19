@@ -39,7 +39,11 @@ public:
                     {"Guid", "000A270001020304"},
                     {"ActiveJob", QVariant::fromValue(QDBusObjectPath(deviceJob ? job : u"/"_s))}};
             } else if (path == job) {
-                values = {{"State", "done"},
+                if (deferJob) {
+                    pendingJob = request;
+                    return true;
+                }
+                values = {{"State", jobRunning ? "running" : "done"},
                           {"ErrorCode", ""},
                           {"Message", "Skipped a file"},
                           {"SkippedCount", 1u}};
@@ -107,6 +111,8 @@ public:
     QString browseEndpoint, browseView;
     QVariantMap browseQuery;
     bool rootJob = false, deviceJob = false, failWrite = false, failRecovery = false;
+    bool deferJob = false, jobRunning = false;
+    QDBusMessage pendingJob;
 };
 } // namespace
 
@@ -203,6 +209,71 @@ private slots:
         service.refresh();
         QTRY_VERIFY(m_stub->snapshotPaths.count(device) > 1);
         QCOMPARE(outcomes.size(), 1);
+    }
+
+    void deferredTerminalOutcome_data() {
+        QTest::addColumn<QString>("event");
+        for (const auto &event :
+             {"owner retired", "GetAll error", "GetAll result", "PropertiesChanged"})
+            QTest::newRow(event) << QString::fromLatin1(event);
+    }
+
+    void deferredTerminalOutcome() {
+        QFETCH(QString, event);
+        const bool changed = event == u"PropertiesChanged"_s;
+        m_stub->rootJob = true;
+        m_stub->jobRunning = changed;
+        m_stub->deferJob = !changed;
+        ServiceConnection client;
+        QSignalSpy outcomes(&client, &ServiceConnection::operationFinished);
+        QSignalSpy finished(&client, &ServiceConnection::jobFinished);
+        client.start();
+        QTRY_COMPARE(client.owner(), m_server.baseService());
+        const auto owner = client.owner();
+        if (changed) {
+            QTRY_VERIFY(client.snapshot().jobs.contains(job));
+            m_stub->deferJob = true;
+        } else
+            QTRY_COMPARE(m_stub->pendingJob.type(), QDBusMessage::MethodCallMessage);
+        auto signal = QDBusMessage::createSignal(job, u"org.iput.IPut1.Job1"_s, u"Finished"_s);
+        signal << u"done"_s << QString{} << u"Completed from Finished"_s;
+        QVERIFY(m_server.send(signal));
+        QTRY_COMPARE(finished.size(), 1);
+        QTRY_COMPARE(m_stub->pendingJob.type(), QDBusMessage::MethodCallMessage);
+        QCOMPARE(outcomes.size(), 0);
+        const QVariantMap props{{"State", "done"},
+                                {"ErrorCode", ""},
+                                {"Message", "Completed from Finished"},
+                                {"SkippedCount", 5u},
+                                {"UndoToken", "kept token"}};
+        if (event == u"owner retired"_s) {
+            QVERIFY(m_server.unregisterService(name));
+            QTRY_VERIFY(client.owner().isEmpty());
+        } else if (event == u"GetAll error"_s) {
+            QVERIFY(m_server.send(
+                m_stub->pendingJob.createErrorReply(QDBusError::AccessDenied, u"Read failed"_s)));
+        } else if (changed) {
+            auto updates = QDBusMessage::createSignal(job, u"org.freedesktop.DBus.Properties"_s,
+                                                      u"PropertiesChanged"_s);
+            updates << u"org.iput.IPut1.Job1"_s << props << QStringList{};
+            QVERIFY(m_server.send(updates));
+        } else {
+            QVERIFY(m_server.send(m_stub->pendingJob.createReply(QVariant::fromValue(props))));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(outcomes.size(), 1, 1500);
+        const auto result = outcomes.first()[1].value<OperationOutcome>();
+        QCOMPARE(outcomes.first()[2].toString(), owner);
+        QCOMPARE(result.state, u"done"_s);
+        QCOMPARE(result.message, u"Completed from Finished"_s);
+        if (changed || event == u"GetAll result"_s) {
+            QCOMPARE(result.skippedCount, 5u);
+            QCOMPARE(client.jobResult(job, owner).skippedCount, 5u);
+            QCOMPARE(client.jobResult(job, owner).undoToken, u"kept token"_s);
+            QVERIFY(m_server.unregisterService(name));
+            QTRY_VERIFY(client.owner().isEmpty());
+            QCOMPARE(client.jobResult(job, owner).undoToken, u"kept token"_s);
+            QCOMPARE(outcomes.size(), 1);
+        }
     }
 
     void noticesDeduplicateAndDismissById() {

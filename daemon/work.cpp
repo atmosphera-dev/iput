@@ -2542,6 +2542,25 @@ WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool che
     return out;
 }
 
+static void appendStageSaveOutcomes(WorkResult &out, const ItemOutcomes &skips,
+                                    const QString &code) {
+    if (skips.isEmpty())
+        return;
+    const auto details =
+        outcomeResult(skips, code, out.processedCount, OutcomeDetailDestination::Message);
+    if (out.result.ok()) {
+        out.result = details;
+        return;
+    }
+    if (!out.result.message.isEmpty())
+        out.result.message += u'\n';
+    out.result.message += details.message;
+    out.result.skippedCount += details.skippedCount;
+    if (!out.problems.staging)
+        out.problems.staging.emplace();
+    out.problems.staging->append(outcomeRows(skips, code));
+}
+
 WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool &cancel,
                            const Report &report) {
     WorkResult out;
@@ -2622,14 +2641,10 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
     }
     if (op == Operation::Backups)
         out.backups = listBackups(m_paths.backups(m_guid));
-    if (out.result.ok()) {
-        if (!out.stageSkips.isEmpty())
-            out.result = outcomeResult(out.stageSkips, u"StageSkipped"_s, out.processedCount,
-                                       OutcomeDetailDestination::Message);
-        else if (!out.saveSkips.isEmpty())
-            out.result = outcomeResult(out.saveSkips, u"SaveSkipped"_s, out.processedCount,
-                                       OutcomeDetailDestination::Message);
-    }
+    if (!out.stageSkips.isEmpty())
+        appendStageSaveOutcomes(out, out.stageSkips, u"StageSkipped"_s);
+    else if (!out.saveSkips.isEmpty())
+        appendStageSaveOutcomes(out, out.saveSkips, u"SaveSkipped"_s);
     out.requiresRestore = trustedRestoreRequired(m_state.value);
     out.recoveredStateCheckFailed = stateRecovered(m_state.value) && recoveryCheckFailed();
     if (!stateRecovered(m_state.value))
