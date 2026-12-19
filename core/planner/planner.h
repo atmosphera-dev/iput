@@ -7,6 +7,9 @@
 
 namespace iput::core {
 
+bool exceedsDeviceFileLimit(quint64 size, const QByteArray &filesystemType);
+quint64 databaseRewriteBytes(const QString &mount);
+
 // Snapshot keys are staging-relative paths. The record has at most one path per dbid.
 // Only absence from an observed region is a removal.
 bool isUncertainStagingPath(const QString &path, const UncertainStagingRegions &regions);

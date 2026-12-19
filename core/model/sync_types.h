@@ -41,6 +41,8 @@ using UncertainStagingRegions = QList<UncertainStagingRegion>;
 struct DeviceSnapshot {
     QMap<quint64, DeviceTrack> tracks;
     quint64 freeBytes = 0;
+    QByteArray filesystemType;
+    quint64 rewriteBytes = 0;
 };
 
 enum class SyncProblemKind {
@@ -50,6 +52,7 @@ enum class SyncProblemKind {
     NeedsConversion,
     NotEnoughDeviceSpace,
     UncertainStagingPath,
+    FileTooLarge,
 };
 
 struct SyncProblem {

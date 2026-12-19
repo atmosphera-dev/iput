@@ -152,7 +152,7 @@ bool isBlockingProblem(const QString &code) {
     if (code == u"DeviceIdentityMissing"_s)
         return true;
     for (const auto kind : {MissingStagingFile, MissingDeviceTrack, MissingDeviceFile,
-                            NeedsConversion, NotEnoughDeviceSpace}) {
+                            NeedsConversion, NotEnoughDeviceSpace, FileTooLarge}) {
         if (code == problemCode(kind))
             return isBlockingProblem(kind);
     }
@@ -174,6 +174,8 @@ QString problemCode(core::SyncProblemKind kind) {
         return u"NotEnoughDeviceSpace"_s;
     case UncertainStagingPath:
         return u"UncertainStagingPath"_s;
+    case FileTooLarge:
+        return u"FileTooLarge"_s;
     }
     return {};
 }

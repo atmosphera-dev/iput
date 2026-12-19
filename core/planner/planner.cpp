@@ -2,11 +2,60 @@
 #include "planner/planner.h"
 #include "library/local_scan.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QHash>
 #include <QSet>
 #include <algorithm>
+#include <limits>
 
 namespace iput::core {
+
+using namespace Qt::StringLiterals;
+
+bool exceedsDeviceFileLimit(quint64 size, const QByteArray &filesystemType) {
+    return filesystemType == "vfat" && size > 4294967295ULL;
+}
+
+namespace {
+struct RewriteBudget {
+    quint64 bytes;
+    bool overflow = false;
+
+    void reserve(quint64 extra) {
+        const auto maximum = std::numeric_limits<quint64>::max();
+        if (extra > maximum - bytes) {
+            bytes = maximum;
+            overflow = true;
+        } else {
+            bytes += extra;
+        }
+    }
+
+    QString problem(quint64 free) const {
+        if (!overflow && bytes <= free)
+            return {};
+        const auto needed = overflow ? u"more than %1"_s.arg(bytes) : QString::number(bytes);
+        return u"Need %1 bytes including database and artwork; %2 bytes available"_s.arg(needed)
+            .arg(free);
+    }
+};
+} // namespace
+
+quint64 databaseRewriteBytes(const QString &mount) {
+    const QDir device(mount);
+    const QDir artwork(device.filePath(u"iPod_Control/Artwork"_s));
+    RewriteBudget budget{0};
+    const auto countFile = [&](const QFileInfo &info) {
+        if (info.isFile() && !info.isSymLink())
+            budget.reserve(quint64(info.size()));
+    };
+    countFile(QFileInfo(device.filePath(u"iPod_Control/iTunes/iTunesDB"_s)));
+    countFile(QFileInfo(artwork.filePath(u"ArtworkDB"_s)));
+    for (const auto &cache : artwork.entryInfoList({u"*.ithmb"_s}, QDir::Files | QDir::NoSymLinks))
+        countFile(cache);
+    return budget.bytes;
+}
 
 bool isUncertainStagingPath(const QString &path, const UncertainStagingRegions &regions) {
     return std::ranges::any_of(
@@ -42,8 +91,7 @@ SyncPlan planSync(const LastSyncRecord &lastSync, const StagingSnapshot &staging
     SyncPlan plan;
     plan.uncertainRegions = regions;
     plan.problems = uncertainStagingProblems(lastSync, regions);
-    quint64 freeBytes = device.freeBytes;
-    bool enoughSpace = true;
+    RewriteBudget budget{device.rewriteBytes};
     QSet<quint64> recordedIds;
     const auto removedIds = confirmedStagingRemovals(lastSync, staging, regions);
     for (auto entry = lastSync.cbegin(); entry != lastSync.cend(); ++entry)
@@ -94,22 +142,28 @@ SyncPlan planSync(const LastSyncRecord &lastSync, const StagingSnapshot &staging
             }
         }
 
-        if (track == device.tracks.cend())
+        const bool add = track == device.tracks.cend();
+        const bool update =
+            !add && (!track->filePresent ||
+                     (item->fingerprint != record->fingerprint &&
+                      (item->fingerprint.isEmpty() || item->fingerprint != track->fingerprint)));
+        if ((add || update) && exceedsDeviceFileLimit(item->sizeBytes, device.filesystemType)) {
+            plan.problems.append(
+                {SyncProblemKind::FileTooLarge, path, dbid,
+                 u"%1 bytes exceeds the FAT32 limit of 4294967295 bytes"_s.arg(item->sizeBytes)});
+            continue;
+        }
+        if (add)
             plan.adds.append(path);
-        else if (!track->filePresent ||
-                 (item->fingerprint != record->fingerprint &&
-                  (item->fingerprint.isEmpty() || item->fingerprint != track->fingerprint)))
+        else if (update)
             plan.updates.insert(path, dbid);
         else {
             plan.unchanged.insert(path, dbid);
             continue;
         }
 
-        // Copies precede deletion, so no credit for old files. Subtract to avoid overflow.
-        if (item->sizeBytes > freeBytes)
-            enoughSpace = false;
-        else
-            freeBytes -= item->sizeBytes;
+        // Copies precede deletion, so there is no credit for old files.
+        budget.reserve(item->sizeBytes);
     }
 
     for (auto track = device.tracks.cbegin(); track != device.tracks.cend(); ++track) {
@@ -124,8 +178,8 @@ SyncPlan planSync(const LastSyncRecord &lastSync, const StagingSnapshot &staging
                     {SyncProblemKind::MissingDeviceFile, track->mediaPath, dbid, {}});
         }
     }
-    if (!enoughSpace)
-        plan.problems.append({SyncProblemKind::NotEnoughDeviceSpace, {}, 0, {}});
+    if (const auto problem = budget.problem(device.freeBytes); !problem.isEmpty())
+        plan.problems.append({SyncProblemKind::NotEnoughDeviceSpace, {}, 0, problem});
     return plan;
 }
 

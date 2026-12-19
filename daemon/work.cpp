@@ -990,7 +990,10 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
     const QStorageInfo storage(m_mount);
     if (!storage.isReady() || storage.bytesAvailable() < 0)
         return failed(u"Cannot determine device free space"_s);
-    DeviceSnapshot device{{}, quint64(storage.bytesAvailable())};
+    DeviceSnapshot device{{},
+                          quint64(storage.bytesAvailable()),
+                          storage.fileSystemType(),
+                          databaseRewriteBytes(m_mount)};
     m_tracks.clear();
     quint64 music = 0, video = 0;
     QSet<quint64> recorded;
@@ -1813,7 +1816,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         return result;
     for (const auto &problem : m_plan.problems) {
         if (isBlockingProblem(problem.kind))
-            return {u"NoSpace"_s, u"Not enough device space to copy media before deletion"_s};
+            return {u"NoSpace"_s, problem.detail};
     }
 
     if (!QDir().mkpath(m_paths.cache))
