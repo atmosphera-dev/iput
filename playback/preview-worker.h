@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "preview-audio.h"
+
 #include <QByteArray>
 #include <QSize>
 #include <QString>
 
-#include <atomic>
-#include <condition_variable>
-#include <mutex>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <thread>
 
+class QFile;
+
 namespace iput::preview {
+
+using OpenMediaFile = std::function<std::unique_ptr<QFile>(const QString &)>;
 
 // Native-endian RGB32 pixels, with display rotation left to the renderer.
 struct PreviewFrame {
@@ -42,26 +47,24 @@ struct PlaybackSnapshot {
     bool ready = false;
     bool ended = false;
     PreviewFrame frame;
+    std::optional<AudioFormat> audioFormat;
+    QString audioUnavailableReason;
 };
 
 class PreviewWorker {
 public:
-    PreviewWorker();
+    PreviewWorker(PlaybackRequest request, OpenMediaFile openMedia,
+                  const std::shared_ptr<PreviewAudio> &output);
     ~PreviewWorker();
     void request(const PlaybackRequest &request);
     std::optional<PlaybackSnapshot> takeSnapshot();
 
 private:
-    void run();
-    void publish(PlaybackSnapshot snapshot);
+    struct State;
+    static void run(std::shared_ptr<State> state, OpenMediaFile openMedia,
+                    std::weak_ptr<PreviewAudio> output);
 
-    std::mutex m_mutex;
-    std::condition_variable m_changed;
-    bool m_shutdown = false;
-    quint64 m_revision = 0;
-    PlaybackRequest m_request;
-    std::optional<PlaybackSnapshot> m_snapshot;
-    std::atomic<quint64> m_media = 0;
+    std::shared_ptr<State> m_state;
     std::thread m_thread;
 };
 

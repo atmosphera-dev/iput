@@ -18,10 +18,12 @@ struct PreviewEntry {
 };
 
 enum class PreviousAction { Restart, GoPrevious };
+enum class PrerollAction { KeepDecoding, StartClockOnAudio, NormalPlayback };
 
 QString formatPreviewTime(qint64 milliseconds);
 qint64 clampPreviewSeek(qint64 milliseconds, qint64 duration);
 qint64 previewFrameDelay(qint64 frameTime, qint64 clockTime);
+PrerollAction previewPreroll(bool hasVideo, bool firstVideoDecoded, qint64 queuedAudioUs);
 bool playableEntry(const QList<PreviewEntry> &entries, int index);
 int nextPlayableIndex(const QList<PreviewEntry> &entries, int currentIndex);
 int previousPlayableIndex(const QList<PreviewEntry> &entries, int currentIndex);

@@ -6,6 +6,14 @@
 #include <algorithm>
 
 namespace iput::preview {
+PrerollAction previewPreroll(bool hasVideo, bool firstVideoDecoded, qint64 queuedAudioUs) {
+    constexpr qint64 prerollWindowUs = 2'000'000;
+    if (!hasVideo || firstVideoDecoded)
+        return PrerollAction::NormalPlayback;
+    return queuedAudioUs >= prerollWindowUs ? PrerollAction::StartClockOnAudio
+                                            : PrerollAction::KeepDecoding;
+}
+
 using namespace Qt::StringLiterals;
 
 bool playableEntry(const QList<PreviewEntry> &entries, int index) {

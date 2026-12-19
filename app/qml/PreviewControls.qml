@@ -52,7 +52,9 @@ RowLayout {
     ActionButton {
         readonly property bool silent: controls.player.silent
         text: silent ? "Unmute" : "Mute"
-        tooltip: silent ? "Unmute" : "Volume " + Math.round(controls.player.volume * 100) + "%"
+        enabled: controls.player.audioAvailable
+        tooltip: !enabled ? controls.player.audioUnavailableReason
+            : silent ? "Unmute" : "Volume " + Math.round(controls.player.volume * 100) + "%"
         display: AbstractButton.IconOnly
         glyph: Theme.assets + (silent ? "i-volume-off.svg"
             : controls.player.volume < 0.5 ? "i-volume-low.svg" : "i-volume.svg")
@@ -67,6 +69,7 @@ RowLayout {
         stepSize: 0.05
         snapMode: Slider.SnapAlways
         value: controls.player.volume
+        enabled: controls.player.audioAvailable
         Accessible.name: "Volume"
         onMoved: controls.player.volume = value
     }

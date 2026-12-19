@@ -18,9 +18,11 @@ extern "C" {
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <deque>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -56,8 +58,10 @@ struct AudioFrame {
 
 class Session {
 public:
-    Session(const PlaybackRequest &request, const std::atomic<quint64> &active)
-        : m_file(request.path), m_active(active), m_media(request.media) {}
+    Session(std::unique_ptr<QFile> file, const PlaybackRequest &request,
+            const std::atomic<bool> &cancelled, std::weak_ptr<PreviewAudio> output)
+        : m_file(std::move(file)), m_cancelled(cancelled), m_media(request.media),
+          m_output(std::move(output)) {}
 
     ~Session() {
         av_packet_free(&m_packet);
@@ -76,11 +80,12 @@ public:
     bool open(bool video);
     bool jump(qint64 ms, quint64 serial);
     PlaybackSnapshot advance(const PlaybackRequest &request);
+    PlaybackSnapshot snapshot() const;
     bool idle() const { return m_error || m_ended || (m_ready && !m_playing); }
 
 private:
     bool openStream(AVMediaType type, AVCodecContext *&codec, AVStream *&stream);
-    bool interrupted() const { return m_active.load(std::memory_order_relaxed) != m_media; }
+    bool interrupted() const { return m_cancelled.load(std::memory_order_relaxed); }
     static int read(void *arg, uint8_t *buffer, int bytes);
     static int64_t seekFile(void *arg, int64_t offset, int whence);
     static int nestedOpen(AVFormatContext *, AVIOContext **, const char *, int, AVDictionary **) {
@@ -89,18 +94,24 @@ private:
     qint64 frameTime(const AVStream *stream, qint64 fallback) const;
     bool decode(AVCodecContext *codec, const AVPacket *packet);
     void bufferedDecode();
+    PrerollAction preroll() const;
     bool decodeVideo();
     bool decodeAudio();
     bool configureResampler();
     void feedAudio();
     void updateClock();
+    std::optional<AudioState> audioState() const;
+    void playAudio(bool play);
     bool hasFrame() const { return m_video ? m_videoSeen : m_audioSeen; }
 
-    QFile m_file;
-    const std::atomic<quint64> &m_active;
+    std::unique_ptr<QFile> m_file;
+    const std::atomic<bool> &m_cancelled;
     const quint64 m_media;
     quint64 m_seek = 0;
-    PreviewAudio m_output;
+    std::weak_ptr<PreviewAudio> m_output;
+    std::optional<AudioFormat> m_audioFormat;
+    bool m_audioAvailable = false;
+    QString m_audioUnavailableReason, m_audioOutputError;
     AVIOContext *m_io = nullptr;
     AVFormatContext *m_format = nullptr;
     AVPacket *m_packet = nullptr;
@@ -143,7 +154,9 @@ int Session::read(void *arg, uint8_t *buffer, int bytes) {
     auto &self = *static_cast<Session *>(arg);
     if (self.interrupted())
         return AVERROR_EXIT;
-    const auto size = self.m_file.read(reinterpret_cast<char *>(buffer), bytes);
+    const auto size = self.m_file->read(reinterpret_cast<char *>(buffer), bytes);
+    if (self.interrupted())
+        return AVERROR_EXIT;
     return size > 0 ? int(size) : size == 0 ? AVERROR_EOF : AVERROR(EIO);
 }
 
@@ -152,16 +165,23 @@ int64_t Session::seekFile(void *arg, int64_t offset, int whence) {
     if (self.interrupted())
         return AVERROR_EXIT;
     whence &= ~AVSEEK_FORCE;
-    if (whence == AVSEEK_SIZE)
-        return self.m_file.size();
+    if (whence == AVSEEK_SIZE) {
+        const auto size = self.m_file->size();
+        return self.interrupted() ? AVERROR_EXIT : size;
+    }
     if (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END)
         return AVERROR(EINVAL);
-    const auto base = whence == SEEK_CUR   ? self.m_file.pos()
-                      : whence == SEEK_END ? self.m_file.size()
+    const auto base = whence == SEEK_CUR   ? self.m_file->pos()
+                      : whence == SEEK_END ? self.m_file->size()
                                            : 0;
+    if (self.interrupted())
+        return AVERROR_EXIT;
     if (base < 0 || offset < -base || offset > std::numeric_limits<qint64>::max() - base)
         return AVERROR(EINVAL);
-    return self.m_file.seek(offset + base) ? offset + base : AVERROR(EIO);
+    const bool ok = self.m_file->seek(offset + base);
+    if (self.interrupted())
+        return AVERROR_EXIT;
+    return ok ? offset + base : AVERROR(EIO);
 }
 
 bool Session::openStream(AVMediaType type, AVCodecContext *&codec, AVStream *&stream) {
@@ -199,8 +219,9 @@ bool Session::openStream(AVMediaType type, AVCodecContext *&codec, AVStream *&st
 }
 
 bool Session::open(bool video) {
-    if (!QDir::isAbsolutePath(m_file.fileName()) || !QFileInfo(m_file).isFile() ||
-        !m_file.open(QIODevice::ReadOnly) || m_file.isSequential())
+    if (!m_file || !QDir::isAbsolutePath(m_file->fileName()) || !QFileInfo(*m_file).isFile() ||
+        interrupted() || !m_file->open(QIODevice::ReadOnly) || interrupted() ||
+        m_file->isSequential() || interrupted())
         return false;
     constexpr int bufferBytes = 32768;
     auto *buffer = static_cast<uint8_t *>(av_malloc(bufferBytes));
@@ -219,15 +240,15 @@ bool Session::open(bool video) {
     m_format->io_open = nestedOpen;
     m_format->interrupt_callback = {
         [](void *p) -> int { return static_cast<Session *>(p)->interrupted(); }, this};
-    if (avformat_open_input(&m_format, nullptr, nullptr, nullptr) < 0 ||
-        avformat_find_stream_info(m_format, nullptr) < 0)
+    if (avformat_open_input(&m_format, nullptr, nullptr, nullptr) < 0 || interrupted() ||
+        avformat_find_stream_info(m_format, nullptr) < 0 || interrupted())
         return false;
     m_origin = m_format->start_time == AV_NOPTS_VALUE ? 0 : m_format->start_time;
     m_duration = std::max<qint64>(0, m_format->duration);
     if (video && !openStream(AVMEDIA_TYPE_VIDEO, m_video, m_videoStream))
         return false;
     if (openStream(AVMEDIA_TYPE_AUDIO, m_audio, m_audioStream))
-        m_output.open(); // No server/device is a normal silent playback mode.
+        m_audioFormat = AudioFormat{m_audio->sample_rate, m_audio->ch_layout.nb_channels};
     if (!m_video && !m_audio)
         return false;
     if (m_video) {
@@ -248,14 +269,16 @@ bool Session::open(bool video) {
 
 bool Session::jump(qint64 ms, quint64 serial) {
     m_seek = serial;
-    m_output.play(false);
-    m_output.clear();
+    playAudio(false);
+    if (auto output = m_output.lock())
+        output->clear(m_media);
     const auto target = clampPreviewSeek(ms, m_duration / usPerMs) * usPerMs;
     // At the very end, decode the last visible frame rather than seeking beyond it.
     m_start =
         target >= m_duration && target > 0 ? target - std::min<qint64>(target, 50000) : target;
     m_position = target;
-    if (av_seek_frame(m_format, -1, m_start + m_origin, AVSEEK_FLAG_BACKWARD) < 0)
+    if (interrupted() ||
+        av_seek_frame(m_format, -1, m_start + m_origin, AVSEEK_FLAG_BACKWARD) < 0 || interrupted())
         return false;
     if (m_audio)
         avcodec_flush_buffers(m_audio);
@@ -346,7 +369,7 @@ bool Session::decodeAudio() {
     ++m_audioFrameCount;
     m_audioSeen = true;
     m_audioEnd = std::max(m_audioEnd, end);
-    if (!m_output.valid())
+    if (!m_audioAvailable)
         return true;
     if (!configureResampler())
         return false;
@@ -385,12 +408,26 @@ bool Session::decode(AVCodecContext *codec, const AVPacket *packet) {
     return false;
 }
 
+PrerollAction Session::preroll() const {
+    if (!m_video || m_videoSeen)
+        return PrerollAction::NormalPlayback;
+    const auto audio = audioState();
+    const auto queued = std::accumulate(
+        m_audioFrames.begin(), m_audioFrames.end(), audio ? audio->queued : 0,
+        [](int total, const auto &frame) { return total + frame.frames() - frame.offset; });
+    return previewPreroll(true, false, audioTime(queued));
+}
+
 void Session::bufferedDecode() {
     for (int i = 0; i < 32 && !m_eof && !m_error && !interrupted(); ++i) {
-        if (m_videoFrames.size() >= 12 || m_audioFrames.size() >= 24 ||
+        const auto startup = m_ready ? PrerollAction::NormalPlayback : preroll();
+        if (m_videoFrames.size() >= 12 || startup == PrerollAction::StartClockOnAudio ||
+            (startup == PrerollAction::NormalPlayback && m_audioFrames.size() >= 24) ||
             (!m_video && m_audioEnd - m_position > audioAheadUs))
             break;
         const int status = av_read_frame(m_format, m_packet);
+        if (interrupted())
+            return;
         if (status == AVERROR_EOF) {
             m_error =
                 (m_video && !decode(m_video, nullptr)) || (m_audio && !decode(m_audio, nullptr));
@@ -409,12 +446,29 @@ void Session::bufferedDecode() {
     }
 }
 
+std::optional<AudioState> Session::audioState() const {
+    if (auto output = m_output.lock())
+        return output->state(m_media);
+    return {};
+}
+
+void Session::playAudio(bool play) {
+    if (auto output = m_output.lock())
+        output->play(m_media, play);
+}
+
 void Session::feedAudio() {
-    if (!m_output.valid())
+    if (!m_audioAvailable)
         return;
-    while (!m_audioFrames.empty() && m_output.queued() < PreviewAudio::capacity) {
+    auto output = m_output.lock();
+    if (!output)
+        return;
+    while (!m_audioFrames.empty() && !interrupted()) {
+        const auto state = output->state(m_media);
+        if (!state || state->queued >= PreviewAudio::capacity)
+            break;
         auto &frame = m_audioFrames.front();
-        const int queued = m_output.queued();
+        const int queued = state->queued;
         const auto front = frame.time + audioTime(frame.offset);
         if (!queued && front - m_position > 20000)
             break; // A track can start late or contain a timestamp discontinuity.
@@ -423,7 +477,7 @@ void Session::feedAudio() {
         const auto delta = front - m_audioTail;
         if (delta > 2000) {
             const int count =
-                m_output.queue({}, audioFrames(std::min<qint64>(delta, audioAheadUs)));
+                output->feed(m_media, {}, audioFrames(std::min<qint64>(delta, audioAheadUs)));
             m_audioTail += audioTime(count);
             if (count == 0)
                 break;
@@ -435,7 +489,7 @@ void Session::feedAudio() {
                          audioFrames(std::min<qint64>(-delta, audioTime(frame.frames()))));
         const auto pcm = std::span<const float>(frame.samples)
                              .subspan(size_t(frame.offset) * PreviewAudio::channels);
-        const int count = pcm.empty() ? 0 : m_output.queue(pcm);
+        const int count = pcm.empty() ? 0 : output->feed(m_media, pcm);
         frame.offset += count;
         m_audioTail += audioTime(count);
         if (frame.offset == frame.frames())
@@ -452,11 +506,11 @@ void Session::updateClock() {
     m_tick = now;
     if (!m_playing)
         return;
-    const int queued = m_output.queued();
-    if (m_output.valid() && m_audioTail > m_start) {
+    const auto audio = audioState();
+    if (audio && audio->available && m_audioTail > m_start) {
         // SDL has removed at most one further device period from the ring.
-        const auto audioClock = m_audioTail - audioTime(queued + m_output.period());
-        if (queued || audioClock != m_lastAudioClock) {
+        const auto audioClock = m_audioTail - audioTime(audio->queued + audio->period);
+        if (audio->queued || audioClock != m_lastAudioClock) {
             m_position = std::max(m_position, audioClock);
             m_lastAudioClock = audioClock;
             return;
@@ -466,17 +520,39 @@ void Session::updateClock() {
 }
 
 PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
+    if (m_audioFormat) {
+        const auto audio = audioState();
+        if (!audio) {
+            // Let the session configure the device before decoding PCM.
+            auto pending = snapshot();
+            pending.seek = request.seek;
+            return pending;
+        }
+        m_audioAvailable = audio->available;
+        if (!m_audioAvailable) {
+            m_audioUnavailableReason = u"No audio output is available"_s;
+            if (!m_video) {
+                m_audioOutputError = m_audioUnavailableReason + u": "_s + audio->error;
+                m_error = true;
+                m_seek = request.seek;
+                return snapshot();
+            }
+        }
+    }
     if (m_seek != request.seek && !jump(request.seekMs, request.seek))
         m_error = true;
     if (!m_ended && !m_error) {
         updateClock();
-        m_output.setGain(request.gain);
+        if (auto output = m_output.lock())
+            output->setGain(m_media, request.gain);
         if (!request.play) {
-            m_output.play(false);
+            playAudio(false);
             m_playing = false;
         }
         if (!m_ready || request.play) {
             bufferedDecode();
+            if (interrupted())
+                return {};
             feedAudio();
             // Fill the initial still even if the next frame is later than the seek target.
             while (!m_videoFrames.empty() &&
@@ -488,20 +564,22 @@ PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
                 if (!m_ready)
                     break;
             }
-            if (!m_ready && (m_video ? m_stillReady : m_audioSeen)) {
+            if (!m_ready && (m_video ? m_stillReady || preroll() == PrerollAction::StartClockOnAudio
+                                     : m_audioSeen)) {
                 m_ready = true;
                 m_tick = Clock::now();
             }
             if (!m_playing && request.play && m_ready) {
                 m_tick = Clock::now();
-                m_output.play(true);
+                playAudio(true);
                 m_playing = true;
             }
         }
         if (m_eof && !hasFrame())
             m_error = true;
         const auto decodedEnd = std::max(m_audioEnd, m_videoEnd);
-        if (m_eof && m_videoFrames.empty() && m_audioFrames.empty() && !m_output.queued() &&
+        const auto audio = audioState();
+        if (m_eof && m_videoFrames.empty() && m_audioFrames.empty() && (!audio || !audio->queued) &&
             m_position >= decodedEnd) {
             m_ended = true;
             if (m_duration > 0)
@@ -509,89 +587,116 @@ PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
         }
     }
     if (m_ended || m_error) {
-        m_output.play(false);
+        playAudio(false);
         m_playing = false;
     }
+    return snapshot();
+}
+
+PlaybackSnapshot Session::snapshot() const {
     const auto pos = m_position / usPerMs;
     return {m_media,
             m_seek,
-            m_error ? u"Could not decode this file"_s : QString(),
+            !m_audioOutputError.isEmpty() ? m_audioOutputError
+            : m_error                     ? u"Could not decode this file"_s
+                                          : QString(),
             m_resolution,
             m_duration > 0 ? std::min(pos, m_duration / usPerMs) : pos,
             m_duration / usPerMs,
             m_audioFrameCount,
             m_ready && !m_error,
             m_ended,
-            m_picture};
+            m_picture,
+            m_audioFormat,
+            m_audioUnavailableReason};
 }
 
 } // namespace
 
-PreviewWorker::PreviewWorker() : m_thread(&PreviewWorker::run, this) {}
+struct PreviewWorker::State {
+    explicit State(PlaybackRequest first) : request(std::move(first)) {}
+
+    void publish(PlaybackSnapshot result) {
+        const std::scoped_lock lock(mutex);
+        if (!cancelled && result.media == request.media && result.seek == request.seek)
+            snapshot = std::move(result);
+    }
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::atomic<bool> cancelled = false;
+    quint64 revision = 1;
+    PlaybackRequest request;
+    std::optional<PlaybackSnapshot> snapshot;
+};
+
+PreviewWorker::PreviewWorker(PlaybackRequest request, OpenMediaFile openMedia,
+                             const std::shared_ptr<PreviewAudio> &output)
+    : m_state(std::make_shared<State>(std::move(request))),
+      m_thread(run, m_state, std::move(openMedia), std::weak_ptr(output)) {}
 
 PreviewWorker::~PreviewWorker() {
     {
-        const std::scoped_lock lock(m_mutex);
-        m_shutdown = true;
-        ++m_media;
+        const std::scoped_lock lock(m_state->mutex);
+        m_state->cancelled = true;
     }
-    m_changed.notify_one();
-    m_thread.join();
+    m_state->changed.notify_one();
+    // Only the thread's state may outlive the handle, never the GUI session.
+    m_thread.detach();
 }
 
 void PreviewWorker::request(const PlaybackRequest &request) {
     {
-        const std::scoped_lock lock(m_mutex);
-        m_request = request;
-        m_media.store(request.media, std::memory_order_relaxed);
-        ++m_revision;
+        const std::scoped_lock lock(m_state->mutex);
+        m_state->request = request;
+        ++m_state->revision;
     }
-    m_changed.notify_one();
+    m_state->changed.notify_one();
 }
 
 std::optional<PlaybackSnapshot> PreviewWorker::takeSnapshot() {
-    const std::scoped_lock lock(m_mutex);
-    return std::exchange(m_snapshot, std::nullopt);
+    const std::scoped_lock lock(m_state->mutex);
+    return std::exchange(m_state->snapshot, std::nullopt);
 }
 
-void PreviewWorker::publish(PlaybackSnapshot snapshot) {
-    const std::scoped_lock lock(m_mutex);
-    if (snapshot.media == m_request.media && snapshot.seek == m_request.seek)
-        m_snapshot = std::move(snapshot);
-}
-
-void PreviewWorker::run() {
+void PreviewWorker::run(std::shared_ptr<State> state, OpenMediaFile openMedia,
+                        std::weak_ptr<PreviewAudio> output) {
     std::unique_ptr<Session> session;
-    quint64 media = 0;
     quint64 revision = 0;
     for (;;) {
         PlaybackRequest request;
         {
-            std::unique_lock lock(m_mutex);
-            const auto changed = [&] { return m_shutdown || revision != m_revision; };
+            std::unique_lock lock(state->mutex);
+            const auto changed = [&] { return state->cancelled || revision != state->revision; };
             if (!session || session->idle())
-                m_changed.wait(lock, changed);
+                state->changed.wait(lock, changed);
             else
-                m_changed.wait_for(lock, 5ms, changed);
-            if (m_shutdown)
+                state->changed.wait_for(lock, 5ms, changed);
+            if (state->cancelled)
                 return;
-            request = m_request;
-            revision = m_revision;
+            request = state->request;
+            revision = state->revision;
         }
-        if (request.media != media) {
-            session.reset();
-            media = request.media;
-            if (request.path.isEmpty())
-                continue;
-            session = std::make_unique<Session>(request, m_media);
+        if (!session) {
+            auto file = openMedia ? openMedia(request.path) : std::make_unique<QFile>(request.path);
+            if (state->cancelled)
+                return;
+            session = std::make_unique<Session>(std::move(file), request, state->cancelled, output);
             if (!session->open(request.video)) {
-                publish({media, request.seek, u"Could not open this file"_s});
-                session.reset();
-                continue;
+                // Report against the latest seek, including seeks during open.
+                const std::scoped_lock lock(state->mutex);
+                if (!state->cancelled)
+                    state->snapshot = PlaybackSnapshot{request.media, state->request.seek,
+                                                       u"Could not open this file"_s};
+                return;
             }
         }
-        if (session)
-            publish(session->advance(request));
+        if (state->cancelled)
+            return;
+        auto snapshot = session->advance(request);
+        if (state->cancelled)
+            return;
+        state->publish(std::move(snapshot));
     }
 }
 

@@ -2,29 +2,72 @@
 #include "preview-session.h"
 
 #include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QThread>
 
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
 namespace iput::preview {
+namespace {
 
-PreviewSession::PreviewSession(QObject *parent) : QObject(parent) {
+// Registration, change checks and watcher teardown can touch a stalled file
+// system. This thread owns the watcher and never needs the session to exit.
+class PreviewWatch : public QThread {
+    Q_OBJECT
+
+public:
+    PreviewWatch(QString path, std::shared_ptr<std::atomic<bool>> cancelled)
+        : m_path(std::move(path)), m_cancelled(std::move(cancelled)) {}
+
+signals:
+    void removed();
+
+private:
+    void run() override {
+        if (*m_cancelled)
+            return;
+        QFileSystemWatcher watcher;
+        watcher.addPaths({m_path, QFileInfo(m_path).absolutePath()});
+        if (*m_cancelled)
+            return;
+        connect(&watcher, &QFileSystemWatcher::fileChanged, &watcher, [&] {
+            if (!*m_cancelled && !watcher.files().contains(m_path))
+                emit removed();
+        });
+        connect(&watcher, &QFileSystemWatcher::directoryChanged, &watcher, [&] {
+            if (!*m_cancelled && !QFileInfo(m_path).isFile() && !*m_cancelled)
+                emit removed();
+        });
+        QTimer checkCancellation;
+        connect(&checkCancellation, &QTimer::timeout, &watcher, [this] {
+            if (*m_cancelled)
+                quit();
+        });
+        checkCancellation.start(50);
+        if (!*m_cancelled)
+            exec();
+    }
+
+    const QString m_path;
+    const std::shared_ptr<std::atomic<bool>> m_cancelled;
+};
+
+} // namespace
+
+PreviewSession::PreviewSession(QObject *parent, OpenMediaFile openMedia)
+    : QObject(parent), m_openMedia(std::move(openMedia)) {
     m_updates.setInterval(16);
     m_updates.setTimerType(Qt::PreciseTimer);
     connect(&m_updates, &QTimer::timeout, this, &PreviewSession::applySnapshot);
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &path) {
-        if (path == source() && !m_watcher.files().contains(path))
-            stop(); // It disappeared or was replaced; don't keep playing the old inode.
-    });
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] {
-        // An open decoder can keep an unlinked inode alive. Watch its name too.
-        if (!source().isEmpty() && !QFileInfo(source()).isFile())
-            stop();
-    });
 }
 
-PreviewSession::~PreviewSession() = default;
+PreviewSession::~PreviewSession() {
+    cancelWatch();
+    m_worker.reset();
+    m_audio->shutdown();
+}
 
 const PreviewEntry *PreviewSession::currentEntry() const {
     return m_index >= 0 ? &m_entries[m_index] : nullptr;
@@ -139,9 +182,10 @@ void PreviewSession::startEntry(int index) {
 
 void PreviewSession::startPlayback(bool play) {
     const auto &entry = *currentEntry();
-    clearWatches();
-    m_watcher.addPaths({entry.path, QFileInfo(entry.path).absolutePath()});
+    cancelWatch();
+    m_worker.reset();
     m_error.clear();
+    m_audioUnavailableReason.clear();
     m_loading = true;
     m_ended = false;
     m_seekedToEnd = false;
@@ -149,12 +193,12 @@ void PreviewSession::startPlayback(bool play) {
     m_audioFrames = 0;
     m_request = {m_request.media + 1,     0, entry.path, 0, entry.video, play,
                  m_muted ? 0.0 : m_volume};
+    m_audio->reset(m_request.media);
     const auto oldPosition = std::exchange(m_position, 0);
     const bool hadFrame = !m_frame.isNull();
     m_frame = {};
-    if (!m_worker)
-        m_worker = std::make_unique<PreviewWorker>();
-    m_worker->request(m_request);
+    m_worker = std::make_unique<PreviewWorker>(m_request, m_openMedia, m_audio);
+    startWatch();
     m_updates.start();
     emit mediaChanged();
     emit durationChanged();
@@ -271,14 +315,16 @@ void PreviewSession::stop() {
     if (source().isEmpty())
         return;
     m_updates.stop();
-    clearWatches();
+    cancelWatch();
     m_request = {.media = m_request.media + 1};
-    m_worker->request(m_request);
+    m_worker.reset();
+    m_audio->reset(m_request.media);
     m_contextKey.clear();
     m_entries.clear();
     m_index = -1;
     m_resolution.clear();
     m_error.clear();
+    m_audioUnavailableReason.clear();
     m_loading = false;
     m_ended = false;
     m_scrubTarget.reset();
@@ -305,10 +351,23 @@ void PreviewSession::notifyPosition(qint64 oldPosition) {
         emit positionTextChanged();
 }
 
-void PreviewSession::clearWatches() {
-    const auto paths = m_watcher.files() + m_watcher.directories();
-    if (!paths.isEmpty())
-        m_watcher.removePaths(paths);
+void PreviewSession::startWatch() {
+    m_watchCancelled = std::make_shared<std::atomic<bool>>(false);
+    auto *watch = new PreviewWatch(source(), m_watchCancelled);
+    connect(watch, &QThread::finished, watch, &QObject::deleteLater);
+    connect(
+        watch, &PreviewWatch::removed, this,
+        [this, media = m_request.media] {
+            if (media == m_request.media)
+                stop();
+        },
+        Qt::QueuedConnection);
+    watch->start();
+}
+
+void PreviewSession::cancelWatch() {
+    if (auto cancelled = std::exchange(m_watchCancelled, {}))
+        *cancelled = true;
 }
 
 void PreviewSession::applySnapshot() {
@@ -318,6 +377,8 @@ void PreviewSession::applySnapshot() {
     };
     if (!snapshot || !isCurrent())
         return;
+    if (snapshot->audioFormat)
+        m_audio->configure(snapshot->media, *snapshot->audioFormat);
     const bool announceDuration = snapshot->durationMs && snapshot->durationMs != m_duration;
     const bool announceResolution =
         !snapshot->resolution.isEmpty() && snapshot->resolution != m_resolution;
@@ -328,10 +389,12 @@ void PreviewSession::applySnapshot() {
     const bool loading = !snapshot->ready && snapshot->error.isEmpty();
     const bool naturalEnd = snapshot->ended && !m_ended && m_request.play && !m_seekedToEnd &&
                             snapshot->error.isEmpty();
-    const bool announceState =
-        loading != m_loading || snapshot->error != m_error || snapshot->ended != m_ended;
+    const bool announceState = loading != m_loading || snapshot->error != m_error ||
+                               snapshot->ended != m_ended ||
+                               snapshot->audioUnavailableReason != m_audioUnavailableReason;
     m_loading = loading;
     m_error = snapshot->error;
+    m_audioUnavailableReason = snapshot->audioUnavailableReason;
     m_ended = snapshot->ended;
     if (m_ended || !m_error.isEmpty()) {
         m_request.play = false;
@@ -360,3 +423,5 @@ void PreviewSession::applySnapshot() {
 }
 
 } // namespace iput::preview
+
+#include "preview-session.moc"
