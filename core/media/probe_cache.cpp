@@ -220,7 +220,7 @@ ProbeResult probeWithDefaultCache(const QString &filePath, const QString &descri
             auto result = runProbe(path, error, media);
             return media.cancelled() ? ProbeResult{} : result;
         },
-        media.cancelled() ? QString{} : mediaToolVersion(u"ffprobe"_s));
+        mediaToolVersion(u"ffprobe"_s, media.cancel));
 }
 
 } // namespace iput::core

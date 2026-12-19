@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QMutex>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QStandardPaths>
 
 using namespace Qt::StringLiterals;
@@ -184,7 +185,10 @@ ProcessResult MediaProcess::run(ProcessRequest request) const {
     return runner ? runner->run(request) : ProcessRunner{}.run(request);
 }
 
-QString mediaToolVersion(const QString &tool) {
+QString mediaToolVersion(const QString &tool, const std::atomic_bool *cancel) {
+    const auto cancelled = [&] { return cancel && cancel->load(); };
+    if (cancelled())
+        return {};
     const auto path = QStandardPaths::findExecutable(tool);
     const auto identity = FileGeneration::read(path);
     if (!identity)
@@ -195,14 +199,21 @@ QString mediaToolVersion(const QString &tool) {
     };
     static QMutex mutex;
     static QHash<QString, CachedVersion> cache;
-    const QMutexLocker lock(&mutex);
+    while (!mutex.tryLock(50)) {
+        if (cancelled())
+            return {};
+    }
+    const auto unlock = qScopeGuard([&] { mutex.unlock(); });
+    if (cancelled())
+        return {};
     const auto known = cache.constFind(path);
     if (known != cache.cend() && known->file == *identity)
         return known->version;
     const auto output = ProcessRunner().run({.tool = path,
                                              .step = QStringLiteral("version"),
                                              .args = {QStringLiteral("-version")},
-                                             .out = ProcessOutput::collect()});
+                                             .out = ProcessOutput::collect(),
+                                             .cancel = cancel});
     if (!output.ok() || FileGeneration::read(path) != identity)
         return {};
     const auto version = QString::fromUtf8(output.out).trimmed();

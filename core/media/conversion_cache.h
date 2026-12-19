@@ -15,10 +15,11 @@ QString cacheKey(const QByteArray &sourceSha256, const QString &recipeId);
 QByteArray sha256File(const QString &path);
 
 using BuildDerivative = std::function<bool(const QString &, QString *)>;
+using DerivativeFingerprint = std::function<QByteArray(const QString &)>;
 bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha256,
                           const QString &recipe, const QString &destination,
                           const BuildDerivative &build, const std::atomic_bool *cancel,
-                          QString *error);
+                          QString *error, const DerivativeFingerprint &fingerprint = sha256File);
 
 enum class CopyResult { Failed, Copied, Reflinked };
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false,

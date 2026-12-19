@@ -80,6 +80,9 @@ private slots:
     void staleLibraryAvailability();
     void cleanupRequestsAndGroups();
     void stagingCleanupAndEditJobs();
+    void cancelledStagingRowsAreNotPublished();
+    void rewriteCancelledDuringLastItem_data();
+    void rewriteCancelledDuringLastItem();
     void localMediaPreview();
     void offlineRemovalSummary();
 };
@@ -100,6 +103,54 @@ void LogicTest::restoreJournalRemovalOutcomes() {
     QCOMPARE(
         flush.message,
         u" iPut could not confirm the last save to disk; it will check again when the iPod reconnects."_s);
+}
+
+void LogicTest::cancelledStagingRowsAreNotPublished() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    DeviceWork worker({dir.path(), dir.path(), dir.path(), dir.path()}, u"000A27000000F00D"_s);
+    DeviceWork::StagingScan scanned;
+    scanned.playlists.emplace();
+    WorkResult output;
+    const std::atomic_bool cancel{true};
+    QCOMPARE(worker.readStaging(output, scanned, {&cancel}).code, u"Cancelled"_s);
+    QVERIFY(!output.stagingChanged);
+    QVERIFY(output.tracks.isEmpty());
+}
+
+void LogicTest::rewriteCancelledDuringLastItem_data() {
+    QTest::addColumn<bool>("edit");
+    QTest::newRow("Edit") << true;
+    QTest::newRow("CleanUp") << false;
+}
+
+void LogicTest::rewriteCancelledDuringLastItem() {
+    QFETCH(bool, edit);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const auto staging = dir.filePath(u"stage"_s);
+    QVERIFY(StagingFolder(staging).initialize({guid, {}, {}}));
+    QVERIFY(QDir(staging).mkdir(u"Music"_s));
+    const auto path = u"Music/Song.mp3"_s;
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                 QDir(staging).filePath(path)},
+                                error),
+             error.constData());
+    QVERIFY(Settings(paths.deviceState(guid)).save({{u"StagingPath"_s, staging}}).ok());
+    DeviceWork worker(paths, guid);
+    DeviceRequest request{edit ? Operation::Edit : Operation::CleanUp};
+    request.argument = u"all"_s;
+    if (edit) {
+        request.ids.append(path);
+        request.edit = parseEditFields({{u"title"_s, u"Changed"_s}});
+    }
+    std::atomic_bool cancel{false};
+    const auto output = worker.run(request, cancel, [&](const Progress &) { cancel = true; });
+    QVERIFY(cancel.load());
+    QCOMPARE(output.result.code, u"Cancelled"_s);
 }
 
 void LogicTest::localMediaPreview() {

@@ -79,19 +79,23 @@ public:
     using Lister = std::function<std::optional<QStringList>(const QString &, bool recursive)>;
     explicit StagingNameAllocator(QString root, Lister lister = {});
     bool load();
+    bool loadParent(const QString &relative);
     bool refresh(const QString &relative);
     bool occupied(const QString &relative, const QString &except = {}) const;
     QStringList filesIn(const QString &parent) const;
-    void reserve(const QString &relative);
+    void reservePending(const QString &relative);
+    void finishPending(const QString &relative, bool published);
     void release(const QString &relative);
 
 private:
     bool merge(const QString &parent, bool recursive);
+    void remember(const QString &relative);
     QString m_root;
     Lister m_lister;
     QHash<QString, QSet<QString>> m_paths;
     QHash<QString, QSet<QString>> m_children;
-    std::optional<bool> m_loaded;
+    QSet<QString> m_pending, m_listedParents, m_unlistable;
+    bool m_loaded = false;
 };
 
 // Call on a serialized worker. Undo tokens belong to this instance and expire at commit of sync.

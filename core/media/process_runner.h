@@ -68,6 +68,6 @@ struct MediaProcess {
     ProcessResult run(ProcessRequest request) const;
 };
 
-QString mediaToolVersion(const QString &tool);
+QString mediaToolVersion(const QString &tool, const std::atomic_bool *cancel = nullptr);
 
 } // namespace iput::core

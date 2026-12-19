@@ -16,6 +16,7 @@
 #include <QtTest>
 
 #include <limits>
+#include <unistd.h>
 
 using namespace iput::core;
 using namespace Qt::StringLiterals;
@@ -86,19 +87,180 @@ class StagingFolderTest : public QObject {
     Q_OBJECT
 
 private slots:
-    void batchDoesNotRetryFailedRootListing() {
+    void batchRetriesFailedRootListing() {
         int listings = 0;
         StagingNameAllocator names(u"/unavailable"_s,
                                    [&](const QString &, bool) -> std::optional<QStringList> {
-                                       ++listings;
-                                       return std::nullopt;
+                                       if (++listings == 1)
+                                           return std::nullopt;
+                                       return QStringList{};
                                    });
         QVERIFY(!names.load());
-        QVERIFY(!names.load());
-        QCOMPARE(listings, 1);
+        QVERIFY(names.load());
+        QVERIFY(names.load());
+        QCOMPARE(listings, 2);
     }
 
-    void batchImportEnumeratesRootAndConflictsOnly() {
+    void unlistableSiblingDoesNotBlockDestination() {
+        if (geteuid() == 0)
+            QSKIP("Directory permissions cannot block root");
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.filePath(u"stage"_s));
+        const auto source = dir.filePath(u"source.mp3"_s);
+        QVERIFY(writeFile(source, "music"));
+        StagingFolder staging(root.path(), {{fakeProbe, fakeTags}, {}});
+        QVERIFY(staging.initialize(device));
+        const auto tags = songTags();
+        const auto parent = QFileInfo(stagingPathFor(tags, MediaKind::Music)).path();
+        QVERIFY(root.mkpath(parent));
+        QVERIFY(root.mkdir(u"Private"_s));
+        const auto privateDir = root.filePath(u"Private"_s);
+        const auto dest = root.filePath(parent);
+        const auto restore = qScopeGuard([&] {
+            QFile::setPermissions(privateDir,
+                                  QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            QFile::setPermissions(dest, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        });
+        QVERIFY(QFile::setPermissions(privateDir, QFile::ExeOwner));
+        StagingNameAllocator names(root.path());
+        QVERIFY(QFile::setPermissions(dest, QFile::ExeOwner));
+        QVERIFY(!staging.importDeviceTrack(source, tags, true, nullptr, &names));
+        QVERIFY(
+            QFile::setPermissions(dest, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QCOMPARE(staging.importDeviceTrack(source, tags, true, nullptr, &names),
+                 std::optional{stagingPathFor(tags, MediaKind::Music)});
+    }
+
+    void stageReservationReleasedAfterTagFailure() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"source.mp3"_s);
+        QVERIFY(writeFile(source, "music"));
+        const auto root = dir.filePath(u"stage"_s);
+        bool fail = true;
+        StagingFolder staging(root,
+                              {{fakeProbe, fakeTags},
+                               [&](const auto &, const auto &, const auto &) { return !fail; }});
+        QVERIFY(staging.initialize(device));
+        StagingNameAllocator batch(root);
+        const auto item = songItem(source);
+        QVERIFY(!staging.stageFromLibrary(item, {}, nullptr, &batch));
+        fail = false;
+        const auto next = staging.stageFromLibrary(item, {}, nullptr, &batch);
+        QVERIFY(next);
+        QVERIFY(!next->contains(u" (2)"_s));
+    }
+
+    void stageConflictRechecksSourceAndCancellation_data() {
+        QTest::addColumn<bool>("cancelInstead");
+        QTest::newRow("changed source") << false;
+        QTest::newRow("cancelled") << true;
+    }
+
+    void stageConflictRechecksSourceAndCancellation() {
+        QFETCH(bool, cancelInstead);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"source.mp3"_s);
+        QVERIFY(writeFile(source, "music"));
+        const QDir root(dir.filePath(u"stage"_s));
+        std::atomic_bool cancel{false};
+        QString leaf;
+        StagingFolder staging(
+            root.path(),
+            {{fakeProbe, fakeTags}, [&](const auto &working, const auto &tags, const auto &) {
+                 leaf = QFileInfo(stagingPathFor(tags, MediaKind::Music)).fileName();
+                 return writeFile(
+                     QFileInfo(working).absoluteDir().absoluteFilePath(u"../"_s + leaf),
+                     "competing copy");
+             }});
+        QVERIFY(staging.initialize(device));
+        bool refreshed = false;
+        StagingNameAllocator batch(
+            root.path(), [&](const QString &, bool recursive) -> std::optional<QStringList> {
+                if (recursive || leaf.isEmpty())
+                    return QStringList{};
+                refreshed = true;
+                if (cancelInstead)
+                    cancel = true;
+                else if (!writeFile(source, "changed music"))
+                    return std::nullopt;
+                return QStringList{leaf};
+            });
+        StageOptions options;
+        options.conversion.cancel = &cancel;
+        const auto saved = staging.stageFromLibrary(songItem(source), options, nullptr, &batch);
+        QVERIFY(refreshed);
+        QVERIFY(!saved);
+    }
+
+    void scanCancellationAfterSuccessfulProbeHasMessage() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        std::atomic_bool cancel{false};
+        StagingFolder staging(dir.path(), {{[&](const QString &file) {
+                                                cancel = true;
+                                                return fakeProbe(file);
+                                            },
+                                            fakeTags},
+                                           {}});
+        QVERIFY(staging.initialize(device));
+        QVERIFY(QDir(dir.path()).mkdir(u"Music"_s));
+        QVERIFY(writeFile(dir.filePath(u"Music/song.mp3"_s), "music"));
+        QString error;
+        QVERIFY(!staging.scan(&error, {}, nullptr, nullptr, {&cancel}));
+        QCOMPARE(error, u"Staging scan cancelled"_s);
+    }
+
+    void libraryConflictReusesIdenticalAndSaveReturnsUnindexedPath_data() {
+        QTest::addColumn<bool>("identical");
+        QTest::newRow("identical") << true;
+        QTest::newRow("different") << false;
+    }
+
+    void libraryConflictReusesIdenticalAndSaveReturnsUnindexedPath() {
+        QFETCH(bool, identical);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir stagingDir(dir.filePath(u"stage"_s)), library(dir.filePath(u"library"_s));
+        StagingFolder staging(stagingDir.path(), {{fakeProbe, fakeTags}, {}});
+        QVERIFY(staging.initialize(device));
+        QVERIFY(stagingDir.mkdir(u"Music"_s));
+        QVERIFY(QDir().mkpath(library.filePath(u"Artist/Album"_s)));
+        const auto track = u"Music/song.mp3"_s;
+        QVERIFY(writeFile(stagingDir.filePath(track), "music"));
+        const LibraryIndex index(dir.filePath(u"library.db"_s),
+                                 {[](const QString &) { return ProbeResult{}; }});
+        QVERIFY(index.scanFolder(library.path(), FolderKind::Music));
+        const auto intended = library.filePath(u"Artist/Album/03 Song.mp3"_s);
+        QVERIFY(writeFile(intended, identical ? "music" : "different"));
+        int parentReads = 0;
+        StagingNameAllocator batch(
+            library.path(), [&](const QString &, bool recursive) -> std::optional<QStringList> {
+                if (recursive)
+                    return QStringList{};
+                // The first conflict refresh observes the other publisher's file.
+                return ++parentReads == 1 ? QStringList{} : QStringList{u"03 Song.mp3"_s};
+            });
+        const auto published =
+            staging.publishToLibrary(track, library.path(), index, nullptr, &batch);
+        QVERIFY(published);
+        QVERIFY(parentReads > 0);
+        QString error;
+        const auto saved = staging.saveToLibrary(track, library.path(), index, &error);
+        const auto expected =
+            identical ? intended : library.filePath(u"Artist/Album/03 Song (2).mp3"_s);
+        if (!identical)
+            QVERIFY(saved);
+        QCOMPARE(*published, expected);
+        QVERIFY(saved);
+        QCOMPARE(saved->absolutePath, expected);
+        QVERIFY(saved->libraryItemId.isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
+    void batchImportEnumeratesRootAndCachesDestinationParent() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const auto root = dir.filePath(u"staging"_s);
@@ -143,10 +305,11 @@ private slots:
             const auto imported = staging.importDeviceTrack(source, tags, true, nullptr, &names);
             QCOMPARE(imported, std::optional{stagingPathFor(tags, MediaKind::Music)});
         }
-        QCOMPARE(
-            listings,
-            (QList<QPair<QString, bool>>{
-                {root, true}, {destination, false}, {destination, false}, {destination, false}}));
+        QCOMPARE(listings, (QList<QPair<QString, bool>>{{root, true},
+                                                        {destination, false},
+                                                        {destination, false},
+                                                        {destination, false},
+                                                        {destination, false}}));
         QFile external(dest.filePath(u"03 File.mp3"_s));
         QVERIFY(external.open(QIODevice::ReadOnly));
         QCOMPARE(external.readAll(), QByteArray("outside"));

@@ -1406,8 +1406,8 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
                                const MediaProcess &process) {
     if (!scan.playlists)
         return failed(scan.playlistError);
-    m_uncertainPlaylists = scan.uncertainPlaylists;
-    m_observedMounts = scan.coverage.observedMounts;
+    Rows stagingRows, playlistResults;
+    StagedPlaylists stagedPlaylists;
     const QDir dir(m_state.value.value(u"StagingPath"_s).toString());
     const auto imported = stringSet(m_state.value.value(u"Imported"_s));
     const auto links = m_state.value.value(u"LibraryLinks"_s).toObject();
@@ -1418,6 +1418,8 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         out.hasPlan() ? QSet<quint64>(m_plan.removes.cbegin(), m_plan.removes.cend())
                       : confirmedStagingRemovals(m_previous, tracks, scan.coverage.uncertain);
     for (auto it = tracks.begin(); it != tracks.end(); ++it) {
+        if (process.cancelled())
+            return cancelled();
         const auto absolute = dir.filePath(it.key());
         auto read = readTags(absolute).value_or(ReadTagsResult{});
         auto &tags = read.tags;
@@ -1461,20 +1463,11 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
                                                          m_previous.value(it.key()).fingerprint ==
                                                              it->fingerprint)));
         byPath.insert(absolute, row);
-        out.tracks.append(row);
-    }
-    out.properties.insert(u"NeedsInfoCount"_s, needsInfoCount(out.tracks));
-    out.properties.insert(u"CanCleanUp"_s, !tracks.isEmpty());
-    if (!out.hasPlan()) {
-        for (const auto &[state, property] : {std::pair{u"will-be-added"_s, u"PendingAdds"_s},
-                                              std::pair{u"will-be-updated"_s, u"PendingUpdates"_s}})
-            out.properties.insert(property,
-                                  uint(std::count_if(out.tracks.cbegin(), out.tracks.cend(),
-                                                     [&state](const auto &row) {
-                                                         return row.value(u"state"_s) == state;
-                                                     })));
+        stagingRows.append(row);
     }
     for (auto it = m_previous.cbegin(); it != m_previous.cend(); ++it) {
+        if (process.cancelled())
+            return cancelled();
         const bool protectedTrack = isUncertainStagingPath(it.key(), scan.coverage.uncertain);
         if (tracks.contains(it.key()) || (!protectedTrack && !removals.contains(it->dbid)))
             continue;
@@ -1487,7 +1480,8 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         const auto artwork =
             out.hasPlan() && !track.mediaPath.isEmpty()
                 ? trackThumbnail(m_paths, track.mediaPath, *kind,
-                                 readTags(track.mediaPath).value_or(ReadTagsResult{}).cover)
+                                 readTags(track.mediaPath).value_or(ReadTagsResult{}).cover,
+                                 process)
                 : QString();
         auto row = trackRow(it.key(), track.tags, quint64(std::max<qint64>(0, track.sizeBytes)),
                             quint64(std::max<qint64>(0, track.durationMs)), artwork);
@@ -1496,17 +1490,20 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
             row.insert(u"synced"_s, true);
         else
             row.insert(u"undoToken"_s, undoForPath(it.key()));
-        out.tracks.append(row);
+        stagingRows.append(row);
     }
-    out.playlists = playlistRows(*scan.playlists, byPath, dir, false);
-    m_playlists.clear();
+    if (process.cancelled())
+        return cancelled();
+    playlistResults = playlistRows(*scan.playlists, byPath, dir, false);
     const auto ids = playlistIds(m_state.value);
     const auto savedLists = m_state.value.value(u"SyncedPlaylists"_s).toObject();
-    for (auto &row : out.playlists) {
+    for (auto &row : playlistResults) {
+        if (process.cancelled())
+            return cancelled();
         const auto path = row.value(u"id"_s).toString();
         const auto members = row.value(u"itemIds"_s).toStringList();
         const auto name = row.value(u"title"_s).toString();
-        m_playlists.insert(path, {name, members});
+        stagedPlaylists.insert(path, {name, members});
         LastSyncRecord confirmed = m_previous;
         if (out.hasPlan()) {
             confirmed.clear();
@@ -1529,25 +1526,45 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         row.insert(u"state"_s, synced               ? u"none"_s
                                : ids.contains(path) ? u"will-be-updated"_s
                                                     : u"will-be-added"_s);
-        if (m_uncertainPlaylists.contains(path))
+        if (scan.uncertainPlaylists.contains(path))
             row.insert(u"state"_s, u"none"_s);
         row.insert(u"libraryIds"_s,
                    verifiedLinks(libraryIds.value(path), links, sha256File(dir.filePath(path))));
     }
     for (auto it = ids.cbegin(); it != ids.cend(); ++it) {
+        if (process.cancelled())
+            return cancelled();
         const auto list = m_devicePlaylists.value(it.value());
-        if (m_playlists.contains(it.key()) || m_uncertainPlaylists.contains(it.key()) ||
+        if (stagedPlaylists.contains(it.key()) || scan.uncertainPlaylists.contains(it.key()) ||
             (out.hasPlan() && (!list.id || list.master || list.special)))
             continue;
         const auto count =
             out.hasPlan() ? list.trackIds.size() : savedLists.value(it.key()).toArray().size();
-        out.playlists.append({{u"id"_s, it.key()},
-                              {u"kind"_s, u"playlist"_s},
-                              {u"title"_s, stagingTitle(list.name, it.key())},
-                              {u"count"_s, uint(count)},
-                              {u"state"_s, u"will-be-removed"_s},
-                              {u"memberIds"_s, QStringList{}},
-                              {u"undoToken"_s, undoForPath(it.key())}});
+        playlistResults.append({{u"id"_s, it.key()},
+                                {u"kind"_s, u"playlist"_s},
+                                {u"title"_s, stagingTitle(list.name, it.key())},
+                                {u"count"_s, uint(count)},
+                                {u"state"_s, u"will-be-removed"_s},
+                                {u"memberIds"_s, QStringList{}},
+                                {u"undoToken"_s, undoForPath(it.key())}});
+    }
+    if (process.cancelled())
+        return cancelled();
+    m_uncertainPlaylists = scan.uncertainPlaylists;
+    m_observedMounts = scan.coverage.observedMounts;
+    m_playlists = std::move(stagedPlaylists);
+    out.tracks.append(std::move(stagingRows));
+    out.playlists = std::move(playlistResults);
+    out.properties.insert(u"NeedsInfoCount"_s, needsInfoCount(out.tracks));
+    out.properties.insert(u"CanCleanUp"_s, !tracks.isEmpty());
+    if (!out.hasPlan()) {
+        for (const auto &[state, property] : {std::pair{u"will-be-added"_s, u"PendingAdds"_s},
+                                              std::pair{u"will-be-updated"_s, u"PendingUpdates"_s}})
+            out.properties.insert(property,
+                                  uint(std::count_if(out.tracks.cbegin(), out.tracks.cend(),
+                                                     [&state](const auto &row) {
+                                                         return row.value(u"state"_s) == state;
+                                                     })));
     }
     out.properties.insert(u"PendingRemoves"_s, uint(removals.size()));
     out.summaryRemovals = summaryRemovals(uint(removals.size()), ids, m_playlists,
@@ -1897,6 +1914,8 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
                          : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error,
                                                         &names, {&cancel});
         if (!change) {
+            if (cancel.load())
+                return cancelled();
             problems.append(path + u": "_s + error);
         } else {
             if (request.edit && request.edit->rememberArtistAlias &&

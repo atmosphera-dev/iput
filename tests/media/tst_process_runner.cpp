@@ -7,12 +7,14 @@
 #include "media/primary_stream.h"
 
 #include <QFile>
+#include <QScopeGuard>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include <cerrno>
 #include <csignal>
+#include <future>
 
 using namespace iput::core;
 using namespace Qt::StringLiterals;
@@ -38,6 +40,45 @@ QByteArray wholePackets(const QString &file, bool *ok) {
 class ProcessRunnerTest : public QObject {
     Q_OBJECT
 private slots:
+    void versionCancellationStopsLookupAndMutexWait() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto tool = dir.filePath(u"version-tool"_s);
+        const auto started = dir.filePath(u"started"_s);
+        const auto release = dir.filePath(u"release"_s);
+        QFile exe(tool);
+        QVERIFY(exe.open(QIODevice::WriteOnly));
+        const auto script = QStringLiteral("#!/usr/bin/bash\n: > '%1'\n"
+                                           "while [[ ! -e '%2' ]]; do sleep 0.02; done\n"
+                                           "echo version\n")
+                                .arg(started, release)
+                                .toUtf8();
+        QCOMPARE(exe.write(script), script.size());
+        exe.close();
+        QVERIFY(exe.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        std::atomic_bool cancelRunning{false}, cancelWaiting{false};
+        auto running =
+            std::async(std::launch::async, [&] { return mediaToolVersion(tool, &cancelRunning); });
+        std::future<QString> waiting;
+        const auto unblock = qScopeGuard([&] {
+            QFile flag(release);
+            flag.open(QIODevice::WriteOnly);
+        });
+        QTRY_VERIFY(QFile::exists(started));
+        waiting =
+            std::async(std::launch::async, [&] { return mediaToolVersion(tool, &cancelWaiting); });
+        cancelWaiting = true;
+        const auto ready = [](auto &result) {
+            return result.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(ready(waiting), 1500);
+        QVERIFY(waiting.get().isEmpty());
+        QVERIFY(!ready(running));
+        cancelRunning = true;
+        QTRY_VERIFY_WITH_TIMEOUT(ready(running), 1500);
+        QVERIFY(running.get().isEmpty());
+    }
+
     void outputModes() {
         QByteArray seen;
         ProcessRequest request{

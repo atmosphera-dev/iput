@@ -21,6 +21,7 @@ namespace iput::core {
 namespace {
 
 using namespace Qt::StringLiterals;
+constexpr qsizetype maxRecordBytes = 65536;
 
 bool bufferedCopy(QFile &in, QFile &out, qint64 size) {
     while (size > 0) {
@@ -89,8 +90,9 @@ QByteArray sha256File(const QString &path) {
 }
 
 static QJsonObject derivativeRecord(const QString &output, const QByteArray &source,
-                                    const QString &recipe) {
-    const auto hash = sha256File(output);
+                                    const QString &recipe,
+                                    const DerivativeFingerprint &fingerprint) {
+    const auto hash = fingerprint(output);
     if (hash.isEmpty())
         return {};
     return {{u"source"_s, QString::fromLatin1(source.toHex())},
@@ -100,13 +102,14 @@ static QJsonObject derivativeRecord(const QString &output, const QByteArray &sou
 }
 
 static bool validDerivative(const QString &media, const QString &record, const QByteArray &source,
-                            const QString &recipe) {
+                            const QString &recipe, const DerivativeFingerprint &fingerprint) {
     QFile sidecar(record);
     if (QFileInfo(media).isSymLink() || QFileInfo(record).isSymLink() ||
-        !QFileInfo(record).isFile() || !sidecar.open(QIODevice::ReadOnly) || sidecar.size() > 65536)
+        !QFileInfo(record).isFile() || !sidecar.open(QIODevice::ReadOnly) ||
+        sidecar.size() > maxRecordBytes)
         return false;
     const auto saved = QJsonDocument::fromJson(sidecar.readAll()).object();
-    return !saved.isEmpty() && saved == derivativeRecord(media, source, recipe);
+    return !saved.isEmpty() && saved == derivativeRecord(media, source, recipe, fingerprint);
 }
 
 static bool quarantineDerivative(const QDir &cache, const QString &media, const QString &record) {
@@ -128,7 +131,7 @@ static bool quarantineDerivative(const QDir &cache, const QString &media, const 
 bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha256,
                           const QString &recipe, const QString &destination,
                           const BuildDerivative &build, const std::atomic_bool *cancel,
-                          QString *error) {
+                          QString *error, const DerivativeFingerprint &fingerprint) {
     const auto fail = [&](const QString &reason) {
         if (error)
             *error = reason;
@@ -151,7 +154,10 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
         return fail(u"Conversion cancelled"_s);
     const auto media = cache.filePath(key + u".m4v"_s);
     const auto record = cache.filePath(key + u".json"_s);
-    if (!validDerivative(media, record, sourceSha256, recipe)) {
+    const bool hit = validDerivative(media, record, sourceSha256, recipe, fingerprint);
+    if (cancelled())
+        return fail(u"Conversion cancelled"_s);
+    if (!hit) {
         if (!quarantineDerivative(cache, media, record))
             return fail(u"Cannot quarantine invalid conversion cache entry"_s);
         QTemporaryDir pending(cache.filePath(u".iput-cache-XXXXXX"_s));
@@ -162,14 +168,27 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
             return false;
         if (cancelled())
             return fail(u"Conversion cancelled"_s);
-        const auto sidecar = derivativeRecord(output, sourceSha256, recipe);
-        if (sidecar.isEmpty() || !renameNewFile(output, media, error))
+        const auto sidecar = derivativeRecord(output, sourceSha256, recipe, fingerprint);
+        if (sidecar.isEmpty())
+            return fail(u"Cannot fingerprint the converted media"_s);
+        const auto bytes = QJsonDocument(sidecar).toJson(QJsonDocument::Compact);
+        if (bytes.size() > maxRecordBytes)
+            return fail(u"Conversion cache record is too large"_s);
+        if (cancelled())
+            return fail(u"Conversion cancelled"_s);
+        if (!renameNewFile(output, media, error))
             return false;
         QSaveFile file(record);
-        const auto bytes = QJsonDocument(sidecar).toJson(QJsonDocument::Compact);
-        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-            return fail(file.errorString());
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+            !file.commit()) {
+            const auto problem = file.errorString();
+            return fail(QFile::remove(media)
+                            ? problem
+                            : problem + u"; cannot remove unpublished cache media"_s);
+        }
     }
+    if (cancelled())
+        return fail(u"Conversion cancelled"_s);
     return reflinkOrCopy(media, destination) != CopyResult::Failed ||
            fail(u"Cannot copy conversion from cache"_s);
 }

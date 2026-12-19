@@ -13,6 +13,8 @@
 #include <QDir>
 #include <QDateTime>
 
+class LogicTest;
+
 namespace iput::daemon {
 
 enum class BackgroundPhase {
@@ -171,6 +173,7 @@ public:
                    const Report &report);
 
 private:
+    friend class ::LogicTest;
     Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
