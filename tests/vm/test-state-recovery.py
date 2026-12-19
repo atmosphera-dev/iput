@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import sys
 
 
@@ -24,6 +25,12 @@ def run(root, src, build):
     backups = Path(os.environ["XDG_DATA_HOME"]) / "iput/backups" / h.GUID
     journals = {"PendingPublication", "PendingRestore", "Retired"}
     reason = "iPut's records for this iPod were damaged and the iPod does not check out; restore a backup."
+    failures = []
+
+    def check(name, condition):
+        print(name, "PASS" if condition else "FAIL", flush=True)
+        if not condition:
+            failures.append(name)
 
     def state():
         return json.loads(state_file.read_bytes())
@@ -53,6 +60,12 @@ def run(root, src, build):
         before = set(backups.iterdir())
         action("backup")
         [selected] = set(backups.iterdir()) - before
+        sidecar = selected / "iput-state.json"
+        snapshot = json.loads(sidecar.read_bytes()) if sidecar.is_file() else {}
+        expected_last_sync = state()["LastSync"]
+        check("requestedFullBackupCapturesSyncRecords",
+              snapshot.get("deviceState", {}).get("LastSync") == expected_last_sync
+              and bool(snapshot.get("lastSync")))
         readback = h.command(root / "read-ipod", mount)
         print(readback)
         [track] = [row.split("\t") for row in readback.splitlines() if row.startswith("track\t")]
@@ -113,7 +126,14 @@ def run(root, src, build):
             p = props(f"Failed Prepare ({fault})", "problem", "restore", False)
             assert any(r.get("detail") == reason for r in p["Problems"])
             assert sentinel.is_file()
+            before = set(backups.iterdir())
             action("restore", selected.name)
+            if fault == "partial":
+                [safety] = set(backups.iterdir()) - before
+                safety_state = safety / "iput-state.json"
+                check("restoreSafetyBackupCapturesSyncRecords",
+                      safety_state.is_file() and
+                      json.loads(safety_state.read_bytes()) == snapshot)
             p = props(f"Fresh Restore ({fault})", "ready", "retry-prepare", False)
             assert not p["HasInitialBackup"] and not p["Problems"]
             assert not (journals | {"StateRecovered"}) & state().keys()
@@ -124,6 +144,51 @@ def run(root, src, build):
             [job] = h.call(h.DEVICE, h.DEVICE_IFACE, "Prepare")
             h.finish_job(job)
             props(f"Prepare after Restore ({fault})", "ready", "", True)
+
+    damage()
+    partial = media.with_suffix(media.suffix + ".iput-test.partial")
+    partial.write_bytes(b"interrupted")
+    with daemon_log("fresh-after-recovery"):
+        props("Failed Prepare before fresh Restore", "problem", "restore", False)
+        # The safety backup reads the existing records. Hold a competing writer
+        # to make only record application (BEGIN IMMEDIATE) fail after verification.
+        with sqlite3.connect(staging / ".iput/state.db") as records:
+            records.execute("BEGIN IMMEDIATE")
+            [job] = h.call(h.DEVICE, h.DEVICE_IFACE, "Restore", "s", selected.name)
+            outcome = h.finish_job(job, "failed")
+            assert "locked" in outcome["Message"], outcome
+        p = props("Fresh verified Restore still requires recovery", "problem", "restore", False)
+        retained = state()
+        assert retained["PendingRestore"] == {"backup": selected.name, "scope": "full", "verified": True}
+        check("freshRestoreDropsInheritedJournalsBeforeRecordApplication",
+              "StateRecovered" not in retained and not ({"PendingPublication", "Retired"} & retained.keys())
+              and not p["CanSync"])
+        [job] = h.call(h.DEVICE, h.DEVICE_IFACE, "Prepare")
+        h.finish_job(job)
+        props("Prepare completes the trusted Restore", "ready", "", True)
+        check("prepareResumesFreshRestoreRecords", state().get("LastSync") == expected_last_sync
+              and "PendingRestore" not in state())
+
+        # The mounted bytes are from selected (A); its verified journal has not
+        # applied the saved records yet. The next request is for initial (B).
+        pending = state()
+        pending["LastSync"] = "1"
+        pending["PendingRestore"] = {"backup": selected.name, "scope": "full", "verified": True}
+        state_file.write_text(json.dumps(pending))
+        before = set(backups.iterdir())
+        action("restore", initial)
+        database = Path("iPod_Control/iTunes/iTunesDB")
+        check("restoreAnotherBackupAfterPendingVerifiedRestore",
+              (mount / database).read_bytes() == (backups / initial / database).read_bytes()
+              and not media.exists() and "PendingRestore" not in state())
+        after = set(backups.iterdir()) - before
+        check("pendingRestoreRecordsAppliedBeforeRequestedBackup",
+              len(after) == 1 and all(
+                  (p / "iput-state.json").is_file() and
+                  json.loads((p / "iput-state.json").read_bytes())["deviceState"]["LastSync"] == expected_last_sync
+                  for p in after))
+
+    assert not failures, failures
 
 
 if __name__ == "__main__":

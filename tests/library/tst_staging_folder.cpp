@@ -352,6 +352,35 @@ private slots:
         QCOMPARE(plan.problems.first().protectedTracks, 1);
     }
 
+    void typedFolderDeviceChangeWithoutPriorObservation() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.path());
+        QVERIFY(root.mkdir(u"Music"_s));
+        QVERIFY(root.mkdir(u"Music Videos"_s));
+        bool changes = false;
+        QMap<QString, int> reads;
+        const auto observedDevice = [&](const QString &path, std::error_code &) {
+            return std::optional<quint64>{++reads[path] == 1 && changes ? 1u : 2u};
+        };
+        StagingFolder staging(root.path(), {.filesystemDevice = observedDevice});
+        QVERIFY(staging.initialize(device));
+        const LastSyncRecord record{{u"Music/Old.mp3"_s, {1, "old"}},
+                                    {u"Music Videos/Old.mp4"_s, {2, "old"}}};
+        QVERIFY(staging.writeLastSync(record));
+        for (const auto changed : {false, true}) {
+            changes = changed;
+            reads.clear();
+            StagingCoverage coverage;
+            QVERIFY(staging.scan(nullptr, {}, nullptr, &coverage));
+            for (const auto &name : {u"Music"_s, u"Music Videos"_s}) {
+                QCOMPARE(reads.value(root.filePath(name)), 2);
+                QCOMPARE(isUncertainStagingPath(name, coverage.uncertain), changed);
+                QCOMPARE(coverage.observedMounts.contains(name), !changed);
+            }
+        }
+    }
+
     void successiveSyncsKeepMountProtection() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

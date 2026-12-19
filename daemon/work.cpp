@@ -124,14 +124,21 @@ Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVari
 namespace {
 const QStringList restoreStateKeys{u"PlaylistIds"_s, u"SyncedPlaylists"_s, u"LastSync"_s};
 
+std::optional<QJsonObject> trustedPendingRestore(const QJsonObject &state) {
+    const auto pending = state.value(u"PendingRestore"_s);
+    if (stateRecovered(state) || pending.isUndefined())
+        return std::nullopt;
+    return pending.toObject();
+}
+
 bool verifiedRestorePending(const QJsonObject &state) {
-    return !stateRecovered(state) &&
-           state.value(u"PendingRestore"_s).toObject().value(u"verified"_s).toBool();
+    const auto pending = trustedPendingRestore(state);
+    return pending && pending->value(u"verified"_s).toBool();
 }
 
 bool trustedRestoreRequired(const QJsonObject &state) {
-    return !stateRecovered(state) &&
-           (state.contains(u"PendingPublication"_s) || state.contains(u"PendingRestore"_s));
+    return trustedPendingRestore(state).has_value() ||
+           (!stateRecovered(state) && state.contains(u"PendingPublication"_s));
 }
 
 void clearRecoveredJournals(QJsonObject &state) {
@@ -943,12 +950,9 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
     const auto id = QDateTime::currentDateTimeUtc().toString(u"yyyyMMdd'T'hhmmsszzz"_s) +
                     (initial ? u"-initial"_s : QString());
     const auto path = QDir(root).filePath(id);
-    std::optional<BackupState> snapshot;
-    if (initial) {
-        snapshot.emplace();
-        if (const auto captured = captureBackupState(*snapshot); !captured.ok())
-            return captured;
-    }
+    BackupState snapshot;
+    if (const auto captured = captureBackupState(snapshot); !captured.ok())
+        return captured;
     Result checked;
     const auto error = createInitialBackup(
         mount.path(), path, m_raw,
@@ -2311,6 +2315,8 @@ Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_
     if (cancel.load())
         return cancelled();
     auto state = m_state.value;
+    if (stateRecovered(state))
+        clearRecoveredJournals(state);
     state.insert(u"PendingRestore"_s, QJsonObject{{u"backup"_s, request.argument},
                                                   {u"scope"_s, backupScopeName(scope)}});
     return m_state.saveDurable(state);
@@ -2367,13 +2373,8 @@ Result DeviceWork::completeRestoreJournal(const DeviceRequest &request, const Mo
         !cleaned.ok())
         return cleaned;
     auto state = m_state.value;
-    // Persist the pair together so an interrupted Restore never exposes only one marker.
-    if (stateRecovered(state)) {
-        clearRecoveredJournals(state);
-    } else {
-        state.remove(u"PendingPublication"_s);
-        state.remove(u"PendingRestore"_s);
-    }
+    state.remove(u"PendingPublication"_s);
+    state.remove(u"PendingRestore"_s);
     return restoreJournalRemovalResult(m_state.saveDurable(state), m_paths.deviceState(m_guid));
 }
 
@@ -2408,8 +2409,12 @@ Result DeviceWork::resumeRestore(const DeviceRequest &request, WorkResult &out,
 
 Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel) {
-    if (verifiedRestorePending(m_state.value))
-        return resumeRestore(request, out, cancel);
+    if (verifiedRestorePending(m_state.value)) {
+        const auto pendingId = trustedPendingRestore(m_state.value)->value(u"backup"_s).toString();
+        const auto resumed = resumeRestore(request, out, cancel);
+        if (!resumed.ok() || request.argument == pendingId)
+            return resumed;
+    }
     if (!validBackupId(request.argument))
         return {u"InvalidArgument"_s, u"Invalid backup ID"_s};
     if (!m_identity.hasFireWireGuid())
@@ -2421,10 +2426,9 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
     BackupScope scope;
     if (const auto verified = verifyBackup(path, checkCancellation, &scope); !verified.isEmpty())
         return cancel.load() ? cancelled() : Result{u"VerifyFailed"_s, verified};
-    if (!stateRecovered(m_state.value) && m_state.value.contains(u"PendingRestore"_s) &&
-        scope == BackupScope::Database &&
-        m_state.value.value(u"PendingRestore"_s).toObject().value(u"scope"_s).toString() !=
-            u"database"_s)
+    const auto pending = trustedPendingRestore(m_state.value);
+    if (pending && scope == BackupScope::Database &&
+        pending->value(u"scope"_s).toString() != u"database"_s)
         return failed(u"A full restore did not finish. Restore a full backup to finish it."_s);
     if (const auto result = checkMount(request, true); !result.ok())
         return result;

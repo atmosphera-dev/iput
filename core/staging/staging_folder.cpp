@@ -692,7 +692,7 @@ std::optional<TypedFolderMounts> StagingFolder::readLastSyncMounts(QString *erro
 
 namespace {
 
-std::optional<dev_t> filesystemDevice(const QString &path, std::error_code &error) {
+std::optional<quint64> filesystemDevice(const QString &path, std::error_code &error) {
     struct stat info{};
     if (::stat(QFile::encodeName(path).constData(), &info) == 0)
         return info.st_dev;
@@ -705,9 +705,10 @@ bool hasRecordsIn(const LastSyncRecord &record, const QString &folder) {
     return it != record.cend() && detail::pathAtOrBelow(it.key(), folder);
 }
 
-QStringList scanTypedFolder(const QDir &root, const QString &name, dev_t rootDevice,
+QStringList scanTypedFolder(const QDir &root, const QString &name, quint64 rootDevice,
                             const LastSyncRecord &record, const TypedFolderMounts &previousMounts,
-                            StagingCoverage &coverage) {
+                            StagingCoverage &coverage,
+                            const decltype(StagingMedia::filesystemDevice) &readDevice) {
     namespace fs = std::filesystem;
     std::error_code error;
     const auto path = root.filePath(name);
@@ -723,30 +724,34 @@ QStringList scanTypedFolder(const QDir &root, const QString &name, dev_t rootDev
             coverage.observedMounts.insert(name, false);
         return {};
     }
-    const auto device = filesystemDevice(path, error);
+    const auto device = readDevice(path, error);
     if (!device) {
         coverage.uncertain.append({name, detail::localScanError(error)});
         return {};
     }
     const auto files = detail::listCoveredLocalFiles(root, name, coverage.uncertain);
-    const auto listedDevice = filesystemDevice(path, error);
+    const auto listedDevice = readDevice(path, error);
     if (previousMounts.value(name) && (*device == rootDevice || listedDevice == rootDevice))
         coverage.uncertain.append(
             {name, u"The %1 folder was on another drive that is not mounted"_s.arg(name)});
     else if (!listedDevice)
         coverage.uncertain.append({name, detail::localScanError(error)});
+    else if (*listedDevice != *device)
+        coverage.uncertain.append(
+            {name, u"The %1 folder changed drives while being listed"_s.arg(name)});
     if (!isUncertainStagingPath(name, coverage.uncertain))
         coverage.observedMounts.insert(name, *device != rootDevice);
     return files;
 }
 
-QList<StagingScanEntry> stagingScanEntries(const QDir &dir, dev_t rootDevice,
-                                           const LastSyncRecord &record,
-                                           const TypedFolderMounts &previousMounts,
-                                           StagingCoverage &coverage) {
+QList<StagingScanEntry>
+stagingScanEntries(const QDir &dir, quint64 rootDevice, const LastSyncRecord &record,
+                   const TypedFolderMounts &previousMounts, StagingCoverage &coverage,
+                   const decltype(StagingMedia::filesystemDevice) &readDevice) {
     QList<StagingScanEntry> entries;
     for (const auto &name : {u"Music"_s, u"Music Videos"_s}) {
-        const auto files = scanTypedFolder(dir, name, rootDevice, record, previousMounts, coverage);
+        const auto files =
+            scanTypedFolder(dir, name, rootDevice, record, previousMounts, coverage, readDevice);
         for (const auto &path : files) {
             const QFileInfo info(path);
             const auto relative = dir.relativeFilePath(path);
@@ -782,7 +787,9 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     if (!mounts)
         return std::nullopt;
     StagingCoverage observed;
-    const auto entries = stagingScanEntries(QDir(m_root), *rootDevice, *record, *mounts, observed);
+    const auto entries =
+        stagingScanEntries(QDir(m_root), *rootDevice, *record, *mounts, observed,
+                           m_media.filesystemDevice ? m_media.filesystemDevice : filesystemDevice);
     StagingSnapshot result;
     ScanProgress progress{0, quint32(entries.size()), {}};
     for (const auto &[file, relative, kind] : entries) {

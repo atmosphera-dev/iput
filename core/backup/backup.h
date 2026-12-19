@@ -44,7 +44,6 @@ QString backupScopeName(BackupScope scope);
 QString verifyBackup(const QString &dest, const BackupGuard &guard = {},
                      BackupScope *verifiedScope = nullptr,
                      std::optional<BackupState> *state = nullptr);
-bool restoreSpaceSufficient(quint64 needed, quint64 available, quint64 replaced);
 using BackupSizes = QMap<QString, qint64>; // -1 denotes a directory.
 QString verifyInitialBackup(const QString &dest, const BackupGuard &guard = {},
                             BackupSizes *sizes = nullptr, const ReportBackup &progress = {});
@@ -55,10 +54,12 @@ QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
 // Recovery capture beside iPod_Control is verified but never installed by restore.
 // Preflight may cancel. After beginCommit succeeds, only the mount guard can stop writes.
 // Device-file identity stays in place; a backup with different identity bytes is rejected.
+using RestoreAvailableBytes = std::function<qint64(const QString &)>;
 QString restoreBackup(const QString &backup, const QString &mountPoint,
                       const BackupGuard &guard = {}, const BackupGuard &beginCommit = {},
                       const BackupGuard &preflight = {}, bool preserveIdentity = false,
                       std::optional<BackupScope> requiredScope = std::nullopt,
-                      std::optional<BackupState> *state = nullptr);
+                      std::optional<BackupState> *state = nullptr,
+                      const RestoreAvailableBytes &availableBytes = {});
 
 } // namespace iput::core

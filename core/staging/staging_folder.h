@@ -10,6 +10,7 @@
 
 #include <QUuid>
 #include <QHash>
+#include <system_error>
 
 namespace iput::core {
 
@@ -39,6 +40,7 @@ struct StageOptions {
 struct StagingMedia {
     LibraryReaders readers;
     std::function<bool(const QString &, const TrackTags &, const ArtworkIntent &)> write;
+    std::function<std::optional<quint64>(const QString &, std::error_code &)> filesystemDevice;
 };
 
 struct ScanProgress {

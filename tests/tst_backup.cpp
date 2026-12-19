@@ -51,6 +51,8 @@ private slots:
     void rejectsLinksAndRestorePathConflict();
     void guardedBackupIsNotPublishedAfterInterruption();
     void restoreCanCancelBeforeCommit();
+    void restoreSpaceFollowsCopyOrder_data();
+    void restoreSpaceFollowsCopyOrder();
     void remountStopsRestoreBeforeDatabaseAndDeletion();
     void remountStopsRestoreBeforeDeletingExtras();
 };
@@ -347,6 +349,51 @@ void BackupTest::restoreCanCancelBeforeCommit() {
     QVERIFY(committing);
     QCOMPARE(readFile(mount, db), QByteArray("old database"));
     QVERIFY(!mount.exists(media));
+}
+
+void BackupTest::restoreSpaceFollowsCopyOrder_data() {
+    QTest::addColumn<int>("oldArtwork");
+    QTest::addColumn<int>("newArtwork");
+    QTest::addColumn<int>("free");
+    QTest::addColumn<bool>("allowed");
+    QTest::newRow("unchanged database still needs a temporary copy") << 10 << 10 << 20 << false;
+    QTest::newRow("earlier copy releases space for database last") << 100 << 10 << 20 << true;
+    QTest::newRow("exact peak fits") << 90 << 10 << 20 << true;
+    QTest::newRow("one byte short of peak") << 89 << 10 << 20 << false;
+    QTest::newRow("replacement only counts after its own copy") << 100 << 100 << 20 << false;
+}
+
+void BackupTest::restoreSpaceFollowsCopyOrder() {
+    QFETCH(int, oldArtwork);
+    QFETCH(int, newArtwork);
+    QFETCH(int, free);
+    QFETCH(bool, allowed);
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"device"_s));
+    const auto backup = temp.filePath(u"backup"_s);
+    const QByteArray database(100, 'd');
+    const QByteArray backupArtwork(newArtwork, 'b'), liveArtwork(oldArtwork, 'l');
+    QVERIFY(putFile(mount, db, database));
+    QVERIFY(putFile(mount, media, QByteArray(200, 'm'))); // Unchanged ordinary entry.
+    QVERIFY(putFile(mount, artwork, backupArtwork));
+    QCOMPARE(createInitialBackup(mount.path(), backup), QString{});
+    QVERIFY(putFile(mount, artwork, liveArtwork));
+    bool committing = false;
+    const auto result = restoreBackup(
+        backup, mount.path(), {},
+        [&] {
+            committing = true;
+            return QString{};
+        },
+        {}, false, BackupScope::Full, nullptr, [&](const QString &) { return free; });
+    QCOMPARE(committing, allowed);
+    if (allowed)
+        QCOMPARE(result, QString{});
+    else
+        QVERIFY2(result.startsWith(u"Not enough space to restore"_s), qPrintable(result));
+    QCOMPARE(readFile(mount, artwork), allowed ? backupArtwork : liveArtwork);
+    QCOMPARE(readFile(mount, db), database);
 }
 
 void BackupTest::remountStopsRestoreBeforeDatabaseAndDeletion() {
