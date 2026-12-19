@@ -48,6 +48,13 @@ bool fail(QString *error, const QString &message) {
     return false;
 }
 
+bool ensureTrashDataDirectory(QString *error) {
+    // Qt creates Trash, but not its XDG data directory parent.
+    const auto directory = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    return QDir().mkpath(directory) ||
+           fail(error, u"Cannot create desktop Trash data directory: %1"_s.arg(directory));
+}
+
 void clearError(QString *error) {
     if (error)
         error->clear();
@@ -1276,7 +1283,7 @@ std::optional<QUuid> StagingFolder::unstage(const QString &relativePath, QString
     if (!readDevice(error))
         return std::nullopt;
     const auto path = existingItem(m_root, relativePath, error);
-    if (path.isEmpty())
+    if (path.isEmpty() || !ensureTrashDataDirectory(error))
         return std::nullopt;
     QString trashPath;
     if (!QFile::moveToTrash(path, &trashPath)) {
