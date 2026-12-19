@@ -85,6 +85,10 @@ endif()
 
 add_test(NAME qml-is-ui-only COMMAND "${CMAKE_COMMAND}"
     "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake")
+add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"
+    "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-checker-fixtures"
+    "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only-test.cmake")
 
 add_subdirectory(media)
 add_subdirectory(library)

@@ -22,6 +22,7 @@ QString libraryTarget(const QString &picked, const QStringList &paths, const QSt
 const Item *indexedRow(const QList<Item> &rows, qsizetype index, const QString &id);
 bool hasAvailableFolder(const QList<Item> &rows);
 bool allRowsOffline(const QList<Item> &rows);
+bool browseNotReady(const QString &error);
 
 class Browser final : public QObject {
     Q_OBJECT
@@ -38,7 +39,7 @@ public:
     void invalidateLists(const QString &device);
     void invalidateFolders();
     void reload();
-    void complete(quint64 request, BrowseResult result, bool ok);
+    void complete(quint64 request, BrowseResult result, bool ok, bool notReady = false);
     bool canOpenFolder(const Item &row) const;
     void openGroup(qsizetype index, const QString &id, const Browser &source);
     void back();

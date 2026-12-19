@@ -7,7 +7,7 @@ ChoiceBox {
     required property string committedKind
     signal picked(string key)
     currentIndex: ChoiceCatalog.folderIndex(committedKind)
-    labels: ChoiceCatalog.folderLabels
+    labels: ChoiceCatalog.folderLabels(committedKind)
     Accessible.name: "Folder kind: " + text
-    onActivated: index => picker.picked(ChoiceCatalog.folderKey(index))
+    onActivated: index => picker.picked(ChoiceCatalog.folderKey(picker.committedKind, index))
 }

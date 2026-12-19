@@ -5,6 +5,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QSaveFile>
 #include <QTemporaryDir>
 
 #include <cerrno>
@@ -15,6 +19,9 @@
 
 namespace iput::core {
 namespace {
+
+using namespace Qt::StringLiterals;
+constexpr qsizetype maxRecordBytes = 65536;
 
 bool bufferedCopy(QFile &in, QFile &out, qint64 size) {
     while (size > 0) {
@@ -82,11 +89,122 @@ QByteArray sha256File(const QString &path) {
     return hash.result();
 }
 
-CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy) {
+static QJsonObject derivativeRecord(const QString &output, const QByteArray &source,
+                                    const QString &recipe,
+                                    const DerivativeFingerprint &fingerprint) {
+    const auto hash = fingerprint(output);
+    if (hash.isEmpty())
+        return {};
+    return {{u"source"_s, QString::fromLatin1(source.toHex())},
+            {u"recipe"_s, recipe},
+            {u"sha256"_s, QString::fromLatin1(hash.toHex())},
+            {u"size"_s, QString::number(QFileInfo(output).size())}};
+}
+
+static bool validDerivative(const QString &media, const QString &record, const QByteArray &source,
+                            const QString &recipe, const DerivativeFingerprint &fingerprint) {
+    QFile sidecar(record);
+    if (QFileInfo(media).isSymLink() || QFileInfo(record).isSymLink() ||
+        !QFileInfo(record).isFile() || !sidecar.open(QIODevice::ReadOnly) ||
+        sidecar.size() > maxRecordBytes)
+        return false;
+    const auto saved = QJsonDocument::fromJson(sidecar.readAll()).object();
+    return !saved.isEmpty() && saved == derivativeRecord(media, source, recipe, fingerprint);
+}
+
+static bool quarantineDerivative(const QDir &cache, const QString &media, const QString &record) {
+    const QFileInfo output(media), sidecar(record);
+    if (!output.exists() && !output.isSymLink() && !sidecar.exists() && !sidecar.isSymLink())
+        return true;
+    if (!cache.mkpath(u"quarantine"_s))
+        return false;
+    QTemporaryDir entry(cache.filePath(u"quarantine/entry-XXXXXX"_s));
+    if (!entry.isValid())
+        return false;
+    entry.setAutoRemove(false);
+    return (!output.exists() && !output.isSymLink() ||
+            renameNewFile(media, entry.filePath(output.fileName()))) &&
+           (!sidecar.exists() && !sidecar.isSymLink() ||
+            renameNewFile(record, entry.filePath(sidecar.fileName())));
+}
+
+bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha256,
+                          const QString &recipe, const QString &destination,
+                          const BuildDerivative &build, const std::atomic_bool *cancel,
+                          QString *error, const DerivativeFingerprint &fingerprint) {
+    const auto fail = [&](const QString &reason) {
+        if (error)
+            *error = reason;
+        return false;
+    };
+    const QDir cache(directory);
+    const auto key = cacheKey(sourceSha256, recipe);
+    if (key.isEmpty() || !cache.mkpath(u"."_s))
+        return fail(u"Cannot open conversion cache"_s);
+    QLockFile lock(cache.filePath(key + u".lock"_s));
+    lock.setStaleLockTime(0);
+    const auto cancelled = [&] { return cancel && cancel->load(); };
+    while (!lock.tryLock(100)) {
+        if (cancelled())
+            return fail(u"Conversion cancelled"_s);
+        if (lock.error() != QLockFile::LockFailedError)
+            return fail(u"Cannot lock conversion cache"_s);
+    }
+    if (cancelled())
+        return fail(u"Conversion cancelled"_s);
+    const auto media = cache.filePath(key + u".m4v"_s);
+    const auto record = cache.filePath(key + u".json"_s);
+    const bool hit = validDerivative(media, record, sourceSha256, recipe, fingerprint);
+    if (cancelled())
+        return fail(u"Conversion cancelled"_s);
+    if (!hit) {
+        if (!quarantineDerivative(cache, media, record))
+            return fail(u"Cannot quarantine invalid conversion cache entry"_s);
+        QTemporaryDir pending(cache.filePath(u".iput-cache-XXXXXX"_s));
+        if (!pending.isValid())
+            return fail(pending.errorString());
+        const auto output = pending.filePath(u"media.m4v"_s);
+        if (!build(output, error))
+            return false;
+        if (cancelled())
+            return fail(u"Conversion cancelled"_s);
+        const auto sidecar = derivativeRecord(output, sourceSha256, recipe, fingerprint);
+        if (sidecar.isEmpty())
+            return fail(u"Cannot fingerprint the converted media"_s);
+        const auto bytes = QJsonDocument(sidecar).toJson(QJsonDocument::Compact);
+        if (bytes.size() > maxRecordBytes)
+            return fail(u"Conversion cache record is too large"_s);
+        if (cancelled())
+            return fail(u"Conversion cancelled"_s);
+        if (!renameNewFile(output, media, error))
+            return false;
+        QSaveFile file(record);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+            !file.commit()) {
+            const auto problem = file.errorString();
+            return fail(QFile::remove(media)
+                            ? problem
+                            : problem + u"; cannot remove unpublished cache media"_s);
+        }
+    }
+    if (cancelled())
+        return fail(u"Conversion cancelled"_s);
+    return reflinkOrCopy(media, destination) != CopyResult::Failed ||
+           fail(u"Cannot copy conversion from cache"_s);
+}
+
+CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
+                         int *publishError) {
+    if (publishError)
+        *publishError = 0;
     const QFileInfo target(dst);
-    if (src.contains(u'\0') || dst.contains(u'\0') || target.exists() || target.isSymLink() ||
-        !QFileInfo(src).isFile())
+    if (src.contains(u'\0') || dst.contains(u'\0') || !QFileInfo(src).isFile())
         return CopyResult::Failed;
+    if (target.exists() || target.isSymLink()) {
+        if (publishError)
+            *publishError = EEXIST;
+        return CopyResult::Failed;
+    }
     QTemporaryDir stage(target.absoluteDir().filePath(QStringLiteral(".iput-copy-XXXXXX")));
     if (!stage.isValid())
         return CopyResult::Failed;
@@ -103,7 +221,7 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy)
         !unchanged(before, after))
         return CopyResult::Failed;
     out.close();
-    return renameNewFile(out.fileName(), dst) ? result : CopyResult::Failed;
+    return renameNewFile(out.fileName(), dst, nullptr, publishError) ? result : CopyResult::Failed;
 }
 
 } // namespace iput::core

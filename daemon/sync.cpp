@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sync.h"
 #include "library/m3u8.h"
+#include "media/conversion_cache.h"
+#include "media/device_admission.h"
+#include "media/tag_writer.h"
 #include "planner/planner.h"
+#include "staging/media_kind.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QSet>
 #include <algorithm>
 
@@ -82,28 +89,116 @@ QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist, const Stagi
     return uncertain;
 }
 
+namespace {
+void rejectSyncItem(const QString &relative, const QString &source, const QString &reason,
+                    SyncPlan &plan, const LastSyncRecord &previous,
+                    const QMap<quint64, DatabaseTrack> &tracks, PreparedSync &prepared) {
+    auto outcome = reason;
+    const auto id = previous.value(relative).dbid;
+    const auto track = tracks.constFind(id);
+    if (id && track != tracks.cend()) {
+        if (track->filePresent) {
+            prepared.rejectedUpdates.insert(relative);
+        } else {
+            if (!plan.removes.contains(id))
+                plan.removes.append(id);
+            outcome = u"removed from the iPod's list because its old copy was missing and the new "
+                      "version can't be added: "_s +
+                      reason;
+        }
+    }
+    prepared.skips.skip(relative, source, QFileInfo(source).fileName(), outcome);
+    plan.adds.removeAll(relative);
+    plan.updates.remove(relative);
+}
+} // namespace
+
+Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, SyncPlan &plan,
+                         StagingSnapshot &staging, const LastSyncRecord &previous,
+                         const QMap<quint64, DatabaseTrack> &tracks, const std::atomic_bool &cancel,
+                         PreparedSync &prepared) {
+    const QDir root(stagingRoot), work(workRoot);
+    for (auto it = staging.cbegin(); it != staging.cend(); ++it) {
+        if (!it->admissionReason.isEmpty())
+            rejectSyncItem(it.key(), root.filePath(it.key()), it->admissionReason, plan, previous,
+                           tracks, prepared);
+    }
+    auto paths = plan.adds;
+    paths.append(plan.updates.keys());
+    qsizetype candidate = 0;
+    for (const auto &relative : paths) {
+        if (cancel.load())
+            return {u"Cancelled"_s, u"Cancelled"_s};
+        const auto source = root.filePath(relative);
+        const auto scratch = QString::number(candidate++);
+        const auto file = work.filePath(scratch + u'.' + QFileInfo(source).suffix());
+        auto &item = staging[relative];
+        // Read from the copied generation, using the container observed for these same bytes.
+        if (reflinkOrCopy(source, file) == CopyResult::Failed ||
+            sha256File(file) != item.fingerprint)
+            return {u"Failed"_s, u"Staging changed during sync preparation: "_s + relative};
+        const auto kind = mediaKindForStagingPath(relative);
+        if (!kind)
+            return {u"Failed"_s, u"Unsupported staging media kind: "_s + relative};
+        const auto tags = readTags(file, item.container);
+        ProbeResult details;
+        details.sizeBytes = QFileInfo(file).size();
+        details.durationMs = item.durationMs;
+        auto reason = deviceAdmission(file, details, *kind, tags ? tags->cover : QByteArray{});
+        if (reason.isEmpty() && !tags)
+            reason = u"Cannot read staged track metadata: "_s + file;
+        if (!reason.isEmpty()) {
+            reason.replace(file, source);
+            item.conversionReason = item.admissionReason = reason;
+            rejectSyncItem(relative, source, reason, plan, previous, tracks, prepared);
+            continue;
+        }
+        TrackInput input{tags->tags, item.durationMs, file, {}};
+        input.tags.kind = *kind;
+        if (!tags->cover.isEmpty()) {
+            const auto format = coverFormat(tags->cover);
+            QFile cover(
+                work.filePath(scratch + (format == CoverFormat::Png ? u".png"_s : u".jpg"_s)));
+            if (!cover.open(QIODevice::WriteOnly) ||
+                cover.write(tags->cover) != tags->cover.size() || !cover.flush())
+                return {u"Failed"_s, u"Cannot prepare embedded artwork"_s};
+            input.artworkFile = cover.fileName();
+        }
+        prepared.inputs.insert(relative, input);
+    }
+    return {};
+}
+
 LastSyncRecord nextRecord(const SyncPlan &plan, const StagingSnapshot &staging,
                           const LastSyncRecord &previous) {
+    const QSet<quint64> removed(plan.removes.cbegin(), plan.removes.cend());
     auto record = previous;
     for (auto it = record.begin(); it != record.end();) {
-        if (!staging.contains(it.key()) && !isUncertainStagingPath(it.key(), plan.uncertainRegions))
+        if (removed.contains(it->dbid) ||
+            (!staging.contains(it.key()) &&
+             !isUncertainStagingPath(it.key(), plan.uncertainRegions)))
             it = record.erase(it);
         else
             ++it;
     }
-    for (auto it = plan.unchanged.begin(); it != plan.unchanged.end(); ++it)
-        record.insert(it.key(), {it.value(), staging.value(it.key()).fingerprint});
+    for (auto it = plan.unchanged.cbegin(); it != plan.unchanged.cend(); ++it) {
+        if (!removed.contains(it.value()))
+            record.insert(it.key(), {it.value(), staging.value(it.key()).fingerprint});
+    }
     return record;
 }
 
 QList<quint64> playlistTrackIds(const QStringList &members, const LastSyncRecord &record,
-                                const StagingSnapshot &staging) {
+                                const StagingSnapshot &staging,
+                                const QSet<QString> &rejectedUpdates) {
     QList<quint64> ids;
     for (const auto &path : members) {
         const auto item = staging.constFind(path);
         const auto track = record.constFind(path);
-        if (item != staging.cend() && track != record.cend() && track->dbid &&
-            playableStagingTrack(*item) && track->fingerprint == item->fingerprint)
+        if (track != record.cend() && track->dbid &&
+            (rejectedUpdates.contains(path) ||
+             (item != staging.cend() && playableStagingTrack(*item) &&
+              track->fingerprint == item->fingerprint)))
             ids.append(track->dbid);
     }
     return ids;
@@ -131,7 +226,7 @@ Result applyPlaylists(DeviceDatabase &db, const SyncOperations &ops, const Stagi
         if (uncertain.contains(it.key()))
             continue;
         const auto former = device.value(ops.previousPlaylists.value(it.key()));
-        const auto tracks = playlistTrackIds(it->members, record, staging);
+        const auto tracks = playlistTrackIds(it->members, record, staging, ops.rejectedUpdates);
         if (former.master || former.special)
             return {u"Failed"_s, u"Staging playlist ID refers to a protected iPod playlist"_s};
         auto id = former.id;

@@ -8,10 +8,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
-#include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QStandardPaths>
 
 namespace iput::core {
 using namespace Qt::StringLiterals;
@@ -28,23 +26,21 @@ QByteArray readSidecar(const QString &path) {
                                                                                  : bytes;
 }
 
-QByteArray renderArtworkThumbnail(const QByteArray &cover, CoverFormat format) {
-    const auto ffmpeg = QStandardPaths::findExecutable(u"ffmpeg"_s);
-    if (ffmpeg.isEmpty())
-        return {};
-    QProcess process;
-    process.start(ffmpeg, {u"-v"_s, u"error"_s, u"-f"_s, u"image2pipe"_s, u"-c:v"_s,
-                           format == CoverFormat::Png ? u"png"_s : u"mjpeg"_s, u"-i"_s, u"pipe:0"_s,
-                           u"-frames:v"_s, u"1"_s, u"-vf"_s,
-                           u"scale=128:128:force_original_aspect_ratio=decrease"_s, u"-c:v"_s,
-                           u"png"_s, u"-threads"_s, u"1"_s, u"-f"_s, u"image2pipe"_s, u"pipe:1"_s});
-    if (!process.waitForStarted() || process.write(cover) != cover.size())
-        return {};
-    process.closeWriteChannel();
-    if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit ||
-        process.exitCode() != 0)
-        return {};
-    return process.readAllStandardOutput();
+QByteArray renderArtworkThumbnail(const QByteArray &cover, CoverFormat format,
+                                  const MediaProcess &media, const QString &source) {
+    const auto result =
+        media.run({.tool = u"ffmpeg"_s,
+                   .step = u"artwork thumbnail"_s,
+                   .file = source,
+                   .args = {u"-v"_s, u"error"_s, u"-f"_s, u"image2pipe"_s, u"-c:v"_s,
+                            format == CoverFormat::Png ? u"png"_s : u"mjpeg"_s, u"-i"_s,
+                            u"pipe:0"_s, u"-frames:v"_s, u"1"_s, u"-vf"_s,
+                            u"scale=128:128:force_original_aspect_ratio=decrease"_s, u"-c:v"_s,
+                            u"png"_s, u"-threads"_s, u"1"_s, u"-f"_s, u"image2pipe"_s, u"pipe:1"_s},
+                   .out = ProcessOutput::collect(),
+                   .idleMs = 5000,
+                   .input = cover});
+    return result.ok() ? result.out : QByteArray{};
 }
 } // namespace
 
@@ -98,7 +94,8 @@ QByteArray readArtworkCover(const QString &trackPath, MediaKind kind, const QByt
     return candidates.value(resolveArtworkSource(trackPath, kind, false, valid).path);
 }
 
-QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &cover) {
+QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &cover,
+                              const MediaProcess &media, const QString &source) {
     const auto format = coverFormat(cover);
     if (format == CoverFormat::Unknown || !QDir::isAbsolutePath(cacheDirectory) ||
         !QDir().mkpath(cacheDirectory))
@@ -110,7 +107,7 @@ QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &c
         return path;
     if (existing.isSymLink())
         return {};
-    const auto png = renderArtworkThumbnail(cover, format);
+    const auto png = renderArtworkThumbnail(cover, format, media, source);
     if (coverFormat(png) != CoverFormat::Png)
         return {};
     QSaveFile file(path);

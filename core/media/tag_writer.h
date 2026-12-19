@@ -10,6 +10,10 @@
 namespace iput::core {
 
 enum class CoverFormat { Unknown, Jpeg, Png };
+struct ArtworkIntent {
+    enum Mode { Preserve, Replace, Remove } mode = Preserve;
+    QByteArray bytes;
+};
 
 struct ReadTagsResult {
     TrackTags tags;
@@ -24,6 +28,7 @@ std::optional<ReadTagsResult> readTags(const QString &path,
 bool writeTags(const QString &path, const TrackTags &tags, const QByteArray &cover = {});
 // Empty cover explicitly clears existing embedded artwork.
 bool writeTagsReplacingCover(const QString &path, const TrackTags &tags, const QByteArray &cover);
+bool writeTagsWithArtwork(const QString &path, const TrackTags &tags, const ArtworkIntent &artwork);
 bool tagsMatch(const TrackTags &actual, const TrackTags &expected);
 
 } // namespace iput::core

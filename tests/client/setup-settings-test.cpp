@@ -319,6 +319,11 @@ private slots:
         QVERIFY(deviceChoicePath(options, 2).isEmpty());
     }
 
+    void legacyMoviesHasLabelButIsNotANewFolderChoice() {
+        QCOMPARE(choiceIndex(ChoiceKind::Folder, u"movies"_s), -1);
+        QCOMPARE(choiceLabel(ChoiceKind::Folder, u"movies"_s), u"Movies"_s);
+    }
+
     void catalogUsesDaemonVocabulary() {
         for (const auto &choice : choices(ChoiceKind::Folder))
             QVERIFY(iput::core::parseFolderKind(choice.key));

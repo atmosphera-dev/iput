@@ -27,6 +27,7 @@
 #include <QStorageInfo>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <filesystem>
 #include <utility>
 #include <fcntl.h>
 #include <unistd.h>
@@ -72,9 +73,9 @@ Rows listBackups(const QString &root) {
 }
 
 QString trackThumbnail(const Paths &paths, const QString &file, MediaKind kind,
-                       const QByteArray &embedded) {
+                       const QByteArray &embedded, const MediaProcess &process = {}) {
     return cacheArtworkThumbnail(QDir(paths.cache).filePath(u"artwork"_s),
-                                 readArtworkCover(file, kind, embedded));
+                                 readArtworkCover(file, kind, embedded), process, file);
 }
 
 } // namespace
@@ -123,8 +124,27 @@ Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVari
 namespace {
 const QStringList restoreStateKeys{u"PlaylistIds"_s, u"SyncedPlaylists"_s, u"LastSync"_s};
 
+std::optional<QJsonObject> trustedPendingRestore(const QJsonObject &state) {
+    const auto pending = state.value(u"PendingRestore"_s);
+    if (stateRecovered(state) || pending.isUndefined())
+        return std::nullopt;
+    return pending.toObject();
+}
+
 bool verifiedRestorePending(const QJsonObject &state) {
-    return state.value(u"PendingRestore"_s).toObject().value(u"verified"_s).toBool();
+    const auto pending = trustedPendingRestore(state);
+    return pending && pending->value(u"verified"_s).toBool();
+}
+
+bool trustedRestoreRequired(const QJsonObject &state) {
+    return trustedPendingRestore(state).has_value() ||
+           (!stateRecovered(state) && state.contains(u"PendingPublication"_s));
+}
+
+void clearRecoveredJournals(QJsonObject &state) {
+    clearStateRecovery(state);
+    for (const auto &key : {u"PendingPublication"_s, u"PendingRestore"_s, u"Retired"_s})
+        state.remove(key);
 }
 
 PlaylistIds playlistIds(const QJsonObject &state) {
@@ -299,7 +319,8 @@ QVariantMap trackRow(const QString &id, const TrackTags &tags, quint64 bytes, qu
             {u"artwork"_s, artwork}};
 }
 
-QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork) {
+QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork,
+                            const MediaProcess &process) {
     auto tags = item.tags;
     tags.kind = item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
     auto row = trackRow(item.id, tags, quint64(item.sizeBytes), quint64(item.durationMs), artwork);
@@ -308,11 +329,12 @@ QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork) {
     row.insert(u"reason"_s, item.available ? QString() : u"Library folder is offline"_s);
     row.insert(u"folder"_s, item.folder);
     if (item.available && item.kind != LibraryKind::Movie)
-        setPreviewMedia(row, item.path);
+        setPreviewMedia(row, item.path, {}, process);
     return row;
 }
 
-void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount) {
+void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount,
+                     const MediaProcess &process) {
     const auto kind = row.value(u"kind"_s).toString();
     if ((kind != u"song"_s && kind != u"music-video"_s) || !QDir::isAbsolutePath(path))
         return;
@@ -327,7 +349,7 @@ void setPreviewMedia(QVariantMap &row, const QString &path, const QString &devic
         return;
 
     const bool video = kind == u"music-video"_s;
-    const auto probe = probeWithDefaultCache(canonical);
+    const auto probe = probeWithDefaultCache(canonical, nullptr, process);
     const auto stream = selectPrimaryStream(probe, video ? StreamType::Video : StreamType::Audio);
     if (!stream || stream->codec.isEmpty() || stream->codec == u"unknown"_s)
         return;
@@ -651,6 +673,15 @@ Worker::~Worker() {
     m_thread.wait();
 }
 
+bool Worker::invoke(const std::function<bool()> &work) {
+    if (QThread::currentThread() == &m_thread)
+        return work();
+    bool result = false;
+    return QMetaObject::invokeMethod(
+               m_runner, [&] { result = work(); }, Qt::BlockingQueuedConnection) &&
+           result;
+}
+
 void Worker::submit(QObject *context, Work work, Done done,
                     std::shared_ptr<std::atomic_bool> cancel, Report report) {
     QMetaObject::invokeMethod(
@@ -672,26 +703,33 @@ void Worker::submit(QObject *context, Work work, Done done,
 
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
-                          const QString &onlyFolder) {
+                          const QString &onlyFolder, LibraryReaders readers,
+                          const QStringList &stagingRoots, const LibraryWrite &write,
+                          bool reconcile) {
     WorkResult out;
-    const LibraryIndex index(paths.library());
+    const MediaProcess process{&cancel};
+    const LibraryIndex index(paths.library(), readers, process, true);
     QString error;
     const auto configured = settings.value(u"libraryFolders"_s).toArray();
-    if (scan) {
-        const auto previous = index.folders(&error);
-        if (!previous) {
-            out.result = failed(error);
-            return out;
-        }
+    if (scan || reconcile) {
         QSet<QString> desired;
         for (const auto &value : configured)
             desired.insert(value.toObject().value(u"path"_s).toString());
-        for (const auto &folder : *previous) {
-            if (onlyFolder.isEmpty() && !desired.contains(folder.path) &&
-                !index.removeFolder(folder.path, &error)) {
-                out.result = failed(error);
-                break;
-            }
+        const auto initialize = [&] {
+            const LibraryIndex writable(paths.library());
+            return onlyFolder.isEmpty() ? writable.reconcileFolders(desired, &error)
+                                        : writable.prepare(&error);
+        };
+        if (!(write ? write(initialize) : initialize())) {
+            out.result = failed(error);
+            return out;
+        }
+    }
+    if (scan) {
+        QStringList excluded;
+        for (const auto &path : stagingRoots) {
+            if (const auto root = QFileInfo(path).canonicalFilePath(); !root.isEmpty())
+                excluded.append(root);
         }
         for (const auto &value : configured) {
             if (!out.result.ok())
@@ -717,10 +755,14 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                 report(progress);
                 return true;
             };
-            if (!reportScan({}) ||
-                !index.scanFolder(path, kind, &error, reportScan, &out.librarySkips))
+            if (!reportScan({}) || !index.scanFolder(path, kind, &error, reportScan,
+                                                     &out.librarySkips, excluded, write))
                 out.result = cancel.load() ? cancelled() : failed(error);
         }
+    }
+    if (scan && cancel.load()) {
+        out.result = cancelled();
+        return out;
     }
     const auto snapshot = index.snapshot(&error);
     if (!snapshot) {
@@ -728,22 +770,60 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
             out.result = failed(error);
         return out;
     }
+    if (reconcile) {
+        QSet<QString> complete;
+        for (const auto &folder : snapshot->folders)
+            if (folder.scanComplete)
+                complete.insert(folder.path);
+        for (const auto &value : configured) {
+            const auto path = value.toObject().value(u"path"_s).toString();
+            if (!complete.contains(path))
+                out.pendingLibraryScans.append(path);
+        }
+    }
     QMap<QString, QVariantMap> byPath;
+    uint done = 0;
+    const uint total = uint(snapshot->items.size() + snapshot->playlists.size());
+    const auto reportPublication = [&](const QString &current) {
+        if (scan && report) {
+            Progress progress{current, done, total};
+            progress.phase = BackgroundPhase::UpdateLibrary;
+            report(progress);
+        }
+        if (cancel.load()) {
+            out.result = cancelled();
+            return false;
+        }
+        return true;
+    };
+    if (!reportPublication({}))
+        return out;
     for (const auto &item : snapshot->items) {
-        if (item.kind == LibraryKind::Movie)
-            continue;
-        auto tags = item.tags;
-        tags.kind = item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
-        const auto artwork =
-            item.available ? trackThumbnail(paths, item.path, tags.kind,
-                                            readTags(item.path).value_or(ReadTagsResult{}).cover)
-                           : QString();
-        const auto row = libraryTrackRow(item, artwork);
-        out.tracks.append(row);
-        byPath.insert(item.path, row);
+        if (item.kind != LibraryKind::Movie) {
+            const auto kind =
+                item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
+            const auto artwork =
+                item.available
+                    ? trackThumbnail(paths, item.path, kind,
+                                     readTags(item.path).value_or(ReadTagsResult{}).cover, process)
+                    : QString();
+            const auto row = libraryTrackRow(item, artwork, process);
+            out.tracks.append(row);
+            byPath.insert(item.path, row);
+        }
+        ++done;
+        if (!reportPublication(item.tags.title))
+            return out;
     }
     out.folders = libraryFolderRows(*snapshot);
-    out.playlists = playlistRows(snapshot->playlists, byPath, QDir(), true);
+    for (const auto &playlist : snapshot->playlists) {
+        out.playlists.append(playlistRows({playlist}, byPath, QDir(), true));
+        ++done;
+        if (!reportPublication(QFileInfo(playlist.path).completeBaseName()))
+            return out;
+    }
+    if (!reportPublication({}))
+        return out;
     out.properties.insert(u"LibraryProblems"_s, QVariant::fromValue(outcomeRows(
                                                     snapshot->outcomes, u"LibraryScanSkipped"_s)));
     if (out.result.ok() && !out.librarySkips.isEmpty())
@@ -769,8 +849,20 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
     return refreshLibrary(paths, {}, false, cancel, report);
 }
 
-DeviceWork::DeviceWork(Paths paths, QString guid)
-    : m_paths(std::move(paths)), m_guid(std::move(guid)), m_state(m_paths.deviceState(m_guid)) {}
+WorkResult refreshLibraryAvailability(const Paths &paths, const LibraryReaders &readers,
+                                      const Rows &cached, const std::atomic_bool &cancel,
+                                      const Report &report) {
+    const auto folders = LibraryIndex(paths.library(), readers, {}, true).folders();
+    if (folders && !libraryAvailabilityChanged(cached, *folders))
+        return {};
+    return refreshLibrary(paths, {}, false, cancel, report, {}, readers);
+}
+
+DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers,
+                       IndexSavedFile indexSavedFile)
+    : m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
+      m_indexSavedFile(std::move(indexSavedFile)), m_guid(std::move(guid)),
+      m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState) {}
 
 Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) const {
     if ((checkSeat && !activeSeat(request.disk)) ||
@@ -858,12 +950,9 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
     const auto id = QDateTime::currentDateTimeUtc().toString(u"yyyyMMdd'T'hhmmsszzz"_s) +
                     (initial ? u"-initial"_s : QString());
     const auto path = QDir(root).filePath(id);
-    std::optional<BackupState> snapshot;
-    if (initial) {
-        snapshot.emplace();
-        if (const auto captured = captureBackupState(*snapshot); !captured.ok())
-            return captured;
-    }
+    BackupState snapshot;
+    if (const auto captured = captureBackupState(snapshot); !captured.ok())
+        return captured;
     Result checked;
     const auto error = createInitialBackup(
         mount.path(), path, m_raw,
@@ -879,6 +968,30 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
     if (dest)
         *dest = path;
     return {};
+}
+
+bool recoveredDeviceChecksOut(const QString &mount) {
+    GpodDatabase db;
+    if (!db.open(mount).isEmpty())
+        return false;
+    const auto count = db.tracks().size();
+    db.close();
+    if (!verifyDevice(mount, count).ok())
+        return false;
+
+    namespace fs = std::filesystem;
+    const auto music = QFile::encodeName(QDir(mount).filePath(u"iPod_Control/Music"_s));
+    std::error_code error;
+    if (!fs::exists(music.constData(), error))
+        return !error;
+    for (fs::recursive_directory_iterator it(music.constData(), error), end; !error && it != end;
+         it.increment(error)) {
+        const auto path = QFile::decodeName(it->path().filename().c_str());
+        if (!it->is_directory(error) && path.endsWith(u".partial"_s, Qt::CaseInsensitive) &&
+            path.contains(u".iput-"_s, Qt::CaseInsensitive))
+            return false;
+    }
+    return !error;
 }
 
 Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
@@ -930,6 +1043,25 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     out.mountedIdentity = m_identity.hasFireWireGuid();
     if (out.explicitPrepare && !out.mountedIdentity)
         return {u"DeviceIdentityMissing"_s, u"Cannot verify the mounted iPod's identity"_s};
+    const bool recovered = stateRecovered(m_state.value);
+    if (recovered) {
+        if (cancel.load())
+            return cancelled();
+        const MountHandle mount(m_mount, m_mountId);
+        if (mount.path().isEmpty())
+            return {u"NotConnected"_s, u"Cannot bind the recovery check to the iPod mount"_s};
+        const bool checksOut = recoveredDeviceChecksOut(mount.path());
+        if (const auto guarded = checkMount(request); !guarded.ok())
+            return guarded;
+        if (cancel.load())
+            return cancelled();
+        if (!checksOut) {
+            m_failedRecoveryAttachment = request.live;
+            return failed(
+                u"iPut's records for this iPod were damaged and the iPod does not check out; restore a backup."_s);
+        }
+        m_failedRecoveryAttachment.reset();
+    }
     Result completion;
     if (verifiedRestorePending(m_state.value)) {
         completion = resumeRestore(request, out, cancel);
@@ -937,6 +1069,8 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
             return completion;
     }
     auto state = m_state.value;
+    if (recovered)
+        clearRecoveredJournals(state);
     if (!m_identity.modelNumber.isEmpty()) {
         state.insert(u"ModelNumber"_s, m_identity.modelNumber);
         state.insert(u"ModelName"_s, u"iPod Classic (7th generation)"_s);
@@ -992,7 +1126,11 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         return result;
     const auto result = plan(
         request, out, cancel, verified.ok(), out.firstConnect && verified.ok() ? source : QString(),
-        [&report](const ScanProgress &p) { report(stagingJobProgress(p)); }, report);
+        [&report, &cancel](const ScanProgress &p) {
+            report(stagingJobProgress(p));
+            return !cancel.load();
+        },
+        report);
     if (!result.ok())
         return result;
     if (!verified.ok())
@@ -1007,6 +1145,16 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
 
 bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype skipped) {
     return imported + skipped == candidates;
+}
+
+DeviceImportProgress::DeviceImportProgress(uint total, Report report)
+    : m_total(total), m_report(std::move(report)) {}
+
+void DeviceImportProgress::next(const QString &title) {
+    Progress progress{title, m_done++, m_total};
+    progress.phase = BackgroundPhase::ImportDevice;
+    if (m_report)
+        m_report(progress);
 }
 
 Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
@@ -1030,9 +1178,9 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         return failed(error);
     m_previous = *previous;
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    auto scan = scanStaging(out, error, report);
+    auto scan = scanStaging(out, error, report, false, {&cancel});
     if (!scan)
-        return failed(error);
+        return cancel.load() ? cancelled() : failed(error);
     m_snapshot = std::move(scan->tracks);
     const QStorageInfo storage(m_mount);
     if (!storage.isReady() || storage.bytesAvailable() < 0)
@@ -1119,19 +1267,15 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         auto imported = stringSet(m_state.value.value(u"Imported"_s));
         auto candidates = m_plan.imports;
         candidates.removeIf([this](quint64 id) { return !supported(m_tracks.value(id)); });
-        uint processed = 0;
+        DeviceImportProgress importProgress(uint(candidates.size()), reportImport);
         qsizetype successful = 0;
+        StagingNameAllocator names(m_state.value.value(u"StagingPath"_s).toString());
         for (const auto id : candidates) {
             if (cancel.load())
                 return cancelled();
             const auto track = m_tracks.value(id);
             const auto title = stagingTitle(track.tags.title, track.mediaPath);
-            if (reportImport) {
-                Progress progress{title, processed, uint(candidates.size())};
-                progress.phase = BackgroundPhase::ImportDevice;
-                reportImport(progress);
-            }
-            ++processed;
+            importProgress.next(title);
             auto source =
                 backupPath.isEmpty()
                     ? track.mediaPath
@@ -1161,9 +1305,11 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                 }
             }
             if (relative.isEmpty()) {
-                const auto path = m_staging->importDeviceTrack(source, track.tags,
-                                                               source != track.mediaPath, &error);
+                const auto path = m_staging->importDeviceTrack(
+                    source, track.tags, source != track.mediaPath, &error, &names, {&cancel});
                 if (!path) {
+                    if (cancel.load())
+                        return cancelled();
                     if (const auto mounted = checkMount(request); !mounted.ok())
                         return mounted;
                     if (const auto saved = skip(id, track, title, error); !saved.ok())
@@ -1198,9 +1344,9 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                 return saved;
         }
         if (successful) {
-            scan = scanStaging(out, error, report);
+            scan = scanStaging(out, error, report, false, {&cancel});
             if (!scan)
-                return failed(error);
+                return cancel.load() ? cancelled() : failed(error);
             m_snapshot = std::move(scan->tracks);
             m_plan = planSync(m_previous, m_snapshot, device, scan->coverage.uncertain);
         }
@@ -1209,15 +1355,16 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
     out.properties.insert(u"PendingAdds"_s, uint(m_plan.adds.size()));
     out.properties.insert(u"PendingUpdates"_s, uint(m_plan.updates.size()));
     out.properties.insert(u"PendingRemoves"_s, uint(m_plan.removes.size()));
-    return readStaging(out, *scan);
+    return readStaging(out, *scan, {&cancel});
 }
 
 std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, QString &error,
                                                                const ReportScan &report,
-                                                               bool requireReadablePlaylists) {
+                                                               bool requireReadablePlaylists,
+                                                               const MediaProcess &process) {
     ItemOutcomes mediaProblems, playlistProblems, entrySkips;
     StagingScan scan;
-    auto tracks = m_staging->scan(&error, report, &mediaProblems, &scan.coverage);
+    auto tracks = m_staging->scan(&error, report, &mediaProblems, &scan.coverage, process);
     if (!tracks)
         return std::nullopt;
     scan.tracks = std::move(*tracks);
@@ -1255,11 +1402,12 @@ std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, 
     return scan;
 }
 
-Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
+Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
+                               const MediaProcess &process) {
     if (!scan.playlists)
         return failed(scan.playlistError);
-    m_uncertainPlaylists = scan.uncertainPlaylists;
-    m_observedMounts = scan.coverage.observedMounts;
+    Rows stagingRows, playlistResults;
+    StagedPlaylists stagedPlaylists;
     const QDir dir(m_state.value.value(u"StagingPath"_s).toString());
     const auto imported = stringSet(m_state.value.value(u"Imported"_s));
     const auto links = m_state.value.value(u"LibraryLinks"_s).toObject();
@@ -1270,6 +1418,8 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
         out.hasPlan() ? QSet<quint64>(m_plan.removes.cbegin(), m_plan.removes.cend())
                       : confirmedStagingRemovals(m_previous, tracks, scan.coverage.uncertain);
     for (auto it = tracks.begin(); it != tracks.end(); ++it) {
+        if (process.cancelled())
+            return cancelled();
         const auto absolute = dir.filePath(it.key());
         auto read = readTags(absolute).value_or(ReadTagsResult{});
         auto &tags = read.tags;
@@ -1278,9 +1428,9 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
         tags.title = stagingTitle(tags.title, it.key());
         auto row =
             trackRow(it.key(), tags, it->sizeBytes, quint64(std::max<qint64>(0, it->durationMs)),
-                     trackThumbnail(m_paths, absolute, tags.kind, read.cover));
+                     trackThumbnail(m_paths, absolute, tags.kind, read.cover, process));
         if (it->filePresent)
-            setPreviewMedia(row, absolute, m_mount);
+            setPreviewMedia(row, absolute, m_mount, process);
         const bool eligible = playableStagingTrack(*it);
         const bool protectedTrack = m_previous.contains(it.key()) &&
                                     isUncertainStagingPath(it.key(), scan.coverage.uncertain);
@@ -1313,20 +1463,11 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
                                                          m_previous.value(it.key()).fingerprint ==
                                                              it->fingerprint)));
         byPath.insert(absolute, row);
-        out.tracks.append(row);
-    }
-    out.properties.insert(u"NeedsInfoCount"_s, needsInfoCount(out.tracks));
-    out.properties.insert(u"CanCleanUp"_s, !tracks.isEmpty());
-    if (!out.hasPlan()) {
-        for (const auto &[state, property] : {std::pair{u"will-be-added"_s, u"PendingAdds"_s},
-                                              std::pair{u"will-be-updated"_s, u"PendingUpdates"_s}})
-            out.properties.insert(property,
-                                  uint(std::count_if(out.tracks.cbegin(), out.tracks.cend(),
-                                                     [&state](const auto &row) {
-                                                         return row.value(u"state"_s) == state;
-                                                     })));
+        stagingRows.append(row);
     }
     for (auto it = m_previous.cbegin(); it != m_previous.cend(); ++it) {
+        if (process.cancelled())
+            return cancelled();
         const bool protectedTrack = isUncertainStagingPath(it.key(), scan.coverage.uncertain);
         if (tracks.contains(it.key()) || (!protectedTrack && !removals.contains(it->dbid)))
             continue;
@@ -1339,7 +1480,8 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
         const auto artwork =
             out.hasPlan() && !track.mediaPath.isEmpty()
                 ? trackThumbnail(m_paths, track.mediaPath, *kind,
-                                 readTags(track.mediaPath).value_or(ReadTagsResult{}).cover)
+                                 readTags(track.mediaPath).value_or(ReadTagsResult{}).cover,
+                                 process)
                 : QString();
         auto row = trackRow(it.key(), track.tags, quint64(std::max<qint64>(0, track.sizeBytes)),
                             quint64(std::max<qint64>(0, track.durationMs)), artwork);
@@ -1348,17 +1490,20 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
             row.insert(u"synced"_s, true);
         else
             row.insert(u"undoToken"_s, undoForPath(it.key()));
-        out.tracks.append(row);
+        stagingRows.append(row);
     }
-    out.playlists = playlistRows(*scan.playlists, byPath, dir, false);
-    m_playlists.clear();
+    if (process.cancelled())
+        return cancelled();
+    playlistResults = playlistRows(*scan.playlists, byPath, dir, false);
     const auto ids = playlistIds(m_state.value);
     const auto savedLists = m_state.value.value(u"SyncedPlaylists"_s).toObject();
-    for (auto &row : out.playlists) {
+    for (auto &row : playlistResults) {
+        if (process.cancelled())
+            return cancelled();
         const auto path = row.value(u"id"_s).toString();
         const auto members = row.value(u"itemIds"_s).toStringList();
         const auto name = row.value(u"title"_s).toString();
-        m_playlists.insert(path, {name, members});
+        stagedPlaylists.insert(path, {name, members});
         LastSyncRecord confirmed = m_previous;
         if (out.hasPlan()) {
             confirmed.clear();
@@ -1381,25 +1526,45 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
         row.insert(u"state"_s, synced               ? u"none"_s
                                : ids.contains(path) ? u"will-be-updated"_s
                                                     : u"will-be-added"_s);
-        if (m_uncertainPlaylists.contains(path))
+        if (scan.uncertainPlaylists.contains(path))
             row.insert(u"state"_s, u"none"_s);
         row.insert(u"libraryIds"_s,
                    verifiedLinks(libraryIds.value(path), links, sha256File(dir.filePath(path))));
     }
     for (auto it = ids.cbegin(); it != ids.cend(); ++it) {
+        if (process.cancelled())
+            return cancelled();
         const auto list = m_devicePlaylists.value(it.value());
-        if (m_playlists.contains(it.key()) || m_uncertainPlaylists.contains(it.key()) ||
+        if (stagedPlaylists.contains(it.key()) || scan.uncertainPlaylists.contains(it.key()) ||
             (out.hasPlan() && (!list.id || list.master || list.special)))
             continue;
         const auto count =
             out.hasPlan() ? list.trackIds.size() : savedLists.value(it.key()).toArray().size();
-        out.playlists.append({{u"id"_s, it.key()},
-                              {u"kind"_s, u"playlist"_s},
-                              {u"title"_s, stagingTitle(list.name, it.key())},
-                              {u"count"_s, uint(count)},
-                              {u"state"_s, u"will-be-removed"_s},
-                              {u"memberIds"_s, QStringList{}},
-                              {u"undoToken"_s, undoForPath(it.key())}});
+        playlistResults.append({{u"id"_s, it.key()},
+                                {u"kind"_s, u"playlist"_s},
+                                {u"title"_s, stagingTitle(list.name, it.key())},
+                                {u"count"_s, uint(count)},
+                                {u"state"_s, u"will-be-removed"_s},
+                                {u"memberIds"_s, QStringList{}},
+                                {u"undoToken"_s, undoForPath(it.key())}});
+    }
+    if (process.cancelled())
+        return cancelled();
+    m_uncertainPlaylists = scan.uncertainPlaylists;
+    m_observedMounts = scan.coverage.observedMounts;
+    m_playlists = std::move(stagedPlaylists);
+    out.tracks.append(std::move(stagingRows));
+    out.playlists = std::move(playlistResults);
+    out.properties.insert(u"NeedsInfoCount"_s, needsInfoCount(out.tracks));
+    out.properties.insert(u"CanCleanUp"_s, !tracks.isEmpty());
+    if (!out.hasPlan()) {
+        for (const auto &[state, property] : {std::pair{u"will-be-added"_s, u"PendingAdds"_s},
+                                              std::pair{u"will-be-updated"_s, u"PendingUpdates"_s}})
+            out.properties.insert(property,
+                                  uint(std::count_if(out.tracks.cbegin(), out.tracks.cend(),
+                                                     [&state](const auto &row) {
+                                                         return row.value(u"state"_s) == state;
+                                                     })));
     }
     out.properties.insert(u"PendingRemoves"_s, uint(removals.size()));
     out.summaryRemovals = summaryRemovals(uint(removals.size()), ids, m_playlists,
@@ -1420,10 +1585,17 @@ QString DeviceWork::undoForPath(const QString &path) const {
 Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                          const std::atomic_bool &cancel, const Report &report) {
     QString error;
-    const LibraryIndex index(m_paths.library());
-    const auto snapshot = index.snapshot(&error);
+    const LibraryIndex index(m_paths.library(), m_libraryReaders, {}, true);
+    auto snapshot = index.snapshot(&error);
     if (!snapshot)
         return failed(error);
+    if (request.libraryFolders) {
+        const auto removed = [&](const auto &row) {
+            return !request.libraryFolders->contains(row.folder);
+        };
+        snapshot->items.removeIf(removed);
+        snapshot->playlists.removeIf(removed);
+    }
     const auto chosen = resolveStageSelection(
         *snapshot, request.ids, request.operation == Operation::StagePaths, &out.stageSkips);
     if (!chosen)
@@ -1439,9 +1611,10 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         conversion.value(u"renderNode"_s).toString(options.conversion.renderNode);
     options.conversion.cancel = &cancel;
     const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
-    const auto current = scanStaging(out, error);
+    StagingNameAllocator names(staging.path());
+    const auto current = scanStaging(out, error, {}, false, {&cancel});
     if (!current)
-        return failed(error);
+        return cancel.load() ? cancelled() : failed(error);
     const auto linked = [&](const QString &id) {
         const auto link = m_state.value.value(u"LibraryLinks"_s).toObject().value(id).toObject();
         const auto path = link.value(u"path"_s).toString();
@@ -1475,8 +1648,9 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
             auto tags = item.tags;
             tags.title = title;
             tags.kind = MediaKind::MusicVideo;
-            const auto art = trackThumbnail(m_paths, item.path, tags.kind,
-                                            readTags(item.path).value_or(ReadTagsResult{}).cover);
+            const auto art =
+                trackThumbnail(m_paths, item.path, tags.kind,
+                               readTags(item.path).value_or(ReadTagsResult{}).cover, {&cancel});
             row = trackRow(relative, tags, quint64(item.sizeBytes), quint64(item.durationMs), art);
             row.insert(u"libraryId"_s, item.id);
             report(conversionProgress(progress, row, 0.0));
@@ -1486,7 +1660,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                 !row.isEmpty() && fraction)
                 report(conversionProgress(progress, row, *fraction));
         };
-        const auto relative = m_staging->stageFromLibrary(item, options, &error);
+        const auto relative = m_staging->stageFromLibrary(item, options, &error, &names);
         if (!relative) {
             if (cancel.load())
                 return cancelled();
@@ -1541,13 +1715,15 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     if (const auto result = ensureStaging(request); !result.ok())
         return result;
     const auto operation = request.operation;
-    const ReportScan scanProgress =
-        operation == Operation::Refresh
-            ? ReportScan([&report](const ScanProgress &p) { report(stagingJobProgress(p)); })
-            : ReportScan{};
+    const auto refresh = operation == Operation::Refresh;
+    const ReportScan scanProgress = refresh ? ReportScan([&](const ScanProgress &p) {
+        report(stagingJobProgress(p));
+        return !cancel.load();
+    })
+                                            : ReportScan{};
     QString error;
     Result result;
-    const LibraryIndex index(m_paths.library());
+    const LibraryIndex index(m_paths.library(), {}, {&cancel}, true);
     if (operation == Operation::Stage || operation == Operation::StagePaths) {
         result = stage(request, out, cancel, report);
     } else if (operation == Operation::CleanUp || operation == Operation::Edit) {
@@ -1560,21 +1736,29 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         }
         QMap<QString, QUuid> tokens;
         for (const auto &id : unique) {
+            if (cancel.load()) {
+                result = {u"Cancelled"_s,
+                          u"Cancelled after moving %1 item(s) to Trash"_s.arg(tokens.size())};
+                break;
+            }
             const auto token = m_staging->unstage(id, &error);
             if (!token) {
                 result = failed(error);
                 break;
             }
             tokens.insert(id, *token);
+            ++out.processedCount;
+            if (report)
+                report({id, uint(tokens.size()), uint(unique.size())});
         }
-        if (!result.ok()) {
+        if (!result.ok() && result.code != u"Cancelled"_s) {
             for (auto it = tokens.end(); it != tokens.begin();) {
                 --it;
                 QString rollback;
                 if (!m_staging->undoUnstage(*it, &rollback))
                     result.message += u"; file remains in Trash: "_s + rollback;
             }
-        } else {
+        } else if (!tokens.isEmpty()) {
             out.undo = QUuid::createUuid().toString(QUuid::WithoutBraces);
             m_undo.append({out.undo, tokens});
         }
@@ -1597,24 +1781,43 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             m_undo.erase(batch);
     } else if (operation == Operation::Save) {
         uint done = 0;
+        StagingNameAllocator names(QDir::cleanPath(request.argument));
         for (const auto &id : request.ids) {
             if (cancel.load()) {
                 result = cancelled();
                 break;
             }
             report({id, done, uint(request.ids.size())});
-            const auto saved = m_staging->saveToLibrary(id, request.argument, index, &error);
-            if (saved)
-                out.libraryChanged = true;
-            if (!saved || saved->libraryItemId.isEmpty()) {
+            const auto saved =
+                m_staging->publishToLibrary(id, request.argument, index, &error, &names, {&cancel});
+            if (cancel.load() && !saved) {
+                result = cancelled();
+                break;
+            }
+            if (!saved) {
                 out.saveSkips.skip(
                     id, QDir(m_state.value.value(u"StagingPath"_s).toString()).filePath(id),
                     QFileInfo(id).completeBaseName(), error);
                 report({id, ++done, uint(request.ids.size())});
                 continue;
             }
+            error.clear();
+            const auto item = m_indexSavedFile ? m_indexSavedFile(request.argument, *saved, &error)
+                                               : std::optional<LibraryItem>{};
+            if (!item) {
+                if (!out.publicationNotice.isEmpty())
+                    out.publicationNotice += u'\n';
+                out.publicationNotice +=
+                    u"Saved %1; it will appear after the next rescan."_s.arg(*saved);
+                if (!error.isEmpty())
+                    qWarning().noquote() << *saved << error;
+                ++out.processedCount;
+                report({id, ++done, uint(request.ids.size())});
+                continue;
+            }
+            out.libraryChanged = true;
             result = rememberLibraryLink(m_state, m_state.value.value(u"StagingPath"_s).toString(),
-                                         saved->libraryItemId, id, true);
+                                         item->id, id, true);
             if (!result.ok())
                 break;
             ++out.processedCount;
@@ -1624,7 +1827,8 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     // Do not import in response to a local edit. In particular, undo stays valid until sync.
     if (checkMount(request).ok()) {
         const std::atomic_bool refreshCancel{false};
-        const auto refreshed = plan(request, out, refreshCancel, false, {}, scanProgress);
+        const auto refreshed =
+            plan(request, out, refresh ? cancel : refreshCancel, false, {}, scanProgress);
         if (operation == Operation::Unstage && result.ok() && !refreshed.ok()) {
             qWarning().noquote() << refreshed.message;
             return result; // The move completed; the client must receive the undo token.
@@ -1632,13 +1836,13 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         return result.ok() ? refreshed : result;
     }
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    auto scan = scanStaging(out, error, scanProgress);
+    auto scan = scanStaging(out, error, scanProgress, false, {refresh ? &cancel : nullptr});
     if (!scan) {
         if (operation == Operation::Unstage && result.ok()) {
             qWarning().noquote() << error;
             return result;
         }
-        return result.ok() ? failed(error) : result;
+        return result.ok() ? (refresh && cancel.load() ? cancelled() : failed(error)) : result;
     }
     m_snapshot = std::move(scan->tracks);
     const auto previous = m_staging->readLastSync(&error);
@@ -1650,7 +1854,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         return result.ok() ? failed(error) : result;
     }
     m_previous = *previous;
-    const auto refreshed = readStaging(out, *scan);
+    const auto refreshed = readStaging(out, *scan, {refresh ? &cancel : nullptr});
     if (operation == Operation::Unstage && result.ok() && !refreshed.ok()) {
         qWarning().noquote() << refreshed.message;
         return result;
@@ -1661,6 +1865,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
 Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel, const Report &report) {
     const QDir root(m_state.value.value(u"StagingPath"_s).toString());
+    StagingNameAllocator names(root.path());
     QString error;
     QStringList paths;
     if (request.operation == Operation::Edit) {
@@ -1672,9 +1877,9 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             return {u"NotFound"_s, u"Staging media item not found: "_s + id};
         paths = {id};
     } else {
-        const auto scan = scanStaging(out, error, {}, true);
+        const auto scan = scanStaging(out, error, {}, true, {&cancel});
         if (!scan)
-            return failed(error);
+            return cancel.load() ? cancelled() : failed(error);
         if (!scan->playlists)
             return failed(scan->playlistError);
         Rows tracks;
@@ -1704,10 +1909,13 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
         report({path, done, uint(paths.size())});
         const auto previous = rewriteFingerprints(m_state, root, path);
         const auto change =
-            request.edit
-                ? m_staging->editStagedItem(path, request.edit->edits, normalizeCoverArt, &error)
-                : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error);
+            request.edit ? m_staging->editStagedItem(path, request.edit->edits, normalizeCoverArt,
+                                                     &error, &names, {&cancel})
+                         : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error,
+                                                        &names, {&cancel});
         if (!change) {
+            if (cancel.load())
+                return cancelled();
             problems.append(path + u": "_s + error);
         } else {
             if (request.edit && request.edit->rememberArtistAlias &&
@@ -1725,7 +1933,7 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
 
 Result DeviceWork::cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
                                      QString &notice) {
-    if (!m_state.value.contains(u"PendingPublication"_s))
+    if (stateRecovered(m_state.value) || !m_state.value.contains(u"PendingPublication"_s))
         return {};
     const auto journal = m_state.value.value(u"PendingPublication"_s).toObject();
     const auto snapshot = journal.value(u"snapshot"_s).toString();
@@ -1804,13 +2012,13 @@ Result DeviceWork::cleanCreatedMedia(const DeviceRequest &request, const MountHa
 }
 
 Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &notice) {
+    if (!trustedRestoreRequired(m_state.value))
+        return {};
     if (m_state.value.contains(u"PendingRestore"_s)) {
         const auto restore = m_state.value.value(u"PendingRestore"_s).toObject();
         return failed(
             u"The last restore did not finish: %1"_s.arg(restore.value(u"backup"_s).toString()));
     }
-    if (!m_state.value.contains(u"PendingPublication"_s))
-        return {};
     const auto id =
         m_state.value.value(u"PendingPublication"_s).toObject().value(u"snapshot"_s).toString();
     const auto failure = [&](const QString &detail) {
@@ -1871,42 +2079,21 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     QTemporaryDir work(QDir(m_paths.cache).filePath(u"sync-XXXXXX"_s));
     if (!work.isValid())
         return failed(work.errorString());
-    const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
-    Inputs inputs;
-    auto paths = m_plan.adds;
-    paths.append(m_plan.updates.keys());
-    for (const auto &relative : paths) {
-        if (cancel.load())
-            return cancelled();
-        const auto source = staging.filePath(relative);
-        const auto file =
-            work.filePath(QString::number(inputs.size()) + u'.' + QFileInfo(source).suffix());
-        // Copy off-device first: the DB and last-sync record must describe exactly this snapshot.
-        if (reflinkOrCopy(source, file) == CopyResult::Failed ||
-            sha256File(file) != m_snapshot.value(relative).fingerprint)
-            return failed(u"Staging changed during sync preparation: "_s + relative);
-        const auto tags = readTags(file);
-        const auto kind = mediaKindForStagingPath(relative);
-        if (!tags || !kind)
-            return failed(u"Cannot read staged track metadata: "_s + relative);
-        auto input = TrackInput{tags->tags, m_snapshot.value(relative).durationMs, file, {}};
-        input.tags.kind = *kind;
-        if (!tags->cover.isEmpty()) {
-            const auto format = coverFormat(tags->cover);
-            QFile cover(work.filePath(QString::number(inputs.size()) +
-                                      (format == CoverFormat::Png ? u".png"_s : u".jpg"_s)));
-            if (!cover.open(QIODevice::WriteOnly) ||
-                cover.write(tags->cover) != tags->cover.size() || !cover.flush())
-                return failed(u"Cannot prepare embedded artwork"_s);
-            input.artworkFile = cover.fileName();
-        }
-        inputs.insert(relative, input);
-    }
+    auto snapshot = m_snapshot;
+    auto planToExecute = m_plan;
+    PreparedSync prepared;
+    if (const auto result =
+            prepareSyncInputs(m_state.value.value(u"StagingPath"_s).toString(), work.path(),
+                              planToExecute, snapshot, m_previous, m_tracks, cancel, prepared);
+        !result.ok())
+        return result;
+    const auto &inputs = prepared.inputs;
     GpodDatabase db;
     SyncOperations ops;
     ops.playlists = m_playlists;
     ops.previousPlaylists = playlistIds(m_state.value);
     ops.uncertainPlaylists = m_uncertainPlaylists;
+    ops.rejectedUpdates = prepared.rejectedUpdates;
     ops.journalPlaylists = [&](const PlaylistIds &ids) {
         const auto next = savePlaylistIds(m_state.value, ids);
         return m_state.value == next ? Result{} : m_state.save(next);
@@ -1917,8 +2104,9 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         for (auto it = m_playlists.cbegin(); it != m_playlists.cend(); ++it) {
             if (m_uncertainPlaylists.contains(it.key()))
                 continue;
-            published.insert(
-                it.key(), orderedTrackIds(playlistTrackIds(it->members, m_previous, m_snapshot)));
+            published.insert(it.key(),
+                             orderedTrackIds(playlistTrackIds(it->members, m_previous, snapshot,
+                                                              prepared.rejectedUpdates)));
         }
         const auto previous = m_state.value.value(u"SyncedPlaylists"_s).toObject();
         for (const auto &path : m_uncertainPlaylists) {
@@ -2075,7 +2263,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         return m_state.save(state);
     };
     Progress progress;
-    progress.total = uint(paths.size());
+    progress.total = uint(inputs.size());
     QMap<QString, QVariantMap> progressRows;
     for (const auto &row : std::as_const(out.tracks))
         progressRows.insert(row.value(u"id"_s).toString(), row);
@@ -2098,7 +2286,8 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         }
         report(row);
     };
-    const auto result = executeSync(db, bound, m_guid, m_plan, m_snapshot, m_previous, inputs, ops);
+    const auto result =
+        executeSync(db, bound, m_guid, planToExecute, snapshot, m_previous, inputs, ops);
     if (!result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
         if (const auto rolledBack = recoverPublication(request, out.publicationNotice);
             !rolledBack.ok())
@@ -2130,6 +2319,9 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
             {u"PendingAdds"_s, 0u}, {u"PendingUpdates"_s, 0u}, {u"PendingRemoves"_s, 0u}};
         qWarning().noquote() << refreshed.message;
     }
+    if (result.ok() && refreshed.ok() && !prepared.skips.isEmpty())
+        return outcomeResult(prepared.skips, u"DeviceAdmissionSkipped"_s, 1,
+                             OutcomeDetailDestination::Message);
     return result.ok() ? refreshed : result;
 }
 
@@ -2142,6 +2334,8 @@ Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_
     if (cancel.load())
         return cancelled();
     auto state = m_state.value;
+    if (stateRecovered(state))
+        clearRecoveredJournals(state);
     state.insert(u"PendingRestore"_s, QJsonObject{{u"backup"_s, request.argument},
                                                   {u"scope"_s, backupScopeName(scope)}});
     return m_state.saveDurable(state);
@@ -2166,7 +2360,8 @@ Result DeviceWork::applyRestoreRecords(const std::optional<BackupState> &snapsho
     }
     m_undo.clear();
     auto state = m_state.value;
-    state.remove(u"Retired"_s);
+    if (!stateRecovered(state))
+        state.remove(u"Retired"_s);
     for (const auto &key : restoreStateKeys) {
         if (records.deviceState.contains(key))
             state.insert(key, records.deviceState.value(key));
@@ -2197,7 +2392,6 @@ Result DeviceWork::completeRestoreJournal(const DeviceRequest &request, const Mo
         !cleaned.ok())
         return cleaned;
     auto state = m_state.value;
-    // Persist the pair together so an interrupted Restore never exposes only one marker.
     state.remove(u"PendingPublication"_s);
     state.remove(u"PendingRestore"_s);
     return restoreJournalRemovalResult(m_state.saveDurable(state), m_paths.deviceState(m_guid));
@@ -2234,8 +2428,12 @@ Result DeviceWork::resumeRestore(const DeviceRequest &request, WorkResult &out,
 
 Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel) {
-    if (verifiedRestorePending(m_state.value))
-        return resumeRestore(request, out, cancel);
+    if (verifiedRestorePending(m_state.value)) {
+        const auto pendingId = trustedPendingRestore(m_state.value)->value(u"backup"_s).toString();
+        const auto resumed = resumeRestore(request, out, cancel);
+        if (!resumed.ok() || request.argument == pendingId)
+            return resumed;
+    }
     if (!validBackupId(request.argument))
         return {u"InvalidArgument"_s, u"Invalid backup ID"_s};
     if (!m_identity.hasFireWireGuid())
@@ -2247,9 +2445,9 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
     BackupScope scope;
     if (const auto verified = verifyBackup(path, checkCancellation, &scope); !verified.isEmpty())
         return cancel.load() ? cancelled() : Result{u"VerifyFailed"_s, verified};
-    if (m_state.value.contains(u"PendingRestore"_s) && scope == BackupScope::Database &&
-        m_state.value.value(u"PendingRestore"_s).toObject().value(u"scope"_s).toString() !=
-            u"database"_s)
+    const auto pending = trustedPendingRestore(m_state.value);
+    if (pending && scope == BackupScope::Database &&
+        pending->value(u"scope"_s).toString() != u"database"_s)
         return failed(u"A full restore did not finish. Restore a full backup to finish it."_s);
     if (const auto result = checkMount(request, true); !result.ok())
         return result;
@@ -2344,6 +2542,25 @@ WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool che
     return out;
 }
 
+static void appendStageSaveOutcomes(WorkResult &out, const ItemOutcomes &skips,
+                                    const QString &code) {
+    if (skips.isEmpty())
+        return;
+    const auto details =
+        outcomeResult(skips, code, out.processedCount, OutcomeDetailDestination::Message);
+    if (out.result.ok()) {
+        out.result = details;
+        return;
+    }
+    if (!out.result.message.isEmpty())
+        out.result.message += u'\n';
+    out.result.message += details.message;
+    out.result.skippedCount += details.skippedCount;
+    if (!out.problems.staging)
+        out.problems.staging.emplace();
+    out.problems.staging->append(outcomeRows(skips, code));
+}
+
 WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool &cancel,
                            const Report &report) {
     WorkResult out;
@@ -2370,8 +2587,14 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.result = result;
         return out;
     }
+    const auto recoveryCheckFailed = [&] {
+        return request.live && m_failedRecoveryAttachment.lock() == request.live;
+    };
     if (cancel.load())
         out.result = cancelled();
+    else if (stateRecovered(m_state.value) &&
+             (op == Operation::Sync || (op == Operation::Restore && !recoveryCheckFailed())))
+        out.result = failed(u"Prepare must check the iPod after its records were recovered"_s);
     else if (op == Operation::Prepare)
         out.result = prepare(request, out, cancel, report);
     else if (op == Operation::Backup)
@@ -2418,16 +2641,15 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
     }
     if (op == Operation::Backups)
         out.backups = listBackups(m_paths.backups(m_guid));
-    if (out.result.ok()) {
-        if (!out.stageSkips.isEmpty())
-            out.result = outcomeResult(out.stageSkips, u"StageSkipped"_s, out.processedCount,
-                                       OutcomeDetailDestination::Message);
-        else if (!out.saveSkips.isEmpty())
-            out.result = outcomeResult(out.saveSkips, u"SaveSkipped"_s, out.processedCount,
-                                       OutcomeDetailDestination::Message);
-    }
-    out.requiresRestore = m_state.value.contains(u"PendingPublication"_s) ||
-                          m_state.value.contains(u"PendingRestore"_s);
+    if (!out.stageSkips.isEmpty())
+        appendStageSaveOutcomes(out, out.stageSkips, u"StageSkipped"_s);
+    else if (!out.saveSkips.isEmpty())
+        appendStageSaveOutcomes(out, out.saveSkips, u"SaveSkipped"_s);
+    out.requiresRestore = trustedRestoreRequired(m_state.value);
+    out.recoveredStateCheckFailed = stateRecovered(m_state.value) && recoveryCheckFailed();
+    if (!stateRecovered(m_state.value))
+        m_failedRecoveryAttachment.reset();
+    out.problems.stateRecovery = stateRecoveryRows(m_state.value);
     if (!out.publicationNotice.isEmpty()) {
         if (!out.result.message.isEmpty())
             out.result.message += u'\n';

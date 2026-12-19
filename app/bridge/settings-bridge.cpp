@@ -14,22 +14,37 @@ QVariantList choiceRows(ChoiceKind kind) {
     return rows;
 }
 
+QList<Choice> committedFolderChoices(const QString &committedKind) {
+    constexpr auto kind = ChoiceKind::Folder;
+    auto options = choices(kind);
+    if (choiceIndex(kind, committedKind) < 0) {
+        const auto label = choiceLabel(kind, committedKind);
+        if (!label.isEmpty())
+            options.append(Choice{committedKind, label, {}});
+    }
+    return options;
+}
+
 SettingsContext settingsContext(const DeviceHandle *device) {
     return device ? device->settingsContext() : SettingsContext{};
 }
 } // namespace
 
-QStringList ChoiceCatalog::folderLabels() const {
+QStringList ChoiceCatalog::folderLabels(const QString &committedKind) const {
     QStringList labels;
-    for (const auto &choice : choices(ChoiceKind::Folder))
+    for (const auto &choice : committedFolderChoices(committedKind))
         labels.append(choice.label);
     return labels;
 }
 int ChoiceCatalog::folderIndex(const QString &key) const {
-    return choiceIndex(ChoiceKind::Folder, key);
+    const auto options = committedFolderChoices(key);
+    for (int i = 0; i < options.size(); ++i)
+        if (options.at(i).key == key)
+            return i;
+    return -1;
 }
-QString ChoiceCatalog::folderKey(int index) const {
-    return choiceKey(ChoiceKind::Folder, index);
+QString ChoiceCatalog::folderKey(const QString &committedKind, int index) const {
+    return committedFolderChoices(committedKind).value(index).key;
 }
 QVariantList ChoiceCatalog::accents() const {
     return choiceRows(ChoiceKind::Accent);

@@ -117,6 +117,13 @@ def daemon(executable, log):
                 process.wait()
 
 
+def checked_media_paths(music_root, *media_paths):
+    music_root = music_root.resolve(strict=True)
+    resolved = tuple(path.resolve(strict=True) for path in media_paths)
+    assert all(path.is_relative_to(music_root) and path.is_file() for path in resolved)
+    return resolved
+
+
 def run(executable, root):
     assert os.geteuid() != 0 and os.uname().nodename == "arch-iput"
     assert os.environ["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:path=" + os.environ["TMPDIR"] + "/")
@@ -129,7 +136,6 @@ def run(executable, root):
     def import_row(title):
         [(_, track_id, _, path)] = [r for r in tracks if r[:1] == ["track"] and r[2] == title]
         media = Path(path)
-        assert media.is_relative_to(mount / "iPod_Control/Music") and media.is_file()
         artist = "Fixture Artist"
         name = f"{title} / {artist}"
         stored = dict(id=track_id, path=path, title=title, artist=artist, reason=REASON)
@@ -139,6 +145,8 @@ def run(executable, root):
 
     repair_media, repair_skip, repair_row = import_row("Repair Me")
     control_media, control_skip, control_row = import_row("Control MP3")
+    repair_media, control_media = checked_media_paths(
+        mount / "iPod_Control/Music", repair_media, control_media)
     shutil.copyfile(root / "bad.mp3", control_media)
     stored, skipped = zip(*sorted([(repair_skip, repair_row), (control_skip, control_row)],
                                   key=lambda item: int(item[0]["id"])))

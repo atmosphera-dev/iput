@@ -21,6 +21,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Property | `DiscoveryText` | `s` | - | Daemon display text; empty when discovery is available |
 | Property | `LibrarySummary` | `s` | - | Configured folder count as display text |
 | Property | `LibraryProblems` | `aa{sv}` | - | Latest per-item library scan problems |
+| Property | `SettingsProblem` | `s` | - | App settings recovery diagnostic; empty when there is none |
 | Property | `SettingsRevision` | `s` | - | Opaque app settings revision |
 | Property | `AppIconStyle` | `s` | - | Effective app icon set (`plastic`, `neon`, `drawing`) |
 | Property | `Devices` | `ao` | - | All known devices, including disconnected devices |
@@ -320,7 +321,7 @@ Stage and Save skips are reported by the job, not in the device's `Problems`.
 `Message` includes the name, reason and available path for each skipped item;
 `SkippedCount` reports their count.
 
-Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`,
+Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`, `NotReady`,
 `NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,
 `DeviceIdentityMissing`, `VerifyFailed`, or `Failed`. Job cancellation uses
 the unqualified result code `Cancelled`. Standard D-Bus transport/object

@@ -21,6 +21,7 @@ public:
 
     const QList<Notice> &notices() const { return m_notices; }
     void collect(const OperationOutcome &outcome, const QString &label, const QString &owner);
+    void collectSettingsProblem(const QString &text);
     void dismiss(quint64 id);
 
 signals:
@@ -30,6 +31,7 @@ private:
     quint64 m_nextId = 0;
     QList<Notice> m_notices;
     QHash<QString, QSet<QString>> m_seenJobs;
+    QSet<QString> m_seenSettingsProblems;
 };
 
 } // namespace IPut::Client

@@ -14,6 +14,7 @@
 #include <QStorageInfo>
 #include <QSet>
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 
@@ -282,13 +283,25 @@ QString copyVerified(const QString &source, const QString &dest, const QByteArra
     return {};
 }
 
+bool entryNeedsCopy(const QString &dest, const QString &relative, const QByteArray &expected) {
+    return isDatabase(relative) || hashFile(dest) != expected;
+}
+
+QStringList manifestCopyOrder(const Manifest &manifest) {
+    auto order = manifest.keys();
+    const auto database = std::find_if(order.begin(), order.end(), isDatabase);
+    if (database != order.end())
+        std::rotate(database, database + 1, order.end());
+    return order;
+}
+
 QString copyBackupEntry(const QString &source, const QString &dest, const QString &relative,
                         const QByteArray &expected, const BackupGuard &guard,
                         BackupReporter *progress) {
     if (progress)
         progress->beginItem(relative);
     QString error;
-    if (!isDatabase(relative) && hashFile(dest) == expected) {
+    if (!entryNeedsCopy(dest, relative, expected)) {
         if (progress)
             progress->advance(QFileInfo(dest).size());
     } else {
@@ -302,35 +315,28 @@ QString copyBackupEntry(const QString &source, const QString &dest, const QStrin
 QString copyManifest(const QString &from, const QString &to, const Manifest &manifest,
                      const BackupGuard &guard, const QString &preserved = {},
                      BackupReporter *progress = nullptr) {
-    QString database;
-    for (auto it = manifest.cbegin(); it != manifest.cend(); ++it) {
-        const QFileInfo target(QDir(to).filePath(it.key()));
+    // Install the DB after the files it may reference.
+    for (const auto &relative : manifestCopyOrder(manifest)) {
+        const auto &digest = manifest[relative];
+        const QFileInfo target(QDir(to).filePath(relative));
         if (const auto error = check(guard); !error.isEmpty())
             return error;
-        if (it.key() == preserved) {
-            if (hashFile(target.filePath()) != it.value())
+        if (relative == preserved) {
+            if (hashFile(target.filePath()) != digest)
                 return u"Device-file identity changed during restore"_s;
             continue;
         }
-        if (!QDir().mkpath(it.value().isEmpty() ? target.filePath() : target.path()))
+        if (!QDir().mkpath(digest.isEmpty() ? target.filePath() : target.path()))
             return u"Cannot create directory for %1"_s.arg(target.filePath());
-        if (it.value().isEmpty())
+        if (digest.isEmpty())
             continue;
-        if (isDatabase(it.key())) {
-            database = it.key();
-            continue;
-        }
-        const auto source = QDir(from).filePath(it.key());
+        const auto source = QDir(from).filePath(relative);
         const auto error =
-            copyBackupEntry(source, target.filePath(), it.key(), it.value(), guard, progress);
+            copyBackupEntry(source, target.filePath(), relative, digest, guard, progress);
         if (!error.isEmpty())
             return error;
     }
-    // Install the DB after the files it may reference.
-    return database.isEmpty()
-               ? QString{}
-               : copyBackupEntry(QDir(from).filePath(database), QDir(to).filePath(database),
-                                 database, manifest.value(database), guard, progress);
+    return {};
 }
 
 QJsonObject manifestObject(const Manifest &manifest) {
@@ -604,14 +610,37 @@ QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
     }
     return check(guard);
 }
-bool restoreSpaceSufficient(quint64 needed, quint64 available, quint64 replaced) {
-    return needed <= available || needed - available <= replaced;
+static QString checkRestoreSpace(const QDir &source, const QDir &mount, const Manifest &expected,
+                                 const Inventory &present, const QString &preserved,
+                                 quint64 available, const BackupGuard &preflight) {
+    auto space = available;
+    for (const auto &relative : manifestCopyOrder(expected)) {
+        if (const auto error = check(preflight); !error.isEmpty())
+            return error;
+        const auto &digest = expected[relative];
+        if (digest.isEmpty() || relative == preserved)
+            continue;
+        const auto target = mount.filePath(relative);
+        if (!entryNeedsCopy(target, relative, digest))
+            continue;
+        const auto bytes = quint64(QFileInfo(source.filePath(relative)).size());
+        if (bytes > space)
+            return u"Not enough space to restore: %1 needs %2 bytes; %3 bytes available at this copy"_s
+                .arg(relative)
+                .arg(bytes)
+                .arg(space);
+        space -= bytes;
+        if (!present.value(relative, true))
+            space += quint64(QFileInfo(target).size()); // The old file is freed only at commit.
+    }
+    return {};
 }
 
 QString restoreBackup(const QString &backup, const QString &mountPoint, const BackupGuard &guard,
                       const BackupGuard &beginCommit, const BackupGuard &preflight,
                       bool preserveIdentity, std::optional<BackupScope> requiredScope,
-                      std::optional<BackupState> *state) {
+                      std::optional<BackupState> *state,
+                      const RestoreAvailableBytes &availableBytes) {
     if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0'))
         return u"Restore requires an absolute mount path"_s;
     const auto mount = QFileInfo(mountPoint).canonicalFilePath();
@@ -642,23 +671,15 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
         return u"Cannot restore a backup with different on-device SysInfoExtended bytes"_s;
     if (scope == Scope::Initial) {
         const QStorageInfo storage(mount);
-        if (!storage.isReady() || storage.bytesAvailable() < 0)
+        const auto free = availableBytes      ? availableBytes(mount)
+                          : storage.isReady() ? storage.bytesAvailable()
+                                              : -1;
+        if (free < 0)
             return u"Cannot determine free space for iPod restore"_s;
-        quint64 needed = 0, replaced = 0;
-        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
-            if (it.value().isEmpty() || it.key() == preserved)
-                continue;
-            needed += quint64(QFileInfo(QDir(source).filePath(it.key())).size());
-            if (present.contains(it.key()) && !present.value(it.key()))
-                replaced += quint64(QFileInfo(QDir(mountPoint).filePath(it.key())).size());
-        }
-        const auto available = quint64(storage.bytesAvailable());
-        if (!restoreSpaceSufficient(needed, available, replaced))
-            return u"Not enough space to restore: need %1 bytes; %2 bytes available (%3 free + %4 replaced)"_s
-                .arg(needed)
-                .arg(available + replaced)
-                .arg(available)
-                .arg(replaced);
+        if (const auto error = checkRestoreSpace(QDir(source), QDir(mountPoint), expected, present,
+                                                 preserved, quint64(free), preflight);
+            !error.isEmpty())
+            return error;
     }
     if (const auto error = check(beginCommit); !error.isEmpty())
         return error;

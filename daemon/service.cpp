@@ -9,12 +9,15 @@
 #include <QDBusMetaType>
 #include <QDBusReply>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QTemporaryFile>
 #include <QtAlgorithms>
 #include <algorithm>
+#include <filesystem>
 #include <utility>
 
 namespace iput::daemon {
@@ -31,6 +34,33 @@ QJsonArray withoutFolder(const QJsonArray &folders, const QString &path) {
     }
     return result;
 }
+
+QString dataDirectoryError(const QString &path) {
+    if (!QDir().mkpath(path))
+        return u"Cannot create data directory %1"_s.arg(path);
+    QTemporaryFile probe(QDir(path).filePath(u".iput-write-check-XXXXXX"_s));
+    return probe.open() ? QString{}
+                        : u"Cannot write data directory %1: %2"_s.arg(path, probe.errorString());
+}
+
+QString canonicalLibraryLocation(const QString &path) {
+    std::error_code error;
+    const auto canonical =
+        std::filesystem::weakly_canonical(QFile::encodeName(path).constData(), error);
+    return error ? QDir::cleanPath(path) : QFile::decodeName(canonical.c_str());
+}
+
+Result allowLibraryFolder(const QString &path, const QMap<QString, QString> &staging) {
+    const auto canonical = canonicalLibraryLocation(path);
+    for (auto entry = staging.cbegin(); entry != staging.cend(); ++entry) {
+        const auto forbidden = canonicalLibraryLocation(entry.key());
+        if (canonical == forbidden || canonical.startsWith(forbidden + u'/'))
+            return {u"InvalidArgument"_s,
+                    u"That folder is iPut's iPod folder for %1; choose another folder."_s.arg(
+                        entry.value())};
+    }
+    return {};
+}
 } // namespace
 
 Result removeLibraryFolderSetting(Settings &settings, const QString &folder) {
@@ -43,9 +73,10 @@ Result removeLibraryFolderSetting(Settings &settings, const QString &folder) {
     return settings.save(next);
 }
 
-Service::Service(Paths paths, const QDBusConnection &bus)
-    : ManagedRoot(bus), m_paths(std::move(paths)),
-      m_settings(m_paths.config + u"/settings.json"_s) {
+Service::Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders readers)
+    : ManagedRoot(bus), m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
+      m_settings(m_paths.config + u"/settings.json"_s, SettingsFile::AppSettings),
+      m_library(std::make_unique<Worker>()) {
     qDBusRegisterMetaType<Rows>();
     qDBusRegisterMetaType<ObjectPaths>();
     new RootAdaptor(this);
@@ -73,12 +104,21 @@ Service::~Service() {
     for (auto *job : std::as_const(m_jobs))
         job->cancel->store(true);
     qDeleteAll(m_devices);
+    m_libraryScanner.reset();
     m_library.reset();
 }
 
 bool Service::start() {
-    if (!m_bus.isConnected() || !QDir().mkpath(m_paths.data) || !m_settings.load().ok())
+    if (!m_bus.isConnected()) {
+        qWarning().noquote() << u"Cannot connect to the session bus: %1"_s.arg(
+            m_bus.lastError().message());
         return false;
+    }
+    if (const auto error = dataDirectoryError(m_paths.data); !error.isEmpty()) {
+        qWarning().noquote() << error;
+        return false;
+    }
+    m_settings.load();
     m_appOpen = m_bus.interface()->isServiceRegistered(dbus::App).value();
     publish({{u"ApiVersion"_s, 1u}, {u"LibraryProblems"_s, QVariant::fromValue(Rows{})}});
     updateDiscovery(false);
@@ -88,14 +128,22 @@ bool Service::start() {
             addDevice(file.completeBaseName());
     }
     publishSummary();
-    if (!exportObject())
+    if (!exportObject()) {
+        qWarning().noquote() << u"Cannot export the root object: %1"_s.arg(
+            m_bus.lastError().message());
         return false;
+    }
     m_watcher.start();
     const auto registered = m_bus.interface()->registerService(
         QString::fromLatin1(dbus::Service), QDBusConnectionInterface::DontQueueService,
         QDBusConnectionInterface::DontAllowReplacement);
-    if (!registered.isValid() || registered.value() != QDBusConnectionInterface::ServiceRegistered)
+    if (!registered.isValid() ||
+        registered.value() != QDBusConnectionInterface::ServiceRegistered) {
+        qWarning().noquote() << u"Cannot acquire %1: %2"_s.arg(
+            QString::fromLatin1(dbus::Service),
+            registered.isValid() ? u"name already owned"_s : registered.error().message());
         return false;
+    }
     QTimer::singleShot(0, this, [this] {
         refreshLibraryViews();
         decideIdle();
@@ -107,10 +155,6 @@ DeviceObject *Service::addDevice(const QString &guid) {
     DeviceCallbacks callbacks;
     callbacks.activity = [this] { activity(); };
     callbacks.libraryChanged = [this] { refreshLibraryViews(); };
-    callbacks.refreshLibrary = [this] {
-        if (libraryNeedsRefresh() && !m_libraryBusy)
-            refreshLibraryViews();
-    };
     callbacks.pendingCalls = [this](int delta) { pendingCalls(delta); };
     callbacks.appSettings = [this] { return m_settings.value; };
     callbacks.rememberAlias = [this](const QString &oldArtist, const QString &artist) {
@@ -125,7 +169,24 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.addJob = [this](const auto &kind, const auto &path) { return addJob(kind, path); };
     callbacks.finishJob = [this](auto *job, const auto &result) { finishJob(job, result); };
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };
-    auto *device = new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this);
+    callbacks.libraryFolders = [this] {
+        QSet<QString> result;
+        for (const auto &value : m_settings.value.value(u"libraryFolders"_s).toArray())
+            result.insert(value.toObject().value(u"path"_s).toString());
+        return result;
+    };
+    callbacks.indexSavedFile = [writer = m_library.get(), db = m_paths.library(),
+                                readers = m_libraryReaders](const QString &folder,
+                                                            const QString &path, QString *error) {
+        std::optional<core::LibraryItem> item;
+        writer->invoke([&] {
+            item = core::LibraryIndex(db, readers).indexFile(folder, path, error);
+            return item.has_value();
+        });
+        return item;
+    };
+    auto *device =
+        new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this, m_libraryReaders);
     device->setDiscoveryAvailable(m_watcher.available());
     if (!device->exportObject()) {
         delete device;
@@ -260,6 +321,7 @@ void Service::publishSummary() {
     publish({{u"State"_s, jobs.isEmpty() ? u"idle"_s : u"busy"_s},
              {u"LibrarySummary"_s,
               librarySummary(m_settings.value.value(u"libraryFolders"_s).toArray().size())},
+             {u"SettingsProblem"_s, m_settings.problem()},
              {u"SettingsRevision"_s, m_settings.revision},
              {u"AppIconStyle"_s, appIconStyle(m_settings.value)},
              {u"Devices"_s, QVariant::fromValue(devices)},
@@ -358,6 +420,7 @@ QString Service::UpdateSettings(const QString &expected, const QString &patch) {
 void Service::applyLibrary(WorkResult &out) {
     publish(out.properties);
     if (out.libraryChanged) {
+        ++m_libraryVersion;
         m_tracks = std::move(out.tracks);
         m_playlists = std::move(out.playlists);
         m_folders = std::move(out.folders);
@@ -368,7 +431,17 @@ void Service::applyLibrary(WorkResult &out) {
 }
 
 bool Service::reconcileConfiguredFolders() {
-    bool changed = false;
+    QSet<QString> configured;
+    for (const auto &value : m_settings.value.value(u"libraryFolders"_s).toArray())
+        configured.insert(value.toObject().value(u"path"_s).toString());
+    const auto unconfigured = [&](const auto &row) {
+        return !configured.contains(row.value(u"folder"_s).toString());
+    };
+    bool changed = m_tracks.removeIf(unconfigured) != 0;
+    changed |= m_playlists.removeIf(unconfigured) != 0;
+    changed |= m_folders.removeIf([&](const auto &row) {
+        return !configured.contains(row.value(u"id"_s).toString());
+    }) != 0;
     for (const auto &value : m_settings.value.value(u"libraryFolders"_s).toArray()) {
         const auto config = value.toObject();
         const auto path = config.value(u"path"_s).toString();
@@ -392,6 +465,18 @@ bool Service::reconcileConfiguredFolders() {
     return changed;
 }
 
+QMap<QString, QString> Service::stagingLocations() const {
+    QMap<QString, QString> staging;
+    for (auto *device : m_devices) {
+        const auto path = device->property("StagingPath").toString();
+        if (!path.isEmpty())
+            staging.insert(path, device->property("Name").toString());
+    }
+    if (!m_paths.staging.isEmpty() && !staging.contains(m_paths.staging))
+        staging.insert(m_paths.staging, u"this iPod"_s);
+    return staging;
+}
+
 void Service::refreshLibraryViews() {
     if (m_libraryBusy) {
         m_libraryDirty = true;
@@ -403,34 +488,55 @@ void Service::refreshLibraryViews() {
     pendingCalls(1);
     m_library->submit(
         this,
-        [paths = m_paths](const auto &cancel, const auto &report) {
-            return refreshLibrary(paths, {}, false, cancel, report);
+        [paths = m_paths, readers = m_libraryReaders, settings = m_settings.value,
+         startup = m_libraryVersion == 0](const auto &cancel, const auto &report) {
+            return refreshLibrary(paths, settings, false, cancel, report, {}, readers, {}, {},
+                                  startup);
         },
         [this](WorkResult out) {
             m_libraryBusy = false;
+            m_startupScans.append(out.pendingLibraryScans);
             applyLibrary(out);
             if (!out.result.ok())
                 qWarning().noquote() << out.result.message;
             pendingCalls(-1);
-            finishLibraryRefresh(out.result);
+            finishLibraryRefresh();
         },
         std::make_shared<std::atomic_bool>(false));
 }
 
-bool Service::libraryNeedsRefresh() const {
-    const auto folders = core::LibraryIndex(m_paths.library()).folders();
-    auto indexedRows = m_folders;
-    indexedRows.removeIf([](const auto &row) { return row.value(u"unindexed"_s).toBool(); });
-    return !folders || libraryAvailabilityChanged(indexedRows, *folders);
-}
-
-void Service::finishLibraryRefresh(Result result) {
-    if (std::exchange(m_libraryDirty, false)) {
+void Service::checkLibraryAvailability() {
+    if (m_libraryBusy || m_checkingLibraryAvailability)
+        return;
+    if (!m_libraryVersion) {
         refreshLibraryViews();
         return;
     }
-    for (const auto &done : std::exchange(m_libraryWaiters, {}))
-        done(result);
+    auto indexedRows = m_folders;
+    indexedRows.removeIf([](const auto &row) { return row.value(u"unindexed"_s).toBool(); });
+    m_checkingLibraryAvailability = true;
+    pendingCalls(1);
+    m_library->submit(
+        this,
+        [paths = m_paths, readers = m_libraryReaders,
+         rows = std::move(indexedRows)](const auto &cancel, const auto &report) {
+            return refreshLibraryAvailability(paths, readers, rows, cancel, report);
+        },
+        [this, version = m_libraryVersion](WorkResult out) {
+            m_checkingLibraryAvailability = false;
+            if (!m_libraryBusy && m_libraryVersion == version && out.libraryChanged)
+                applyLibrary(out);
+            pendingCalls(-1);
+        },
+        std::make_shared<std::atomic_bool>(false));
+}
+
+void Service::finishLibraryRefresh() {
+    if (!m_startupScans.isEmpty()) {
+        scanLibrary(m_startupScans.takeFirst());
+    } else if (std::exchange(m_libraryDirty, false)) {
+        refreshLibraryViews();
+    }
 }
 
 QDBusObjectPath Service::scanLibrary(const QString &path) {
@@ -443,21 +549,23 @@ QDBusObjectPath Service::scanLibrary(const QString &path) {
         sendError({u"Failed"_s, u"Cannot export scan job"_s});
         return noObject();
     }
-    if (!m_library)
-        m_library = std::make_unique<Worker>();
+    if (!m_libraryScanner)
+        m_libraryScanner = std::make_unique<Worker>();
     m_libraryBusy = true;
     job->start();
-    m_library->submit(
+    m_libraryScanner->submit(
         this,
-        [paths = m_paths, settings = m_settings.value, path](const auto &cancel,
-                                                             const auto &report) {
-            return refreshLibrary(paths, settings, true, cancel, report, path);
+        [paths = m_paths, settings = m_settings.value, path, staging = stagingLocations().keys(),
+         readers = m_libraryReaders,
+         writer = m_library.get()](const auto &cancel, const auto &report) {
+            return refreshLibrary(paths, settings, true, cancel, report, path, readers, staging,
+                                  [writer](const auto &write) { return writer->invoke(write); });
         },
         [this, job](WorkResult out) {
             m_libraryBusy = false;
             applyLibrary(out);
             finishJob(job, out.result);
-            finishLibraryRefresh(out.result);
+            finishLibraryRefresh();
         },
         job->cancel, [job](const Progress &p) { job->update(p); });
     return job->path();
@@ -474,12 +582,45 @@ QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &ki
         sendError({u"Busy"_s, u"The library already has work in progress"_s});
         return noObject();
     }
+    const auto clean = QDir::cleanPath(path);
+    if (calledFromDBus()) {
+        const auto call = deferReply();
+        m_libraryBusy = true;
+        pendingCalls(1);
+        m_library->submit(
+            this,
+            [clean, staging = stagingLocations()](const auto &, const auto &) {
+                WorkResult out;
+                out.result = allowLibraryFolder(clean, staging);
+                return out;
+            },
+            [this, call, clean, kindKey](WorkResult out) {
+                m_libraryBusy = false;
+                const auto job = out.result.ok() ? addLibraryFolder(clean, kindKey) : noObject();
+                if (out.result.ok() && job == noObject())
+                    out.result = {u"Failed"_s, u"Cannot add library folder"_s};
+                sendReply(call, out.result, {QVariant::fromValue(job)});
+                pendingCalls(-1);
+                if (job == noObject())
+                    finishLibraryRefresh();
+            },
+            std::make_shared<std::atomic_bool>(false));
+        return noObject();
+    }
+    const auto allowed = allowLibraryFolder(clean, stagingLocations());
+    if (!allowed.ok()) {
+        sendError(allowed);
+        return noObject();
+    }
+    return addLibraryFolder(clean, kindKey);
+}
+
+QDBusObjectPath Service::addLibraryFolder(const QString &clean, const QString &kindKey) {
     if (const auto loaded = m_settings.load(); !loaded.ok()) {
         sendError(loaded);
         return noObject();
     }
     auto next = m_settings.value;
-    const auto clean = QDir::cleanPath(path);
     auto folders = withoutFolder(next.value(u"libraryFolders"_s).toArray(), clean);
     folders.append(QJsonObject{{u"path"_s, clean}, {u"kind"_s, kindKey}});
     next.insert(u"libraryFolders"_s, folders);
@@ -488,7 +629,7 @@ QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &ki
         return noObject();
     }
     publishSummary();
-    auto pending = libraryFolderRow({clean, *kind, false});
+    auto pending = libraryFolderRow({clean, *core::parseFolderKind(kindKey), false});
     pending.insert(u"reason"_s, u"Scanning..."_s);
     pending.insert(u"unindexed"_s, true);
     const auto current = std::find_if(m_folders.begin(), m_folders.end(),
@@ -528,6 +669,8 @@ void Service::RemoveLibraryFolder(const QString &path) {
     if (revision != m_settings.revision)
         emit SettingsChanged(m_settings.revision);
     publishSummary();
+    if (reconcileConfiguredFolders())
+        emit LibraryChanged();
     if (!m_library)
         m_library = std::make_unique<Worker>();
     m_libraryBusy = true;
@@ -543,7 +686,7 @@ void Service::RemoveLibraryFolder(const QString &path) {
             applyLibrary(out);
             sendReply(call, out.result);
             pendingCalls(-1);
-            finishLibraryRefresh(out.result);
+            finishLibraryRefresh();
         },
         std::make_shared<std::atomic_bool>(false));
 }
@@ -564,40 +707,13 @@ Rows Service::browseLibrary(const QString &view, const QVariantMap &query, QStri
         sendError({u"NotFound"_s, u"The selected iPod is not known"_s});
         return {};
     }
-    // A pending folder is already published, but cannot match the SQLite
-    // snapshot until the scan commits. Never hold its folder list behind it.
-    const auto needsRefresh = !(m_libraryBusy && view == u"folders"_s) && libraryNeedsRefresh();
-    if (calledFromDBus() && (needsRefresh || (device && view != u"folders"_s))) {
-        const auto call = deferReply();
-        pendingCalls(1);
-        const auto finish = [this, call, view, query,
-                             withSummary = summary != nullptr](Result result) {
-            const auto device =
-                QPointer<DeviceObject>(m_devices.value(queryDeviceGuid(query.value(u"device"_s))));
-            if (result.ok() && query.contains(u"device"_s) && !device)
-                result = {u"NotFound"_s, u"The selected iPod is not known"_s};
-            const auto reply = [this, call, view, query, device, withSummary](Result result) {
-                if (result.ok() && query.contains(u"device"_s) && !device)
-                    result = {u"NotFound"_s, u"The selected iPod is not known"_s};
-                const auto rows = libraryView(view, query, device.data());
-                QVariantList args{QVariant::fromValue(rows)};
-                if (withSummary)
-                    args.append(itemSummary(view, rows));
-                sendReply(call, result, args);
-                pendingCalls(-1);
-            };
-            if (result.ok() && device && view != u"folders"_s)
-                device->refreshStaging(reply);
-            else
-                reply(result);
-        };
-        if (needsRefresh) {
-            m_libraryWaiters.append(finish);
-            if (!m_libraryBusy)
-                refreshLibraryViews();
-        } else {
-            finish({});
-        }
+    if (calledFromDBus()) {
+        checkLibraryAvailability();
+        if (device && view != u"folders"_s)
+            device->scheduleStagingRefresh();
+    }
+    if (summary && !m_libraryVersion) {
+        sendError({u"NotReady"_s, u"The library is still loading"_s});
         return {};
     }
     const auto rows = libraryView(view, query, device);

@@ -37,4 +37,12 @@ void NoticeCenter::dismiss(quint64 id) {
         emit changed();
 }
 
+void NoticeCenter::collectSettingsProblem(const QString &text) {
+    if (text.isEmpty() || m_seenSettingsProblems.contains(text))
+        return;
+    m_seenSettingsProblems.insert(text);
+    m_notices.append({++m_nextId, {}, text});
+    emit changed();
+}
+
 } // namespace IPut::Client

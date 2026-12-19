@@ -3,10 +3,12 @@
 
 #include "device/device_database.h"
 #include "logic.h"
+#include "model/item_outcome.h"
 
 #include <QJsonObject>
 #include <functional>
 #include <QSet>
+#include <atomic>
 
 namespace iput::daemon {
 
@@ -45,16 +47,27 @@ struct SyncOperations {
     StagedPlaylists playlists;
     PlaylistIds previousPlaylists;
     QSet<QString> uncertainPlaylists;
+    QSet<QString> rejectedUpdates;
     // Before publication retain old and new IDs; after verification retain only current ones.
     std::function<Result(const PlaylistIds &)> journalPlaylists;
     std::function<Result(const PlaylistIds &)> recordPlaylists;
 };
 
 using Inputs = QMap<QString, core::TrackInput>;
+struct PreparedSync {
+    Inputs inputs;
+    core::ItemOutcomes skips;
+    QSet<QString> rejectedUpdates;
+};
+Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, core::SyncPlan &plan,
+                         core::StagingSnapshot &staging, const core::LastSyncRecord &previous,
+                         const QMap<quint64, core::DatabaseTrack> &tracks,
+                         const std::atomic_bool &cancel, PreparedSync &prepared);
 core::LastSyncRecord nextRecord(const core::SyncPlan &plan, const core::StagingSnapshot &staging,
                                 const core::LastSyncRecord &previous);
 QList<quint64> playlistTrackIds(const QStringList &members, const core::LastSyncRecord &record,
-                                const core::StagingSnapshot &staging);
+                                const core::StagingSnapshot &staging,
+                                const QSet<QString> &rejectedUpdates = {});
 Result executeSync(core::DeviceDatabase &db, const QString &mount, const QString &guid,
                    const core::SyncPlan &plan, const core::StagingSnapshot &staging,
                    const core::LastSyncRecord &previous, const Inputs &inputs,

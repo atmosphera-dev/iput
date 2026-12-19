@@ -27,6 +27,7 @@ private slots:
     void renderJobCompletion();
     void mixedStageResults();
     void renderBackups();
+    void waitsForBrowsePublication();
 };
 
 void CliArgumentsTest::fixMetadataAndEdit() {
@@ -174,13 +175,14 @@ void CliArgumentsTest::parseLibraryVideoKind() {
         QCOMPARE(explicitKind.command, Command::AddLibrary);
         QCOMPARE(explicitKind.videoKind, kind);
     }
-    for (const auto &kind : QStringList{"music-videos", "movies"}) {
-        const auto explicitKind =
-            parseArguments({"library", "add", "/music", "--video-kind", kind});
-        QVERIFY(explicitKind.command == Command::AddLibrary);
-        QCOMPARE(explicitKind.values, QStringList{"/music"});
-        QCOMPARE(explicitKind.videoKind, kind);
-    }
+    const auto movies = parseArguments({"library", "add", "/music", "--video-kind", "movies"});
+    QCOMPARE(movies.command, Command::AddLibrary);
+    QCOMPARE(movies.values, QStringList{"/music"});
+    QCOMPARE(movies.videoKind, QStringLiteral("movies"));
+    const auto mixed = parseArguments({"library", "add", "/music", "--video-kind", "music-videos"});
+    QCOMPARE(mixed.command, Command::AddLibrary);
+    QCOMPARE(mixed.values, QStringList{"/music"});
+    QCOMPARE(mixed.videoKind, QStringLiteral("all"));
     const QList<QStringList> invalid{
         {"library", "add", "/music", "--video-kind"},
         {"library", "add", "/music", "--video-kind", "podcasts"},
@@ -341,6 +343,38 @@ void CliArgumentsTest::renderBackups() {
     auto scoped = row;
     scoped.insert("scope", "full");
     QCOMPARE(backupLines({scoped}), QStringList{QStringLiteral("daemon backup text [full]")});
+}
+
+void CliArgumentsTest::waitsForBrowsePublication() {
+    const IntentReply loading{{}, "org.iput.IPut1.Error.NotReady", "The library is still loading"};
+    for (const bool publication : {true, false}) {
+        QStringList events;
+        const auto reply = retryBrowse(
+            [&]() -> IntentReply {
+                events.append("browse");
+                if (events.size() == 1)
+                    return loading;
+                IPut::Client::BrowseResult page;
+                page.rows.append(IPut::Client::Item{.id = "one", .kind = "song", .title = "Track"});
+                return {QVariant::fromValue(page), {}, {}};
+            },
+            [&] {
+                events.append(publication ? "signal" : "timeout");
+                return publication;
+            });
+        QString out, err;
+        QTextStream output(&out), errors(&err);
+        QCOMPARE(writeBrowseReply(reply, "songs", output, errors), publication ? 0 : 1);
+        QCOMPARE(events, publication ? QStringList({"browse", "signal", "browse"})
+                                     : QStringList({"browse", "timeout"}));
+        if (publication) {
+            QVERIFY(out.contains("song:one\tTrack\t"));
+            QVERIFY(err.isEmpty());
+        } else {
+            QVERIFY(out.isEmpty());
+            QVERIFY(err.contains(loading.message));
+        }
+    }
 }
 
 QTEST_APPLESS_MAIN(CliArgumentsTest)

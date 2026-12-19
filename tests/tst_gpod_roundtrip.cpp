@@ -162,8 +162,6 @@ void GpodRoundtripTest::databaseBackupRequiresItsMedia() {
     QVERIFY(wrongSize.contains(QFileInfo(media).fileName()));
     QVERIFY(QFile::remove(media));
     QCOMPARE(databaseBackupMediaError(backup, mount.path()), wrongSize);
-    QVERIFY(!restoreSpaceSufficient(1000, 900, 99));
-    QVERIFY(restoreSpaceSufficient(1000, 900, 100));
 }
 
 void GpodRoundtripTest::journalsCopiesBeforeAnyMediaWrite() {

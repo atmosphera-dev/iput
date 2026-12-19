@@ -130,6 +130,21 @@ void folderModel(BrowserModel &model) {
     model.setLibrary(true);
     model.selectView(u"folders"_s);
 }
+
+void waitForPortalResponseCheckpoint(AppFixture &test) {
+    // The same portal and client connections deliver this response after any
+    // earlier stale response, including when the iPut service has gone away.
+    PortalChooser checkpoint;
+    QSignalSpy chosen(&checkpoint, &PortalChooser::folderChosen);
+    const auto title = u"Response checkpoint"_s;
+    checkpoint.chooseFolder(title);
+    QTRY_COMPARE(test.portal.title, title);
+    const auto request = test.portal.predictedPath();
+    QVERIFY(test.portal.reply(test.server, request));
+    QVERIFY(test.portal.respond(test.server, request, 0,
+                                localResult(u"/home/tester/iput/checkpoint"_s)));
+    QTRY_COMPARE(chosen.size(), 1);
+}
 } // namespace
 
 class PortalChooserTest : public QObject {
@@ -172,6 +187,8 @@ void PortalChooserTest::uris() {
              u"/home/tester/Music"_s);
     QCOMPARE(parsePortalResponseUris(result({u"file:///home/tester/Music"_s})),
              u"/home/tester/Music"_s);
+    QCOMPARE(parsePortalResponseUris(result({u"file:///home/tester/link/../Cover%20Image.png"_s})),
+             u"/home/tester/link/../Cover Image.png"_s);
     for (const auto &uri : {u"https://example.com/a"_s, u"file://server/a"_s, u"file:relative"_s,
                             u"file:///a?query"_s, u"file:///a#fragment"_s, u"file:///a%XX"_s,
                             u"file:///a%00b"_s, u"file:////server/a"_s})
@@ -426,6 +443,7 @@ void PortalChooserTest::folderContextLoss() {
         QVERIFY(!test.app.available());
         QVERIFY(!control->canChoose());
         QVERIFY(test.portal.respond(test.server, request, 0, result({stale})));
+        waitForPortalResponseCheckpoint(test);
         QVERIFY(test.folders().isEmpty());
         return;
     }
@@ -504,10 +522,15 @@ void PortalChooserTest::coverContextAndNotices() {
     draft->cancel();
     QTRY_COMPARE(closing.closes, 1);
     QVERIFY(!cover.pending());
+    const auto cancelledCover = draft->cover();
     QVERIFY(test.portal.reply(test.server, current));
-    QVERIFY(test.portal.respond(test.server, current, 0, localResult(local)));
+    const auto lateCover = u"/home/tester/iput/Different cover.png"_s;
+    QVERIFY(cancelledCover != QUrl::fromLocalFile(lateCover));
+    QVERIFY(test.portal.respond(test.server, current, 0, localResult(lateCover)));
     QTRY_COMPARE(closing.closes, 2);
+    waitForPortalResponseCheckpoint(test);
     QVERIFY(!draft->active());
+    QCOMPARE(draft->cover(), cancelledCover);
     QCOMPARE(test.app.notices()->count(), 1);
 }
 

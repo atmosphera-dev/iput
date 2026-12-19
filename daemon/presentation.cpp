@@ -247,6 +247,8 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     case ScanLibrary:
         return items(u"Scanning %1"_s.arg(progress.folderName)) +
                (shortForm ? QString() : u"..."_s);
+    case UpdateLibrary:
+        return items(u"Updating library"_s);
     case None:
         return {};
     }
@@ -396,8 +398,7 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     const auto previewPath = row.value(u"previewPath"_s).toString();
     const bool canPreview = (kind == u"song"_s || kind == u"music-video"_s) &&
                             state != u"offline"_s && state != u"missing"_s &&
-                            state != u"will-be-removed"_s && !previewPath.isEmpty() &&
-                            QFileInfo(previewPath).isFile();
+                            state != u"will-be-removed"_s && !previewPath.isEmpty();
     result.insert(u"canPreview"_s, canPreview);
     result.insert(u"previewPath"_s, canPreview ? previewPath : QString());
     result.insert(u"videoResolution"_s, kind == u"music-video"_s

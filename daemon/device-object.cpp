@@ -75,15 +75,18 @@ Rows jobFailureRows(const Result &result) {
 } // namespace
 
 DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const QString &guid,
-                           DeviceCallbacks callbacks, QObject *parent)
+                           DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers)
     : BusObject(bus, QString::fromLatin1(dbus::Devices) + guid,
                 QString::fromLatin1(dbus::DeviceInterface), parent),
       m_guid(guid), m_callbacks(std::move(callbacks)), m_paths(paths),
-      m_settings(paths.deviceSettings(guid)), m_work(std::make_shared<DeviceWork>(paths, guid)) {
+      m_settings(paths.deviceSettings(guid)),
+      m_work(std::make_shared<DeviceWork>(paths, guid, std::move(readers),
+                                          m_callbacks.indexSavedFile)) {
     new DeviceAdaptor(this);
-    Settings state(paths.deviceState(guid));
+    Settings state(paths.deviceState(guid), SettingsFile::DeviceState);
     state.load();
     m_problems.imports = importSkipRows(loadImportSkips(state.value));
+    m_problems.stateRecovery = stateRecoveryRows(state.value);
     if (m_settings.load().ok()) {
         // InitialImport is only committed after the initial backup has been hash-verified.
         const auto initial = state.value.value(u"InitialBackup"_s).toString();
@@ -326,7 +329,11 @@ DeviceRequest DeviceObject::request(Operation operation, const QStringList &ids,
                                     const QString &argument) {
     m_settings.load();
     applySettings();
-    return {operation, m_disk, m_live, m_settings.value, m_callbacks.appSettings(), ids, argument};
+    DeviceRequest out{operation, m_disk,  m_live, m_settings.value, m_callbacks.appSettings(),
+                      ids,       argument};
+    if (m_callbacks.libraryFolders)
+        out.libraryFolders = m_callbacks.libraryFolders();
+    return out;
 }
 
 void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
@@ -374,6 +381,7 @@ void DeviceObject::apply(WorkResult &out) {
     applyProblems(out.problems, out.properties);
     applySettings();
     if (out.stagingChanged) {
+        ++m_stagingVersion;
         m_stagingStamp = std::move(out.stagingStamp);
         m_tracks = std::move(out.tracks);
         m_playlists = std::move(out.playlists);
@@ -459,28 +467,39 @@ void DeviceObject::setDiscoveryAvailable(bool available) {
     publishActions();
 }
 
-void DeviceObject::refreshStaging(std::function<void(Result)> done) {
+void DeviceObject::refreshStaging() {
     const auto root = property("StagingPath").toString();
-    // During mutation, the worker owns the snapshot and publishes its refresh on completion.
-    if (!m_stagingLoadEnabled || (!m_refreshing && (m_busy || m_checkingSession)) ||
-        root.isEmpty() || (!m_refreshing && stagingStamp(root) == m_stagingStamp)) {
-        if (done)
-            done({});
+    if (!m_stagingLoadEnabled || m_busy || m_checkingSession || m_checkingStaging || root.isEmpty())
         return;
-    }
-    if (done)
-        m_browseWaiters.append(std::move(done));
-    if (m_refreshing)
-        return;
-    if (job(Operation::Refresh) == noObject()) {
-        const auto waiters = std::exchange(m_browseWaiters, {});
-        for (const auto &reply : waiters)
-            reply({u"Failed"_s, u"Cannot start staging refresh"_s});
-    }
+    m_checkingStaging = true;
+    m_callbacks.pendingCalls(1);
+    if (!m_worker)
+        m_worker = std::make_unique<Worker>();
+    m_worker->submit(
+        this,
+        [root](const auto &, const auto &) {
+            WorkResult out;
+            out.stagingStamp = stagingStamp(root);
+            return out;
+        },
+        [this, live = m_live, version = m_stagingVersion](WorkResult out) {
+            m_checkingStaging = false;
+            m_callbacks.pendingCalls(-1);
+            if (m_busy || m_checkingSession)
+                return;
+            if (live != m_live) {
+                scheduleStagingRefresh();
+                return;
+            }
+            if (version == m_stagingVersion && (!version || out.stagingStamp != m_stagingStamp))
+                job(Operation::Refresh);
+        },
+        std::make_shared<std::atomic_bool>(false));
 }
 
 void DeviceObject::scheduleStagingRefresh() {
-    if (!m_stagingLoadEnabled || m_busy || m_refreshScheduled || m_checkingSession)
+    if (!m_stagingLoadEnabled || m_busy || m_refreshScheduled || m_checkingSession ||
+        m_checkingStaging)
         return;
     m_refreshScheduled = true;
     QTimer::singleShot(0, this, [this] {
@@ -576,8 +595,8 @@ void DeviceObject::startJob(QueuedJob queued) {
         publishDisplay();
     }
     submit(req, object, [this, live = req.live, op, object, automatic, title](WorkResult out) {
-        if (op == Operation::Unstage && out.result.ok()) {
-            m_removedTitle = title;
+        if (op == Operation::Unstage && !out.undo.isEmpty()) {
+            m_removedTitle = out.result.ok() ? title : u"%1 item(s)"_s.arg(out.processedCount);
             m_undoToken = out.undo;
             object->setUndoToken(out.undo);
         }
@@ -631,6 +650,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     if (current) {
         if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore)
             m_readiness.requiresRestore = out.requiresRestore;
+        if (op == Operation::Prepare || op == Operation::Restore)
+            m_readiness.recoveredStateCheckFailed = out.recoveredStateCheckFailed;
         if (op == Operation::Restore && out.result.ok())
             m_problems.failures.clear();
         if (const auto category = problemJob(op))
@@ -650,7 +671,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
                     op != Operation::Refresh))
         apply(out);
     else // A committed import result belongs to this GUID, not just to this attachment.
-        applyProblems({.imports = out.problems.imports});
+        applyProblems(
+            {.imports = out.problems.imports, .stateRecovery = out.problems.stateRecovery});
     if (!current && !m_live && op == Operation::Eject && out.result.ok()) {
         // PowerOff normally removes objects before its method reply is delivered.
         changeState(DeviceEvent::PoweredOff);
@@ -684,11 +706,6 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         syncAndEjectAfterPrepare(out);
     else if (current && out.result.ok() && automaticEject && !m_ejectQueued)
         job(Operation::Eject);
-    if (op == Operation::Refresh) {
-        const auto waiters = std::exchange(m_browseWaiters, {});
-        for (const auto &reply : waiters)
-            reply(current ? out.result : Result{});
-    }
     if (!startPrepareIfReady())
         startQueuedJob();
     if (!current)
@@ -749,6 +766,10 @@ Rows DeviceObject::browseStaging(const QString &view, const QVariantMap &query, 
     }
     if (calledFromDBus())
         scheduleStagingRefresh();
+    if (summary && !m_stagingVersion) {
+        sendError({u"NotReady"_s, u"The iPod folder is still loading"_s});
+        return {};
+    }
     const auto rows = stagingView(view, query);
     if (summary)
         *summary = itemSummary(view, rows);
@@ -776,8 +797,10 @@ Rows DeviceObject::BrowseStaging(const QString &view, const QVariantMap &query, 
 
 QDBusObjectPath DeviceObject::Stage(const QStringList &ids) {
     m_callbacks.activity();
-    if (m_callbacks.refreshLibrary)
-        m_callbacks.refreshLibrary();
+    if (ids.isEmpty()) {
+        sendError({u"InvalidArgument"_s, u"Select library items to stage"_s});
+        return noObject();
+    }
     return job(Operation::Stage, ids);
 }
 
@@ -924,7 +947,7 @@ QString DeviceObject::UpdateSettings(const QString &expected, const QString &pat
 
 void DeviceObject::Forget() {
     m_callbacks.activity();
-    if (m_busy) {
+    if (m_busy || m_checkingStaging) {
         sendError({u"Busy"_s, u"Wait for work on the iPod to finish"_s});
         return;
     }

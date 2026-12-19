@@ -22,7 +22,8 @@ configure_file(root.xml.in "${IPUT_DBUS_ROOT_XML}" @ONLY)
 configure_file(device.xml.in "${IPUT_DBUS_DEVICE_XML}" @ONLY)
 configure_file(job.xml.in "${IPUT_DBUS_JOB_XML}" @ONLY)
 add_library(iput-dbus-contract INTERFACE)
-target_include_directories(iput-dbus-contract INTERFACE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(iput-dbus-contract INTERFACE "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}")
 set(IPUT_DBUS_XMLS "${IPUT_DBUS_ROOT_XML}" "${IPUT_DBUS_DEVICE_XML}" "${IPUT_DBUS_JOB_XML}")
 foreach(variable IN ITEMS IPUT_SERVICE_NAME IPUT_APP_ID IPUT_DBUS_HEADER IPUT_DBUS_ROOT_XML
                           IPUT_DBUS_DEVICE_XML IPUT_DBUS_JOB_XML IPUT_DBUS_XMLS

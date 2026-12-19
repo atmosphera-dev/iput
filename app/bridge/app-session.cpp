@@ -76,6 +76,17 @@ void NoticeModel::dismiss(quint64 id) {
     }
 }
 
+void NoticeModel::collectSettingsProblem(const QString &text) {
+    if (text.isEmpty())
+        return;
+    const auto before = count();
+    beginResetModel();
+    m_center.collectSettingsProblem(text);
+    endResetModel();
+    if (before != count())
+        emit changed();
+}
+
 DeviceListModel::DeviceListModel(AppSession &session) : m_session(session) {}
 
 int DeviceListModel::rowCount(const QModelIndex &parent) const {
@@ -169,6 +180,8 @@ void DeviceListModel::update(const Snapshot &snapshot, bool reset) {
         const auto job = snapshot.jobs.value(values.value("ActiveJob").toString());
         if (auto *device = deviceAt(path)) {
             device->update(values, job);
+            const auto row = index(m_handles.indexOf(device));
+            emit dataChanged(row, row, {Name, Status});
         } else {
             device = new DeviceHandle(m_session, path, ++m_nextIncarnation);
             device->update(values, job);
@@ -387,6 +400,9 @@ void AppSession::update() {
         advanceGeneration();
     }
     m_devices.update(ready() ? m_service.snapshot() : Snapshot{}, switched);
+    if (ready())
+        m_notices.collectSettingsProblem(
+            m_service.snapshot().root.value("SettingsProblem").toString());
     const auto revision = m_service.settingsRevision();
     if (m_settingsRevision != revision) {
         m_settingsRevision = revision;

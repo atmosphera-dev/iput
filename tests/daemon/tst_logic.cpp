@@ -6,12 +6,17 @@
 #include "job-object.h"
 #include "service.h"
 #include "backup/backup.h"
+#include "device/gpod_database.h"
 #include "../media/ffmpeg_fixture.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QDBusMetaType>
+#include <QDBusPendingCallWatcher>
 #include <QFile>
 #include <QJsonArray>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -26,6 +31,10 @@ private slots:
     void patchOtherTypes();
     void revisions();
     void settingsRoundTrip();
+    void startsWithDamagedSettings_data();
+    void startsWithDamagedSettings();
+    void keepsLastGoodAfterFlushFailure();
+    void checksRecoveredDeviceMedia();
     void deviceSettings();
     void deviceSetup();
     void appSettings();
@@ -52,6 +61,10 @@ private slots:
     void restoreJournalRemovalOutcomes();
     void libraryRemovalCanRetryAfterSettingsCommit();
     void libraryFolderVisibleBeforeScan();
+    void reconcilesLibraryBeforeFirstSnapshot();
+    void saveSurvivesConcurrentScan_data();
+    void saveSurvivesConcurrentScan();
+    void snapshotBrowseWhileWorkersBlocked();
     void idle();
     void views();
     void libraryGroupStageIds();
@@ -67,6 +80,9 @@ private slots:
     void staleLibraryAvailability();
     void cleanupRequestsAndGroups();
     void stagingCleanupAndEditJobs();
+    void cancelledStagingRowsAreNotPublished();
+    void rewriteCancelledDuringLastItem_data();
+    void rewriteCancelledDuringLastItem();
     void localMediaPreview();
     void offlineRemovalSummary();
 };
@@ -87,6 +103,54 @@ void LogicTest::restoreJournalRemovalOutcomes() {
     QCOMPARE(
         flush.message,
         u" iPut could not confirm the last save to disk; it will check again when the iPod reconnects."_s);
+}
+
+void LogicTest::cancelledStagingRowsAreNotPublished() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    DeviceWork worker({dir.path(), dir.path(), dir.path(), dir.path()}, u"000A27000000F00D"_s);
+    DeviceWork::StagingScan scanned;
+    scanned.playlists.emplace();
+    WorkResult output;
+    const std::atomic_bool cancel{true};
+    QCOMPARE(worker.readStaging(output, scanned, {&cancel}).code, u"Cancelled"_s);
+    QVERIFY(!output.stagingChanged);
+    QVERIFY(output.tracks.isEmpty());
+}
+
+void LogicTest::rewriteCancelledDuringLastItem_data() {
+    QTest::addColumn<bool>("edit");
+    QTest::newRow("Edit") << true;
+    QTest::newRow("CleanUp") << false;
+}
+
+void LogicTest::rewriteCancelledDuringLastItem() {
+    QFETCH(bool, edit);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const auto staging = dir.filePath(u"stage"_s);
+    QVERIFY(StagingFolder(staging).initialize({guid, {}, {}}));
+    QVERIFY(QDir(staging).mkdir(u"Music"_s));
+    const auto path = u"Music/Song.mp3"_s;
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                 QDir(staging).filePath(path)},
+                                error),
+             error.constData());
+    QVERIFY(Settings(paths.deviceState(guid)).save({{u"StagingPath"_s, staging}}).ok());
+    DeviceWork worker(paths, guid);
+    DeviceRequest request{edit ? Operation::Edit : Operation::CleanUp};
+    request.argument = u"all"_s;
+    if (edit) {
+        request.ids.append(path);
+        request.edit = parseEditFields({{u"title"_s, u"Changed"_s}});
+    }
+    std::atomic_bool cancel{false};
+    const auto output = worker.run(request, cancel, [&](const Progress &) { cancel = true; });
+    QVERIFY(cancel.load());
+    QCOMPARE(output.result.code, u"Cancelled"_s);
 }
 
 void LogicTest::localMediaPreview() {
@@ -152,7 +216,11 @@ void LogicTest::localMediaPreview() {
         QVERIFY(row.value(u"previewPath"_s).toString().isEmpty());
     }
     QVERIFY(QFile::remove(songPath));
-    const auto missing = presentRow(indexed.tracks.first(), RowSurface::Library);
+    QCOMPARE(presentRow(indexed.tracks.first(), RowSurface::Library), libraryRow);
+    const auto refreshed = refreshLibrary(paths, settings, false, cancel, ignore);
+    QVERIFY2(refreshed.result.ok(), qPrintable(refreshed.result.message));
+    QCOMPARE(refreshed.tracks.size(), 1);
+    const auto missing = presentRow(refreshed.tracks.first(), RowSurface::Library);
     QCOMPARE(missing.value(u"canPreview"_s), QVariant(false));
     QVERIFY(missing.value(u"previewPath"_s).toString().isEmpty());
 }
@@ -766,6 +834,131 @@ void LogicTest::settingsRoundTrip() {
     QCOMPARE(edited.readAll(), QByteArray("{broken"));
 }
 
+void LogicTest::startsWithDamagedSettings_data() {
+    QTest::addColumn<QByteArray>("lastGood");
+    QTest::newRow("last good") << QByteArray(R"({"appIconStyle":"neon"})");
+    QTest::newRow("defaults") << QByteArray{};
+}
+
+void LogicTest::startsWithDamagedSettings() {
+    QFETCH(QByteArray, lastGood);
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const Paths paths{temp.path(), temp.filePath(u"data"_s), temp.filePath(u"cache"_s),
+                      temp.filePath(u"staging"_s)};
+    const auto path = temp.filePath(u"settings.json"_s);
+    const auto copy = path + u".last-good"_s;
+    const QByteArray damaged("{\"libraryFolders\": [");
+    const auto writeBytes = [](const QString &filePath, const QByteArray &bytes) {
+        QFile file(filePath);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    QVERIFY(writeBytes(path, damaged));
+    if (!lastGood.isEmpty())
+        QVERIFY(writeBytes(copy, lastGood));
+
+    auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    Service service(paths, bus);
+    QVERIFY(service.start());
+    const auto unregister =
+        qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
+    const auto problem = service.property("SettingsProblem").toString();
+    QVERIFY(problem.contains(path));
+    QVERIFY(problem.contains(lastGood.isEmpty() ? u"started with default settings"_s
+                                                : u"loaded the last good copy"_s));
+    const auto preserved = QDir(temp.path()).entryList({u"settings.json.damaged-*"_s}, QDir::Files);
+    QCOMPARE(preserved.size(), 1);
+    const auto preservedPath = temp.filePath(preserved.first());
+    QVERIFY(problem.contains(preservedPath));
+    const auto read = [](const QString &filePath) {
+        QFile file(filePath);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    QCOMPARE(read(path), damaged);
+    QCOMPARE(read(preservedPath), damaged);
+    QCOMPARE(read(copy), lastGood);
+    QCOMPARE(service.property("AppIconStyle").toString(),
+             lastGood.isEmpty() ? u"plastic"_s : u"neon"_s);
+
+    QString revision;
+    service.GetSettings(revision);
+    QVERIFY(!service.UpdateSettings(revision, uR"({"appIconStyle":"drawing"})"_s).isEmpty());
+    QCOMPARE(service.property("SettingsProblem").toString(), QString{});
+    QCOMPARE(service.property("AppIconStyle").toString(), u"drawing"_s);
+    QVERIFY(read(path) != damaged);
+    QCOMPARE(read(path), read(copy));
+    QCOMPARE(read(preservedPath), damaged);
+}
+
+void LogicTest::keepsLastGoodAfterFlushFailure() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto path = temp.filePath(u"device.json"_s);
+    bool failFlush = false;
+    Settings settings(path, SettingsFile::DeviceState, [&](const QString &) -> Result {
+        return failFlush ? Result{u"Failed"_s, u"Injected flush failure"_s} : Result{};
+    });
+    const auto read = [](const QString &filePath) {
+        QFile file(filePath);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    QVERIFY(settings.saveDurable({{u"Serial"_s, u"before"_s}}).ok());
+    const auto lastGood = path + u".last-good"_s;
+    const auto good = read(lastGood);
+    QVERIFY(!good.isEmpty());
+    QCOMPARE(good, read(path));
+    failFlush = true;
+    const auto saved = settings.saveDurable({{u"Serial"_s, u"after"_s}});
+    QCOMPARE(saved.failure, DurableSaveFailure::Flush);
+    QVERIFY(read(path).contains("after"));
+    QVERIFY(settings.load().ok());
+    QCOMPARE(read(lastGood), good);
+    failFlush = false;
+    QVERIFY(settings.saveDurable(settings.value).ok());
+    QCOMPARE(read(lastGood), read(path));
+}
+
+void LogicTest::checksRecoveredDeviceMedia() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.filePath(u"mount"_s));
+    QVERIFY(root.mkpath(u"iPod_Control/Device"_s));
+    QVERIFY(root.mkpath(u"iPod_Control/Music/F00"_s));
+    QVERIFY(root.mkpath(u"iPod_Control/iTunes"_s));
+    QFile raw(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+    QVERIFY(raw.open(QIODevice::ReadOnly));
+    const auto bytes = raw.readAll();
+    const auto guid = parseIdentity(bytes).guid;
+    QVERIFY(!guid.isEmpty());
+    QCOMPARE(writeIdentityFiles(root.path(), bytes, parseIdentity(bytes, guid)), QString{});
+    GpodDatabase db;
+    QCOMPARE(db.open(root.path(), DatabaseMode::CreateNew, guid), QString{});
+    QFile track(temp.filePath(u"fixture.mp3"_s));
+    QVERIFY(track.open(QIODevice::WriteOnly));
+    QCOMPARE(track.write("placeholder media"), 17);
+    track.close();
+    TrackInput input;
+    input.mediaFile = track.fileName();
+    input.durationMs = 1000;
+    input.tags.title = u"Fixture track"_s;
+    input.tags.kind = MediaKind::Music;
+    const auto added = db.addTrack(input);
+    QCOMPARE(added.error, QString{});
+    QCOMPARE(db.write(), QString{});
+    const auto media = db.tracks().first().mediaPath;
+    db.close();
+    QVERIFY(recoveredDeviceChecksOut(root.path()));
+
+    QFile partial(media + u".iput-recovery-test.partial"_s);
+    QVERIFY(partial.open(QIODevice::WriteOnly));
+    partial.close();
+    QVERIFY(!recoveredDeviceChecksOut(root.path()));
+    QVERIFY(partial.remove());
+    QVERIFY(QFile::remove(media));
+    QVERIFY(!recoveredDeviceChecksOut(root.path()));
+}
+
 void LogicTest::deviceSettings() {
     QVERIFY(validDeviceSettings({{u"plugAction"_s, u"sync-eject"_s},
                                  {u"accent"_s, u"wheel"_s},
@@ -1106,6 +1299,262 @@ void LogicTest::libraryFolderVisibleBeforeScan() {
     QCOMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
     QCOMPARE(service.ListLibrary(u"folders"_s, {}).front().value(u"detail"_s).toString(),
              u"1 item"_s);
+}
+
+void LogicTest::reconcilesLibraryBeforeFirstSnapshot() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto music = dir.filePath(u"Music"_s);
+    const auto staging = music + u"/iPut"_s;
+    const auto removed = dir.filePath(u"removed"_s);
+    QVERIFY(QDir().mkpath(staging));
+    QVERIFY(QDir().mkpath(removed));
+    QByteArray error;
+    const auto original = music + u"/Original.mp3"_s;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s, original}, error),
+        error.constData());
+    QVERIFY(QFile::copy(original, staging + u"/Staged.mp3"_s));
+    const auto obsolete = removed + u"/Removed.mp3"_s;
+    QVERIFY(QFile::copy(original, obsolete));
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      staging};
+    QVERIFY(LibraryIndex(paths.library()).scanFolder(removed, FolderKind::Music));
+    QVERIFY(Settings(paths.config + u"/settings.json"_s)
+                .save({{u"libraryFolders"_s,
+                        QJsonArray{QJsonObject{{u"path"_s, music}, {u"kind"_s, u"music"_s}}}}})
+                .ok());
+    auto bus = QDBusConnection::sessionBus();
+    Service service(paths, bus);
+    QList<Rows> snapshots;
+    connect(&service, &Service::LibraryChanged, &service,
+            [&] { snapshots.append(service.ListLibrary(u"songs"_s, {})); });
+    QSignalSpy jobs(&service, &Service::JobAdded);
+    QVERIFY(service.start());
+    const auto unregister =
+        qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
+    QTRY_VERIFY(!snapshots.isEmpty() && !snapshots.last().isEmpty());
+    QCOMPARE(jobs.size(), 1);
+    QVERIFY(snapshots.first().isEmpty());
+    QCOMPARE(snapshots.last().size(), 1);
+    QCOMPARE(snapshots.last().first().value(u"title"_s).toString(), u"Original"_s);
+    const auto index = LibraryIndex(paths.library(), {}, {}, true).snapshot();
+    QVERIFY(index);
+    QVERIFY(!resolveStageSelection(*index, {obsolete}, true));
+    QVERIFY(QFile::exists(obsolete));
+    QCOMPARE(service.AddLibraryFolder(staging, u"all"_s), noObject());
+    QCOMPARE(service.AddLibraryFolder(staging + u"/nested"_s, u"all"_s), noObject());
+}
+
+void LogicTest::saveSurvivesConcurrentScan_data() {
+    QTest::addColumn<bool>("rejectIndex");
+    QTest::newRow("generation kept") << false;
+    QTest::newRow("file kept on index failure") << true;
+}
+
+void LogicTest::saveSurvivesConcurrentScan() {
+    QFETCH(bool, rejectIndex);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto library = dir.filePath(u"library"_s);
+    const auto staging = dir.filePath(u"stage"_s);
+    QVERIFY(QDir().mkpath(library));
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      staging};
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(StagingFolder(staging).initialize({guid, {}, {}}));
+    QVERIFY(QDir(staging).mkpath(u"Music"_s));
+    const auto track = u"Music/Track.mp3"_s;
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                 QDir(staging).filePath(track)},
+                                error),
+             error.constData());
+    QVERIFY(Settings(paths.deviceSettings(guid)).save({{u"name"_s, u"Test iPod"_s}}).ok());
+    QVERIFY(Settings(paths.deviceState(guid)).save({{u"StagingPath"_s, staging}}).ok());
+    QVERIFY(Settings(paths.config + u"/settings.json"_s)
+                .save({{u"libraryFolders"_s,
+                        QJsonArray{QJsonObject{{u"path"_s, library}, {u"kind"_s, u"music"_s}}}}})
+                .ok());
+    QVERIFY(LibraryIndex(paths.library()).scanFolder(library, FolderKind::Music));
+    QSemaphore continuation;
+    std::atomic_bool enumerated{false};
+    auto bus = QDBusConnection::sessionBus();
+    Service service(paths, bus,
+                    {.probe = rejectIndex ? std::function<ProbeResult(const QString &)>(
+                                                [](const QString &) { return ProbeResult{}; })
+                                          : std::function<ProbeResult(const QString &)>{},
+                     .afterEnumeration = [&] {
+                         enumerated = true;
+                         continuation.acquire();
+                     }});
+    const auto resume = qScopeGuard([&] { continuation.release(); });
+    QSignalSpy ready(&service, &Service::LibraryChanged);
+    QVERIFY(service.start());
+    const auto unregister =
+        qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
+    QTRY_VERIFY(!ready.isEmpty());
+    auto *device = qobject_cast<DeviceObject *>(
+        bus.objectRegisteredAt(QString::fromLatin1(iput::dbus::Devices) + guid));
+    QVERIFY(device);
+    QTRY_VERIFY(!device->property("ActiveJob").value<QDBusObjectPath>().path().isEmpty());
+    QTRY_COMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), noObject());
+    const auto scan = service.RescanLibrary();
+    QVERIFY(scan != noObject());
+    QTRY_VERIFY(enumerated.load());
+    const auto save = device->SaveToLibrary({track}, library);
+    auto *job = qobject_cast<JobObject *>(bus.objectRegisteredAt(save.path()));
+    QVERIFY(job);
+    QTRY_COMPARE(job->property("State").toString(), u"done"_s);
+    const auto indexed = LibraryIndex(paths.library(), {}, {}, true).items();
+    QVERIFY(indexed && indexed->size() == (rejectIndex ? 0 : 1));
+    QDirIterator files(library, {u"*.mp3"_s}, QDir::Files, QDirIterator::Subdirectories);
+    QVERIFY(files.hasNext());
+    const auto published = files.next();
+    QVERIFY(!files.hasNext());
+    if (rejectIndex) {
+        const auto message = job->property("Message").toString();
+        QVERIFY(message.contains(published));
+        QVERIFY(message.contains(u"next rescan"_s));
+    }
+    continuation.release();
+    auto *scanJob = qobject_cast<JobObject *>(bus.objectRegisteredAt(scan.path()));
+    QVERIFY(scanJob);
+    QTRY_COMPARE(scanJob->property("State").toString(), u"done"_s);
+    QVERIFY(QFile::exists(published));
+    QCOMPARE(service.ListLibrary(u"songs"_s, {}).size(), rejectIndex ? 0 : 1);
+}
+
+void LogicTest::snapshotBrowseWhileWorkersBlocked() {
+    const auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"staging"_s)};
+    const auto music = dir.filePath(u"source"_s);
+    QVERIFY(QDir().mkpath(music));
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                 QDir(music).filePath(u"Track.mp3"_s)},
+                                error),
+             error.constData());
+    QVERIFY(LibraryIndex(paths.library()).scanFolder(music, FolderKind::Music));
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(Settings(paths.deviceSettings(guid)).save({{u"name"_s, u"Test iPod"_s}}).ok());
+    QVERIFY(Settings(paths.config + u"/settings.json"_s)
+                .save({{u"libraryFolders"_s,
+                        QJsonArray{QJsonObject{{u"path"_s, music}, {u"kind"_s, u"music"_s}}}}})
+                .ok());
+
+    QSemaphore indexRelease, availabilityRelease;
+    std::atomic_bool onBus{false}, holdIndex{true}, holdAvailability{false}, rejectSnapshot{false};
+    std::atomic_int indexVisits{0}, availabilityVisits{0};
+    const auto busThread = QThread::currentThread();
+    Service service(paths, bus,
+                    {.available =
+                         [&](const QString &, const QString &) {
+                             if (QThread::currentThread() == busThread)
+                                 onBus.store(true);
+                             else if (holdAvailability.exchange(false)) {
+                                 ++availabilityVisits;
+                                 availabilityRelease.acquire();
+                             }
+                             return true;
+                         },
+                     .beginSnapshot =
+                         [&](QString *message) {
+                             if (QThread::currentThread() == busThread)
+                                 onBus.store(true);
+                             else if (holdIndex.exchange(false)) {
+                                 ++indexVisits;
+                                 indexRelease.acquire();
+                             }
+                             if (!rejectSnapshot.load())
+                                 return true;
+                             *message = u"Injected index read failure"_s;
+                             return false;
+                         }});
+    const auto release = qScopeGuard([&] {
+        indexRelease.release();
+        availabilityRelease.release();
+    });
+    QSignalSpy publication(&service, &Service::LibraryChanged);
+    QVERIFY(service.start());
+    const auto first =
+        QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"snapshot-first"_s);
+    const auto second =
+        QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"snapshot-second"_s);
+    const auto disconnect = qScopeGuard([] {
+        QDBusConnection::disconnectFromBus(u"snapshot-first"_s);
+        QDBusConnection::disconnectFromBus(u"snapshot-second"_s);
+    });
+    const auto root = u"/org/iput/IPut1"_s;
+    const auto device = root + u"/devices/"_s + guid;
+    const auto browse = u"BrowseLibrary"_s;
+    const auto rootIf = u"org.iput.IPut1"_s;
+    const auto deviceIf = u"org.iput.IPut1.Device1"_s;
+    const auto props = u"org.freedesktop.DBus.Properties"_s;
+    const auto call = [&](const QDBusConnection &client, const QString &path, const QString &iface,
+                          const QString &method, const QVariantList &args = {}) {
+        auto message = QDBusMessage::createMethodCall(bus.baseService(), path, iface, method);
+        message.setArguments(args);
+        return client.asyncCall(message);
+    };
+    QTRY_COMPARE(indexVisits.load(), 1);
+    QDBusPendingCallWatcher early(call(second, root, rootIf, browse, {u"songs"_s, QVariantMap{}}));
+    QTRY_VERIFY(early.isFinished());
+    QCOMPARE(early.reply().errorName(), u"org.iput.IPut1.Error.NotReady"_s);
+    QCOMPARE(early.reply().errorMessage(), u"The library is still loading"_s);
+    indexRelease.release();
+    QTRY_VERIFY(!publication.isEmpty());
+
+    holdAvailability.store(true);
+    const QVariantList page{u"songs"_s, QVariantMap{{u"limit"_s, 1u}}};
+    QDBusPendingCallWatcher trigger(call(first, root, rootIf, browse, page));
+    QTRY_COMPARE(availabilityVisits.load(), 1);
+    QTRY_VERIFY(trigger.isFinished());
+    QVERIFY2(!trigger.isError(), qPrintable(trigger.error().message()));
+    const auto oldRows = qdbus_cast<Rows>(trigger.reply().arguments().first());
+    QCOMPARE(oldRows.size(), 1);
+    holdIndex.store(true);
+    QDBusPendingCallWatcher stage(call(first, device, deviceIf, u"Stage"_s,
+                                       {QStringList{oldRows.first().value(u"id"_s).toString()}}));
+    QTRY_VERIFY(stage.isFinished());
+    QVERIFY2(!stage.isError(), qPrintable(stage.error().message()));
+    QTRY_COMPARE(indexVisits.load(), 2);
+    const auto jobPath = qvariant_cast<QDBusObjectPath>(stage.reply().arguments().first()).path();
+    auto *job = qobject_cast<JobObject *>(bus.objectRegisteredAt(jobPath));
+    QVERIFY(job);
+    QDBusPendingCallWatcher rootProperties(call(second, root, props, u"GetAll"_s, {rootIf}));
+    QDBusPendingCallWatcher deviceProperties(call(second, device, props, u"GetAll"_s, {deviceIf}));
+    QDBusPendingCallWatcher cached(call(second, root, rootIf, browse, page));
+    QDBusPendingCallWatcher cancel(call(second, jobPath, u"org.iput.IPut1.Job1"_s, u"Cancel"_s));
+    for (const auto watcher : {&rootProperties, &deviceProperties, &cached, &cancel}) {
+        QTRY_VERIFY(watcher->isFinished());
+        QVERIFY2(!watcher->isError(), qPrintable(watcher->error().message()));
+    }
+    QCOMPARE(qdbus_cast<Rows>(cached.reply().arguments().first()), oldRows);
+    QVERIFY(job->cancel->load());
+    QVERIFY(!onBus.load());
+    indexRelease.release();
+    availabilityRelease.release();
+    QTRY_COMPARE(job->property("State").toString(), u"cancelled"_s);
+
+    holdIndex.store(true);
+    rejectSnapshot.store(true);
+    const auto scanPath = service.RescanLibrary();
+    QVERIFY(scanPath != noObject());
+    auto *scan = qobject_cast<JobObject *>(bus.objectRegisteredAt(scanPath.path()));
+    QVERIFY(scan);
+    QTRY_COMPARE(indexVisits.load(), 3);
+    QDBusPendingCallWatcher duringFailure(call(second, root, rootIf, browse, page));
+    QTRY_VERIFY(duringFailure.isFinished());
+    QVERIFY2(!duringFailure.isError(), qPrintable(duringFailure.error().message()));
+    QCOMPARE(qdbus_cast<Rows>(duringFailure.reply().arguments().first()), oldRows);
+    indexRelease.release();
+    QTRY_COMPARE(scan->property("State").toString(), u"failed"_s);
+    QCOMPARE(scan->property("Message").toString(), u"Injected index read failure"_s);
 }
 
 void LogicTest::idle() {
