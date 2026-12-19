@@ -82,11 +82,18 @@ QByteArray sha256File(const QString &path) {
     return hash.result();
 }
 
-CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy) {
+CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
+                         int *publishError) {
+    if (publishError)
+        *publishError = 0;
     const QFileInfo target(dst);
-    if (src.contains(u'\0') || dst.contains(u'\0') || target.exists() || target.isSymLink() ||
-        !QFileInfo(src).isFile())
+    if (src.contains(u'\0') || dst.contains(u'\0') || !QFileInfo(src).isFile())
         return CopyResult::Failed;
+    if (target.exists() || target.isSymLink()) {
+        if (publishError)
+            *publishError = EEXIST;
+        return CopyResult::Failed;
+    }
     QTemporaryDir stage(target.absoluteDir().filePath(QStringLiteral(".iput-copy-XXXXXX")));
     if (!stage.isValid())
         return CopyResult::Failed;
@@ -103,7 +110,7 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy)
         !unchanged(before, after))
         return CopyResult::Failed;
     out.close();
-    return renameNewFile(out.fileName(), dst) ? result : CopyResult::Failed;
+    return renameNewFile(out.fileName(), dst, nullptr, publishError) ? result : CopyResult::Failed;
 }
 
 } // namespace iput::core

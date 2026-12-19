@@ -127,6 +127,16 @@ struct DeviceRequest {
 };
 
 using Report = std::function<void(const Progress &)>;
+
+class DeviceImportProgress {
+public:
+    DeviceImportProgress(uint total, Report report);
+    void next(const QString &title);
+
+private:
+    uint m_done = 0, m_total;
+    Report m_report;
+};
 using Work = std::function<WorkResult(const std::atomic_bool &, const Report &)>;
 using Done = std::function<void(WorkResult)>;
 

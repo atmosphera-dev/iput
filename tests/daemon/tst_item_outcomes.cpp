@@ -46,6 +46,21 @@ class ItemOutcomesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void importProgressKeepsCandidateOrder() {
+        QList<Progress> events;
+        const QStringList titles{u"First"_s, u"Second"_s, u"Third"_s};
+        DeviceImportProgress import(uint(titles.size()),
+                                    [&](const Progress &progress) { events.append(progress); });
+        for (const auto &title : titles)
+            import.next(title);
+        QCOMPARE(events.size(), titles.size());
+        for (qsizetype i = 0; i < events.size(); ++i) {
+            QCOMPARE(events[i].phase, BackgroundPhase::ImportDevice);
+            QCOMPARE(events[i].done, uint(i));
+            QCOMPARE(events[i].total, uint(titles.size()));
+            QCOMPARE(events[i].current, titles[i]);
+        }
+    }
     void classifiesPlaylistEvidence() {
         using enum PlaylistEntryEvidence;
         QCOMPARE(classifyPlaylistEntry(ReadableMember), PlaylistEntryClass::Member);

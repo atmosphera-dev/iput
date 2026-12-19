@@ -1019,6 +1019,16 @@ bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype 
     return imported + skipped == candidates;
 }
 
+DeviceImportProgress::DeviceImportProgress(uint total, Report report)
+    : m_total(total), m_report(std::move(report)) {}
+
+void DeviceImportProgress::next(const QString &title) {
+    Progress progress{title, m_done++, m_total};
+    progress.phase = BackgroundPhase::ImportDevice;
+    if (m_report)
+        m_report(progress);
+}
+
 Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                         const std::atomic_bool &cancel, bool import, const QString &backupPath,
                         const ReportScan &report, const Report &reportImport) {
@@ -1129,19 +1139,15 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         auto imported = stringSet(m_state.value.value(u"Imported"_s));
         auto candidates = m_plan.imports;
         candidates.removeIf([this](quint64 id) { return !supported(m_tracks.value(id)); });
-        uint processed = 0;
+        DeviceImportProgress importProgress(uint(candidates.size()), reportImport);
         qsizetype successful = 0;
+        StagingNameAllocator names(m_state.value.value(u"StagingPath"_s).toString());
         for (const auto id : candidates) {
             if (cancel.load())
                 return cancelled();
             const auto track = m_tracks.value(id);
             const auto title = stagingTitle(track.tags.title, track.mediaPath);
-            if (reportImport) {
-                Progress progress{title, processed, uint(candidates.size())};
-                progress.phase = BackgroundPhase::ImportDevice;
-                reportImport(progress);
-            }
-            ++processed;
+            importProgress.next(title);
             auto source =
                 backupPath.isEmpty()
                     ? track.mediaPath
@@ -1171,8 +1177,8 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                 }
             }
             if (relative.isEmpty()) {
-                const auto path = m_staging->importDeviceTrack(source, track.tags,
-                                                               source != track.mediaPath, &error);
+                const auto path = m_staging->importDeviceTrack(
+                    source, track.tags, source != track.mediaPath, &error, &names);
                 if (!path) {
                     if (const auto mounted = checkMount(request); !mounted.ok())
                         return mounted;
@@ -1449,6 +1455,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         conversion.value(u"renderNode"_s).toString(options.conversion.renderNode);
     options.conversion.cancel = &cancel;
     const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
+    StagingNameAllocator names(staging.path());
     const auto current = scanStaging(out, error);
     if (!current)
         return failed(error);
@@ -1496,7 +1503,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                 !row.isEmpty() && fraction)
                 report(conversionProgress(progress, row, *fraction));
         };
-        const auto relative = m_staging->stageFromLibrary(item, options, &error);
+        const auto relative = m_staging->stageFromLibrary(item, options, &error, &names);
         if (!relative) {
             if (cancel.load())
                 return cancelled();
@@ -1607,13 +1614,15 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             m_undo.erase(batch);
     } else if (operation == Operation::Save) {
         uint done = 0;
+        StagingNameAllocator names(QDir::cleanPath(request.argument));
         for (const auto &id : request.ids) {
             if (cancel.load()) {
                 result = cancelled();
                 break;
             }
             report({id, done, uint(request.ids.size())});
-            const auto saved = m_staging->saveToLibrary(id, request.argument, index, &error);
+            const auto saved =
+                m_staging->saveToLibrary(id, request.argument, index, &error, &names);
             if (saved)
                 out.libraryChanged = true;
             if (!saved || saved->libraryItemId.isEmpty()) {
@@ -1671,6 +1680,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
 Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel, const Report &report) {
     const QDir root(m_state.value.value(u"StagingPath"_s).toString());
+    StagingNameAllocator names(root.path());
     QString error;
     QStringList paths;
     if (request.operation == Operation::Edit) {
@@ -1715,8 +1725,9 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
         const auto previous = rewriteFingerprints(m_state, root, path);
         const auto change =
             request.edit
-                ? m_staging->editStagedItem(path, request.edit->edits, normalizeCoverArt, &error)
-                : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error);
+                ? m_staging->editStagedItem(path, request.edit->edits, normalizeCoverArt, &error,
+                                            &names)
+                : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error, &names);
         if (!change) {
             problems.append(path + u": "_s + error);
         } else {

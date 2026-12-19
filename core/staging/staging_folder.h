@@ -9,6 +9,7 @@
 #include "model/sync_types.h"
 
 #include <QUuid>
+#include <QHash>
 
 namespace iput::core {
 
@@ -71,6 +72,26 @@ struct StagedItemChange {
     QString oldArtist, artist;
 };
 
+class StagingNameAllocator {
+public:
+    using Lister = std::function<std::optional<QStringList>(const QString &, bool recursive)>;
+    explicit StagingNameAllocator(QString root, Lister lister = {});
+    bool load();
+    bool refresh(const QString &relative);
+    bool occupied(const QString &relative, const QString &except = {}) const;
+    QStringList filesIn(const QString &parent) const;
+    void reserve(const QString &relative);
+    void release(const QString &relative);
+
+private:
+    bool merge(const QString &parent, bool recursive);
+    QString m_root;
+    Lister m_lister;
+    QHash<QString, QSet<QString>> m_paths;
+    QHash<QString, QSet<QString>> m_children;
+    std::optional<bool> m_loaded;
+};
+
 // Call on a serialized worker. Undo tokens belong to this instance and expire at commit of sync.
 class StagingFolder {
 public:
@@ -100,32 +121,34 @@ public:
 
     // Successful add/import returns the relative staging path.
     std::optional<QString> stageFromLibrary(const LibraryItem &item, const StageOptions &options,
-                                            QString *error = nullptr) const;
+                                            QString *error = nullptr,
+                                            StagingNameAllocator *batch = nullptr) const;
     std::optional<StagedItemChange>
     cleanUpStagedItem(const QString &relativePath, const ArtistAliases &aliases,
                       const CoverNormalizer &normalizer = normalizeCoverArt,
-                      QString *error = nullptr) const;
+                      QString *error = nullptr, StagingNameAllocator *batch = nullptr) const;
     std::optional<StagedItemChange>
     editStagedItem(const QString &relativePath, const StagedItemEdits &edits,
-                   const CoverNormalizer &normalizer = normalizeCoverArt,
-                   QString *error = nullptr) const;
+                   const CoverNormalizer &normalizer = normalizeCoverArt, QString *error = nullptr,
+                   StagingNameAllocator *batch = nullptr) const;
     std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr);
     bool canUndoUnstage(const QUuid &token) const;
     bool undoUnstage(const QUuid &token, QString *error = nullptr);
     std::optional<SavedLibraryTrack> saveToLibrary(const QString &relativePath,
                                                    const QString &folder, const LibraryIndex &index,
-                                                   QString *error = nullptr) const;
+                                                   QString *error = nullptr,
+                                                   StagingNameAllocator *batch = nullptr) const;
     std::optional<QString> importDeviceTrack(const QString &sourcePath, TrackTags tags,
-                                             bool sourceIsBackup, QString *error = nullptr) const;
+                                             bool sourceIsBackup, QString *error = nullptr,
+                                             StagingNameAllocator *batch = nullptr) const;
 
 private:
     bool storeLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
                        bool replaceMounts, QString *error);
-    std::optional<StagedItemChange> rewriteStagedItem(const QString &relativePath,
-                                                      const ArtistAliases &aliases,
-                                                      const StagedItemEdits *edits,
-                                                      const CoverNormalizer &normalizer,
-                                                      QString *error) const;
+    std::optional<StagedItemChange>
+    rewriteStagedItem(const QString &relativePath, const ArtistAliases &aliases,
+                      const StagedItemEdits *edits, const CoverNormalizer &normalizer,
+                      QString *error, StagingNameAllocator *batch) const;
     struct RemovedFile {
         QString relativePath;
         QString trashPath;

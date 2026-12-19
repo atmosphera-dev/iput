@@ -13,6 +13,7 @@ QString cacheKey(const QByteArray &sourceSha256, const QString &recipeId);
 QByteArray sha256File(const QString &path);
 
 enum class CopyResult { Failed, Copied, Reflinked };
-CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false);
+CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false,
+                         int *publishError = nullptr);
 
 } // namespace iput::core
