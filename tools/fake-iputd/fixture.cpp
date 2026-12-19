@@ -3,6 +3,7 @@
 #include "fake_device_adaptor.h"
 #include "fake_root_adaptor.h"
 #include "device/battery.h"
+#include "media/probe_cache.h"
 #include "media/tag_writer.h"
 #include "presentation.h"
 #include "staging/media_kind.h"
@@ -178,6 +179,8 @@ void FakeDevice::seedStaging(const QString &state) {
             tags.artist = u"@HeleneOfficial"_s;
         auto row = trackRow(path, tags, sample.bytes, sample.seconds * 1000,
                             incomplete ? QString() : mockArt(QString::fromLatin1(sample.art)));
+        if (m_tracks.size() == 1)
+            m_service->applyPreviewFile(row, false);
         const auto itemState = QString::fromLatin1(sample.state);
         row.insert(u"state"_s, itemState);
         row.insert(u"synced"_s, itemState == u"none"_s);
@@ -192,6 +195,8 @@ void FakeDevice::seedStaging(const QString &state) {
         occupied.insert(path);
         auto row =
             trackRow(path, item.tags, item.sizeBytes, item.durationMs, m_service->artwork(item.id));
+        if (item.tags.title == u"Shadow of the Moon"_s)
+            m_service->applyPreviewFile(row, true);
         row.insert(u"libraryIds"_s, QStringList{item.id});
         row.insert(u"synced"_s, true);
         row.insert(u"state"_s, u"none"_s);
@@ -377,8 +382,10 @@ Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool
     for (auto &row : tracks) {
         const bool actual = stagedMedia(row);
         const auto assessment = actual ? assessTrack(row, aliases) : CleanupProposal{};
-        row.insert(u"title"_s,
-                   stagingTitle(row.value(u"title"_s).toString(), row.value(u"id"_s).toString()));
+        const auto previewPath = row.value(u"previewPath"_s).toString();
+        row.insert(u"title"_s, stagingTitle(row.value(u"title"_s).toString(),
+                                            previewPath.isEmpty() ? row.value(u"id"_s).toString()
+                                                                  : previewPath));
         row.insert(u"canCleanUp"_s, actual);
         row.insert(u"canEdit"_s, actual);
         row.insert(u"needsInfo"_s, assessment.needsInfo);
@@ -882,6 +889,35 @@ FakeService::FakeService(const QDBusConnection &bus, int retentionMs)
     seedLibrary();
 }
 
+bool FakeService::setPreviewFiles(const QString &audio, const QString &video) {
+    for (const auto &[kind, path] :
+         {std::pair{u"song"_s, audio}, std::pair{u"music-video"_s, video}}) {
+        if (path.isEmpty())
+            continue;
+        QVariantMap data{{u"kind"_s, kind}};
+        setPreviewMedia(data, QFileInfo(path).absoluteFilePath());
+        const auto source = data.value(u"previewPath"_s).toString();
+        if (source.isEmpty())
+            return false;
+        const auto tags = readTags(source).value_or(ReadTagsResult{}).tags;
+        data.insert(u"title"_s, tags.title.isEmpty() ? QFileInfo(source).fileName() : tags.title);
+        data.insert(u"artist"_s, tags.artist);
+        data.insert(u"sizeBytes"_s, quint64(QFileInfo(source).size()));
+        data.insert(u"durationMs"_s,
+                    quint64(qMax<qint64>(0, probeWithDefaultCache(source).durationMs)));
+        m_previews.insert(kind, data);
+    }
+    return true;
+}
+
+void FakeService::applyPreviewFile(QVariantMap &row, bool useFileTitle) const {
+    const auto data = m_previews.value(row.value(u"kind"_s).toString());
+    for (auto it = data.cbegin(); it != data.cend(); ++it) {
+        if (it.key() != u"title"_s || useFileTitle)
+            row.insert(it.key(), it.value());
+    }
+}
+
 void FakeService::seedLibrary() {
     m_settings.insert(
         u"libraryFolders"_s,
@@ -1146,7 +1182,9 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
     for (const auto &item : m_library.items) {
         if (item.kind == LibraryKind::Movie)
             continue;
-        const auto row = libraryTrackRow(item, item.available ? artwork(item.id) : QString());
+        auto row = libraryTrackRow(item, item.available ? artwork(item.id) : QString());
+        if (item.available && item.tags.title == u"Shadow of the Moon"_s)
+            applyPreviewFile(row, true);
         tracks.append(row);
         byPath.insert(item.path, row);
     }

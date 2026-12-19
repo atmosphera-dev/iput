@@ -15,6 +15,13 @@ int main(int argc, char **argv) {
         QStringLiteral("idle, syncing, backup, disconnected, null, or wizard"),
         QStringLiteral("state"), QStringLiteral("idle"));
     parser.addOption(mode);
+    const QCommandLineOption audio(QStringLiteral("preview-audio"),
+                                   QStringLiteral("Real audio file for the preview fixture"),
+                                   QStringLiteral("path"));
+    const QCommandLineOption video(QStringLiteral("preview-video"),
+                                   QStringLiteral("Real video file for the preview fixture"),
+                                   QStringLiteral("path"));
+    parser.addOptions({audio, video});
     parser.process(app);
     const auto state = parser.value(mode);
     if (state != "idle" && state != "syncing" && state != "backup" && state != "disconnected" &&
@@ -25,6 +32,10 @@ int main(int argc, char **argv) {
     qDBusRegisterMetaType<QList<QDBusObjectPath>>();
     auto bus = QDBusConnection::sessionBus();
     FakeService service(bus);
+    if (!service.setPreviewFiles(parser.value(audio), parser.value(video))) {
+        qCritical("fake-iputd: preview fixture is not a playable local file of the expected kind");
+        return 2;
+    }
     if (!bus.isConnected() || !service.start(state) || !bus.registerService(iput::dbus::Service)) {
         qCritical("fake-iputd: could not claim the session service");
         return 1;

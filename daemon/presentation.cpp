@@ -323,6 +323,16 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
                       : row.value(u"artist"_s, row.value(u"albumArtist"_s)).toString());
     result.insert(u"progress"_s, row.value(u"progress"_s, -1.0));
     result.insert(u"video"_s, kind == u"music-video"_s);
+    const auto previewPath = row.value(u"previewPath"_s).toString();
+    const bool canPreview = (kind == u"song"_s || kind == u"music-video"_s) &&
+                            state != u"offline"_s && state != u"missing"_s &&
+                            state != u"will-be-removed"_s && !previewPath.isEmpty() &&
+                            QFileInfo(previewPath).isFile();
+    result.insert(u"canPreview"_s, canPreview);
+    result.insert(u"previewPath"_s, canPreview ? previewPath : QString());
+    result.insert(u"videoResolution"_s, kind == u"music-video"_s
+                                            ? row.value(u"videoResolution"_s).toString()
+                                            : QString());
     result.insert(u"add"_s, state == u"none"_s);
     if (state == u"none"_s && !result.contains(u"stageIds"_s) && !row.contains(u"memberIds"_s))
         result.insert(u"stageIds"_s, QStringList{row.value(u"id"_s).toString()});
