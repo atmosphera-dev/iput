@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sync.h"
+#include "planner/planner.h"
 
 #include <QSet>
 #include <QtTest>
@@ -167,6 +168,7 @@ private slots:
     void mountChangeStopsAtPhaseBoundary();
     void playlistProjectsPlayableConfirmedMembers();
     void preservesUncertainPlaylistsExceptForPlannedRemovals();
+    void preservesPlaylistOrderAcrossUncertainRegionAndOrdinaryRemoval();
     void stagesOnlyNewIncompletePlaylists();
 };
 
@@ -220,6 +222,33 @@ void SyncTest::preservesUncertainPlaylistsExceptForPlannedRemovals() {
     QCOMPARE(f.db.publishedLists.value(92).trackIds, (QList<quint64>{1, 3}));
     QVERIFY(!f.db.publishedLists.contains(91));
     QVERIFY(!f.db.published.contains(2));
+}
+
+void SyncTest::preservesPlaylistOrderAcrossUncertainRegionAndOrdinaryRemoval() {
+    Fixture f;
+    const auto a = u"Music/Album/A.mp3"_s;
+    const auto b = u"Music/Readable/B.mp3"_s;
+    const auto c = u"Music/Readable/C.mp3"_s;
+    const auto path = u"Playlists/Test.m3u8"_s;
+    f.previous = {{a, {1, "a"}}, {b, {2, "b"}}, {c, {4, "c"}}};
+    f.staging = {{c, {"c", 10, 100}}};
+    f.db.rows.insert(4, FakeDatabase::track(4, u"/unchanged"_s));
+    f.db.lists.insert(93, {93, u"Original name"_s, {1, 2, 4}});
+    f.ops.previousPlaylists = {{path, 93}};
+    f.ops.playlists.insert(path, {u"Do not apply this name"_s, {c, a}});
+    const DeviceSnapshot device{
+        {{1, {u"/old"_s, "a"}}, {2, {u"/retired"_s, "b"}}, {4, {u"/unchanged"_s, "c"}}}, 100};
+    const QList<UncertainStagingRegion> regions{{u"Music/Album"_s, u"Link"_s}};
+    f.plan = planSync(f.previous, f.staging, device, regions);
+
+    QCOMPARE(f.plan.removes, QList<quint64>{2});
+    QVERIFY(f.run().ok());
+    QCOMPARE(f.db.publishedLists.value(93).trackIds, (QList<quint64>{1, 4}));
+    QCOMPARE(f.db.publishedLists.value(93).name, u"Original name"_s);
+    QVERIFY(f.db.published.contains(1));
+    QVERIFY(!f.db.published.contains(2));
+    QCOMPARE(f.saved.value(a).dbid, 1u);
+    QVERIFY(!f.saved.contains(b));
 }
 
 void SyncTest::exactOrdering() {

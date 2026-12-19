@@ -167,6 +167,7 @@ private:
     Result ensureStaging(const DeviceRequest &request);
     struct StagingScan {
         core::StagingSnapshot tracks;
+        core::StagingCoverage coverage;
         std::optional<QList<core::LibraryPlaylist>> playlists;
         QString playlistError;
         QSet<QString> uncertainPlaylists;
@@ -196,6 +197,7 @@ private:
     core::SyncPlan m_plan;
     core::LastSyncRecord m_previous;
     core::StagingSnapshot m_snapshot;
+    core::TypedFolderMounts m_observedMounts;
     QMap<quint64, core::DatabaseTrack> m_tracks;
     QMap<quint64, core::DatabasePlaylist> m_devicePlaylists;
     StagedPlaylists m_playlists;

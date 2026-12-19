@@ -199,11 +199,19 @@ void LogicTest::offlineRemovalSummary() {
     const DeviceRequest request{Operation::Refresh};
     const auto result = worker.run(request, std::atomic_bool{false}, [](const Progress &) {});
     QVERIFY2(result.result.ok(), qPrintable(result.result.message));
-    QCOMPARE(result.summaryRemovals, 2u);
+    QCOMPARE(result.summaryRemovals, 1u); // The deleted playlist is still counted.
+    QCOMPARE(result.properties.value(u"PendingRemoves"_s).toUInt(), 0u);
     QCOMPARE(result.tracks.size(), 1);
-    QCOMPARE(result.tracks.first().value(u"state"_s), u"will-be-removed"_s);
+    QCOMPARE(result.tracks.first().value(u"state"_s), u"added"_s);
     QCOMPARE(result.tracks.first().value(u"title"_s), u"missing"_s);
     QVERIFY(!presentRow(result.tracks.first()).value(u"canUndo"_s).toBool());
+    QVERIFY(result.problems.staging);
+    QCOMPARE(result.problems.staging->size(), 1);
+    const auto &problem = result.problems.staging->first();
+    QCOMPARE(problem.value(u"code"_s), u"UncertainStagingPath"_s);
+    QCOMPARE(problem.value(u"path"_s), u"Music"_s);
+    QCOMPARE(problem.value(u"reason"_s), u"The Music folder is missing"_s);
+    QCOMPARE(problem.value(u"count"_s).toUInt(), 1u);
     const auto listings = presentStagingRows(result.playlists, u"playlists"_s);
     QVERIFY(std::any_of(listings.cbegin(), listings.cend(), [&](const auto &row) {
         return row.value(u"id"_s) == removedList && row.value(u"state"_s) == u"will-be-removed"_s &&

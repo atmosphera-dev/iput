@@ -1,23 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "planner/planner.h"
+#include "library/local_scan.h"
 
 #include <QHash>
 #include <QSet>
+#include <algorithm>
 
 namespace iput::core {
 
+bool isUncertainStagingPath(const QString &path, const UncertainStagingRegions &regions) {
+    return std::ranges::any_of(
+        regions, [&](const auto &region) { return detail::pathAtOrBelow(path, region.path); });
+}
+
+QSet<quint64> confirmedStagingRemovals(const LastSyncRecord &lastSync,
+                                       const StagingSnapshot &staging,
+                                       const UncertainStagingRegions &regions) {
+    QSet<quint64> removals;
+    for (auto entry = lastSync.cbegin(); entry != lastSync.cend(); ++entry) {
+        if (!staging.contains(entry.key()) && !isUncertainStagingPath(entry.key(), regions))
+            removals.insert(entry->dbid);
+    }
+    return removals;
+}
+
+QList<SyncProblem> uncertainStagingProblems(const LastSyncRecord &lastSync,
+                                            const UncertainStagingRegions &regions) {
+    QList<SyncProblem> problems;
+    const auto keys = lastSync.keys();
+    for (const auto &region : regions) {
+        const auto protectedTracks = std::ranges::count_if(
+            keys, [&](const auto &path) { return detail::pathAtOrBelow(path, region.path); });
+        problems.append({SyncProblemKind::UncertainStagingPath, region.path, 0, region.reason,
+                         protectedTracks});
+    }
+    return problems;
+}
+
 SyncPlan planSync(const LastSyncRecord &lastSync, const StagingSnapshot &staging,
-                  const DeviceSnapshot &device) {
+                  const DeviceSnapshot &device, const UncertainStagingRegions &regions) {
     SyncPlan plan;
+    plan.uncertainRegions = regions;
+    plan.problems = uncertainStagingProblems(lastSync, regions);
     quint64 freeBytes = device.freeBytes;
     bool enoughSpace = true;
     QSet<quint64> recordedIds;
-    QSet<quint64> removedIds;
-    for (auto entry = lastSync.cbegin(); entry != lastSync.cend(); ++entry) {
+    const auto removedIds = confirmedStagingRemovals(lastSync, staging, regions);
+    for (auto entry = lastSync.cbegin(); entry != lastSync.cend(); ++entry)
         recordedIds.insert(entry->dbid);
-        if (!staging.contains(entry.key()))
-            removedIds.insert(entry->dbid);
-    }
 
     // Match unrecorded copies one-to-one, picking the lowest unused dbid first.
     QHash<QByteArray, QList<quint64>> availableCopies;
@@ -34,7 +64,7 @@ SyncPlan planSync(const LastSyncRecord &lastSync, const StagingSnapshot &staging
         const auto record = lastSync.constFind(path);
         const bool recorded = record != lastSync.cend();
         const quint64 dbid = recorded ? record->dbid : 0;
-        if (item->uncertain)
+        if (item->uncertain || (recorded && isUncertainStagingPath(path, regions)))
             continue;
         const auto track = recorded ? device.tracks.constFind(dbid) : device.tracks.cend();
         if (recorded && track == device.tracks.cend())

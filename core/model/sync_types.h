@@ -32,6 +32,12 @@ struct DeviceTrack {
 using LastSyncRecord = QMap<QString, LastSyncEntry>;
 using StagingSnapshot = QMap<QString, StagingItem>;
 
+struct UncertainStagingRegion {
+    QString path;
+    QString reason;
+};
+using UncertainStagingRegions = QList<UncertainStagingRegion>;
+
 struct DeviceSnapshot {
     QMap<quint64, DeviceTrack> tracks;
     quint64 freeBytes = 0;
@@ -43,6 +49,7 @@ enum class SyncProblemKind {
     MissingDeviceFile,
     NeedsConversion,
     NotEnoughDeviceSpace,
+    UncertainStagingPath,
 };
 
 struct SyncProblem {
@@ -50,6 +57,7 @@ struct SyncProblem {
     QString path;
     quint64 dbid = 0;
     QString detail;
+    qsizetype protectedTracks = 0;
 };
 
 struct SyncPlan {
@@ -59,6 +67,7 @@ struct SyncPlan {
     QList<quint64> imports; // Device-only tracks to copy to staging as not in library.
     QList<SyncProblem> problems;
     QMap<QString, quint64> unchanged; // Carry these associations into the next record.
+    UncertainStagingRegions uncertainRegions;
 };
 
 } // namespace iput::core

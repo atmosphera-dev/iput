@@ -2,7 +2,9 @@
 #pragma once
 
 #include "model/item_outcome.h"
+#include "model/sync_types.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QStringList>
@@ -13,6 +15,48 @@ namespace iput::core::detail {
 
 inline bool pathAtOrBelow(const QString &path, const QString &prefix) {
     return path == prefix || path.startsWith(prefix + u'/');
+}
+
+inline QString localScanError(const std::error_code &error) {
+    return QString::fromLocal8Bit(error.message().c_str());
+}
+
+inline UncertainStagingRegion symlinkRegion(const QString &relative) {
+    using namespace Qt::StringLiterals;
+    return {relative,
+            u"%1 is a link; iPut does not follow links in the iPod folder"_s.arg(relative)};
+}
+
+// Visit each directory separately so a failed listing does not drop its readable siblings.
+inline QStringList listCoveredLocalFiles(const QDir &root, const QString &relative,
+                                         UncertainStagingRegions &regions) {
+    namespace fs = std::filesystem;
+    QStringList pending{relative}, files;
+    while (!pending.isEmpty()) {
+        const auto dir = pending.takeLast();
+        std::error_code error;
+        for (fs::directory_iterator it(QFile::encodeName(root.filePath(dir)).constData(), error),
+             end;
+             !error && it != end; it.increment(error)) {
+            const auto child = root.relativeFilePath(QFile::decodeName(it->path().c_str()));
+            std::error_code statusError;
+            const auto status = it->symlink_status(statusError);
+            if (statusError)
+                regions.append({child, localScanError(statusError)});
+            else if (fs::is_symlink(status))
+                regions.append(symlinkRegion(child));
+            else if (!it->path().filename().native().starts_with('.')) {
+                if (fs::is_directory(status))
+                    pending.append(child);
+                else if (fs::is_regular_file(status))
+                    files.append(root.filePath(child));
+            }
+        }
+        if (error)
+            regions.append({dir, localScanError(error)});
+    }
+    files.sort();
+    return files;
 }
 
 inline QStringList scanLocalPaths(const QString &root, ItemOutcomes &outcomes) {

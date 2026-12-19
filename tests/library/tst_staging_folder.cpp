@@ -177,6 +177,112 @@ private slots:
         QVERIFY(progress.last().currentItem.isEmpty());
     }
 
+    void uncertainMediaPathsDoNotAuthorizeRemovals_data() {
+        QTest::addColumn<QString>("scenario");
+        QTest::newRow("album-link") << u"album-link"_s;
+        QTest::newRow("link-loop") << u"link-loop"_s;
+        QTest::newRow("missing-typed-folder") << u"missing-typed-folder"_s;
+        QTest::newRow("unreadable-album") << u"unreadable-album"_s;
+        QTest::newRow("readable-album") << u"readable-album"_s;
+    }
+
+    void uncertainMediaPathsDoNotAuthorizeRemovals() {
+        QFETCH(QString, scenario);
+        const QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QDir root(temp.filePath(u"staging"_s));
+        StagingFolder staging(root.path(), {{fakeProbe, fakeTags}, {}});
+        QVERIFY(staging.initialize(device));
+        const auto album = u"Music/Album"_s;
+        const auto recorded = album + u"/Old.mp3"_s;
+        const auto other =
+            scenario == u"missing-typed-folder" ? u"Music Videos/New.mp4"_s : u"Music/New.mp3"_s;
+        QVERIFY(root.mkpath(album));
+        QVERIFY(root.mkpath(u"Music Videos"_s));
+        QVERIFY(writeFile(root.filePath(recorded), "original"));
+        QVERIFY(writeFile(root.filePath(other), "new"));
+        const LastSyncRecord previous{{recorded, {1, sha256File(root.filePath(recorded))}}};
+        QVERIFY(staging.writeLastSync(previous));
+        const DeviceSnapshot snapshot{{{1, {u"/device/old"_s, "original"}}}, 1024};
+
+        if (scenario == u"album-link") {
+            const auto moved = temp.filePath(u"moved"_s);
+            QVERIFY(root.rename(album, moved));
+            QVERIFY(QFile::link(moved, root.filePath(album)));
+        } else if (scenario == u"link-loop") {
+            QVERIFY(QFile::remove(root.filePath(recorded)));
+            QVERIFY(root.rmdir(album));
+            QVERIFY(QFile::link(root.filePath(album), root.filePath(album)));
+        } else if (scenario == u"missing-typed-folder") {
+            QVERIFY(root.rename(u"Music"_s, temp.filePath(u"moved"_s)));
+        } else if (scenario == u"unreadable-album") {
+            QVERIFY(QFile::setPermissions(root.filePath(album), {}));
+        } else {
+            QVERIFY(QFile::remove(root.filePath(recorded)));
+        }
+        const auto restorePermissions = qScopeGuard([&] {
+            if (scenario == u"unreadable-album")
+                QFile::setPermissions(root.filePath(album),
+                                      QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        });
+
+        QString error;
+        StagingCoverage coverage;
+        const auto scanned = staging.scan(&error, {}, nullptr, &coverage);
+        QVERIFY2(scanned, qPrintable(error));
+        QVERIFY(scanned->contains(other));
+        QVERIFY(!scanned->contains(recorded));
+        const auto plan = planSync(previous, *scanned, snapshot, coverage.uncertain);
+        if (scenario != u"missing-typed-folder")
+            QCOMPARE(plan.adds, QList<QString>{other});
+        if (scenario == u"readable-album") {
+            QCOMPARE(plan.removes, QList<quint64>{1});
+            QVERIFY(plan.problems.isEmpty());
+            return;
+        }
+        QVERIFY(plan.removes.isEmpty());
+        QCOMPARE(coverage.uncertain.size(), 1);
+        QCOMPARE(coverage.uncertain.first().path,
+                 scenario == u"missing-typed-folder" ? u"Music"_s : album);
+        if (scenario == u"album-link" || scenario == u"link-loop")
+            QCOMPARE(coverage.uncertain.first().reason,
+                     u"Music/Album is a link; iPut does not follow links in the iPod folder"_s);
+        else if (scenario == u"missing-typed-folder")
+            QCOMPARE(coverage.uncertain.first().reason, u"The Music folder is missing"_s);
+        else
+            QVERIFY(!coverage.uncertain.first().reason.isEmpty());
+        QCOMPARE(plan.problems.first().kind, SyncProblemKind::UncertainStagingPath);
+        QCOMPARE(plan.problems.first().protectedTracks, 1);
+    }
+
+    void successiveSyncsKeepMountProtection() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.path());
+        StagingFolder staging(root.path());
+        QVERIFY(staging.initialize(device));
+        const auto music = u"Music"_s;
+        const auto song = u"Music/Song.mp3"_s;
+        QVERIFY(root.mkdir(music));
+        const LastSyncRecord record{{song, {17, "old"}}};
+        const DeviceSnapshot deviceSnapshot{{{17, {u"/device/Song.mp3"_s, "old"}}}, 1024};
+        QVERIFY(staging.writeLastSync(record, nullptr, {{music, true}}));
+
+        for (int sync = 0; sync < 2; ++sync) {
+            StagingCoverage observed;
+            const auto tracks = staging.scan(nullptr, {}, nullptr, &observed);
+            QVERIFY(tracks);
+            QCOMPARE(observed.uncertain.size(), 1);
+            QCOMPARE(observed.uncertain.first().reason,
+                     u"The Music folder was on another drive that is not mounted"_s);
+            QVERIFY(!observed.observedMounts.contains(music));
+            QVERIFY(
+                planSync(record, *tracks, deviceSnapshot, observed.uncertain).removes.isEmpty());
+            QVERIFY(staging.writeLastSync(record, nullptr, observed.observedMounts));
+            QCOMPARE(staging.readLastSync()->value(song).dbid, 17u);
+        }
+    }
+
     void stageAndSaveWithoutSourceEdits() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

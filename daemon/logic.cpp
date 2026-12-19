@@ -172,6 +172,8 @@ QString problemCode(core::SyncProblemKind kind) {
         return u"NeedsConversion"_s;
     case NotEnoughDeviceSpace:
         return u"NotEnoughDeviceSpace"_s;
+    case UncertainStagingPath:
+        return u"UncertainStagingPath"_s;
     }
     return {};
 }
@@ -179,6 +181,8 @@ QString problemCode(core::SyncProblemKind kind) {
 Rows problemRows(const core::SyncPlan &plan, bool hasIdentity) {
     QMap<QString, QVariantMap> grouped;
     for (const auto &problem : plan.problems) {
+        if (problem.kind == core::SyncProblemKind::UncertainStagingPath)
+            continue; // Staging scan owns these rows, even in jobs without a plan.
         const auto code = problemCode(problem.kind);
         auto &row = grouped[code];
         row[u"code"_s] = code;
@@ -323,7 +327,9 @@ PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, 
 
 bool hasUnreadableStagingItems(const QList<QVariantMap> &problems) {
     return std::any_of(problems.cbegin(), problems.cend(), [](const auto &problem) {
-        return problem.value(u"code"_s).toString() == u"UnreadableStagingItem"_s;
+        const auto code = problem.value(u"code"_s).toString();
+        return code == u"UnreadableStagingItem"_s ||
+               code == problemCode(core::SyncProblemKind::UncertainStagingPath);
     });
 }
 

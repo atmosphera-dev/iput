@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sync.h"
 #include "library/m3u8.h"
+#include "planner/planner.h"
 
 #include <QSet>
 #include <algorithm>
@@ -15,14 +16,16 @@ PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers) {
     return existing ? PlaylistStageDecision::Preserve : PlaylistStageDecision::WritePartial;
 }
 
-QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist,
-                                     const StagingSnapshot &staging) {
+QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist, const StagingSnapshot &staging,
+                                     const UncertainStagingRegions &regions) {
     QStringList uncertain;
     for (const auto &path : playlist.members) {
         const auto item = staging.constFind(path);
-        const auto evidence = item == staging.cend() ? PlaylistEntryEvidence::Unsupported
-                              : item->uncertain      ? PlaylistEntryEvidence::Unreadable
-                                                     : PlaylistEntryEvidence::ReadableMember;
+        const auto evidence = isUncertainStagingPath(path, regions)
+                                  ? PlaylistEntryEvidence::Unavailable
+                              : item == staging.cend() ? PlaylistEntryEvidence::Unsupported
+                              : item->uncertain        ? PlaylistEntryEvidence::Unreadable
+                                                       : PlaylistEntryEvidence::ReadableMember;
         if (classifyPlaylistEntry(evidence) == PlaylistEntryClass::Uncertain)
             uncertain.append(path);
     }
@@ -34,7 +37,7 @@ LastSyncRecord nextRecord(const SyncPlan &plan, const StagingSnapshot &staging,
                           const LastSyncRecord &previous) {
     auto record = previous;
     for (auto it = record.begin(); it != record.end();) {
-        if (!staging.contains(it.key()))
+        if (!staging.contains(it.key()) && !isUncertainStagingPath(it.key(), plan.uncertainRegions))
             it = record.erase(it);
         else
             ++it;
@@ -142,7 +145,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         return {u"Failed"_s, error};
     auto uncertain = ops.uncertainPlaylists;
     for (auto it = ops.playlists.cbegin(); it != ops.playlists.cend(); ++it) {
-        if (!uncertainPlaylistMembers(it.value(), staging).isEmpty())
+        if (!uncertainPlaylistMembers(it.value(), staging, plan.uncertainRegions).isEmpty())
             uncertain.insert(it.key());
     }
     auto record = nextRecord(plan, staging, previous);

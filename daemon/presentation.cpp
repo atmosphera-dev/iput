@@ -17,6 +17,19 @@
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
 
+Rows uncertainStagingRows(const QList<core::SyncProblem> &problems) {
+    Rows rows;
+    for (const auto &problem : problems) {
+        rows.append({{u"code"_s, problemCode(problem.kind)},
+                     {u"path"_s, problem.path},
+                     {u"reason"_s, problem.detail},
+                     {u"items"_s, QStringList{problem.path}},
+                     {u"detail"_s, problem.detail},
+                     {u"count"_s, uint(problem.protectedTracks)}});
+    }
+    return rows;
+}
+
 Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code) {
     Rows rows;
     for (const auto &item : outcomes.skipped) {

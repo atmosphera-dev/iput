@@ -141,25 +141,15 @@ QJsonObject savePlaylistIds(QJsonObject state, const PlaylistIds &ids) {
     return state;
 }
 
-uint summaryRemovals(const LastSyncRecord &previous, const StagingSnapshot &snapshot,
-                     const PlaylistIds &ids, const StagedPlaylists &staged, const SyncPlan *plan,
+uint summaryRemovals(uint trackRemovals, const PlaylistIds &ids, const StagedPlaylists &staged,
+                     const QSet<QString> &uncertainPlaylists, bool hasPlan,
                      const QMap<quint64, DatabasePlaylist> &deviceLists) {
-    uint count = 0;
-    if (plan) {
-        count = uint(plan->removes.size());
-    } else {
-        QSet<quint64> pending;
-        for (auto it = previous.cbegin(); it != previous.cend(); ++it) {
-            if (!snapshot.contains(it.key()))
-                pending.insert(it->dbid);
-        }
-        count = uint(pending.size());
-    }
+    uint count = trackRemovals;
     for (auto it = ids.cbegin(); it != ids.cend(); ++it) {
-        if (staged.contains(it.key()))
+        if (staged.contains(it.key()) || uncertainPlaylists.contains(it.key()))
             continue;
         const auto list = deviceLists.value(it.value());
-        if (!plan || (list.id && !list.master && !list.special))
+        if (!hasPlan || (list.id && !list.master && !list.special))
             ++count;
     }
     return count;
@@ -1037,7 +1027,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         progress.observedProperties = observed;
         reportImport(progress);
     }
-    m_plan = planSync(m_previous, m_snapshot, device);
+    m_plan = planSync(m_previous, m_snapshot, device, scan->coverage.uncertain);
     if (import) {
         // Sync and Restore still import for their own workflows, but only Prepare
         // owns the persistent problems. Publish only what actually committed.
@@ -1158,7 +1148,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
             if (!scan)
                 return failed(error);
             m_snapshot = std::move(scan->tracks);
-            m_plan = planSync(m_previous, m_snapshot, device);
+            m_plan = planSync(m_previous, m_snapshot, device, scan->coverage.uncertain);
         }
     }
     out.problems.plan = problemRows(m_plan, m_identity.hasFireWireGuid());
@@ -1172,16 +1162,21 @@ std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, 
                                                                const ReportScan &report,
                                                                bool requireReadablePlaylists) {
     ItemOutcomes mediaProblems, playlistProblems, entrySkips;
-    auto tracks = m_staging->scan(&error, report, &mediaProblems);
+    StagingScan scan;
+    auto tracks = m_staging->scan(&error, report, &mediaProblems, &scan.coverage);
     if (!tracks)
         return std::nullopt;
-    StagingScan scan{std::move(*tracks)};
+    scan.tracks = std::move(*tracks);
     scan.playlists = m_staging->scanPlaylists(&scan.playlistError, &playlistProblems, &entrySkips,
-                                              requireReadablePlaylists);
+                                              requireReadablePlaylists, &scan.coverage.uncertain);
     if (!scan.playlists)
         return scan; // An incomplete scan can't replace the whole staging category.
     for (const auto &problem : playlistProblems.skipped)
         scan.uncertainPlaylists.insert(problem.id);
+    for (const auto &path : playlistIds(m_state.value).keys()) {
+        if (isUncertainStagingPath(path, scan.coverage.uncertain))
+            scan.uncertainPlaylists.insert(path);
+    }
     mediaProblems.skipped.append(playlistProblems.skipped);
     const QDir dir(m_state.value.value(u"StagingPath"_s).toString());
     for (const auto &list : *scan.playlists) {
@@ -1189,14 +1184,20 @@ std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, 
         StagedPlaylist staged;
         for (const auto &entry : list.content.entries)
             staged.members.append(dir.relativeFilePath(QDir::cleanPath(entry.localPath)));
-        for (const auto &member : uncertainPlaylistMembers(staged, scan.tracks)) {
+        for (const auto &member :
+             uncertainPlaylistMembers(staged, scan.tracks, scan.coverage.uncertain)) {
             scan.uncertainPlaylists.insert(path);
             mediaProblems.skip(path, list.path, QFileInfo(list.path).completeBaseName(),
                                u"Unreadable playlist member: %1"_s.arg(member));
         }
     }
-    out.problems.staging = outcomeRows(mediaProblems, u"UnreadableStagingItem"_s) +
-                           outcomeRows(entrySkips, u"PlaylistEntrySkipped"_s);
+    const auto record = m_staging->readLastSync(&error);
+    if (!record)
+        return std::nullopt;
+    out.problems.staging =
+        uncertainStagingRows(uncertainStagingProblems(*record, scan.coverage.uncertain)) +
+        outcomeRows(mediaProblems, u"UnreadableStagingItem"_s) +
+        outcomeRows(entrySkips, u"PlaylistEntrySkipped"_s);
     return scan;
 }
 
@@ -1204,12 +1205,16 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
     if (!scan.playlists)
         return failed(scan.playlistError);
     m_uncertainPlaylists = scan.uncertainPlaylists;
+    m_observedMounts = scan.coverage.observedMounts;
     const QDir dir(m_state.value.value(u"StagingPath"_s).toString());
     const auto imported = stringSet(m_state.value.value(u"Imported"_s));
     const auto links = m_state.value.value(u"LibraryLinks"_s).toObject();
     const auto libraryIds = reverseStagingLinks(m_state.value);
     QMap<QString, QVariantMap> byPath;
     const auto tracks = m_snapshot;
+    const auto removals =
+        out.hasPlan() ? QSet<quint64>(m_plan.removes.cbegin(), m_plan.removes.cend())
+                      : confirmedStagingRemovals(m_previous, tracks, scan.coverage.uncertain);
     for (auto it = tracks.begin(); it != tracks.end(); ++it) {
         const auto absolute = dir.filePath(it.key());
         auto read = readTags(absolute).value_or(ReadTagsResult{});
@@ -1223,12 +1228,16 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
         if (it->filePresent)
             setPreviewMedia(row, absolute, m_mount);
         const bool eligible = playableStagingTrack(*it);
+        const bool protectedTrack = m_previous.contains(it.key()) &&
+                                    isUncertainStagingPath(it.key(), scan.coverage.uncertain);
         row.insert(u"needsInfo"_s, assessment.needsInfo);
         row.insert(u"needsInfoReason"_s, assessment.needsInfoReason);
         row.insert(u"needsInfoLabel"_s, needsInfoLabel(assessment.infoIssues));
         row.insert(u"canCleanUp"_s, true);
         row.insert(u"canEdit"_s, true);
-        if (!eligible) {
+        if (protectedTrack) {
+            row[u"state"_s] = u"added"_s;
+        } else if (!eligible) {
             row[u"state"_s] = u"needs-conversion"_s;
             row[u"reason"_s] = it->conversionReason;
         } else if (out.hasPlan() ? m_plan.adds.contains(it.key())
@@ -1244,10 +1253,11 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
                    verifiedLinks(libraryIds.value(it.key()), links, it->fingerprint));
         row.insert(u"stageEligible"_s, eligible);
         row.insert(u"synced"_s,
-                   eligible && (out.hasPlan() ? m_plan.unchanged.contains(it.key())
-                                              : m_previous.contains(it.key()) &&
-                                                    m_previous.value(it.key()).fingerprint ==
-                                                        it->fingerprint));
+                   protectedTrack ||
+                       (eligible && (out.hasPlan() ? m_plan.unchanged.contains(it.key())
+                                                   : m_previous.contains(it.key()) &&
+                                                         m_previous.value(it.key()).fingerprint ==
+                                                             it->fingerprint)));
         byPath.insert(absolute, row);
         out.tracks.append(row);
     }
@@ -1263,7 +1273,8 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
                                                      })));
     }
     for (auto it = m_previous.cbegin(); it != m_previous.cend(); ++it) {
-        if (out.hasPlan() ? !m_plan.removes.contains(it->dbid) : tracks.contains(it.key()))
+        const bool protectedTrack = isUncertainStagingPath(it.key(), scan.coverage.uncertain);
+        if (tracks.contains(it.key()) || (!protectedTrack && !removals.contains(it->dbid)))
             continue;
         const auto kind = mediaKindForStagingPath(it.key());
         if (!kind)
@@ -1278,8 +1289,11 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
                 : QString();
         auto row = trackRow(it.key(), track.tags, quint64(std::max<qint64>(0, track.sizeBytes)),
                             quint64(std::max<qint64>(0, track.durationMs)), artwork);
-        row.insert(u"state"_s, u"will-be-removed"_s);
-        row.insert(u"undoToken"_s, undoForPath(it.key()));
+        row.insert(u"state"_s, protectedTrack ? u"added"_s : u"will-be-removed"_s);
+        if (protectedTrack)
+            row.insert(u"synced"_s, true);
+        else
+            row.insert(u"undoToken"_s, undoForPath(it.key()));
         out.tracks.append(row);
     }
     out.playlists = playlistRows(*scan.playlists, byPath, dir, false);
@@ -1333,8 +1347,9 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
                               {u"memberIds"_s, QStringList{}},
                               {u"undoToken"_s, undoForPath(it.key())}});
     }
-    out.summaryRemovals = summaryRemovals(m_previous, m_snapshot, ids, m_playlists,
-                                          out.hasPlan() ? &m_plan : nullptr, m_devicePlaylists);
+    out.properties.insert(u"PendingRemoves"_s, uint(removals.size()));
+    out.summaryRemovals = summaryRemovals(uint(removals.size()), ids, m_playlists,
+                                          m_uncertainPlaylists, out.hasPlan(), m_devicePlaylists);
     out.stagingChanged = true;
     return {};
 }
@@ -1847,7 +1862,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         if (!mount.flush())
             return failed(u"Cannot flush iPod writes"_s);
         QString error;
-        if (!m_staging->writeLastSync(record, &error))
+        if (!m_staging->writeLastSync(record, &error, m_observedMounts))
             return failed(error);
         m_previous = record;
         m_undo.clear();

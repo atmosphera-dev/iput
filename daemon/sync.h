@@ -18,7 +18,8 @@ using PlaylistIds = QMap<QString, quint64>;
 enum class PlaylistStageDecision { Write, WritePartial, Preserve };
 PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers);
 QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist,
-                                     const core::StagingSnapshot &staging);
+                                     const core::StagingSnapshot &staging,
+                                     const core::UncertainStagingRegions &regions = {});
 enum class CopyEvent { Copying, Added };
 
 struct SyncOperations {

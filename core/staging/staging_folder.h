@@ -46,6 +46,13 @@ struct ScanProgress {
 };
 using ReportScan = std::function<void(const ScanProgress &)>;
 
+using TypedFolderMounts = QMap<QString, bool>;
+
+struct StagingCoverage {
+    UncertainStagingRegions uncertain;
+    TypedFolderMounts observedMounts;
+};
+
 struct SavedLibraryTrack {
     QString absolutePath;
     QString libraryItemId; // Empty if publication succeeded but indexing failed (error explains).
@@ -74,13 +81,15 @@ public:
     bool initialize(const StagingDevice &device, QString *error = nullptr) const;
     std::optional<StagingDevice> readDevice(QString *error = nullptr) const;
     std::optional<LastSyncRecord> readLastSync(QString *error = nullptr) const;
-    bool writeLastSync(const LastSyncRecord &record, QString *error = nullptr);
+    bool writeLastSync(const LastSyncRecord &record, QString *error = nullptr,
+                       const TypedFolderMounts &observedMounts = {});
     std::optional<StagingSnapshot> scan(QString *error = nullptr, const ReportScan &progress = {},
-                                        ItemOutcomes *outcomes = nullptr) const;
-    std::optional<QList<LibraryPlaylist>> scanPlaylists(QString *error = nullptr,
-                                                        ItemOutcomes *outcomes = nullptr,
-                                                        ItemOutcomes *entrySkips = nullptr,
-                                                        bool requireReadable = false) const;
+                                        ItemOutcomes *outcomes = nullptr,
+                                        StagingCoverage *coverage = nullptr) const;
+    std::optional<QList<LibraryPlaylist>>
+    scanPlaylists(QString *error = nullptr, ItemOutcomes *outcomes = nullptr,
+                  ItemOutcomes *entrySkips = nullptr, bool requireReadable = false,
+                  UncertainStagingRegions *regions = nullptr) const;
     std::optional<QString> stagePlaylist(const QString &name, const QStringList &members,
                                          const QString &replace = {},
                                          QString *error = nullptr) const;

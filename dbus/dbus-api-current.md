@@ -298,9 +298,16 @@ Problem keys: `code` (s), `count` (u), `items` (as, staging IDs where applicable
 `DeviceIdentityMissing`. Plan problems last until the next plan. Prepare, Sync,
 and Restore failures last until that operation runs again.
 
-`UnreadableStagingItem` and `PlaylistEntrySkipped` last until the next staging
-scan. `ImportSkipped` rows are updated by Prepare, survive daemon restart, and
-clear as the corresponding tracks are imported. These codes and the library's
+`UncertainStagingPath`, `UnreadableStagingItem` and `PlaylistEntrySkipped` last
+until the next staging scan. `UncertainStagingPath` is non-blocking and sets
+`RecoveryAction` to `retry-prepare`. Each row has the staging-relative region
+prefix in `path` and `items`, the explanation in `reason` and `detail`, and the
+number of recorded tracks protected by the region in `count`. Protected tracks
+are not updates or removals: they do not count toward `PendingRemoves` or
+`PlanSummary`, and their staging rows show `added`. A playlist with an uncertain member keeps its name,
+membership and order except for tracks ordinarily removed in that sync.
+`ImportSkipped` rows are updated by Prepare, survive daemon restart, and
+clear as the corresponding tracks are imported. The skip codes and the library's
 `LibraryScanSkipped` report one item per row and include `title`, `path`, and
 `reason` (s). `reason` is the bare reason; `detail` includes the title when present.
 `items` identifies the affected item (device DBID, item ID, or path).

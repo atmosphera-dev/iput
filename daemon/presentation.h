@@ -16,6 +16,7 @@ struct BatteryReading;
 namespace iput::daemon {
 
 Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code);
+Rows uncertainStagingRows(const QList<core::SyncProblem> &problems);
 enum class OutcomeDetailDestination { Problems, Message };
 Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qsizetype successful,
                      OutcomeDetailDestination details, const QString &summary = {});

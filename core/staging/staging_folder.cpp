@@ -10,6 +10,7 @@
 #include "media/primary_stream.h"
 #include "media/probe.h"
 #include "media/probe_cache.h"
+#include "planner/planner.h"
 #include "staging/media_kind.h"
 #include "staging/staging_path.h"
 
@@ -23,6 +24,9 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
+#include <algorithm>
+#include <cerrno>
+#include <sys/stat.h>
 #include <utility>
 
 namespace iput::core {
@@ -33,6 +37,9 @@ using namespace Qt::StringLiterals;
 
 constexpr auto stateSchema = "CREATE TABLE IF NOT EXISTS last_sync (path TEXT PRIMARY KEY, "
                              "dbid TEXT NOT NULL, fingerprint BLOB NOT NULL)";
+constexpr auto mountSchema =
+    "CREATE TABLE IF NOT EXISTS last_sync_mounts (folder TEXT PRIMARY KEY, "
+    "mounted INTEGER NOT NULL)";
 
 bool fail(QString *error, const QString &message) {
     if (error)
@@ -529,12 +536,13 @@ std::optional<LastSyncRecord> StagingFolder::readLastSync(QString *error) const 
     return std::nullopt;
 }
 
-bool StagingFolder::writeLastSync(const LastSyncRecord &record, QString *error) {
+bool StagingFolder::writeLastSync(const LastSyncRecord &record, QString *error,
+                                  const TypedFolderMounts &observedMounts) {
     if (!readDevice(error))
         return false;
     const SqliteStore db(statePath(m_root));
-    if (!db.isOpen() || !db.exec(stateSchema) || !db.exec("BEGIN IMMEDIATE") ||
-        !db.exec("DELETE FROM last_sync"))
+    if (!db.isOpen() || !db.exec(stateSchema) || !db.exec(mountSchema) ||
+        !db.exec("BEGIN IMMEDIATE") || !db.exec("DELETE FROM last_sync"))
         return fail(error, db.error());
     for (auto it = record.cbegin(); it != record.cend(); ++it) {
         if (!mediaKindForStagingPath(it.key()) || it->dbid == 0)
@@ -543,6 +551,13 @@ bool StagingFolder::writeLastSync(const LastSyncRecord &record, QString *error) 
         if (!stmt || !SqliteStore::bind(stmt.get(), 1, it.key()) ||
             !SqliteStore::bind(stmt.get(), 2, QString::number(it->dbid)) ||
             !SqliteStore::bind(stmt.get(), 3, it->fingerprint) ||
+            sqlite3_step(stmt.get()) != SQLITE_DONE)
+            return fail(error, db.error());
+    }
+    for (auto it = observedMounts.cbegin(); it != observedMounts.cend(); ++it) {
+        auto stmt = db.prepare("INSERT OR REPLACE INTO last_sync_mounts VALUES (?, ?)");
+        if (!stmt || !SqliteStore::bind(stmt.get(), 1, it.key()) ||
+            sqlite3_bind_int(stmt.get(), 2, it.value()) != SQLITE_OK ||
             sqlite3_step(stmt.get()) != SQLITE_DONE)
             return fail(error, db.error());
     }
@@ -560,20 +575,79 @@ struct StagingScanEntry {
     MediaKind kind;
 };
 
-std::optional<QList<StagingScanEntry>> stagingScanEntries(const QDir &dir, QString *error) {
+std::optional<TypedFolderMounts> readSyncMounts(const QString &root, QString *error) {
+    const SqliteStore db(statePath(root));
+    if (!db.isOpen() || !db.exec(mountSchema)) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
+    auto stmt = db.prepare("SELECT folder, mounted FROM last_sync_mounts");
+    TypedFolderMounts mounts;
+    int rc = SQLITE_ERROR;
+    while (stmt && (rc = sqlite3_step(stmt.get())) == SQLITE_ROW)
+        mounts.insert(SqliteStore::text(stmt.get(), 0), sqlite3_column_int(stmt.get(), 1) != 0);
+    if (rc == SQLITE_DONE)
+        return mounts;
+    fail(error, db.error());
+    return std::nullopt;
+}
+
+std::optional<dev_t> filesystemDevice(const QString &path, std::error_code &error) {
+    struct stat info{};
+    if (::stat(QFile::encodeName(path).constData(), &info) == 0)
+        return info.st_dev;
+    error.assign(errno, std::generic_category());
+    return std::nullopt;
+}
+
+bool hasRecordsIn(const LastSyncRecord &record, const QString &folder) {
+    auto it = record.lowerBound(folder + u'/');
+    return it != record.cend() && detail::pathAtOrBelow(it.key(), folder);
+}
+
+QStringList scanTypedFolder(const QDir &root, const QString &name, dev_t rootDevice,
+                            const LastSyncRecord &record, const TypedFolderMounts &previousMounts,
+                            StagingCoverage &coverage) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const auto path = root.filePath(name);
+    const auto status = fs::symlink_status(QFile::encodeName(path).constData(), error);
+    if (fs::is_symlink(status)) {
+        coverage.uncertain.append(detail::symlinkRegion(name));
+        return {};
+    }
+    if (status.type() == fs::file_type::not_found) {
+        if (hasRecordsIn(record, name))
+            coverage.uncertain.append({name, u"The %1 folder is missing"_s.arg(name)});
+        else
+            coverage.observedMounts.insert(name, false);
+        return {};
+    }
+    const auto device = filesystemDevice(path, error);
+    if (!device) {
+        coverage.uncertain.append({name, detail::localScanError(error)});
+        return {};
+    }
+    const auto files = detail::listCoveredLocalFiles(root, name, coverage.uncertain);
+    const auto listedDevice = filesystemDevice(path, error);
+    if (previousMounts.value(name) && (*device == rootDevice || listedDevice == rootDevice))
+        coverage.uncertain.append(
+            {name, u"The %1 folder was on another drive that is not mounted"_s.arg(name)});
+    else if (!listedDevice)
+        coverage.uncertain.append({name, detail::localScanError(error)});
+    if (!isUncertainStagingPath(name, coverage.uncertain))
+        coverage.observedMounts.insert(name, *device != rootDevice);
+    return files;
+}
+
+QList<StagingScanEntry> stagingScanEntries(const QDir &dir, dev_t rootDevice,
+                                           const LastSyncRecord &record,
+                                           const TypedFolderMounts &previousMounts,
+                                           StagingCoverage &coverage) {
     QList<StagingScanEntry> entries;
     for (const auto &name : {u"Music"_s, u"Music Videos"_s}) {
-        const QFileInfo typed(dir.filePath(name));
-        if (!typed.exists() && !typed.isSymLink())
-            continue;
-        const auto files = safeDirectory(dir.absolutePath(), name, false)
-                               ? detail::listLocalFiles(typed.absoluteFilePath())
-                               : std::nullopt;
-        if (!files) {
-            fail(error, u"Cannot list staging media folder"_s);
-            return std::nullopt;
-        }
-        for (const auto &path : *files) {
+        const auto files = scanTypedFolder(dir, name, rootDevice, record, previousMounts, coverage);
+        for (const auto &path : files) {
             const QFileInfo info(path);
             const auto relative = dir.relativeFilePath(path);
             const auto kind = mediaKindForStagingPath(relative);
@@ -587,16 +661,30 @@ std::optional<QList<StagingScanEntry>> stagingScanEntries(const QDir &dir, QStri
 } // namespace
 
 std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportScan &report,
-                                                   ItemOutcomes *outcomes) const {
+                                                   ItemOutcomes *outcomes,
+                                                   StagingCoverage *coverage) const {
     const auto device = readDevice(error);
     if (!device)
         return std::nullopt;
-    const auto entries = stagingScanEntries(QDir(m_root), error);
-    if (!entries)
+    std::error_code rootError;
+    const auto rootDevice = filesystemDevice(m_root, rootError);
+    if (rootDevice)
+        std::filesystem::directory_iterator(QFile::encodeName(m_root).constData(), rootError);
+    if (rootError) {
+        fail(error, detail::localScanError(rootError));
         return std::nullopt;
+    }
+    const auto record = readLastSync(error);
+    if (!record)
+        return std::nullopt;
+    const auto mounts = readSyncMounts(m_root, error);
+    if (!mounts)
+        return std::nullopt;
+    StagingCoverage observed;
+    const auto entries = stagingScanEntries(QDir(m_root), *rootDevice, *record, *mounts, observed);
     StagingSnapshot result;
-    ScanProgress progress{0, quint32(entries->size()), {}};
-    for (const auto &[file, relative, kind] : *entries) {
+    ScanProgress progress{0, quint32(entries.size()), {}};
+    for (const auto &[file, relative, kind] : entries) {
         if (report) {
             progress.currentItem = file.fileName();
             report(progress);
@@ -617,10 +705,12 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
                                  mediaProblem(probed, kind)});
         ++progress.itemsDone;
     }
-    if (readDevice(error) != device) {
+    if (readDevice(error) != device || filesystemDevice(m_root, rootError) != rootDevice) {
         fail(error, u"Staging directory changed while scanning"_s);
         return std::nullopt;
     }
+    if (coverage)
+        *coverage = std::move(observed);
     if (report) {
         progress.currentItem.clear();
         report(progress);
@@ -628,18 +718,25 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     return result;
 }
 
-std::optional<QList<LibraryPlaylist>> StagingFolder::scanPlaylists(QString *error,
-                                                                   ItemOutcomes *outcomes,
-                                                                   ItemOutcomes *entrySkips,
-                                                                   bool requireReadable) const {
+std::optional<QList<LibraryPlaylist>>
+StagingFolder::scanPlaylists(QString *error, ItemOutcomes *outcomes, ItemOutcomes *entrySkips,
+                             bool requireReadable, UncertainStagingRegions *regions) const {
     if (!readDevice(error))
         return std::nullopt;
     const QFileInfo folder(QDir(m_root).filePath(u"Playlists"_s));
     if (safeDirectory(m_root, {}, false) && !folder.exists() && !folder.isSymLink())
         return QList<LibraryPlaylist>();
-    const auto files = safeDirectory(m_root, u"Playlists"_s, false)
-                           ? detail::listLocalFiles(folder.absoluteFilePath())
-                           : std::nullopt;
+    std::optional<QStringList> files;
+    if (regions && !requireReadable) {
+        if (folder.isSymLink()) {
+            regions->append(detail::symlinkRegion(u"Playlists"_s));
+            files.emplace();
+        } else {
+            files = detail::listCoveredLocalFiles(QDir(m_root), u"Playlists"_s, *regions);
+        }
+    } else if (safeDirectory(m_root, u"Playlists"_s, false)) {
+        files = detail::listLocalFiles(folder.absoluteFilePath());
+    }
     if (!files) {
         fail(error, u"Cannot list staging playlists"_s);
         return std::nullopt;

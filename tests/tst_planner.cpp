@@ -143,6 +143,36 @@ private slots:
         QVERIFY(plan.problems.isEmpty());
     }
 
+    void protectsObservedUpdatesAsWellAsMissingTracks() {
+        const auto parent = u"Music/Artist"_s;
+        const auto missing = parent + u"/Missing.mp3"_s;
+        const auto changed = parent + u"/Changed.mp3"_s;
+        const auto newTrack = parent + u"/New.mp3"_s;
+        const auto sibling = u"Music/Artists/Sibling.mp3"_s;
+        const LastSyncRecord record{
+            {missing, {1, "missing"}}, {changed, {2, "old"}}, {sibling, {3, "sibling"}}};
+        const UncertainStagingRegions regions{{parent, u"Unavailable"_s}};
+        QVERIFY(isUncertainStagingPath(parent, regions));
+        QVERIFY(isUncertainStagingPath(changed, regions));
+        QVERIFY(!isUncertainStagingPath(sibling, regions));
+        const StagingSnapshot staging{{changed, readyItem("changed")},
+                                      {newTrack, readyItem("new")}};
+        const DeviceSnapshot device{{{1, {u"/device/missing"_s, "missing"}},
+                                     {2, {u"/device/old"_s, "old"}},
+                                     {3, {u"/device/sibling"_s, "sibling"}}},
+                                    100};
+        const auto plan = planSync(record, staging, device, regions);
+        QCOMPARE(confirmedStagingRemovals(record, staging, regions), QSet<quint64>{3});
+        QCOMPARE(plan.removes, QList<quint64>{3});
+        QCOMPARE(plan.adds, QList<QString>{newTrack});
+        QVERIFY(plan.updates.isEmpty());
+        QCOMPARE(plan.problems.size(), 1);
+        const auto problem = plan.problems.first();
+        QCOMPARE(problem.path, parent);
+        QCOMPARE(problem.detail, u"Unavailable"_s);
+        QCOMPARE(problem.protectedTracks, 2);
+    }
+
     void recognizesPublishedUpdateWithoutCommittedRecord() {
         const auto path = u"Music/Song.mp3"_s;
         const LastSyncRecord record{{path, {9, "old"}}};
