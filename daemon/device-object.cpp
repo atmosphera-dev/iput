@@ -80,7 +80,8 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
                 QString::fromLatin1(dbus::DeviceInterface), parent),
       m_guid(guid), m_callbacks(std::move(callbacks)), m_paths(paths),
       m_settings(paths.deviceSettings(guid)),
-      m_work(std::make_shared<DeviceWork>(paths, guid, std::move(readers))) {
+      m_work(std::make_shared<DeviceWork>(paths, guid, std::move(readers),
+                                          m_callbacks.indexSavedFile)) {
     new DeviceAdaptor(this);
     Settings state(paths.deviceState(guid), SettingsFile::DeviceState);
     state.load();
@@ -328,7 +329,11 @@ DeviceRequest DeviceObject::request(Operation operation, const QStringList &ids,
                                     const QString &argument) {
     m_settings.load();
     applySettings();
-    return {operation, m_disk, m_live, m_settings.value, m_callbacks.appSettings(), ids, argument};
+    DeviceRequest out{operation, m_disk,  m_live, m_settings.value, m_callbacks.appSettings(),
+                      ids,       argument};
+    if (m_callbacks.libraryFolders)
+        out.libraryFolders = m_callbacks.libraryFolders();
+    return out;
 }
 
 void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {

@@ -83,6 +83,7 @@ struct WorkResult {
     uint summaryRemovals = 0;
     QString undo;
     QString publicationNotice;
+    QStringList pendingLibraryScans;
     QByteArray stagingStamp;
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
@@ -129,7 +130,11 @@ struct DeviceRequest {
     QStringList ids;
     QString argument;
     std::optional<EditFields> edit;
+    std::optional<QSet<QString>> libraryFolders;
 };
+
+using IndexSavedFile =
+    std::function<std::optional<core::LibraryItem>(const QString &, const QString &, QString *)>;
 
 using Report = std::function<void(const Progress &)>;
 
@@ -149,6 +154,7 @@ class Worker {
 public:
     Worker();
     ~Worker();
+    bool invoke(const std::function<bool()> &work);
     void submit(QObject *context, Work work, Done done, std::shared_ptr<std::atomic_bool> cancel,
                 Report report = {});
 
@@ -159,7 +165,8 @@ private:
 
 class DeviceWork {
 public:
-    DeviceWork(Paths paths, QString guid, core::LibraryReaders readers = {});
+    DeviceWork(Paths paths, QString guid, core::LibraryReaders readers = {},
+               IndexSavedFile indexSavedFile = {});
     WorkResult run(const DeviceRequest &request, const std::atomic_bool &cancel,
                    const Report &report);
 
@@ -211,6 +218,7 @@ private:
 
     Paths m_paths;
     core::LibraryReaders m_libraryReaders;
+    IndexSavedFile m_indexSavedFile;
     QString m_guid;
     Settings m_state;
     std::unique_ptr<core::StagingFolder> m_staging;
@@ -238,7 +246,9 @@ private:
 
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
-                          const QString &onlyFolder = {}, core::LibraryReaders readers = {});
+                          const QString &onlyFolder = {}, core::LibraryReaders readers = {},
+                          const QStringList &stagingRoots = {},
+                          const core::LibraryWrite &write = {}, bool reconcile = false);
 WorkResult refreshLibraryAvailability(const Paths &paths, const core::LibraryReaders &readers,
                                       const Rows &cached, const std::atomic_bool &cancel,
                                       const Report &report);

@@ -42,6 +42,8 @@ private:
     void finishJob(JobObject *job, const Result &result);
     void applyLibrary(WorkResult &out);
     bool reconcileConfiguredFolders();
+    QMap<QString, QString> stagingLocations() const;
+    QDBusObjectPath addLibraryFolder(const QString &path, const QString &kindKey);
     void refreshLibraryViews();
     void checkLibraryAvailability();
     void finishLibraryRefresh();
@@ -68,7 +70,8 @@ private:
     QMap<QString, quint64> m_forgotten;
     Rows m_tracks, m_playlists, m_folders;
     quint64 m_libraryVersion = 0;
-    std::unique_ptr<Worker> m_library;
+    std::unique_ptr<Worker> m_library, m_libraryScanner;
+    QStringList m_startupScans;
     QTimer m_idle;
     QTimer m_sessionPoll;
     qsizetype m_attached = 0;

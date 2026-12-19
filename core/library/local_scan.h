@@ -7,7 +7,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <QStringList>
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 
@@ -59,11 +61,15 @@ inline QStringList listCoveredLocalFiles(const QDir &root, const QString &relati
     return files;
 }
 
-inline QStringList scanLocalPaths(const QString &root, ItemOutcomes &outcomes) {
+inline QStringList scanLocalPaths(const QString &root, ItemOutcomes &outcomes,
+                                  QSet<QString> &listed, const QStringList &excluded) {
     namespace fs = std::filesystem;
     QStringList pending{root}, files;
     while (!pending.isEmpty()) {
         const auto path = pending.takeLast();
+        if (std::any_of(excluded.cbegin(), excluded.cend(),
+                        [&](const auto &prefix) { return pathAtOrBelow(path, prefix); }))
+            continue;
         std::error_code error;
         const auto report = [&](const QString &item, const std::error_code &diagnosis) {
             outcomes.skip(item, item, {}, QString::fromLocal8Bit(diagnosis.message().c_str()));
@@ -84,6 +90,8 @@ inline QStringList scanLocalPaths(const QString &root, ItemOutcomes &outcomes) {
         }
         if (error)
             report(path, error);
+        else
+            listed.insert(path);
     }
     files.sort();
     return files;

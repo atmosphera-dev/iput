@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <QSet>
+#include <QStringList>
 
 namespace iput::core {
 
@@ -25,6 +26,7 @@ struct LibraryFolder {
     bool available = false;
     bool incomplete = false;
     uint issueCount = 0;
+    bool scanComplete = false;
 };
 
 struct LibraryItem {
@@ -51,6 +53,7 @@ struct LibraryReaders {
     std::function<std::optional<ReadTagsResult>(const QString &, Container)> tags;
     std::function<bool(const QString &, const QString &)> available;
     std::function<bool(QString *)> beginSnapshot;
+    std::function<void()> afterEnumeration;
 };
 
 ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path, QString *error,
@@ -74,15 +77,21 @@ struct LibraryScanProgress {
 };
 // False stops the scan before publishing a partial index.
 using LibraryScanReport = std::function<bool(const LibraryScanProgress &)>;
+// Run a synchronous index mutation on its owning worker. The scan itself may
+// inspect files elsewhere, without holding a database connection or writer lock.
+using LibraryWrite = std::function<bool(const std::function<bool()> &)>;
 
 class LibraryIndex {
 public:
     explicit LibraryIndex(const QString &dbPath, LibraryReaders readers = {},
-                          MediaProcess media = {});
+                          MediaProcess media = {}, bool readOnly = false);
 
     // True also for a successfully recorded offline folder; old items remain visible.
     bool scanFolder(const QString &path, FolderKind kind, QString *error = nullptr,
-                    const LibraryScanReport &report = {}, ItemOutcomes *outcomes = nullptr) const;
+                    const LibraryScanReport &report = {}, ItemOutcomes *outcomes = nullptr,
+                    const QStringList &excluded = {}, const LibraryWrite &write = {}) const;
+    bool prepare(QString *error = nullptr) const;
+    bool reconcileFolders(const QSet<QString> &desired, QString *error = nullptr) const;
     bool removeFolder(const QString &path, QString *error = nullptr) const;
     std::optional<LibraryItem> indexFile(const QString &folder, const QString &path,
                                          QString *error = nullptr) const;
@@ -95,6 +104,7 @@ private:
     QString m_dbPath;
     LibraryReaders m_readers;
     MediaProcess m_media;
+    bool m_readOnly;
 };
 
 } // namespace iput::core

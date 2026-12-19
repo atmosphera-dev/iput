@@ -666,6 +666,15 @@ Worker::~Worker() {
     m_thread.wait();
 }
 
+bool Worker::invoke(const std::function<bool()> &work) {
+    if (QThread::currentThread() == &m_thread)
+        return work();
+    bool result = false;
+    return QMetaObject::invokeMethod(
+               m_runner, [&] { result = work(); }, Qt::BlockingQueuedConnection) &&
+           result;
+}
+
 void Worker::submit(QObject *context, Work work, Done done,
                     std::shared_ptr<std::atomic_bool> cancel, Report report) {
     QMetaObject::invokeMethod(
@@ -687,27 +696,33 @@ void Worker::submit(QObject *context, Work work, Done done,
 
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
-                          const QString &onlyFolder, LibraryReaders readers) {
+                          const QString &onlyFolder, LibraryReaders readers,
+                          const QStringList &stagingRoots, const LibraryWrite &write,
+                          bool reconcile) {
     WorkResult out;
     const MediaProcess process{&cancel};
-    const LibraryIndex index(paths.library(), std::move(readers), process);
+    const LibraryIndex index(paths.library(), readers, process, true);
     QString error;
     const auto configured = settings.value(u"libraryFolders"_s).toArray();
-    if (scan) {
-        const auto previous = index.folders(&error);
-        if (!previous) {
-            out.result = failed(error);
-            return out;
-        }
+    if (scan || reconcile) {
         QSet<QString> desired;
         for (const auto &value : configured)
             desired.insert(value.toObject().value(u"path"_s).toString());
-        for (const auto &folder : *previous) {
-            if (onlyFolder.isEmpty() && !desired.contains(folder.path) &&
-                !index.removeFolder(folder.path, &error)) {
-                out.result = failed(error);
-                break;
-            }
+        const auto initialize = [&] {
+            const LibraryIndex writable(paths.library());
+            return onlyFolder.isEmpty() ? writable.reconcileFolders(desired, &error)
+                                        : writable.prepare(&error);
+        };
+        if (!(write ? write(initialize) : initialize())) {
+            out.result = failed(error);
+            return out;
+        }
+    }
+    if (scan) {
+        QStringList excluded;
+        for (const auto &path : stagingRoots) {
+            if (const auto root = QFileInfo(path).canonicalFilePath(); !root.isEmpty())
+                excluded.append(root);
         }
         for (const auto &value : configured) {
             if (!out.result.ok())
@@ -733,8 +748,8 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                 report(progress);
                 return true;
             };
-            if (!reportScan({}) ||
-                !index.scanFolder(path, kind, &error, reportScan, &out.librarySkips))
+            if (!reportScan({}) || !index.scanFolder(path, kind, &error, reportScan,
+                                                     &out.librarySkips, excluded, write))
                 out.result = cancel.load() ? cancelled() : failed(error);
         }
     }
@@ -747,6 +762,17 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
         if (out.result.ok())
             out.result = failed(error);
         return out;
+    }
+    if (reconcile) {
+        QSet<QString> complete;
+        for (const auto &folder : snapshot->folders)
+            if (folder.scanComplete)
+                complete.insert(folder.path);
+        for (const auto &value : configured) {
+            const auto path = value.toObject().value(u"path"_s).toString();
+            if (!complete.contains(path))
+                out.pendingLibraryScans.append(path);
+        }
     }
     QMap<QString, QVariantMap> byPath;
     uint done = 0;
@@ -819,14 +845,16 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
 WorkResult refreshLibraryAvailability(const Paths &paths, const LibraryReaders &readers,
                                       const Rows &cached, const std::atomic_bool &cancel,
                                       const Report &report) {
-    const auto folders = LibraryIndex(paths.library(), readers).folders();
+    const auto folders = LibraryIndex(paths.library(), readers, {}, true).folders();
     if (folders && !libraryAvailabilityChanged(cached, *folders))
         return {};
     return refreshLibrary(paths, {}, false, cancel, report, {}, readers);
 }
 
-DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers)
-    : m_paths(std::move(paths)), m_libraryReaders(std::move(readers)), m_guid(std::move(guid)),
+DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers,
+                       IndexSavedFile indexSavedFile)
+    : m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
+      m_indexSavedFile(std::move(indexSavedFile)), m_guid(std::move(guid)),
       m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState) {}
 
 Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) const {
@@ -1536,10 +1564,17 @@ QString DeviceWork::undoForPath(const QString &path) const {
 Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                          const std::atomic_bool &cancel, const Report &report) {
     QString error;
-    const LibraryIndex index(m_paths.library(), m_libraryReaders);
-    const auto snapshot = index.snapshot(&error);
+    const LibraryIndex index(m_paths.library(), m_libraryReaders, {}, true);
+    auto snapshot = index.snapshot(&error);
     if (!snapshot)
         return failed(error);
+    if (request.libraryFolders) {
+        const auto removed = [&](const auto &row) {
+            return !request.libraryFolders->contains(row.folder);
+        };
+        snapshot->items.removeIf(removed);
+        snapshot->playlists.removeIf(removed);
+    }
     const auto chosen = resolveStageSelection(
         *snapshot, request.ids, request.operation == Operation::StagePaths, &out.stageSkips);
     if (!chosen)
@@ -1667,7 +1702,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                                             : ReportScan{};
     QString error;
     Result result;
-    const LibraryIndex index(m_paths.library(), {}, {&cancel});
+    const LibraryIndex index(m_paths.library(), {}, {&cancel}, true);
     if (operation == Operation::Stage || operation == Operation::StagePaths) {
         result = stage(request, out, cancel, report);
     } else if (operation == Operation::CleanUp || operation == Operation::Edit) {
@@ -1733,22 +1768,35 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             }
             report({id, done, uint(request.ids.size())});
             const auto saved =
-                m_staging->saveToLibrary(id, request.argument, index, &error, &names, {&cancel});
+                m_staging->publishToLibrary(id, request.argument, index, &error, &names, {&cancel});
             if (cancel.load() && !saved) {
                 result = cancelled();
                 break;
             }
-            if (saved)
-                out.libraryChanged = true;
-            if (!saved || saved->libraryItemId.isEmpty()) {
+            if (!saved) {
                 out.saveSkips.skip(
                     id, QDir(m_state.value.value(u"StagingPath"_s).toString()).filePath(id),
                     QFileInfo(id).completeBaseName(), error);
                 report({id, ++done, uint(request.ids.size())});
                 continue;
             }
+            error.clear();
+            const auto item = m_indexSavedFile ? m_indexSavedFile(request.argument, *saved, &error)
+                                               : std::optional<LibraryItem>{};
+            if (!item) {
+                if (!out.publicationNotice.isEmpty())
+                    out.publicationNotice += u'\n';
+                out.publicationNotice +=
+                    u"Saved %1; it will appear after the next rescan."_s.arg(*saved);
+                if (!error.isEmpty())
+                    qWarning().noquote() << *saved << error;
+                ++out.processedCount;
+                report({id, ++done, uint(request.ids.size())});
+                continue;
+            }
+            out.libraryChanged = true;
             result = rememberLibraryLink(m_state, m_state.value.value(u"StagingPath"_s).toString(),
-                                         saved->libraryItemId, id, true);
+                                         item->id, id, true);
             if (!result.ok())
                 break;
             ++out.processedCount;

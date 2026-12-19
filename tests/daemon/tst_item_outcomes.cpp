@@ -236,6 +236,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const auto paths = pathsFor(dir);
+        QVERIFY(LibraryIndex(paths.library()).prepare());
         DeviceWork work(paths, guid);
         DeviceRequest request{};
         request.operation = stage ? Operation::Stage : Operation::Save;
@@ -361,7 +362,15 @@ private slots:
         QVERIFY(index.scanFolder(source, FolderKind::Music));
         QVERIFY(writeFile(bad, "stale"));
 
-        DeviceWork work(paths, guid);
+        Worker writer;
+        DeviceWork work(paths, guid, {}, [&](const auto &folder, const auto &path, QString *error) {
+            std::optional<LibraryItem> item;
+            writer.invoke([&] {
+                item = index.indexFile(folder, path, error);
+                return item.has_value();
+            });
+            return item;
+        });
         DeviceRequest request{};
         request.operation = Operation::Stage;
         request.ids = {playlist};

@@ -141,6 +141,10 @@ public:
                                                    QString *error = nullptr,
                                                    StagingNameAllocator *batch = nullptr,
                                                    const MediaProcess &process = {}) const;
+    std::optional<QString> publishToLibrary(const QString &relativePath, const QString &folder,
+                                            const LibraryIndex &index, QString *error = nullptr,
+                                            StagingNameAllocator *batch = nullptr,
+                                            const MediaProcess &process = {}) const;
     std::optional<QString> importDeviceTrack(const QString &sourcePath, TrackTags tags,
                                              bool sourceIsBackup, QString *error = nullptr,
                                              StagingNameAllocator *batch = nullptr,

@@ -14,6 +14,8 @@ struct DeviceCallbacks {
     std::function<JobObject *(const QString &, const QDBusObjectPath &)> addJob;
     std::function<void(JobObject *, const Result &)> finishJob;
     std::function<void(const QString &, quint64)> forgotten;
+    IndexSavedFile indexSavedFile;
+    std::function<QSet<QString>()> libraryFolders;
 };
 
 class DeviceObject : public BusObject {

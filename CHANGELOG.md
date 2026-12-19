@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- iPut's own iPod folders no longer appear in the Library.
+
 ## [0.1.3] - 2026-12-18
 
 ### Feature

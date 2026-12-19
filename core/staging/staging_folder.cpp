@@ -1204,6 +1204,16 @@ std::optional<SavedLibraryTrack>
 StagingFolder::saveToLibrary(const QString &relativePath, const QString &folder,
                              const LibraryIndex &index, QString *error, StagingNameAllocator *batch,
                              const MediaProcess &process) const {
+    const auto path = publishToLibrary(relativePath, folder, index, error, batch, process);
+    const auto item = path ? index.indexFile(folder, *path, error) : std::nullopt;
+    return item ? std::optional(SavedLibraryTrack{*path, item->id}) : std::nullopt;
+}
+
+std::optional<QString> StagingFolder::publishToLibrary(const QString &relativePath,
+                                                       const QString &folder,
+                                                       const LibraryIndex &index, QString *error,
+                                                       StagingNameAllocator *batch,
+                                                       const MediaProcess &process) const {
     if (!readDevice(error))
         return std::nullopt;
     const auto source = existingMedia(m_root, relativePath, error);
@@ -1252,10 +1262,8 @@ StagingFolder::saveToLibrary(const QString &relativePath, const QString &folder,
     while (relative) {
         const auto path = QDir(root).filePath(*relative);
         int failure = 0;
-        if (reused || reflinkOrCopy(source, path, false, &failure) != CopyResult::Failed) {
-            const auto item = index.indexFile(root, path, error);
-            return item ? std::optional(SavedLibraryTrack{path, item->id}) : std::nullopt;
-        }
+        if (reused || reflinkOrCopy(source, path, false, &failure) != CopyResult::Failed)
+            return path;
         if (!refreshPublishConflict(names, *relative, failure)) {
             fail(error, u"Cannot copy staging item to library"_s);
             return std::nullopt;

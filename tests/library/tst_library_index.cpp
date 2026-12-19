@@ -137,6 +137,26 @@ private slots:
         QCOMPARE(index.playlists()->size(), 0);
     }
 
+    void keepsRowsFromUnlistedDirectoriesUnavailable() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir root(dir.path());
+        QVERIFY(root.mkpath(u"media/Deep"_s));
+        const auto folder = root.filePath(u"media"_s);
+        const auto file = folder + u"/Deep/Track.mp3"_s;
+        QVERIFY(writeFile(file, "track"));
+        const LibraryIndex index(root.filePath(u"index.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QCOMPARE(index.items()->size(), 1);
+        QVERIFY(index.items()->first().available);
+        QVERIFY(root.rename(u"media/Deep"_s, u"media/.hidden"_s));
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto retained = index.items();
+        QVERIFY(retained && retained->size() == 1);
+        QCOMPARE(retained->first().path, file);
+        QVERIFY(!retained->first().available);
+    }
+
     void targetedIndexing() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
