@@ -110,6 +110,7 @@ struct DeviceReadiness {
     bool importComplete = false;
     bool databaseReadable = false;
     bool needsSetup = false;
+    bool requiresRestore = false;
 };
 enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);

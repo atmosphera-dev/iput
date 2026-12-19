@@ -3,6 +3,8 @@
 #include "media/compatibility.h"
 #include "device/device_identity.h"
 #include "device/verify_device.h"
+#include "files/rename.h"
+#include "media/conversion_cache.h"
 #include "media/music_video.h"
 
 #include <gpod/itdb.h>
@@ -13,13 +15,19 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMessageAuthenticationCode>
+#include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
 
 #include <array>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
 #include <limits>
 #include <numeric>
 #include <utility>
+#include <unistd.h>
 
 namespace iput::core {
 namespace {
@@ -194,8 +202,51 @@ QString stageArtwork(Itdb_Device *device, Itdb_Track *track, const QString &path
     return {};
 }
 
+QString partialMediaPath(const QString &final, const QString &id) {
+    return u"%1.iput-%2-%3.partial"_s.arg(final, id).arg(QRandomGenerator::system()->generate64(),
+                                                         16, 16, u'0');
+}
+
+QString publishMediaCopy(const QString &partial, const QString &final, const QString &mount,
+                         const MediaCopyJournal &journal) {
+    int failure = 0;
+    if (journal.publish)
+        failure = journal.publish(partial, final);
+    else
+        renameNewFile(partial, final, nullptr, &failure);
+    switch (failure) {
+    case 0:
+        return {};
+    case EEXIST:
+        return u"Unsafe or already used device media path: %1"_s.arg(final);
+    case EINVAL:
+    case ENOSYS:
+    case EOPNOTSUPP:
+        return u"This filesystem cannot publish files without risking an overwrite: %1"_s.arg(
+            mount);
+    default:
+        return u"Cannot publish iPod media %1: %2"_s.arg(
+            final, QString::fromLocal8Bit(std::strerror(failure)));
+    }
+}
+
+bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize) {
+    QFile in(source), out;
+    if (!in.open(QIODevice::ReadOnly) || !out.open(fd, QIODevice::WriteOnly))
+        return false;
+    qint64 written = 0;
+    while (!in.atEnd()) {
+        const auto bytes = in.read(1024 * 1024);
+        if (bytes.isEmpty() || out.write(bytes) != bytes.size())
+            return false;
+        written += bytes.size();
+    }
+    return in.error() == QFileDevice::NoError && written == expectedSize && out.flush() &&
+           out.size() == expectedSize && ::fsync(fd) == 0;
+}
+
 QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &music,
-                     const QString &source) {
+                     const QString &source, const MediaCopyJournal &journal) {
     const auto mountBytes = QFile::encodeName(mount);
     const auto input = QFile::encodeName(source);
     GError *error = nullptr;
@@ -213,17 +264,54 @@ QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &mus
         QFileInfo(output.path()).canonicalFilePath() != QDir(realMusic).filePath(relative) ||
         output.exists() || output.isSymLink())
         return u"Unsafe or already used device media path: %1"_s.arg(output.filePath());
+    const auto final = output.filePath();
+    const auto partial = partialMediaPath(
+        final, journal.publicationId.isEmpty() ? u"standalone"_s : journal.publicationId);
+    const auto partialInfo = QFileInfo(partial);
+    if (partialInfo.exists() || partialInfo.isSymLink())
+        return u"Unsafe or already used device media path: %1"_s.arg(partial);
     const qint64 expectedSize = QFileInfo(source).size();
-    // Unlike the convenience libgpod copy function, QFile::copy will not clobber a live file.
-    if (!QFile::copy(source, output.filePath()))
-        return u"Cannot copy media to %1"_s.arg(output.filePath());
+    if (journal.journalCopy) {
+        const auto fingerprint = sha256File(source);
+        if (fingerprint.isEmpty())
+            return u"Cannot fingerprint prepared media: %1"_s.arg(source);
+        if (const auto error = journal.journalCopy(final, partial, fingerprint); !error.isEmpty())
+            return error;
+    }
+    const int fd = ::open(QFile::encodeName(partial).constData(),
+                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (fd < 0) {
+        const int failure = errno;
+        if (failure == EEXIST) {
+            if (journal.rejectedPartial) {
+                if (const auto rejected = journal.rejectedPartial(final); !rejected.isEmpty())
+                    return rejected;
+            }
+            return u"Unsafe or already used device media path: %1"_s.arg(partial);
+        }
+        return u"Cannot copy media to %1: %2"_s.arg(partial,
+                                                    QString::fromLocal8Bit(std::strerror(failure)));
+    }
+    bool moved = false;
+    auto cleanup = qScopeGuard([&] { QFile::remove(moved ? final : partial); });
+    const bool copied = writeMediaCopy(source, fd, expectedSize);
+    if (::close(fd) != 0 || !copied)
+        return u"Cannot copy media to %1"_s.arg(partial);
+    if (const auto error = publishMediaCopy(partial, final, mount, journal); !error.isEmpty())
+        return error;
+    moved = true;
+    if (journal.publishedCopy) {
+        if (const auto error = journal.publishedCopy(final); !error.isEmpty())
+            return error;
+    }
 
     if (QFileInfo(output.filePath()).size() == expectedSize && expectedSize > 0 &&
         expectedSize <= std::numeric_limits<gint32>::max() &&
-        itdb_cp_finalize(track, mountBytes.constData(), chosen.get(), &error) && !error)
+        itdb_cp_finalize(track, mountBytes.constData(), chosen.get(), &error) && !error) {
+        cleanup.dismiss();
         return {};
+    }
 
-    QFile::remove(output.filePath()); // This copy was never referenced by the live database.
     return takeError(error, u"Cannot finalize copied media: %1"_s.arg(output.filePath()));
 }
 
@@ -493,8 +581,8 @@ TrackChange GpodDatabase::addTrack(const TrackInput &input) {
     if (const auto error = stageArtwork(db->device, track.get(), input.artworkFile);
         !error.isEmpty())
         return {0, {}, error};
-    if (const auto error =
-            copyNewMedia(track.get(), m_state->mount, m_state->music, input.mediaFile);
+    if (const auto error = copyNewMedia(track.get(), m_state->mount, m_state->music,
+                                        input.mediaFile, m_copyJournal);
         !error.isEmpty())
         return {0, {}, error};
     auto *attached = track.release();
@@ -522,8 +610,8 @@ TrackChange GpodDatabase::updateTrack(quint64 dbid, const TrackInput &input) {
         !error.isEmpty())
         return {0, {}, error};
     if (!input.mediaFile.isEmpty()) {
-        if (const auto error =
-                copyNewMedia(staged.get(), m_state->mount, m_state->music, input.mediaFile);
+        if (const auto error = copyNewMedia(staged.get(), m_state->mount, m_state->music,
+                                            input.mediaFile, m_copyJournal);
             !error.isEmpty())
             return {0, {}, error};
         adoptMedia(*track, *staged);

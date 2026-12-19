@@ -629,6 +629,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             out.result = result;
     }
     if (current) {
+        if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore)
+            m_readiness.requiresRestore = out.requiresRestore;
         if (const auto category = problemJob(op))
             out.problems.failure = JobProblemUpdate{*category, jobFailureRows(out.result)};
         if (op == Operation::Prepare) {

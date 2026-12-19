@@ -8,12 +8,9 @@
 #include <QTemporaryDir>
 
 #include <cerrno>
-#include <cstring>
-#include <fcntl.h>
 #include <linux/fs.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 
 namespace iput::core {
@@ -83,27 +80,6 @@ QByteArray sha256File(const QString &path) {
         ::fstat(file.handle(), &after) || !unchanged(before, after))
         return {};
     return hash.result();
-}
-
-static bool renameWithFlags(const QString &src, const QString &dst, unsigned flags,
-                            QString *error) {
-    if (!src.contains(u'\0') && !dst.contains(u'\0') &&
-        ::syscall(SYS_renameat2, AT_FDCWD, QFile::encodeName(src).constData(), AT_FDCWD,
-                  QFile::encodeName(dst).constData(), flags) == 0)
-        return true;
-    if (error)
-        *error = src.contains(u'\0') || dst.contains(u'\0')
-                     ? QStringLiteral("Invalid file path")
-                     : QString::fromLocal8Bit(std::strerror(errno));
-    return false;
-}
-
-bool renameNewFile(const QString &src, const QString &dst, QString *error) {
-    return renameWithFlags(src, dst, RENAME_NOREPLACE, error);
-}
-
-bool exchangeFiles(const QString &a, const QString &b, QString *error) {
-    return renameWithFlags(a, b, RENAME_EXCHANGE, error);
 }
 
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy) {

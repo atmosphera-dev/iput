@@ -9,6 +9,7 @@ add_library(iput-core STATIC
     device/gpod_database.cpp
     device/plug_action.cpp
     device/scsi_sysinfo.cpp
+    files/rename.cpp
     library/library_index.cpp
     library/m3u8.cpp
     media/artwork.cpp

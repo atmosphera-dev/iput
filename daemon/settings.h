@@ -30,6 +30,7 @@ public:
     explicit Settings(QString path);
     Result load();
     Result save(const QJsonObject &value);
+    Result saveDurable(const QJsonObject &value);
     Result update(const QString &expected, const QString &patch,
                   const std::function<bool(const QJsonObject &)> &valid,
                   const std::function<QJsonObject(QJsonObject)> &normalize = {});

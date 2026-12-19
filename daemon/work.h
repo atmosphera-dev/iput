@@ -61,6 +61,7 @@ struct WorkResult {
     ProblemUpdate problems;
     core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips;
     bool mountedIdentity = false;
+    bool requiresRestore = false;
     std::optional<bool> databaseReadable;
     bool importComplete = false;
     bool explicitPrepare = false;
@@ -77,6 +78,7 @@ struct WorkResult {
     bool graphical = false;
     uint summaryRemovals = 0;
     QString undo;
+    QString publicationNotice;
     QByteArray stagingStamp;
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
@@ -162,8 +164,13 @@ private:
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
                   QString *dest = nullptr, const core::ReportBackup &report = {});
-    Result restore(const DeviceRequest &request, const std::atomic_bool &cancel);
+    Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
     Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel);
+    Result recoverPublication(const DeviceRequest &request, QString &notice);
+    Result cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
+                             QString &notice);
+    Result completeRestoreJournal(const DeviceRequest &request, const MountHandle &mount,
+                                  QString &notice);
     Result ensureStaging(const DeviceRequest &request);
     struct StagingScan {
         core::StagingSnapshot tracks;

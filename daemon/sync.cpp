@@ -10,6 +10,55 @@ namespace iput::daemon {
 using namespace Qt::StringLiterals;
 using namespace core;
 
+QJsonObject beginPublicationJournal(QJsonObject state, const QString &snapshot) {
+    state.insert(u"PendingPublication"_s,
+                 QJsonObject{{u"snapshot"_s, snapshot}, {u"created"_s, QJsonObject{}}});
+    return state;
+}
+
+std::optional<QJsonObject> updatePublicationCopy(QJsonObject state, CopyJournalUpdate update,
+                                                 const QString &path, const QString &partial,
+                                                 const QByteArray &hash) {
+    auto journal = state.value(u"PendingPublication"_s).toObject();
+    if (path.isEmpty() || journal.value(u"snapshot"_s).toString().isEmpty())
+        return std::nullopt;
+    auto created = journal.value(u"created"_s).toObject();
+    auto row = created.value(path).toObject();
+    if (update == CopyJournalUpdate::Intent) {
+        if (created.contains(path) || partial.isEmpty() || hash.size() != 32)
+            return std::nullopt;
+        created.insert(path, QJsonObject{{u"path"_s, path},
+                                         {u"partial"_s, partial},
+                                         {u"sha256"_s, QString::fromLatin1(hash.toHex())},
+                                         {u"state"_s, u"intent"_s}});
+    } else {
+        if (row.value(u"state"_s) != u"intent"_s)
+            return std::nullopt;
+        if (update == CopyJournalUpdate::Published) {
+            row.insert(u"state"_s, u"published"_s);
+            created.insert(path, row);
+        } else {
+            created.remove(path);
+        }
+    }
+    journal.insert(u"created"_s, created);
+    state.insert(u"PendingPublication"_s, journal);
+    return state;
+}
+
+bool rollbackDeletesFinal(bool published, bool referenced, const QByteArray &actual,
+                          const QByteArray &expected) {
+    return published && !referenced && actual.size() == 32 && actual == expected;
+}
+
+namespace {
+Result commitVerifiedPublication(const SyncOperations &ops, qsizetype count) {
+    if (const auto verified = ops.verify(count); !verified.ok())
+        return verified;
+    return ops.commitPublication();
+}
+} // namespace
+
 PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers) {
     if (!failedMembers)
         return PlaylistStageDecision::Write;
@@ -160,14 +209,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
             dbid ? db.updateTrack(dbid, inputs.value(path)) : db.addTrack(inputs.value(path));
         if (!change.error.isEmpty() || change.dbid == 0)
             return {u"Failed"_s, change.error};
-        QString copied;
-        for (const auto &track : db.tracks()) {
-            if (track.dbid == change.dbid)
-                copied = track.mediaPath;
-        }
-        if (copied.isEmpty())
-            return {u"Failed"_s, u"Copied media was not found in the prepared database"_s};
-        if (auto result = ops.journal(copied, change.retiredMediaPath); !result.ok())
+        if (auto result = ops.journalRetired(change.retiredMediaPath); !result.ok())
             return result;
         record.insert(path, {change.dbid, staging.value(path).fingerprint});
         if (ops.copyProgress)
@@ -187,7 +229,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         const auto change = db.removeTrack(id); // Removes DB refs, not files.
         if (!change.error.isEmpty())
             return {u"Failed"_s, change.error};
-        if (auto result = ops.journal({}, change.retiredMediaPath); !result.ok())
+        if (auto result = ops.journalRetired(change.retiredMediaPath); !result.ok())
             return result;
     }
     const auto expected = db.tracks().size();
@@ -229,6 +271,8 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         referenced.insert(track.mediaPath.toCaseFolded());
     }
     db.close();
+    if (const auto result = commitVerifiedPublication(ops, expected); !result.ok())
+        return result;
     if (auto result = ops.removeFiles(referenced, expected);
         !result.ok()) // 5. Unlink retired media.
         return result;

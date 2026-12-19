@@ -909,6 +909,8 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         if (!out.initialBackupChecked)
             return verified;
     }
+    if (const auto result = recoverPublication(request, out.publicationNotice); !result.ok())
+        return result;
     GpodDatabase db;
     out.databaseReadable = false;
     if (const auto opened = db.open(m_mount); !opened.isEmpty())
@@ -1669,8 +1671,124 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
     return problems.isEmpty() ? Result{} : failed(problems.join(u"; "_s));
 }
 
+Result DeviceWork::cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
+                                     QString &notice) {
+    if (!m_state.value.contains(u"PendingPublication"_s))
+        return {};
+    const auto journal = m_state.value.value(u"PendingPublication"_s).toObject();
+    const auto snapshot = journal.value(u"snapshot"_s).toString();
+    const auto entries = journal.value(u"created"_s);
+    if (!validBackupId(snapshot) || snapshot.endsWith(u"-initial"_s) || !entries.isObject())
+        return failed(u"Invalid pending publication journal: %1"_s.arg(snapshot));
+    const auto bound = mount.path();
+    if (const auto guarded = checkMount(request); !guarded.ok())
+        return guarded;
+    GpodDatabase db;
+    if (const auto opened = db.open(bound); !opened.isEmpty())
+        return failed(opened);
+    QSet<QString> referenced;
+    for (const auto &track : db.tracks()) {
+        if (!track.filePresent)
+            return failed(
+                u"Restored database references missing media: %1"_s.arg(track.tags.title));
+        referenced.insert(retiredRelative(bound, track.mediaPath).toCaseFolded());
+    }
+    db.close();
+
+    const QDir device(bound);
+    const auto canonical = QFileInfo(bound).canonicalFilePath();
+    const QRegularExpression nonce(u"\\A[0-9a-f]{16}\\.partial\\z"_s);
+    const auto copies = entries.toObject();
+    for (auto it = copies.begin(); it != copies.end(); ++it) {
+        const auto row = it.value().toObject();
+        const auto final = row.value(u"path"_s).toString();
+        const auto partial = row.value(u"partial"_s).toString();
+        const auto expectedHex = row.value(u"sha256"_s).toString().toLatin1();
+        const auto hash = QByteArray::fromHex(expectedHex);
+        const auto status = row.value(u"state"_s).toString();
+        const auto prefix = final + u".iput-"_s + snapshot + u'-';
+        if (it.key() != final || final.isEmpty() || partial.isEmpty() ||
+            retiredRelative(bound, device.filePath(final)) != final ||
+            retiredRelative(bound, device.filePath(partial)) != partial ||
+            !partial.startsWith(prefix) || !nonce.match(partial.mid(prefix.size())).hasMatch() ||
+            hash.size() != 32 || hash.toHex() != expectedHex ||
+            (status != u"intent"_s && status != u"published"_s))
+            return failed(u"Unsafe created-media entry in publication journal: %1"_s.arg(it.key()));
+        for (const auto &relative : {partial, final}) {
+            if (const auto guarded = checkMount(request); !guarded.ok())
+                return guarded;
+            const QFileInfo file(device.filePath(relative));
+            if (file.isSymLink() ||
+                (file.exists() && (!file.isFile() || canonical.isEmpty() ||
+                                   file.canonicalFilePath() != QDir(canonical).filePath(relative))))
+                return failed(u"Unsafe created-media path: %1"_s.arg(relative));
+            if (!file.exists())
+                continue;
+            const bool isReferenced = referenced.contains(relative.toCaseFolded());
+            const bool remove = relative == partial
+                                    ? !isReferenced
+                                    : rollbackDeletesFinal(status == u"published"_s, isReferenced,
+                                                           !isReferenced && status == u"published"_s
+                                                               ? sha256File(file.filePath())
+                                                               : QByteArray{},
+                                                           hash);
+            if (!remove) {
+                if (!isReferenced || status == u"intent"_s) {
+                    if (!notice.isEmpty())
+                        notice += u'\n';
+                    notice += u"Left on the iPod: %1"_s.arg(relative);
+                }
+                continue;
+            }
+            if (const auto guarded = checkMount(request); !guarded.ok())
+                return guarded;
+            if (!QFile::remove(file.filePath()))
+                return failed(u"Cannot remove unpublished iPod media: %1"_s.arg(relative));
+        }
+    }
+    if (!mount.flush())
+        return failed(u"Cannot flush publication cleanup"_s);
+    return {};
+}
+
+Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &notice) {
+    const auto restore = m_state.value.value(u"PendingRestore"_s).toString();
+    if (!restore.isEmpty())
+        return failed(u"The last restore did not finish: %1"_s.arg(restore));
+    if (!m_state.value.contains(u"PendingPublication"_s))
+        return {};
+    const auto id =
+        m_state.value.value(u"PendingPublication"_s).toObject().value(u"snapshot"_s).toString();
+    const auto failure = [&](const QString &detail) {
+        return failed(u"Cannot roll back iPod publication from %1: %2"_s.arg(id, detail));
+    };
+    if (!validBackupId(id) || id.endsWith(u"-initial"_s))
+        return failure(u"Invalid publication snapshot"_s);
+    if (!m_identity.hasFireWireGuid())
+        return failure(u"Cannot verify the mounted iPod's identity"_s);
+    if (const auto guarded = checkMount(request); !guarded.ok())
+        return failure(guarded.message);
+    const MountHandle mount(m_mount, m_mountId);
+    if (mount.path().isEmpty())
+        return failure(u"Cannot bind rollback to the iPod mount"_s);
+    const auto guard = [&] { return checkMount(request).message; };
+    const auto error =
+        restoreBackup(QDir(m_paths.backups(m_guid)).filePath(id), mount.path(), guard, guard, guard,
+                      request.disk.identitySource == IdentitySource::DeviceFiles);
+    if (!error.isEmpty())
+        return failure(error);
+    if (const auto cleaned = cleanCreatedMedia(request, mount, notice); !cleaned.ok())
+        return failure(cleaned.message);
+    auto state = m_state.value;
+    state.remove(u"PendingPublication"_s);
+    const auto saved = m_state.saveDurable(state);
+    return saved.ok() ? saved : failure(saved.message);
+}
+
 Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
                         const std::atomic_bool &cancel, const Report &report) {
+    if (const auto result = recoverPublication(request, out.publicationNotice); !result.ok())
+        return result;
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
     const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
                                             m_backupSizes, false, cancel);
@@ -1760,7 +1878,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     ops.guard = [&] { return cancel.load() ? cancelled() : ops.mountGuard(); };
     bool publishing = false;
     ops.publishing = [&] { publishing = true; };
-    ops.backup = [&] {
+    ops.backup = [&]() -> Result {
         const auto root = m_paths.backups(m_guid);
         if (!QDir().mkpath(root))
             return failed(u"Cannot create pre-sync backup directory"_s);
@@ -1772,7 +1890,31 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         });
         if (!checked.ok())
             return checked;
-        return error.isEmpty() ? Result{} : failed(error);
+        if (!error.isEmpty())
+            return failed(error);
+        if (const auto saved = m_state.saveDurable(beginPublicationJournal(m_state.value, id));
+            !saved.ok())
+            return saved;
+        const auto update = [&, bound](CopyJournalUpdate mode, const QString &path,
+                                       const QString &partial = {}, const QByteArray &hash = {}) {
+            if (const auto guarded = ops.mountGuard(); !guarded.ok())
+                return guarded.message;
+            const auto next =
+                updatePublicationCopy(m_state.value, mode, retiredRelative(bound, path),
+                                      retiredRelative(bound, partial), hash);
+            return next ? m_state.saveDurable(*next).message
+                        : u"Invalid created media journal update"_s;
+        };
+        db.setCopyJournal(
+            {id,
+             [update](const QString &final, const QString &partial, const QByteArray &hash) {
+                 return update(CopyJournalUpdate::Intent, final, partial, hash);
+             },
+             [update](const QString &final) { return update(CopyJournalUpdate::Published, final); },
+             [update](const QString &final) {
+                 return update(CopyJournalUpdate::RejectedPartial, final);
+             }});
+        return {};
     };
     ops.identity = [&] {
         // Preparation and the small backup can take time; recheck at the write gate.
@@ -1789,27 +1931,33 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         const auto error = writeIdentityFiles(bound, m_raw, m_identity);
         return error.isEmpty() ? Result{} : failed(error);
     };
-    ops.journal = [&](const QString &created, const QString &retired) {
+    ops.journalRetired = [&](const QString &path) {
+        if (path.isEmpty())
+            return Result{};
         auto state = m_state.value;
         auto candidates = state.value(u"Retired"_s).toObject();
-        for (const auto &path : {created, retired}) {
-            if (path.isEmpty())
-                continue;
-            const auto relative = retiredRelative(bound, path);
-            if (relative.isEmpty())
-                return failed(u"Unexpected iPod media path; refusing to mark it for deletion"_s);
-            const auto hash = sha256File(path);
-            if (hash.isEmpty())
-                return failed(u"Cannot fingerprint iPod media for the cleanup journal"_s);
-            candidates.insert(relative, QString::fromLatin1(hash.toHex()));
-        }
+        const auto relative = retiredRelative(bound, path);
+        if (relative.isEmpty())
+            return failed(u"Unexpected iPod media path; refusing to mark it for deletion"_s);
+        const auto hash = sha256File(path);
+        if (hash.isEmpty())
+            return failed(u"Cannot fingerprint iPod media for the cleanup journal"_s);
+        candidates.insert(relative, QString::fromLatin1(hash.toHex()));
         state.insert(u"Retired"_s, candidates);
-        return m_state.save(state);
+        return m_state.saveDurable(state);
     };
-    ops.removeFiles = [&](const QSet<QString> &referenced, qsizetype count) {
+    ops.commitPublication = [&] {
         if (const auto result = ops.mountGuard(); !result.ok())
             return result;
-        bool verifiedForDelete = false;
+        if (!mount.flush())
+            return failed(u"Cannot flush published iPod database"_s);
+        auto state = m_state.value;
+        state.remove(u"PendingPublication"_s);
+        return m_state.saveDurable(state);
+    };
+    ops.removeFiles = [&](const QSet<QString> &referenced, qsizetype) {
+        if (const auto result = ops.mountGuard(); !result.ok())
+            return result;
         const auto candidates = m_state.value.value(u"Retired"_s).toObject();
         for (auto it = candidates.begin(); it != candidates.end(); ++it) {
             const auto relative = it.key();
@@ -1829,12 +1977,6 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
                 return failed(u"Cannot check retired media before deletion: "_s + relative);
             if (QString::fromLatin1(hash.toHex()) != it.value().toString())
                 continue; // Another writer reused the path; this is not our retired file.
-            if (!verifiedForDelete) {
-                // M2 requires verification before unlinks. Step 6 also verifies after deletion.
-                if (const auto result = ops.verify(count); !result.ok())
-                    return result;
-                verifiedForDelete = true;
-            }
             if (const auto result = checkMount(request); !result.ok())
                 return result;
             if (!QFile::remove(file.filePath()))
@@ -1897,6 +2039,11 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         report(row);
     };
     const auto result = executeSync(db, bound, m_guid, m_plan, m_snapshot, m_previous, inputs, ops);
+    if (!result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
+        if (const auto rolledBack = recoverPublication(request, out.publicationNotice);
+            !rolledBack.ok())
+            return rolledBack;
+    }
     if (!publishing)
         return result;
     // A database write can change the device even when it returns an error.
@@ -1943,10 +2090,29 @@ Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_
     state.remove(u"LastSync"_s);
     state.remove(u"PlaylistIds"_s);
     state.remove(u"SyncedPlaylists"_s);
+    if (state.contains(u"PendingPublication"_s)) {
+        state.insert(u"PendingRestore"_s, request.argument);
+        return m_state.saveDurable(state);
+    }
     return m_state.save(state);
 }
 
-Result DeviceWork::restore(const DeviceRequest &request, const std::atomic_bool &cancel) {
+Result DeviceWork::completeRestoreJournal(const DeviceRequest &request, const MountHandle &mount,
+                                          QString &notice) {
+    if (!m_state.value.contains(u"PendingPublication"_s) &&
+        !m_state.value.contains(u"PendingRestore"_s))
+        return {};
+    if (const auto cleaned = cleanCreatedMedia(request, mount, notice); !cleaned.ok())
+        return cleaned;
+    auto state = m_state.value;
+    // Persist the pair together so an interrupted Restore never exposes only one marker.
+    state.remove(u"PendingPublication"_s);
+    state.remove(u"PendingRestore"_s);
+    return m_state.saveDurable(state);
+}
+
+Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
+                           const std::atomic_bool &cancel) {
     if (!validBackupId(request.argument))
         return {u"InvalidArgument"_s, u"Invalid backup ID"_s};
     if (!m_identity.hasFireWireGuid())
@@ -1994,7 +2160,9 @@ Result DeviceWork::restore(const DeviceRequest &request, const std::atomic_bool 
         return result;
     if (!mount.flush())
         return failed(u"Cannot flush restored filesystem"_s);
-    return checkMount(request);
+    if (const auto result = checkMount(request); !result.ok())
+        return result;
+    return completeRestoreJournal(request, mount, out.publicationNotice);
 }
 
 Progress backupJobProgress(const BackupProgress &backup) {
@@ -2069,7 +2237,7 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.result = backup(request, cancel, false, nullptr,
                             [&report](const BackupProgress &p) { report(backupJobProgress(p)); });
     else if (op == Operation::Restore) {
-        out.result = restore(request, cancel);
+        out.result = restore(request, out, cancel);
         out.undoExpired = m_undo.isEmpty();
         if (out.result.ok()) {
             const auto staging = ensureStaging(request);
@@ -2110,6 +2278,13 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         else if (!out.saveSkips.isEmpty())
             out.result = outcomeResult(out.saveSkips, u"SaveSkipped"_s, out.processedCount,
                                        OutcomeDetailDestination::Message);
+    }
+    out.requiresRestore = m_state.value.contains(u"PendingPublication"_s) ||
+                          m_state.value.contains(u"PendingRestore"_s);
+    if (!out.publicationNotice.isEmpty()) {
+        if (!out.result.message.isEmpty())
+            out.result.message += u'\n';
+        out.result.message += out.publicationNotice;
     }
     return out;
 }

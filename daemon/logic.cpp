@@ -344,7 +344,9 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     const bool recoveryState = state == S::Ready || state == S::Problem;
     const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);
     QString recovery;
-    if (prepare == PrepareMode::Full) {
+    if (mounted && recoveryState && facts.requiresRestore) {
+        recovery = u"restore"_s;
+    } else if (prepare == PrepareMode::Full) {
         recovery = u"retry-prepare"_s;
     } else if (prepare == PrepareMode::Resume) {
         if (!facts.databaseReadable && facts.backupVerified)
@@ -354,7 +356,7 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
             recovery = u"retry-prepare"_s;
     }
     return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
-                recoveryState && !facts.needsSetup,
+                recoveryState && !facts.needsSetup && !facts.requiresRestore,
             !busy,
             mounted,
             mounted,

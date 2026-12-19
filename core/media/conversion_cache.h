@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "files/rename.h"
+
 #include <QByteArray>
 #include <QString>
 
@@ -12,7 +14,5 @@ QByteArray sha256File(const QString &path);
 
 enum class CopyResult { Failed, Copied, Reflinked };
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false);
-bool renameNewFile(const QString &src, const QString &dst, QString *error = nullptr);
-bool exchangeFiles(const QString &a, const QString &b, QString *error = nullptr);
 
 } // namespace iput::core

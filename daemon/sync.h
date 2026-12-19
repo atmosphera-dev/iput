@@ -4,6 +4,7 @@
 #include "device/device_database.h"
 #include "logic.h"
 
+#include <QJsonObject>
 #include <functional>
 #include <QSet>
 
@@ -22,14 +23,23 @@ QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist,
                                      const core::UncertainStagingRegions &regions = {});
 enum class CopyEvent { Copying, Added };
 
+enum class CopyJournalUpdate { Intent, Published, RejectedPartial };
+QJsonObject beginPublicationJournal(QJsonObject state, const QString &snapshot);
+std::optional<QJsonObject> updatePublicationCopy(QJsonObject state, CopyJournalUpdate update,
+                                                 const QString &path, const QString &partial = {},
+                                                 const QByteArray &hash = {});
+bool rollbackDeletesFinal(bool published, bool referenced, const QByteArray &actual,
+                          const QByteArray &expected);
+
 struct SyncOperations {
     std::function<Result()> backup, identity, guard;
     std::function<Result()> mountGuard;
     std::function<void()> publishing;
     std::function<Result(const QSet<QString> &, qsizetype)> removeFiles;
     std::function<Result(qsizetype)> verify;
+    std::function<Result()> commitPublication;
     std::function<Result(const core::LastSyncRecord &)> record;
-    std::function<Result(const QString &, const QString &)> journal;
+    std::function<Result(const QString &)> journalRetired;
     std::function<void(uint)> progress;
     std::function<void(const QString &, CopyEvent)> copyProgress;
     StagedPlaylists playlists;

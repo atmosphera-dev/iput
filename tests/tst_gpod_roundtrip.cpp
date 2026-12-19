@@ -2,6 +2,7 @@
 #include "device/device_identity.h"
 #include "device/gpod_database.h"
 #include "device/verify_device.h"
+#include "media/conversion_cache.h"
 
 #include <QDir>
 #include <QFile>
@@ -12,6 +13,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -128,8 +130,70 @@ private slots:
     void refusesWritesWithoutMatchingExtendedGuid();
     void refusesWritesWithoutNativeArtwork();
     void refusesUnsafeArtworkPath();
+    void journalsCopiesBeforeAnyMediaWrite();
     void descriptorPathSurvivesMountNameReplacement();
 };
+
+void GpodRoundtripTest::journalsCopiesBeforeAnyMediaWrite() {
+    const QTemporaryDir mount;
+    const QTemporaryDir source;
+    QVERIFY(mount.isValid() && source.isValid());
+    QCOMPARE(seedFakeIPod(QDir(mount.path()), QFINDTESTDATA("fixtures/SysInfoExtended")),
+             QString());
+    const QDir inputs(source.path());
+    const auto input = trackInput(inputs, u"New"_s, u"song.mp3"_s, u"red.png"_s, MediaKind::Music);
+    QVERIFY(putFile(input.mediaFile, "prepared file bytes"));
+    QVERIFY(makeCover(input.artworkFile, 99));
+    GpodDatabase db;
+    QCOMPARE(db.open(mount.path(), DatabaseMode::CreateNew, guid), QString());
+    QString final, partial;
+    const auto hash = sha256File(input.mediaFile);
+    bool unexpectedPublication = false;
+    int mode = 0;
+    db.setCopyJournal(
+        {u"20261219T112233456"_s,
+         [&](const QString &selected, const QString &scratch,
+             const QByteArray &fingerprint) -> QString {
+             final = selected;
+             partial = scratch;
+             if (fingerprint != hash || QFileInfo::exists(final) || QFileInfo::exists(partial))
+                 return u"Invalid intent timing or fingerprint"_s;
+             if (mode == 1 && !putFile(partial, "preexisting"))
+                 return u"Failed to construct partial collision"_s;
+             return {};
+         },
+         [&](const QString &path) -> QString {
+             if (mode != 2 || path != final || QFileInfo::exists(partial) ||
+                 sha256File(final) != hash)
+                 unexpectedPublication = true;
+             return {};
+         },
+         [&](const QString &path) { return path == final ? QString{} : u"Wrong intent"_s; },
+         [&](const QString &scratch, const QString &destination) {
+             if (mode != 2)
+                 return EINVAL;
+             int failure = 0;
+             renameNewFile(scratch, destination, nullptr, &failure);
+             return failure;
+         }});
+
+    QCOMPARE(db.addTrack(input).error,
+             u"This filesystem cannot publish files without risking an overwrite: %1"_s.arg(
+                 mount.path()));
+    QVERIFY(!QFileInfo::exists(final));
+    QVERIFY(!QFileInfo::exists(partial));
+    mode = 1;
+    const auto conflict = db.addTrack(input);
+    QCOMPARE(conflict.error, u"Unsafe or already used device media path: %1"_s.arg(partial));
+    QCOMPARE(readFile(partial), QByteArray("preexisting"));
+    QVERIFY(!QFileInfo::exists(final));
+    QVERIFY(db.tracks().isEmpty());
+    mode = 2;
+    const auto added = db.addTrack(input);
+    QVERIFY2(added.error.isEmpty(), qPrintable(added.error));
+    QVERIFY(!unexpectedPublication);
+    QCOMPARE(db.tracks().size(), 1);
+}
 
 void GpodRoundtripTest::descriptorPathSurvivesMountNameReplacement() {
     using namespace Qt::StringLiterals;

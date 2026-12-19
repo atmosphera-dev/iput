@@ -107,9 +107,7 @@ public:
             calls.append(u"identity"_s);
             return Result{};
         };
-        ops.journal = [this](const QString &created, const QString &retired) {
-            if (!created.isEmpty())
-                journal.insert(created);
+        ops.journalRetired = [this](const QString &retired) {
             if (!retired.isEmpty())
                 journal.insert(retired);
             return Result{};
@@ -123,6 +121,10 @@ public:
             calls.append(u"verify"_s);
             expectedCount = count;
             return verifyFails ? Result{u"VerifyFailed"_s, u"bad cache"_s} : Result{};
+        };
+        ops.commitPublication = [this] {
+            calls.append(u"commit-publication"_s);
+            return Result{};
         };
         ops.record = [this](const LastSyncRecord &record) {
             calls.append(u"record"_s);
@@ -159,6 +161,8 @@ private slots:
     void writeFailure();
     void publishedMediaMissing();
     void verificationFailure();
+    void failedVerificationDoesNotDeleteRetiredMedia();
+    void publicationJournalTransitions();
     void cancelBeforeWrite();
     void cancelAfterWrite();
     void keepSkippedAssociations();
@@ -254,9 +258,10 @@ void SyncTest::preservesPlaylistOrderAcrossUncertainRegionAndOrdinaryRemoval() {
 void SyncTest::exactOrdering() {
     Fixture f;
     QVERIFY(f.run().ok());
-    const QStringList expected{u"backup"_s,      u"identity"_s,   u"open-write"_s, u"copy-add"_s,
-                               u"copy-update"_s, u"detach-row"_s, u"write"_s,      u"open-read"_s,
-                               u"delete"_s,      u"verify"_s,     u"record"_s};
+    const QStringList expected{
+        u"backup"_s,     u"identity"_s, u"open-write"_s, u"copy-add"_s, u"copy-update"_s,
+        u"detach-row"_s, u"write"_s,    u"open-read"_s,  u"verify"_s,   u"commit-publication"_s,
+        u"delete"_s,     u"verify"_s,   u"record"_s};
     QCOMPARE(f.calls, expected);
     const QSet<QString> deleted{u"/old"_s, u"/retired"_s};
     QCOMPARE(f.deleted, deleted);
@@ -300,6 +305,49 @@ void SyncTest::verificationFailure() {
     QCOMPARE(f.run().code, u"VerifyFailed"_s);
     QCOMPARE(f.calls.last(), u"verify"_s);
     QVERIFY(f.saved.isEmpty());
+}
+
+void SyncTest::failedVerificationDoesNotDeleteRetiredMedia() {
+    Fixture f;
+    f.verifyFails = true;
+    QCOMPARE(f.run().code, u"VerifyFailed"_s);
+    QVERIFY(!f.calls.contains(u"delete"_s));
+    QVERIFY(f.deleted.isEmpty());
+    QVERIFY(!f.calls.contains(u"commit-publication"_s));
+}
+
+void SyncTest::publicationJournalTransitions() {
+    const auto final = u"iPod_Control/Music/F00/one.mp3"_s;
+    const auto partial = final + u".iput-20261219T112233456-0123456789abcdef.partial"_s;
+    const QByteArray bytes(32, 'a');
+    const auto state = beginPublicationJournal({{u"Retired"_s, QJsonObject{{u"older"_s, true}}}},
+                                               u"20261219T112233456"_s);
+    const auto intent =
+        updatePublicationCopy(state, CopyJournalUpdate::Intent, final, partial, bytes);
+    QVERIFY(intent);
+    const auto entry = [&](const QJsonObject &value) {
+        return value.value(u"PendingPublication"_s)
+            .toObject()
+            .value(u"created"_s)
+            .toObject()
+            .value(final)
+            .toObject();
+    };
+    QCOMPARE(entry(*intent).value(u"state"_s), u"intent"_s);
+    QCOMPARE(entry(*intent).value(u"partial"_s), partial);
+    QCOMPARE(entry(*intent).value(u"sha256"_s), QString::fromLatin1(bytes.toHex()));
+    QVERIFY(!rollbackDeletesFinal(false, false, bytes, bytes));
+    const auto published = updatePublicationCopy(*intent, CopyJournalUpdate::Published, final);
+    QVERIFY(published);
+    QCOMPARE(entry(*published).value(u"state"_s), u"published"_s);
+    QVERIFY(rollbackDeletesFinal(true, false, bytes, bytes));
+    QVERIFY(!rollbackDeletesFinal(true, true, bytes, bytes));
+    QVERIFY(!rollbackDeletesFinal(true, false, QByteArray(32, 'b'), bytes));
+    QCOMPARE(published->value(u"Retired"_s), state.value(u"Retired"_s));
+    const auto rejected = updatePublicationCopy(*intent, CopyJournalUpdate::RejectedPartial, final);
+    QVERIFY(rejected);
+    QVERIFY(entry(*rejected).isEmpty());
+    QVERIFY(!updatePublicationCopy(*published, CopyJournalUpdate::RejectedPartial, final));
 }
 
 void SyncTest::cancelBeforeWrite() {
