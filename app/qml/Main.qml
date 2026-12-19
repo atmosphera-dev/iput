@@ -127,7 +127,10 @@ ApplicationWindow {
                     }
                     NullStateView {
                         id: emptyDevice
-                        onLibraryRequested: window.page = 1
+                        onLibrarySettingsRequested: {
+                            settingsScreen.showLibraryFolders()
+                            window.page = 2
+                        }
                     }
                 }
                 LibraryView {

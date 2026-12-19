@@ -394,11 +394,12 @@ private slots:
         song.save = true;
         read.reply({song});
         auto first = item(u"/first"_s, u"folder"_s);
-        const auto second = item(u"/second"_s, u"folder"_s);
+        first.folderKind = u"music"_s;
+        auto second = item(u"/second"_s, u"folder"_s);
+        second.folderKind = u"all"_s;
         SaveDraft save;
-        QVERIFY(!save.begin(browser, 0, song.id, {}));
-        QVERIFY(!save.begin(browser, 1, song.id, {first}));
-        QVERIFY(save.begin(browser, 0, song.id, {first}));
+        QVERIFY(!save.begin(browser, 1, song.id));
+        QVERIFY(save.begin(browser, 0, song.id));
         first.available = false;
         QVERIFY(!save.submit(browser, {first, second}, 0, first.id));
         QVERIFY(!save.submit(browser, {second, first}, 1, second.id));
@@ -407,23 +408,61 @@ private slots:
         QCOMPARE(submitted->id, song.id);
         QCOMPARE(submitted->folder, second.id);
 
-        QVERIFY(save.begin(browser, 0, song.id, {second}));
-        QVERIFY(!save.validate(browser, {first}));
-        QVERIFY(save.begin(browser, 0, song.id, {second}));
+        QVERIFY(save.begin(browser, 0, song.id));
+        QVERIFY(save.validate(browser));
+        QVERIFY(save.destinations(browser, {first}).isEmpty());
         browser.reload();
         QTRY_COMPARE(read.calls.size(), 2);
         song.save = false;
         read.reply({song});
-        QVERIFY(!save.validate(browser, {second}));
+        QVERIFY(!save.validate(browser));
         browser.reload();
         QTRY_COMPARE(read.calls.size(), 3);
         song.save = true;
         read.reply({song});
-        QVERIFY(save.begin(browser, 0, song.id, {second}));
+        QVERIFY(save.begin(browser, 0, song.id));
         browser.setContext(Surface::Staging, 2, true, Device);
         QTRY_COMPARE(read.calls.size(), 4);
         read.reply({song});
         QVERIFY(!save.submit(browser, {second}, 0, second.id));
+    }
+
+    void saveDraftListsOnlyEligibleDestinations() {
+        BrowseFixture read;
+        auto &browser = read.browser;
+        browser.setContext(Surface::Staging, 1, true, Device);
+        QTRY_COMPARE(read.calls.size(), 1);
+        auto song = item(u"song"_s);
+        song.save = true;
+        auto video = song;
+        video.id = u"video"_s;
+        video.video = true;
+        read.reply({song, video});
+        const auto folder = [](const QString &kind, bool available = true) {
+            auto row = item(u"/"_s + kind, u"folder"_s);
+            row.folderKind = kind;
+            row.available = available;
+            return row;
+        };
+        const auto music = folder(u"music"_s), videos = folder(u"music-videos"_s);
+        const auto all = folder(u"all"_s), movies = folder(u"movies"_s);
+        const auto offline = folder(u"all"_s, false);
+        const QList<Item> folders{music, movies, videos, offline, all};
+        SaveDraft save;
+        QVERIFY(save.begin(browser, 0, song.id));
+        QCOMPARE(save.destinations(browser, folders), (QList<Item>{music, all}));
+        QVERIFY(save.destinations(browser, {videos, offline}).isEmpty());
+        QCOMPARE(save.noDestinationText(browser),
+                 u"No Library folder accepts this song. Add one in Settings."_s);
+        QVERIFY(save.begin(browser, 1, video.id));
+        QCOMPARE(save.destinations(browser, folders), (QList<Item>{videos, all}));
+        QVERIFY(save.destinations(browser, {music, movies, offline}).isEmpty());
+        QCOMPARE(save.noDestinationText(browser),
+                 u"No Library folder accepts this music video. Add one in Settings."_s);
+        QVERIFY(!save.submit(browser, folders, 0, music.id));
+        const auto submission = save.submit(browser, folders, 0, videos.id);
+        QVERIFY(submission);
+        QCOMPARE(submission->folder, videos.id);
     }
 };
 

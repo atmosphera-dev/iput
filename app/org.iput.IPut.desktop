@@ -5,6 +5,7 @@ Name=iPut
 Comment=Sync music and music videos to an iPod
 Exec=iput-app
 Icon=@IPUT_DESKTOP_ICON@
+X-IPut-Managed=true
 DBusActivatable=true
 Categories=AudioVideo;Audio;
 Terminal=false

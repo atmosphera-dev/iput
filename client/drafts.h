@@ -52,15 +52,17 @@ struct SaveSubmission {
 
 class SaveDraft {
 public:
-    bool begin(const Browser &browser, qsizetype index, const QString &id,
-               const QList<Item> &folders);
-    bool validate(const Browser &browser, const QList<Item> &folders);
+    bool begin(const Browser &browser, qsizetype index, const QString &id);
+    bool validate(const Browser &browser);
+    QList<Item> destinations(const Browser &browser, const QList<Item> &folders) const;
+    QString noDestinationText(const Browser &browser) const;
     void clear() { m_id.clear(); }
     bool active() const { return !m_id.isEmpty(); }
     std::optional<SaveSubmission> submit(const Browser &browser, const QList<Item> &folders,
                                          qsizetype index, const QString &id);
 
 private:
+    const Item *liveRow(const Browser &browser) const;
     quint64 m_context = 0;
     QString m_id;
 };

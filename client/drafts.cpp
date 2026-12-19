@@ -145,11 +145,9 @@ std::optional<EditSubmission> EditDraft::submit(const Browser &browser) {
     return result;
 }
 
-bool SaveDraft::begin(const Browser &browser, qsizetype index, const QString &id,
-                      const QList<Item> &folders) {
+bool SaveDraft::begin(const Browser &browser, qsizetype index, const QString &id) {
     const auto *row = indexedRow(browser.rows(), index, id);
-    if (!row || !describeRow(*row, browser.library(), browser.ready(), browser.hasTarget(),
-                             hasAvailableFolder(folders))
+    if (!row || !describeRow(*row, browser.library(), browser.ready(), browser.hasTarget(), true)
                      .save.enabled)
         return false;
     m_context = browser.context();
@@ -157,19 +155,44 @@ bool SaveDraft::begin(const Browser &browser, qsizetype index, const QString &id
     return true;
 }
 
-bool SaveDraft::validate(const Browser &browser, const QList<Item> &folders) {
-    if (!active() || !hasAvailableFolder(folders) ||
-        !findDraftRow(browser, m_context, m_id, [](const Item &row) { return row.save; }))
+const Item *SaveDraft::liveRow(const Browser &browser) const {
+    return active()
+               ? findDraftRow(browser, m_context, m_id, [](const Item &row) { return row.save; })
+               : nullptr;
+}
+
+bool SaveDraft::validate(const Browser &browser) {
+    if (!liveRow(browser))
         clear();
     return active();
 }
 
+QList<Item> SaveDraft::destinations(const Browser &browser, const QList<Item> &folders) const {
+    QList<Item> result;
+    if (const auto *row = liveRow(browser)) {
+        const auto kind = row->video ? u"music-videos"_s : u"music"_s;
+        for (const auto &folder : folders) {
+            if (folder.available && (folder.folderKind == kind || folder.folderKind == u"all"_s))
+                result.append(folder);
+        }
+    }
+    return result;
+}
+
+QString SaveDraft::noDestinationText(const Browser &browser) const {
+    const auto *row = liveRow(browser);
+    return row ? u"No Library folder accepts this %1. Add one in Settings."_s.arg(
+                     row->video ? u"music video"_s : u"song"_s)
+               : QString{};
+}
+
 std::optional<SaveSubmission> SaveDraft::submit(const Browser &browser, const QList<Item> &folders,
                                                 qsizetype index, const QString &id) {
-    if (!validate(browser, folders))
+    if (!validate(browser))
         return std::nullopt;
-    const auto *folder = indexedRow(folders, index, id);
-    if (!folder || !folder->available)
+    const auto choices = destinations(browser, folders);
+    const auto *folder = indexedRow(choices, index, id);
+    if (!folder)
         return std::nullopt;
     SaveSubmission result{m_id, folder->id};
     clear();

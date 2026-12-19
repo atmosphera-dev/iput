@@ -65,10 +65,14 @@ class SaveDraft final : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("Use BrowserModel.saveDraft")
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
+    Q_PROPERTY(QVariantList destinations READ destinations NOTIFY changed)
+    Q_PROPERTY(QString noDestinationText READ noDestinationText NOTIFY changed)
 
 public:
     explicit SaveDraft(BrowserModel &model);
     bool active() const { return m_draft.active(); }
+    QVariantList destinations() const;
+    QString noDestinationText() const;
     void begin(int index, const QString &id);
     void revalidate();
     Q_INVOKABLE void submit(int index, const QString &id);
@@ -76,6 +80,7 @@ public:
 
 signals:
     void activeChanged();
+    void changed();
 
 private:
     BrowserModel &m_model;

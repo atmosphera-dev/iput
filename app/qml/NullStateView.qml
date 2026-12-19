@@ -5,7 +5,7 @@ import IPut.App
 
 ColumnLayout {
     id: screen
-    signal libraryRequested()
+    signal librarySettingsRequested()
     spacing: Theme.zero
 
     Rectangle {
@@ -88,7 +88,7 @@ ColumnLayout {
                     text: "Set up Library folders..."
                     glyph: Theme.assets + "i-folder.svg"
                     large: true
-                    onClicked: screen.libraryRequested()
+                    onClicked: screen.librarySettingsRequested()
                 }
             }
         }
