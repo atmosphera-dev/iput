@@ -6,15 +6,14 @@ import IPut.App
 
 ColumnLayout {
     id: picker
-    required property Device device
+    required property DeviceHandle device
     required property color bodyColor
     required property color wheelColor
     spacing: Theme.gap
     RowLayout {
         spacing: Theme.gap
         Repeater {
-            model: [{ key: "body", name: "Device", sample: picker.bodyColor },
-                    { key: "wheel", name: "Click wheel", sample: picker.wheelColor }]
+            model: ChoiceCatalog.accents
             delegate: ActionButton {
                 id: option
                 required property var modelData
@@ -27,13 +26,13 @@ ColumnLayout {
                         Layout.preferredWidth: Theme.largeGap
                         Layout.preferredHeight: Theme.largeGap
                         radius: Theme.largeGap
-                        color: option.modelData.sample
+                        color: option.modelData.key === "body" ? picker.bodyColor : picker.wheelColor
                         border.width: Theme.ruleWidth
                         border.color: Theme.swatchEdge(color)
                     }
                     Text { text: option.text; color: Theme.ink; font: option.font }
                 }
-                onClicked: picker.device?.setSetting("accent", modelData.key)
+                onClicked: picker.device?.setAccent(modelData.key)
             }
         }
     }

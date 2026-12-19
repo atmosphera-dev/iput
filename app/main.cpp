@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iput-dbus-contract.h"
+#include "bridge/app-session.h"
 
 #include <QCommandLineParser>
 #include <QDBusAbstractAdaptor>
@@ -53,11 +54,6 @@ public slots:
     }
 
 private slots:
-    void quitIfLoaded() {
-        if (m_window && m_window->property("appLoaded").toBool())
-            QCoreApplication::quit();
-    }
-
 private:
     void show(const QString &guid) {
         if (!guid.isEmpty())
@@ -123,6 +119,8 @@ int main(int argc, char **argv) {
         return bus.call(call, QDBus::Block, 3000).type() == QDBusMessage::ReplyMessage ? 0 : 1;
     }
 
+    IPut::Client::ServiceConnection connection(bus);
+    AppSession session(connection);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{u"selectedGuid"_s, guid}});
     engine.loadFromModule(u"IPut.App"_s, u"Main"_s);
@@ -131,14 +129,19 @@ int main(int argc, char **argv) {
         return 1;
     activation->attach(window);
     if (parser.isSet(coldLoad)) {
-        QObject::connect(window, SIGNAL(appLoadedChanged()), activation, SLOT(quitIfLoaded()),
+        const auto quitIfLoaded = [&session] {
+            if (session.loaded())
+                QCoreApplication::quit();
+        };
+        QObject::connect(&session, &AppSession::loadedChanged, &app, quitIfLoaded,
                          Qt::QueuedConnection);
-        QMetaObject::invokeMethod(activation, "quitIfLoaded", Qt::QueuedConnection);
+        QTimer::singleShot(0, &app, quitIfLoaded);
         QTimer::singleShot(12000, &app, [] {
             qCritical("iput-app: timed out waiting for the initial lists");
             QCoreApplication::exit(1);
         });
     }
+    connection.start();
     return app.exec();
 }
 

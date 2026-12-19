@@ -1,17 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "media-preview-player.h"
 #include "preview-audio.h"
 #include "preview-logic.h"
+#include "preview-session.h"
 #include "video-surface.h"
+#include "app-session.h"
+#include "browser-model.h"
+#include "fixture.h"
 #include "media/ffmpeg_fixture.h"
 
+#include <QDBusMetaType>
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
 #include <limits>
 
 using namespace Qt::StringLiterals;
 using namespace iput::preview;
+
+namespace {
+const auto context = u"test/songs"_s;
+const auto otherContext = u"test/music-videos"_s;
+
+PreviewEntry entry(const QString &path, const QString &id = u"test-id"_s) {
+    return {.id = id, .path = path, .playable = true};
+}
+} // namespace
 
 namespace iput::preview {
 struct PreviewAudioTestAccess {
@@ -32,9 +46,17 @@ private slots:
     void metadata();
     void decodeAudio();
     void volumeClamp();
+    void mutePolicy();
     void volumeScalesPcm();
     void playbackEndedOnlyAtEof();
     void nextPlayable();
+    void queueNavigation();
+    void queueReplacement();
+    void seekCommit();
+    void autoplayQueue();
+    void eofAfterContextLoss_data();
+    void eofAfterContextLoss();
+    void browserPreview();
     void replayWithoutDuration();
     void decodeVideo();
     void missingFile();
@@ -68,8 +90,11 @@ void PreviewPlayerTest::decodeAudio() {
     QVERIFY2(
         iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=2.4"_s, path}, error),
         error.constData());
-    MediaPreviewPlayer player;
-    player.open(path, u"A Song"_s, u"Artist"_s, {}, 0, {}, {}, false);
+    PreviewSession player;
+    auto song = entry(path);
+    song.title = u"A Song"_s;
+    song.artist = u"Artist"_s;
+    player.playFrom(context, {song}, 0);
     QTRY_VERIFY(player.playing());
     QTRY_VERIFY(player.positionMs() > 150);
     QVERIFY(player.decodedAudioFrames() > 0);
@@ -94,8 +119,8 @@ void PreviewPlayerTest::decodeAudio() {
 }
 
 void PreviewPlayerTest::volumeClamp() {
-    MediaPreviewPlayer player;
-    QSignalSpy changes(&player, &MediaPreviewPlayer::volumeChanged);
+    PreviewSession player;
+    QSignalSpy changes(&player, &PreviewSession::volumeChanged);
     player.setVolume(-1);
     QCOMPARE(player.volume(), 0.0);
     player.setVolume(2);
@@ -105,6 +130,28 @@ void PreviewPlayerTest::volumeClamp() {
     player.setVolume(std::numeric_limits<double>::quiet_NaN());
     QCOMPARE(player.volume(), 0.25);
     QCOMPARE(changes.count(), 3);
+}
+
+void PreviewPlayerTest::mutePolicy() {
+    PreviewSession player;
+    QSignalSpy changes(&player, &PreviewSession::volumeChanged);
+    player.setVolume(0);
+    QVERIFY(player.silent());
+    QVERIFY(!player.muted());
+    player.toggleMuted();
+    QCOMPARE(player.volume(), 0.5);
+    QVERIFY(!player.silent());
+    QCOMPARE(changes.count(), 2);
+    player.toggleMuted();
+    QVERIFY(player.silent());
+    QVERIFY(player.muted());
+    QCOMPARE(player.volume(), 0.5);
+    player.setVolume(0);
+    QVERIFY(player.muted());
+    player.setVolume(0.25);
+    QVERIFY(!player.muted());
+    QVERIFY(!player.silent());
+    QCOMPARE(changes.count(), 5);
 }
 
 void PreviewPlayerTest::volumeScalesPcm() {
@@ -131,9 +178,9 @@ void PreviewPlayerTest::playbackEndedOnlyAtEof() {
     QByteArray error;
     QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=1"_s, path}, error),
              error.constData());
-    MediaPreviewPlayer player;
-    QSignalSpy changed(&player, &MediaPreviewPlayer::autoplayChanged);
-    QSignalSpy ended(&player, &MediaPreviewPlayer::playbackEnded);
+    PreviewSession player;
+    QSignalSpy changed(&player, &PreviewSession::autoplayChanged);
+    QSignalSpy ended(&player, &PreviewSession::playbackEnded);
     QVERIFY(!player.autoplay());
     player.setAutoplay(true);
     QVERIFY(player.autoplay());
@@ -141,7 +188,7 @@ void PreviewPlayerTest::playbackEndedOnlyAtEof() {
     player.setAutoplay(false);
     QVERIFY(!player.autoplay());
     QCOMPARE(changed.count(), 2);
-    const auto open = [&] { player.open(path, {}, {}, {}, 0, {}, {}, false); };
+    const auto open = [&] { player.playFrom(context, {entry(path)}, 0); };
     open();
     QTRY_VERIFY(player.playing());
     player.stop();
@@ -159,13 +206,368 @@ void PreviewPlayerTest::playbackEndedOnlyAtEof() {
 }
 
 void PreviewPlayerTest::nextPlayable() {
-    const QVariantList flags{true, false, false, true, true, false};
-    QCOMPARE(nextPlayableIndex(flags, 0), 3);
-    QCOMPARE(nextPlayableIndex(flags, 3), 4);
-    QCOMPARE(nextPlayableIndex(flags, 4), -1);
-    QCOMPARE(nextPlayableIndex(flags, -1), -1);
-    QCOMPARE(nextPlayableIndex(flags, 12), -1);
+    const auto playable = entry(u"playable.wav"_s);
+    const QList<PreviewEntry> entries{playable, {}, {}, playable, playable, {}};
+    QCOMPARE(nextPlayableIndex(entries, 0), 3);
+    QCOMPARE(nextPlayableIndex(entries, 3), 4);
+    QCOMPARE(nextPlayableIndex(entries, 4), -1);
+    QCOMPARE(nextPlayableIndex(entries, -1), -1);
+    QCOMPARE(nextPlayableIndex(entries, 12), -1);
     QCOMPARE(nextPlayableIndex({}, 0), -1);
+    QCOMPARE(previousPlayableIndex(entries, 4), 3);
+    QCOMPARE(previousPlayableIndex(entries, 3), 0);
+    QCOMPARE(previousPlayableIndex(entries, 0), -1);
+    QCOMPARE(previousPlayableIndex(entries, -1), -1);
+    QCOMPARE(previousPlayableIndex(entries, 12), -1);
+    QCOMPARE(previousAction(3001, true), PreviousAction::Restart);
+    QCOMPARE(previousAction(3000, true), PreviousAction::GoPrevious);
+    QCOMPARE(previousAction(0, false), PreviousAction::Restart);
+}
+
+void PreviewPlayerTest::queueNavigation() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"songs.wav"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=4"_s, path}, error),
+             error.constData());
+    auto first = entry(path, u"first"_s);
+    auto video = entry(path, u"video"_s);
+    video.video = true;
+    video.album = u"Album"_s;
+    video.artUrl = QUrl::fromLocalFile(scratch.filePath(u"artwork.png"_s));
+    const QList<PreviewEntry> entries{first, {}, first, video};
+    PreviewSession player;
+    QSignalSpy advanced(&player, &PreviewSession::advanced);
+    QVERIFY(!player.canGoPrevious());
+    player.playFrom(context, entries, 1);
+    QVERIFY(player.queueKey().isEmpty());
+    player.playFrom(context, entries, 0);
+    QVERIFY(player.canGoNext());
+    QVERIFY(player.canGoPrevious());
+    player.next();
+    QCOMPARE(player.currentIndex(), 2); // Same media ID/path, different occurrence.
+    QCOMPARE(player.currentId(), first.id);
+    QTRY_VERIFY(player.playing());
+    player.pause();
+    player.seek(3001);
+    player.previous();
+    QCOMPARE(player.currentIndex(), 2);
+    QCOMPARE(player.positionMs(), 0);
+    QVERIFY(!player.playing());
+    player.seek(3000);
+    player.previous();
+    QCOMPARE(player.currentIndex(), 0);
+    QCOMPARE(player.positionMs(), 0);
+    player.previous();
+    QCOMPARE(player.currentIndex(), 0);
+    player.next();
+    player.next();
+    QCOMPARE(player.currentId(), video.id);
+    QCOMPARE(player.album(), video.album);
+    QCOMPARE(player.artUrl(), video.artUrl);
+    QVERIFY(player.isVideo());
+    QVERIFY(!player.canGoNext());
+    player.next();
+    QCOMPARE(player.currentIndex(), 3);
+    QCOMPARE(advanced, (QList<QVariantList>{{2}, {0}, {2}, {3}}));
+}
+
+void PreviewPlayerTest::queueReplacement() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"songs.wav"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=3"_s, path}, error),
+             error.constData());
+    const auto first = entry(path, u"first"_s);
+    const auto second = entry(path, u"second"_s);
+    PreviewSession player;
+    player.playFrom(context, {first, second, first}, 2);
+    QTRY_VERIFY(player.playing());
+    player.pause();
+    player.seek(1200);
+    player.updateQueue(otherContext, {});
+    player.contextHidden(otherContext);
+    QCOMPARE(player.currentIndex(), 2);
+    player.updateQueue(context, {first, first, second});
+    QCOMPARE(player.currentId(), first.id);
+    QCOMPARE(player.currentIndex(), 1);
+    QCOMPARE(player.positionMs(), 1200);
+    QVERIFY(!player.loading());
+    QVERIFY(!player.playing());
+    QVERIFY(player.canGoNext());
+    player.updateQueue(context, {second, first});
+    QCOMPARE(player.currentIndex(), 1);
+    QVERIFY(!player.canGoNext());
+    player.updateQueue(context, {second});
+    QVERIFY(player.queueKey().isEmpty());
+    QVERIFY(!player.canGoPrevious());
+
+    player.playFrom(context, {first, second}, 0);
+    auto unavailable = first;
+    unavailable.playable = false;
+    player.updateQueue(context, {unavailable, second});
+    QVERIFY(player.source().isEmpty());
+    player.playFrom(context, {first, second}, 0);
+    auto replaced = first;
+    replaced.path = scratch.filePath(u"other.wav"_s);
+    player.updateQueue(context, {replaced, second});
+    QVERIFY(player.source().isEmpty());
+    player.playFrom(otherContext, {second, first}, 0);
+    player.contextHidden(context);
+    QCOMPARE(player.queueKey(), otherContext);
+    player.contextHidden(otherContext);
+    QVERIFY(player.source().isEmpty());
+}
+
+void PreviewPlayerTest::seekCommit() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"scrub.wav"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=5"_s, path}, error),
+             error.constData());
+    PreviewSession player;
+    const auto start = [&](const QString &key) {
+        player.playFrom(key, {entry(path)}, 0);
+        player.pause();
+    };
+    start(context);
+    QTRY_VERIFY(player.canSeek());
+    QSignalSpy positions(&player, &PreviewSession::positionChanged);
+    player.scrubPressChanged(true, 0);
+    player.scrubMoved(true, 2200.3);
+    QCOMPARE(player.scrubTime(2200.3), u"0:02"_s);
+    QCOMPARE(positions.count(), 0);
+    // The binding to playback position can already have put 0 back in the slider on release.
+    player.scrubPressChanged(false, 0);
+    QCOMPARE(player.positionMs(), 2200);
+    QCOMPARE(positions.count(), 1);
+    player.scrubMoved(false, 3100.7);
+    QCOMPARE(player.positionMs(), 3101);
+    QCOMPARE(positions.count(), 2);
+    player.scrubPressChanged(true, 3101);
+    player.scrubMoved(true, 4300);
+    start(otherContext);
+    QTRY_VERIFY(player.canSeek());
+    player.scrubPressChanged(false, 4300);
+    QCOMPARE(player.positionMs(), 0);
+}
+
+void PreviewPlayerTest::autoplayQueue() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"autoplay.wav"_s);
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.7"_s, path}, error),
+        error.constData());
+    const auto first = entry(path, u"first"_s);
+    const auto last = entry(path, u"last"_s);
+    PreviewSession player;
+    QStringList events;
+    connect(&player, &PreviewSession::mediaChanged, this, [&] {
+        events.append(u"media:%1:%2"_s.arg(player.currentId()).arg(player.currentIndex()));
+    });
+    connect(&player, &PreviewSession::advanced, this,
+            [&](int index) { events.append(u"reveal:%1"_s.arg(index)); });
+    connect(&player, &PreviewSession::playbackEnded, this, [&] {
+        QVERIFY(!player.playing());
+        events.append(u"eof:%1:%2"_s.arg(player.currentId()).arg(player.currentIndex()));
+    });
+    player.setAutoplay(true);
+    player.playFrom(context, {entry(scratch.filePath(u"missing.wav"_s)), last}, 0);
+    QTRY_VERIFY(!player.errorText().isEmpty());
+    QCOMPARE(events, QStringList{u"media:test-id:0"_s});
+    events.clear();
+    player.playFrom(context, {first, last}, 0);
+    QTRY_VERIFY(player.canSeek());
+    player.seek(player.durationMs());
+    QTRY_VERIFY(!player.playing());
+    QCOMPARE(events, QStringList{u"media:first:0"_s});
+    events.clear();
+    player.playFrom(context, {first, {}, first, last}, 0);
+    QTRY_COMPARE(events, (QStringList{u"media:first:0"_s, u"eof:first:0"_s, u"media:first:2"_s,
+                                      u"reveal:2"_s, u"eof:first:2"_s, u"media:last:3"_s,
+                                      u"reveal:3"_s, u"eof:last:3"_s}));
+    QVERIFY(!player.canGoNext());
+    QCOMPARE(player.currentId(), last.id);
+    QVERIFY(!player.playing());
+}
+
+void PreviewPlayerTest::eofAfterContextLoss_data() {
+    QTest::addColumn<bool>("switchOnEof");
+    QTest::newRow("hide-on-final-state") << false;
+    QTest::newRow("switch-in-eof-observer") << true;
+}
+
+void PreviewPlayerTest::eofAfterContextLoss() {
+    QFETCH(bool, switchOnEof);
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"short.wav"_s);
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.6"_s, path}, error),
+        error.constData());
+    const auto first = entry(path, u"first"_s);
+    const auto second = entry(path, u"second"_s);
+    const auto outside = entry(path, u"outside"_s);
+    PreviewSession player;
+    QSignalSpy ended(&player, &PreviewSession::playbackEnded);
+    QSignalSpy advanced(&player, &PreviewSession::advanced);
+    if (switchOnEof) {
+        connect(&player, &PreviewSession::playbackEnded, this, [&] {
+            player.playFrom(otherContext, {outside, second}, 0);
+            player.pause();
+        });
+    } else {
+        connect(&player, &PreviewSession::stateChanged, this, [&] {
+            // Stop synchronously during the final snapshot, before it can emit EOF.
+            if (player.positionMs() > 0 && !player.playing())
+                player.contextHidden(context);
+        });
+    }
+    player.setAutoplay(true);
+    player.playFrom(context, {first, second}, 0);
+    if (switchOnEof) {
+        QTRY_COMPARE(ended.count(), 1);
+        QCOMPARE(player.queueKey(), otherContext);
+        QCOMPARE(player.currentId(), outside.id);
+    } else {
+        QTRY_VERIFY(player.source().isEmpty());
+        QCOMPARE(ended.count(), 0);
+    }
+    QCOMPARE(advanced.count(), 0);
+}
+
+void PreviewPlayerTest::browserPreview() {
+    if (!qEnvironmentVariableIsSet("IPUT_PREVIEW_TEST_BUS"))
+        QSKIP("This test needs the private CTest bus.");
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto audio = scratch.filePath(u"sample.wav"_s);
+    const auto video = scratch.filePath(u"sample.mp4"_s);
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.6"_s, audio}, error),
+        error.constData());
+    QVERIFY2(iput::test::videoFixture(video, error), error.constData());
+
+    qDBusRegisterMetaType<Rows>();
+    qDBusRegisterMetaType<QList<QDBusObjectPath>>();
+    const auto busName = u"preview-fixture"_s;
+    auto bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, busName);
+    const auto cleanup = qScopeGuard([&] {
+        bus.unregisterService(iput::dbus::Service);
+        QDBusConnection::disconnectFromBus(busName);
+    });
+    FakeService daemon(bus);
+    QVERIFY(daemon.setPreviewFiles(audio, video));
+    QVERIFY(daemon.start(u"idle"_s));
+    QVERIFY(bus.registerService(iput::dbus::Service));
+    IPut::Client::ServiceConnection connection;
+    AppSession app(connection);
+    connection.start();
+    DeviceHandle *device = nullptr;
+    QTRY_VERIFY((device = app.selectedDevice(u"000A270021000001"_s)) && device->ready());
+    PreviewPlayer adapter;
+    auto &player = adapter.session();
+    BrowserModel playlist, songs;
+    playlist.setDefaultDevice(device);
+    playlist.setLibrary(true);
+    playlist.setPreview(&adapter);
+    playlist.setPreviewVisible(true);
+    playlist.selectView(u"playlists"_s);
+    QTRY_VERIFY(playlist.loaded() && playlist.hasRows());
+    const auto &playlists = playlist.browser().rows();
+    auto group = std::find_if(playlists.cbegin(), playlists.cend(),
+                              [](const auto &item) { return item.title == u"for Athena"_s; });
+    QVERIFY(group != playlists.cend());
+    playlist.act(BrowserModel::Open, int(group - playlists.cbegin()), group->id);
+    QTRY_VERIFY(playlist.loaded() && playlist.inGroup());
+    const auto rows = playlist.browser().rows();
+    QCOMPARE(rows.size(), 4);
+    QVERIFY(rows[0].canPreview);
+    QVERIFY(!rows[1].canPreview);
+    QCOMPARE(rows[2].id, rows[0].id);
+    QVERIFY(rows[3].canPreview && rows[3].video);
+
+    QSignalSpy reveals(&playlist, &BrowserModel::revealPreview);
+    player.setAutoplay(true);
+    playlist.requestPreview(0, rows[3].id); // Stale delegate action must not start another row.
+    QVERIFY(player.source().isEmpty());
+    playlist.requestPreview(0, rows[0].id);
+    QVERIFY(playlist.audioPreviewActive());
+    QTRY_COMPARE(reveals.size(), 2);
+    QCOMPARE(reveals, (QList<QVariantList>{{2}, {3}}));
+    QVERIFY(playlist.videoPreviewActive());
+    QVERIFY(!playlist.audioPreviewActive());
+    QCOMPARE(playlist.previewBadgeDetails(), rows[3].needsInfoReason);
+    QCOMPARE(playlist.previewActionText(), rows[3].add ? device->addText() : QString());
+    const auto oldKey = player.queueKey();
+
+    // Switch ownership to a different list playing the exact same file; hiding the old
+    // list and closing its former video modal must not interrupt the new owner's audio.
+    songs.setDefaultDevice(device);
+    songs.setPreview(&adapter);
+    songs.setPreviewVisible(true);
+    songs.selectView(u"songs"_s);
+    QTRY_VERIFY(songs.loaded() && songs.hasRows());
+    const auto &tracks = songs.browser().rows();
+    const auto song = std::find_if(tracks.cbegin(), tracks.cend(),
+                                   [](const auto &item) { return item.canPreview; });
+    QVERIFY(song != tracks.cend());
+    const auto songIndex = int(song - tracks.cbegin());
+    const auto songId = song->id;
+    player.setAutoplay(false);
+    playlist.requestPreview(0, rows[0].id);
+    QCOMPARE(player.source(), audio);
+    songs.requestPreview(songIndex, songId);
+    QCOMPARE(player.source(), audio);
+    QVERIFY(player.queueKey() != oldKey);
+    QVERIFY(!playlist.videoPreviewActive());
+    playlist.setPreviewVisible(false);
+    playlist.closeVideoPreview();
+    QVERIFY(!playlist.toggleAudioPreview());
+    QVERIFY(songs.audioPreviewActive());
+    songs.setPreviewVisible(false);
+    QVERIFY(player.queueKey().isEmpty());
+    songs.requestPreview(songIndex, songId);
+    QVERIFY(player.queueKey().isEmpty());
+
+    // A real browse refresh after Remove invalidates the active row without unlinking its file.
+    songs.setPreviewVisible(true);
+    songs.requestPreview(songIndex, songId);
+    QVERIFY(songs.audioPreviewActive());
+    songs.act(BrowserModel::Remove, songIndex, songId);
+    QTRY_VERIFY(player.source().isEmpty());
+    QVERIFY(QFile::exists(audio));
+
+    songs.selectView(u"music-videos"_s);
+    QTRY_VERIFY(songs.loaded() && songs.hasRows());
+    const auto &updated = songs.browser().rows();
+    const auto clip = std::find_if(updated.cbegin(), updated.cend(),
+                                   [](const auto &item) { return item.video && item.canPreview; });
+    QVERIFY(clip != updated.cend());
+    const auto clipIndex = int(clip - updated.cbegin());
+    const auto clipId = clip->id;
+    songs.requestPreview(clipIndex, clipId);
+    QVERIFY(songs.videoPreviewActive());
+    songs.closeVideoPreview();
+    QVERIFY(player.source().isEmpty());
+    songs.requestPreview(clipIndex, clipId);
+    QVERIFY(!songs.previewActionText().isEmpty());
+    bool stopBeforeEdit = false;
+    connect(&player, &PreviewSession::mediaChanged, &songs, [&] {
+        if (player.source().isEmpty())
+            stopBeforeEdit = !songs.editDraft()->active();
+    });
+    songs.activatePreviewAction();
+    QVERIFY(stopBeforeEdit);
+    QVERIFY(songs.editDraft()->active());
+    QVERIFY(player.source().isEmpty());
 }
 
 void PreviewPlayerTest::replayWithoutDuration() {
@@ -181,8 +583,8 @@ void PreviewPlayerTest::replayWithoutDuration() {
     QCOMPARE(encoder.exitStatus(), QProcess::NormalExit);
     QCOMPARE(encoder.exitCode(), 0);
 
-    MediaPreviewPlayer player;
-    player.open(path, {}, {}, {}, 0, {}, {}, false);
+    PreviewSession player;
+    player.playFrom(context, {entry(path)}, 0);
     QTRY_VERIFY(player.playing() && player.decodedAudioFrames() > 0);
     QTRY_VERIFY(!player.playing());
     QCOMPARE(player.durationMs(), 0);
@@ -203,20 +605,26 @@ void PreviewPlayerTest::decodeVideo() {
                                  u"libx264"_s, u"-c:a"_s, u"aac"_s, path},
                                 error),
              error.constData());
-    MediaPreviewPlayer player;
+    PreviewPlayer adapter;
+    auto &player = adapter.session();
     VideoSurface surface;
     surface.setWidth(320);
     surface.setHeight(180);
-    surface.setPlayer(&player);
-    player.open(path, u"untitled"_s, {}, {}, 0, u"85 KB"_s, u"Missing title"_s, true);
+    surface.setPlayer(&adapter);
+    auto video = entry(path);
+    video.title = u"untitled"_s;
+    video.sizeText = u"85 KB"_s;
+    video.badge = u"Missing title"_s;
+    video.video = true;
+    player.playFrom(context, {video}, 0);
     QTRY_VERIFY(player.playing());
     QTRY_VERIFY(!player.frame().isNull());
     QCOMPARE(player.title(), u"untitled.mp4"_s);
     QCOMPARE(player.badgeText(), u"Missing title"_s);
     QCOMPARE(player.metaLine(), u"160x120 \u00b7 0:03 \u00b7 85 KB"_s);
-    QCOMPARE(player.frame().size(), QSize(160, 120));
-    const auto firstFrame = player.frame();
-    QTRY_VERIFY(player.positionMs() > 150 && player.frame() != firstFrame);
+    QCOMPARE(player.frame().size, QSize(160, 120));
+    const auto firstFrame = player.frame().pixels;
+    QTRY_VERIFY(player.positionMs() > 150 && player.frame().pixels != firstFrame);
     QImage image(320, 180, QImage::Format_RGB32);
     image.fill(Qt::black);
     {
@@ -228,9 +636,9 @@ void PreviewPlayerTest::decodeVideo() {
     QVERIFY(image.pixelColor(160, 75) != QColor(Qt::black));
     player.togglePlayPause();
     QVERIFY(!player.playing());
-    const auto beforeSeek = player.frame();
+    const auto beforeSeek = player.frame().pixels;
     player.seek(1800);
-    QTRY_VERIFY(player.frame() != beforeSeek);
+    QTRY_VERIFY(player.frame().pixels != beforeSeek);
     QCOMPARE(player.positionMs(), 1800);
     QVERIFY(!player.playing());
     QVERIFY(player.errorText().isEmpty());
@@ -242,8 +650,10 @@ void PreviewPlayerTest::decodeVideo() {
 void PreviewPlayerTest::missingFile() {
     const QTemporaryDir scratch;
     QVERIFY(scratch.isValid());
-    MediaPreviewPlayer player;
-    player.open(scratch.filePath(u"missing.mp4"_s), {}, {}, {}, 0, {}, {}, true);
+    PreviewSession player;
+    auto video = entry(scratch.filePath(u"missing.mp4"_s));
+    video.video = true;
+    player.playFrom(context, {video}, 0);
     QTRY_VERIFY(!player.loading());
     QVERIFY(!player.errorText().isEmpty());
     QVERIFY(!player.playing());
@@ -253,8 +663,11 @@ void PreviewPlayerTest::retryFailedPreview() {
     const QTemporaryDir scratch;
     QVERIFY(scratch.isValid());
     const auto path = scratch.filePath(u"sine.wav"_s);
-    MediaPreviewPlayer player;
-    player.open(path, u"A Song"_s, u"Artist"_s, {}, 0, {}, {}, false);
+    PreviewSession player;
+    auto song = entry(path);
+    song.title = u"A Song"_s;
+    song.artist = u"Artist"_s;
+    player.playFrom(context, {song}, 0);
     QTRY_VERIFY(!player.loading());
     QVERIFY(!player.errorText().isEmpty());
 

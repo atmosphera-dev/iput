@@ -152,7 +152,7 @@ bool isBlockingProblem(const QString &code) {
     if (code == u"DeviceIdentityMissing"_s)
         return true;
     for (const auto kind : {MissingStagingFile, MissingDeviceTrack, MissingDeviceFile,
-                            NeedsConversion, NotEnoughDeviceSpace}) {
+                            NeedsConversion, NotEnoughDeviceSpace, FileTooLarge}) {
         if (code == problemCode(kind))
             return isBlockingProblem(kind);
     }
@@ -172,6 +172,10 @@ QString problemCode(core::SyncProblemKind kind) {
         return u"NeedsConversion"_s;
     case NotEnoughDeviceSpace:
         return u"NotEnoughDeviceSpace"_s;
+    case UncertainStagingPath:
+        return u"UncertainStagingPath"_s;
+    case FileTooLarge:
+        return u"FileTooLarge"_s;
     }
     return {};
 }
@@ -179,6 +183,8 @@ QString problemCode(core::SyncProblemKind kind) {
 Rows problemRows(const core::SyncPlan &plan, bool hasIdentity) {
     QMap<QString, QVariantMap> grouped;
     for (const auto &problem : plan.problems) {
+        if (problem.kind == core::SyncProblemKind::UncertainStagingPath)
+            continue; // Staging scan owns these rows, even in jobs without a plan.
         const auto code = problemCode(problem.kind);
         auto &row = grouped[code];
         row[u"code"_s] = code;
@@ -198,6 +204,34 @@ Rows problemRows(const core::SyncPlan &plan, bool hasIdentity) {
                          {u"detail"_s, u"Missing or mismatched SCSI FireWire GUID"_s}};
     }
     return grouped.values();
+}
+
+Rows DeviceProblems::rows() const {
+    Rows result = plan;
+    result.append(staging);
+    result.append(imports);
+    result.append(stateRecovery);
+    for (const auto &rows : failures)
+        result.append(rows);
+    return result;
+}
+
+void mergeDeviceProblems(DeviceProblems &current, const ProblemUpdate &update) {
+    if (update.plan)
+        current.plan = *update.plan;
+    if (update.staging)
+        current.staging = *update.staging;
+    if (update.imports)
+        current.imports = *update.imports;
+    if (update.stateRecovery)
+        current.stateRecovery = *update.stateRecovery;
+    if (update.failure) {
+        const auto &[job, rows] = *update.failure;
+        if (rows.isEmpty())
+            current.failures.remove(job);
+        else
+            current.failures.insert(job, rows);
+    }
 }
 
 core::PlugBehavior plannedPlugBehavior(core::PlugAction action, bool graphical,
@@ -288,15 +322,55 @@ QString deviceStateName(DeviceState state) {
     return {};
 }
 
-DeviceActions deviceActions(DeviceState state, bool attached, bool mountedReady,
-                            bool verifiedBackup, bool busy, bool cancellableSync) {
+PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy) {
+    if (!attached || busy || (state != DeviceState::Ready && state != DeviceState::Problem))
+        return PrepareMode::Unavailable;
+    if (mountedIdentity)
+        return PrepareMode::Resume;
+    return state == DeviceState::Problem ? PrepareMode::Full : PrepareMode::Unavailable;
+}
+
+bool hasUnreadableStagingItems(const QList<QVariantMap> &problems) {
+    return std::any_of(problems.cbegin(), problems.cend(), [](const auto &problem) {
+        const auto code = problem.value(u"code"_s).toString();
+        return code == u"UnreadableStagingItem"_s ||
+               code == problemCode(core::SyncProblemKind::UncertainStagingPath);
+    });
+}
+
+DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &facts,
+                            bool busy, bool cancellableSync, const DeviceProblems &problems) {
     using S = DeviceState;
     if (!attached || state == S::Disconnected || state == S::SafeToUnplug || state == S::Ejecting)
         return {false, false};
     if (state == S::Syncing)
         return {false, busy && cancellableSync};
-    return {!busy && mountedReady && verifiedBackup && (state == S::Ready || state == S::Problem),
-            !busy};
+    const bool mounted = !busy && facts.mountedIdentity;
+    const bool recoveryState = state == S::Ready || state == S::Problem;
+    const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);
+    const bool recovered = !problems.stateRecovery.isEmpty();
+    QString recovery;
+    if (recovered && !facts.recoveredStateCheckFailed) {
+        recovery = u"retry-prepare"_s;
+    } else if (mounted && recoveryState &&
+               (facts.requiresRestore || facts.recoveredStateCheckFailed)) {
+        recovery = u"restore"_s;
+    } else if (prepare == PrepareMode::Full) {
+        recovery = u"retry-prepare"_s;
+    } else if (prepare == PrepareMode::Resume) {
+        if (!facts.databaseReadable && facts.backupVerified)
+            recovery = u"restore"_s;
+        else if (!facts.backupVerified || !facts.importComplete || !problems.imports.isEmpty() ||
+                 hasUnreadableStagingItems(problems.staging))
+            recovery = u"retry-prepare"_s;
+    }
+    return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
+                recoveryState && !facts.needsSetup && !facts.requiresRestore && !recovered,
+            !busy,
+            mounted,
+            mounted && (!recovered || facts.recoveredStateCheckFailed),
+            prepare != PrepareMode::Unavailable,
+            recovery};
 }
 
 IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,

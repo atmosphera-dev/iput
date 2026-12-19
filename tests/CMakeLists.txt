@@ -30,36 +30,50 @@ target_compile_definitions(tst_app_icon PRIVATE IPUT_TEST_DESKTOP_ENTRY="${PROJE
 target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::Test)
 add_test(NAME iput-app-icon COMMAND tst_app_icon)
 
-add_executable(tst_local_file tst_local_file.cpp ../app/local-file.h)
-set_target_properties(tst_local_file PROPERTIES AUTOMOC ON)
-target_include_directories(tst_local_file PRIVATE "${PROJECT_SOURCE_DIR}/app")
-target_link_libraries(tst_local_file PRIVATE Qt6::Qml Qt6::Test)
-add_test(NAME iput-local-file COMMAND tst_local_file)
+find_program(DBUS_RUN_SESSION dbus-run-session)
+set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 
-add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/media-preview-player.cpp
-    ../app/preview/video-surface.cpp)
+add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/video-surface.cpp)
 set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
-target_link_libraries(tst_preview_player PRIVATE iput-preview Qt6::Quick Qt6::Test)
+target_include_directories(tst_preview_player PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
+target_link_libraries(tst_preview_player PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
 foreach(backend IN ITEMS dummy no-audio-device)
-    add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player)
+    if(DBUS_RUN_SESSION)
+        add_test(NAME iput-preview-player-${backend} COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args}
+            "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf" --
+            ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1 $<TARGET_FILE:tst_preview_player>)
+    else()
+        add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player)
+    endif()
     set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
 endforeach()
 
-find_program(DBUS_RUN_SESSION dbus-run-session)
-set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
+set(app_dir "${PROJECT_SOURCE_DIR}/app")
+set(app_bridge "${app_dir}/bridge")
+add_library(iput-app-test-bridge STATIC
+    "${app_bridge}/app-session.cpp" "${app_bridge}/app-session.h"
+    "${app_bridge}/device-handle.cpp" "${app_bridge}/device-handle.h"
+    "${app_bridge}/browser-model.cpp" "${app_bridge}/browser-model.h"
+    "${app_bridge}/draft-bridge.cpp" "${app_bridge}/draft-bridge.h"
+    "${app_bridge}/chooser-bridge.cpp" "${app_bridge}/chooser-bridge.h"
+    "${app_bridge}/settings-bridge.cpp" "${app_bridge}/settings-bridge.h"
+    "${app_bridge}/preview-player.h" "${app_bridge}/preview-player.cpp"
+    "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
+set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
+target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
+target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick)
 
 if(DBUS_RUN_SESSION)
-    add_executable(tst_portal_chooser tst_portal_chooser.cpp ../app/portal-chooser.h ../app/portal-chooser.cpp)
+    add_executable(tst_portal_chooser tst_portal_chooser.cpp)
     set_target_properties(tst_portal_chooser PROPERTIES AUTOMOC ON)
-    target_include_directories(tst_portal_chooser PRIVATE "${PROJECT_SOURCE_DIR}/app")
-    target_link_libraries(tst_portal_chooser PRIVATE Qt6::DBus Qt6::Qml Qt6::Test)
+    target_link_libraries(tst_portal_chooser PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
     add_test(NAME iput-portal-chooser COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- $<TARGET_FILE:tst_portal_chooser>)
     set_tests_properties(iput-portal-chooser PROPERTIES TIMEOUT 30)
 endif()
 
-if(DBUS_RUN_SESSION AND IPUT_DBUS_QML_IMPORT_DIR)
-    foreach(state IN ITEMS idle syncing disconnected backup null wizard)
+if(DBUS_RUN_SESSION)
+    foreach(state IN ITEMS idle syncing disconnected backup null wizard failed-import scanning-library)
         add_test(NAME iput-app-cold-load-${state}
             COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- bash
                 "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"
@@ -68,6 +82,13 @@ if(DBUS_RUN_SESSION AND IPUT_DBUS_QML_IMPORT_DIR)
     endforeach()
     set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 endif()
+
+add_test(NAME qml-is-ui-only COMMAND "${CMAKE_COMMAND}"
+    "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake")
+add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"
+    "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-checker-fixtures"
+    "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only-test.cmake")
 
 add_subdirectory(media)
 add_subdirectory(library)

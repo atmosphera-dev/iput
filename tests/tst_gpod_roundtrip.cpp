@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/device_identity.h"
+#include "backup/backup.h"
 #include "device/gpod_database.h"
 #include "device/verify_device.h"
+#include "media/conversion_cache.h"
 
 #include <QDir>
 #include <QFile>
@@ -12,6 +14,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -122,12 +125,105 @@ class GpodRoundtripTest : public QObject {
 
 private slots:
     void roundtrip();
+    void artworkExpectations_data();
+    void artworkExpectations();
     void playlistRoundtrip();
     void refusesWritesWithoutMatchingExtendedGuid();
     void refusesWritesWithoutNativeArtwork();
     void refusesUnsafeArtworkPath();
+    void journalsCopiesBeforeAnyMediaWrite();
+    void databaseBackupRequiresItsMedia();
     void descriptorPathSurvivesMountNameReplacement();
 };
+
+void GpodRoundtripTest::databaseBackupRequiresItsMedia() {
+    const QTemporaryDir mount, work;
+    QVERIFY(mount.isValid() && work.isValid());
+    QCOMPARE(seedFakeIPod(QDir(mount.path()), QFINDTESTDATA("fixtures/SysInfoExtended")),
+             QString());
+    const auto input =
+        trackInput(QDir(work.path()), u"Song"_s, u"song.mp3"_s, u"art.png"_s, MediaKind::Music);
+    QVERIFY(putFile(input.mediaFile, "test track"));
+    QVERIFY(makeCover(input.artworkFile, 72));
+    GpodDatabase db;
+    QCOMPARE(db.open(mount.path(), DatabaseMode::CreateNew, guid), QString());
+    QCOMPARE(db.addTrack(input).error, QString());
+    QCOMPARE(db.write(), QString());
+    const auto media = db.tracks().first().mediaPath;
+    QVERIFY(!media.isEmpty());
+    db.close();
+    const auto backup = work.filePath(u"backup"_s);
+    QCOMPARE(createSmallBackup(mount.path(), backup), QString());
+    QVERIFY(backupScope(backup) == BackupScope::Database);
+    QCOMPARE(databaseBackupMediaError(backup, mount.path()), QString());
+    QVERIFY(putFile(media, "short"));
+    const auto wrongSize = databaseBackupMediaError(backup, mount.path());
+    QVERIFY(wrongSize.contains(u"Song / Test Performer"_s));
+    QVERIFY(wrongSize.contains(QFileInfo(media).fileName()));
+    QVERIFY(QFile::remove(media));
+    QCOMPARE(databaseBackupMediaError(backup, mount.path()), wrongSize);
+}
+
+void GpodRoundtripTest::journalsCopiesBeforeAnyMediaWrite() {
+    const QTemporaryDir mount;
+    const QTemporaryDir source;
+    QVERIFY(mount.isValid() && source.isValid());
+    QCOMPARE(seedFakeIPod(QDir(mount.path()), QFINDTESTDATA("fixtures/SysInfoExtended")),
+             QString());
+    const QDir inputs(source.path());
+    const auto input = trackInput(inputs, u"New"_s, u"song.mp3"_s, u"red.png"_s, MediaKind::Music);
+    QVERIFY(putFile(input.mediaFile, "prepared file bytes"));
+    QVERIFY(makeCover(input.artworkFile, 99));
+    GpodDatabase db;
+    QCOMPARE(db.open(mount.path(), DatabaseMode::CreateNew, guid), QString());
+    QString final, partial;
+    const auto hash = sha256File(input.mediaFile);
+    bool unexpectedPublication = false;
+    int mode = 0;
+    db.setCopyJournal(
+        {u"20261219T112233456"_s,
+         [&](const QString &selected, const QString &scratch,
+             const QByteArray &fingerprint) -> QString {
+             final = selected;
+             partial = scratch;
+             if (fingerprint != hash || QFileInfo::exists(final) || QFileInfo::exists(partial))
+                 return u"Invalid intent timing or fingerprint"_s;
+             if (mode == 1 && !putFile(partial, "preexisting"))
+                 return u"Failed to construct partial collision"_s;
+             return {};
+         },
+         [&](const QString &path) -> QString {
+             if (mode != 2 || path != final || QFileInfo::exists(partial) ||
+                 sha256File(final) != hash)
+                 unexpectedPublication = true;
+             return {};
+         },
+         [&](const QString &path) { return path == final ? QString{} : u"Wrong intent"_s; },
+         [&](const QString &scratch, const QString &destination) {
+             if (mode != 2)
+                 return EINVAL;
+             int failure = 0;
+             renameNewFile(scratch, destination, nullptr, &failure);
+             return failure;
+         }});
+
+    QCOMPARE(db.addTrack(input).error,
+             u"This filesystem cannot publish files without risking an overwrite: %1"_s.arg(
+                 mount.path()));
+    QVERIFY(!QFileInfo::exists(final));
+    QVERIFY(!QFileInfo::exists(partial));
+    mode = 1;
+    const auto conflict = db.addTrack(input);
+    QCOMPARE(conflict.error, u"Unsafe or already used device media path: %1"_s.arg(partial));
+    QCOMPARE(readFile(partial), QByteArray("preexisting"));
+    QVERIFY(!QFileInfo::exists(final));
+    QVERIFY(db.tracks().isEmpty());
+    mode = 2;
+    const auto added = db.addTrack(input);
+    QVERIFY2(added.error.isEmpty(), qPrintable(added.error));
+    QVERIFY(!unexpectedPublication);
+    QCOMPARE(db.tracks().size(), 1);
+}
 
 void GpodRoundtripTest::descriptorPathSurvivesMountNameReplacement() {
     using namespace Qt::StringLiterals;
@@ -292,6 +388,68 @@ void GpodRoundtripTest::roundtrip() {
     QVERIFY(hasIssue(damaged, DeviceIssueKind::MissingMedia));
     QVERIFY(hasIssue(damaged, DeviceIssueKind::ArtworkCache));
     QVERIFY(hasIssue(damaged, DeviceIssueKind::Hash58));
+}
+
+void GpodRoundtripTest::artworkExpectations_data() {
+    QTest::addColumn<QString>("scenario");
+    QTest::newRow("no covers after write") << u"coverless"_s;
+    QTest::newRow("last cover removed") << u"remove"_s;
+    QTest::newRow("referenced cache empty") << u"truncated"_s;
+}
+
+void GpodRoundtripTest::artworkExpectations() {
+    QFETCH(QString, scenario);
+    QTemporaryDir fake, sources;
+    QVERIFY(fake.isValid() && sources.isValid());
+    const QDir root(fake.path()), input(sources.path());
+    QCOMPARE(seedFakeIPod(root, QFINDTESTDATA("fixtures/SysInfoExtended")), QString{});
+    auto plain = trackInput(input, u"No cover"_s, u"plain.mp3"_s, {}, MediaKind::Music);
+    plain.artworkFile.clear();
+    QVERIFY(putFile(plain.mediaFile, QByteArray(137, 'p')));
+    GpodDatabase db;
+    QCOMPARE(db.open(root.path(), DatabaseMode::CreateNew, guid), QString{});
+    QCOMPARE(db.addTrack(plain).error, QString{});
+    quint64 coveredId = 0;
+    if (scenario != u"coverless"_s) {
+        const auto covered =
+            trackInput(input, u"Covered"_s, u"covered.mp3"_s, u"cover.png"_s, MediaKind::Music);
+        QVERIFY(putFile(covered.mediaFile, QByteArray(173, 'c')));
+        QVERIFY(makeCover(covered.artworkFile, 50));
+        const auto added = db.addTrack(covered);
+        QCOMPARE(added.error, QString{});
+        coveredId = added.dbid;
+        QVERIFY(coveredId != 0);
+    }
+    QCOMPARE(db.write(), QString{});
+    db.close();
+    const auto art = root.filePath(u"iPod_Control/Artwork"_s);
+    QCOMPARE(db.open(root.path()), QString{});
+    QCOMPARE(artworkExpected(db.tracks()), coveredId != 0);
+    db.close();
+    QVERIFY(verifyDevice(root.path(), coveredId ? 2 : 1).ok());
+    if (scenario == u"remove"_s) {
+        QCOMPARE(db.open(root.path(), DatabaseMode::ReadWrite, guid), QString{});
+        QCOMPARE(db.removeTrack(coveredId).error, QString{});
+        QCOMPARE(db.write(), QString{});
+        db.close();
+    }
+    if (scenario == u"truncated"_s) {
+        const auto cache = QDir(art).filePath(u"F1069_1.ithmb"_s);
+        QVERIFY(QFileInfo(cache).size() > 0);
+        QVERIFY(putFile(cache, {}));
+        const auto report = verifyDevice(root.path(), 2);
+        QVERIFY(!report.ok());
+        QVERIFY(std::ranges::any_of(report.issues, [coveredId](const auto &issue) {
+            return issue.kind == DeviceIssueKind::ArtworkLink && issue.dbid == coveredId;
+        }));
+        return;
+    }
+    QVERIFY(verifyDevice(root.path(), 1).ok());
+    QVERIFY(QDir(art).removeRecursively());
+    QCOMPARE(db.open(root.path()), QString{});
+    QVERIFY(!artworkExpected(db.tracks()));
+    db.close();
+    QVERIFY(verifyDevice(root.path(), 1).ok());
 }
 
 void GpodRoundtripTest::refusesWritesWithoutMatchingExtendedGuid() {

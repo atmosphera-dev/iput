@@ -43,63 +43,46 @@ ApplicationWindow {
 
     property int page: 0
     property string selectedGuid: ""
-    property string pendingDeviceGuid: ""
-    readonly property var devices: IputBus.devices
-    readonly property Device selectedDevice: IputBus.deviceAt(IputBus.devicePath(selectedGuid))
-    readonly property bool showNullState: IputBus.ready && devices.length === 0
-    readonly property Device pageDevice: page === 1 ? libraryScreen.targetDevice
+    readonly property var devices: AppSession.devices.paths
+    readonly property DeviceHandle selectedDevice: {
+        const paths = AppSession.devices.paths
+        return paths.length ? AppSession.selectedDevice(selectedGuid) : null
+    }
+    readonly property bool showNullState: AppSession.ready && devices.length === 0
+    readonly property DeviceHandle pageDevice: page === 1 ? libraryScreen.targetDevice
         : page === 2 ? settingsScreen.device : selectedDevice
-    readonly property Device progressDevice: IputBus.backgroundDevice(pageDevice, false)
-    readonly property Job libraryScan: IputBus.libraryScanJob
-    readonly property Device retryDevice: IputBus.backgroundDevice(pageDevice, true)
-    readonly property bool appLoaded: IputBus.ready && folderItems.loaded
-                                       && (showNullState ? emptyDevice.visible
-                                            : selectedDevice !== null && deviceScreen.loaded)
+    Binding { target: AppSession; property: "foldersLoaded"; value: folderItems.loaded }
+    Binding { target: AppSession; property: "selectedPageLoaded"; value: window.selectedDevice !== null && deviceScreen.loaded }
+    Binding { target: AppSession; property: "nullPageVisible"; value: emptyDevice.visible }
+    Binding { target: AppSession.status; property: "pageDevice"; value: window.pageDevice }
     onClosing: mediaPreview.stop()
 
-    MediaPreviewPlayer { id: mediaPreview }
+    PreviewPlayer { id: mediaPreview }
 
-    footer: BackgroundProgressStrip {
-        device: window.progressDevice ?? (window.libraryScan ? null : window.retryDevice)
-        libraryJob: window.progressDevice ? null : window.libraryScan
-        includeDeviceName: device !== window.pageDevice
-        backupHint: device?.needsSetup ? "Safe to finish setup while this runs" : ""
-    }
+    footer: BackgroundProgressStrip { status: AppSession.status }
 
     function showDevice(guid: string) {
-        if (PortalChooser.busy) {
-            pendingDeviceGuid = guid
-            return
-        }
-        pendingDeviceGuid = ""
-        selectedGuid = guid
-        page = 0
-    }
-
-    function resumeDeviceRequest() {
-        if (pendingDeviceGuid !== "" && !PortalChooser.busy)
-            showDevice(pendingDeviceGuid)
+        AppSession.chooser.requestDevice(guid)
     }
 
     Connections {
-        target: PortalChooser
-        function onBusyChanged() {
-            // The chooser signals busy=false just before it delivers the folder.
-            if (!PortalChooser.busy)
-                Qt.callLater(window.resumeDeviceRequest)
+        target: AppSession.chooser
+        function onDeviceRequested(guid: string) {
+            window.selectedGuid = guid
+            window.page = 0
         }
     }
 
     AppIcon {
         id: icons
         targetWindow: window
-        style: IputBus.appIconStyle
+        style: AppSession.appIconStyle
     }
 
-    ItemView {
+    BrowserModel {
         id: folderItems
         library: true
-        view: "folders"
+        Component.onCompleted: selectView("folders")
     }
 
     RowLayout {
@@ -109,10 +92,10 @@ ApplicationWindow {
         Sidebar {
             Layout.preferredWidth: Theme.railWidth
             Layout.fillHeight: true
-            devices: window.devices
+            devices: AppSession.devices
             selectedDevice: window.selectedDevice
             page: window.page
-            folderCount: IputBus.librarySummary
+            folderCount: AppSession.librarySummary
             appIconSource: icons.source
             onDevicePicked: guid => window.showDevice(guid)
             onHomePicked: window.page = 0
@@ -128,7 +111,7 @@ ApplicationWindow {
             OperationNotices {
                 Layout.fillWidth: true
                 maximumBodyHeight: window.height / 4
-                modelSource: IputBus.notices
+                modelSource: AppSession.notices
             }
             StackLayout {
                 Layout.fillWidth: true
@@ -149,15 +132,13 @@ ApplicationWindow {
                 }
                 LibraryView {
                     id: libraryScreen
-                    devices: window.devices
                     defaultDevice: window.selectedDevice
                     folders: folderItems
                     preview: mediaPreview
                 }
-                SettingsView {
-                    id: settingsScreen
-                    devices: window.devices
-                    folders: folderItems
+                    SettingsView {
+                        id: settingsScreen
+                        folders: folderItems
                     appIcon: icons
                 }
             }

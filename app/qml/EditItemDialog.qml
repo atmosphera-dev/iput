@@ -8,61 +8,31 @@ import IPut.App
 
 OverlayDialog {
     id: editor
-    required property bool currentSelection
-    property var initial: null
-    property url pickedCover: ""
-    property int coverRequest: 0
-    readonly property string coverPath: LocalFile.path(pickedCover)
-    readonly property url currentCover: initial?.image ?? ""
-    readonly property bool showSongFields: initial?.showTrackNumber === true
-    readonly property bool artistChanged: artistField.text !== (initial?.artist ?? "")
-    readonly property bool hasChanges: !!initial && (titleField.text !== initial.title || artistChanged
-        || (showSongFields && (albumField.text !== initial.album || trackField.value !== initial.trackNumber))
-        || coverPath !== "")
-    signal saveRequested(var fields, string label)
+    required property EditDraft draft
 
-    title: initial?.editDialogTitle ?? ""
+    title: draft.dialogTitle
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape
 
-    function showItem(row) {
-        initial = row
-        titleField.text = row.title
-        artistField.text = row.artist
-        albumField.text = row.album
-        trackField.value = row.trackNumber
-        pickedCover = ""
-        open()
-        titleField.forceActiveFocus()
+    Connections {
+        target: editor.draft
+        function onActiveChanged() {
+            if (editor.draft.active) {
+                editor.open()
+                titleField.forceActiveFocus()
+            } else {
+                editor.close()
+            }
+        }
     }
-
-    function save() {
-        if (!currentSelection || !hasChanges)
-            return
-        const fields = {}
-        if (titleField.text !== initial.title)
-            fields.title = titleField.text
-        if (artistChanged)
-            fields.artist = artistField.text
-        if (showSongFields && albumField.text !== initial.album)
-            fields.album = albumField.text
-        if (showSongFields && trackField.value !== initial.trackNumber)
-            fields.trackNumber = trackField.value
-        if (coverPath !== "")
-            fields.coverPath = coverPath
-        saveRequested(fields, title)
-        close()
+    ChooserControl {
+        id: chooser
+        draft: editor.draft
+        shown: editor.visible
     }
-
-    onCurrentSelectionChanged: {
-        if (!currentSelection && visible)
-            close()
-    }
-    onAboutToHide: {
-        if (coverRequest !== 0)
-            PortalChooser.cancel(coverRequest)
-    }
+    onAboutToHide: chooser.cancel()
+    onClosed: draft.cancel()
 
     component FieldLabel: Label {
         color: Theme.ink
@@ -93,21 +63,37 @@ OverlayDialog {
         columnSpacing: Theme.rowGap
         rowSpacing: Theme.gap
         FieldLabel { text: "Title" }
-        EditField { id: titleField; Accessible.name: "Title" }
+        EditField {
+            id: titleField
+            Accessible.name: "Title"
+            text: editor.draft.title
+            onTextEdited: editor.draft.setTitle(text)
+        }
         FieldLabel { text: "Artist" }
-        EditField { id: artistField; Accessible.name: "Artist" }
-        FieldLabel { text: "Album"; visible: editor.showSongFields }
-        EditField { id: albumField; Accessible.name: "Album"; visible: editor.showSongFields }
-        FieldLabel { text: "Track number"; visible: editor.showSongFields }
+        EditField {
+            Accessible.name: "Artist"
+            text: editor.draft.artist
+            onTextEdited: editor.draft.setArtist(text)
+        }
+        FieldLabel { text: "Album"; visible: editor.draft.showSongFields }
+        EditField {
+            Accessible.name: "Album"
+            visible: editor.draft.showSongFields
+            text: editor.draft.album
+            onTextEdited: editor.draft.setAlbum(text)
+        }
+        FieldLabel { text: "Track number"; visible: editor.draft.showSongFields }
         SpinBox {
             id: trackField
-            visible: editor.showSongFields
+            visible: editor.draft.showSongFields
             Layout.fillWidth: true
             implicitHeight: Theme.buttonHeight
             padding: Theme.zero
             leftPadding: height
             rightPadding: height
-            to: 2147483647
+            to: editor.draft.maxTrack
+            value: editor.draft.trackNumber
+            onValueModified: editor.draft.setTrackNumber(value)
             editable: true
             textFromValue: (value, locale) => value === 0 ? "" : Number(value).toLocaleString(locale, 'f', 0)
             valueFromText: (text, locale) => text === "" ? 0 : Number.fromLocaleString(locale, text)
@@ -129,7 +115,7 @@ OverlayDialog {
             }
             contentItem: AppTextField {
                 text: trackField.displayText
-                placeholderText: trackField.value === 0 ? editor.initial?.unsetTrackLabel ?? "" : ""
+                placeholderText: trackField.value === 0 ? editor.draft.unsetTrackLabel : ""
                 placeholderTextColor: Theme.muted
                 padding: Theme.zero
                 leftPadding: Theme.zero
@@ -154,7 +140,7 @@ OverlayDialog {
             ArtworkTile {
                 Layout.preferredWidth: Theme.editorCoverSize
                 Layout.preferredHeight: Theme.editorCoverSize
-                source: editor.coverPath !== "" ? editor.pickedCover : editor.currentCover
+                source: editor.draft.cover
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -163,8 +149,7 @@ OverlayDialog {
                     id: coverLabel
                     Layout.fillWidth: true
                     visible: text !== ""
-                    text: editor.coverPath !== "" ? LocalFile.name(editor.pickedCover)
-                        : editor.currentCover.toString() !== "" ? "" : editor.initial?.emptyCoverLabel ?? ""
+                    text: editor.draft.coverName
                     textFormat: Text.PlainText
                     elide: Text.ElideMiddle
                     HoverHandler { id: coverHover }
@@ -175,9 +160,9 @@ OverlayDialog {
                 }
                 ActionButton {
                     Layout.alignment: Qt.AlignLeft
-                    text: editor.initial?.chooseCoverLabel ?? ""
-                    enabled: editor.currentSelection && !PortalChooser.busy
-                    onClicked: editor.coverRequest = PortalChooser.chooseImage(text)
+                    text: editor.draft.chooseCoverLabel
+                    enabled: chooser.canChoose
+                    onClicked: chooser.choose()
                 }
             }
         }
@@ -185,29 +170,9 @@ OverlayDialog {
 
     footer: DialogActions {
         acceptText: "Save"
-        canAccept: editor.currentSelection && editor.hasChanges
+        canAccept: editor.draft.active && editor.draft.dirty
         onRejected: editor.reject()
-        onAccepted: editor.save()
+        onAccepted: editor.draft.submit()
     }
 
-    Connections {
-        target: PortalChooser
-        function onImageChosen(requestId: int, path: string) {
-            if (requestId !== editor.coverRequest)
-                return
-            editor.coverRequest = 0
-            if (editor.visible && editor.currentSelection)
-                editor.pickedCover = LocalFile.fromPath(path)
-        }
-        function onFailed(requestId: int, message: string) {
-            if (requestId === editor.coverRequest) {
-                editor.coverRequest = 0
-                IputBus.notify(editor.initial?.chooseCoverLabel ?? "Choose cover image", message)
-            }
-        }
-        function onCancelled(requestId: int) {
-            if (requestId === editor.coverRequest)
-                editor.coverRequest = 0
-        }
-    }
 }

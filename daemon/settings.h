@@ -2,6 +2,7 @@
 #pragma once
 
 #include "logic.h"
+#include "model/item_outcome.h"
 #include "library/library_index.h"
 #include "media/cleanup.h"
 
@@ -9,6 +10,11 @@
 #include <functional>
 
 namespace iput::daemon {
+
+using ImportSkips = QMap<quint64, core::ItemOutcome>;
+ImportSkips loadImportSkips(const QJsonObject &state);
+void storeImportSkips(QJsonObject &state, const ImportSkips &skips);
+Rows importSkipRows(const ImportSkips &skips);
 
 struct Paths {
     QString config, data, cache, staging;
@@ -19,11 +25,21 @@ struct Paths {
     QString deviceState(const QString &guid) const;
 };
 
+enum class DurableSaveFailure { None, Replace, Flush };
+struct DurableSaveResult : Result {
+    DurableSaveFailure failure = DurableSaveFailure::None;
+};
+
+enum class SettingsFile { DevicePreferences, AppSettings, DeviceState };
+
 class Settings {
 public:
-    explicit Settings(QString path);
+    using Flush = std::function<Result(const QString &directory)>;
+    explicit Settings(QString path, SettingsFile file = SettingsFile::DevicePreferences,
+                      Flush flush = {});
     Result load();
     Result save(const QJsonObject &value);
+    DurableSaveResult saveDurable(const QJsonObject &value);
     Result update(const QString &expected, const QString &patch,
                   const std::function<bool(const QJsonObject &)> &valid,
                   const std::function<QJsonObject(QJsonObject)> &normalize = {});
@@ -31,11 +47,23 @@ public:
     QJsonObject value;
     QString revision;
     QString json() const;
+    QString problem() const;
 
 private:
+    Result replace(const QJsonObject &next, const QByteArray &bytes);
+    void updateLastGood(const QByteArray &bytes);
+    void finishSave(const QByteArray &bytes);
     QString m_path;
+    SettingsFile m_file;
+    Flush m_flush;
+    QString m_problem, m_damagedRevision, m_damagedPath;
+    QString m_unflushedRevision;
+    bool m_canReplace = true;
 };
 
+bool stateRecovered(const QJsonObject &state);
+Rows stateRecoveryRows(const QJsonObject &state);
+void clearStateRecovery(QJsonObject &state);
 bool absolutePath(const QString &path);
 bool validDeviceSettings(const QJsonObject &object);
 QJsonObject normalizedDeviceSetup(QJsonObject object);

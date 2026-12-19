@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "model/item_outcome.h"
+#include "logic.h"
+
 #include <QStringList>
 #include <QVariantMap>
 #include <QJsonArray>
@@ -11,6 +14,12 @@ struct BatteryReading;
 } // namespace iput::core
 
 namespace iput::daemon {
+
+Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code);
+Rows uncertainStagingRows(const QList<core::SyncProblem> &problems);
+enum class OutcomeDetailDestination { Problems, Message };
+Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qsizetype successful,
+                     OutcomeDetailDestination details, const QString &summary = {});
 
 QString lastSyncText(qint64 seconds);
 QString backupText(const QString &id, qint64 created, bool initial, quint64 bytes);
@@ -32,6 +41,7 @@ QString folderDisplayPath(const QString &path);
 QVariantMap appearanceLabels();
 struct Progress;
 QString formatBackgroundProgress(const Progress &progress, bool shortForm = false);
+QString unplugWarning(const QString &runningJobKind, const Progress &progress);
 QString deviceStatus(const QString &state, uint done, uint total, bool shortForm = false,
                      const QString &background = {});
 QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,

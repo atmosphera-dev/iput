@@ -5,7 +5,6 @@
 
 #include <QCryptographicHash>
 #include <QFileInfo>
-#include <QProcess>
 #include <QRegularExpression>
 #include <QSize>
 
@@ -304,6 +303,12 @@ bool isDummyCoverHash(QByteArrayView bytes) {
 }
 
 QByteArray normalizeCoverArt(const QByteArray &bytes, int maxDim, const QString &workDir) {
+    return normalizeCoverArtWithProcess(bytes, maxDim, workDir, {}, workDir, nullptr);
+}
+
+QByteArray normalizeCoverArtWithProcess(const QByteArray &bytes, int maxDim, const QString &workDir,
+                                        const MediaProcess &media, const QString &source,
+                                        QString *error) {
     const auto format = coverFormat(bytes);
     if (maxDim <= 0 || format == CoverFormat::Unknown || isDummyCoverHash(bytes))
         return {};
@@ -316,44 +321,44 @@ QByteArray normalizeCoverArt(const QByteArray &bytes, int maxDim, const QString 
 
     const auto filter = u"crop=w='min(iw,ih)':h=ow:exact=1,"
                         u"scale=w='min(%1,iw)':h=ow,setsar=1"_s.arg(maxDim);
-    QProcess ffmpeg;
-    ffmpeg.setWorkingDirectory(workDir);
-    ffmpeg.start(u"ffmpeg"_s, {u"-nostdin"_s,
-                               u"-v"_s,
-                               u"error"_s,
-                               u"-xerror"_s,
-                               u"-f"_s,
-                               u"image2pipe"_s,
-                               u"-c:v"_s,
-                               format == CoverFormat::Jpeg ? u"mjpeg"_s : u"png"_s,
-                               u"-i"_s,
-                               u"pipe:0"_s,
-                               u"-vf"_s,
-                               filter,
-                               u"-frames:v"_s,
-                               u"1"_s,
-                               u"-map_metadata"_s,
-                               u"-1"_s,
-                               u"-c:v"_s,
-                               u"mjpeg"_s,
-                               u"-threads:v"_s,
-                               u"1"_s,
-                               u"-q:v"_s,
-                               u"2"_s,
-                               u"-f"_s,
-                               u"image2pipe"_s,
-                               u"pipe:1"_s});
-    if (!ffmpeg.waitForStarted() || ffmpeg.write(bytes) != bytes.size())
-        return {};
-    ffmpeg.closeWriteChannel();
-    if (!ffmpeg.waitForFinished(30000)) {
-        ffmpeg.kill();
-        ffmpeg.waitForFinished();
+    const ProcessRequest request{.tool = u"ffmpeg"_s,
+                                 .step = u"artwork normalization"_s,
+                                 .file = source,
+                                 .args = {u"-nostdin"_s,
+                                          u"-v"_s,
+                                          u"error"_s,
+                                          u"-xerror"_s,
+                                          u"-f"_s,
+                                          u"image2pipe"_s,
+                                          u"-c:v"_s,
+                                          format == CoverFormat::Jpeg ? u"mjpeg"_s : u"png"_s,
+                                          u"-i"_s,
+                                          u"pipe:0"_s,
+                                          u"-vf"_s,
+                                          filter,
+                                          u"-frames:v"_s,
+                                          u"1"_s,
+                                          u"-map_metadata"_s,
+                                          u"-1"_s,
+                                          u"-c:v"_s,
+                                          u"mjpeg"_s,
+                                          u"-threads:v"_s,
+                                          u"1"_s,
+                                          u"-q:v"_s,
+                                          u"2"_s,
+                                          u"-f"_s,
+                                          u"image2pipe"_s,
+                                          u"pipe:1"_s},
+                                 .out = ProcessOutput::collect(),
+                                 .input = bytes,
+                                 .workingDirectory = workDir};
+    const auto result = media.run(request);
+    if (!result.ok()) {
+        if (error)
+            *error = result.message(request);
         return {};
     }
-    if (ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0)
-        return {};
-    const auto jpeg = ffmpeg.readAllStandardOutput();
+    const auto &jpeg = result.out;
     const auto output = baselineJpegSize(jpeg);
     return !output.isEmpty() && output.width() == output.height() && output.width() <= maxDim
                ? jpeg

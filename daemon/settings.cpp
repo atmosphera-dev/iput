@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings.h"
+#include "folder-kind-compat.h"
 #include "presentation.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -13,9 +16,40 @@
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
+
+ImportSkips loadImportSkips(const QJsonObject &state) {
+    ImportSkips skips;
+    for (const auto &value : state.value(u"ImportSkipped"_s).toArray()) {
+        const auto row = value.toObject();
+        const auto id = row.value(u"id"_s).toString();
+        const auto path = row.value(u"path"_s).toString();
+        const auto reason = row.value(u"reason"_s).toString();
+        if (const auto dbid = id.toULongLong(); dbid && !path.isEmpty() && !reason.isEmpty())
+            skips.insert(dbid, {id, path, row.value(u"title"_s).toString(), reason,
+                                row.value(u"artist"_s).toString()});
+    }
+    return skips;
+}
+
+void storeImportSkips(QJsonObject &state, const ImportSkips &skips) {
+    QJsonArray rows;
+    for (const auto &skip : skips)
+        rows.append(QJsonObject{{u"id"_s, skip.id},
+                                {u"path"_s, skip.path},
+                                {u"title"_s, skip.title},
+                                {u"artist"_s, skip.artist},
+                                {u"reason"_s, skip.reason}});
+    state.insert(u"ImportSkipped"_s, rows);
+}
+
+Rows importSkipRows(const ImportSkips &skips) {
+    return outcomeRows({skips.values()}, u"ImportSkipped"_s);
+}
 
 Paths Paths::standard() {
     using S = QStandardPaths;
@@ -38,40 +72,188 @@ QString Paths::deviceState(const QString &guid) const {
     return data + u"/devices/"_s + guid + u".json"_s;
 }
 
-Settings::Settings(QString path) : m_path(std::move(path)) {}
+static Result flushSettingsDirectory(const QString &path) {
+    const auto directory = QFile::encodeName(path);
+    const int fd = ::open(directory.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return {u"Failed"_s, u"Cannot open device state directory for flushing"_s};
+    const bool synced = ::syncfs(fd) == 0;
+    ::close(fd);
+    return synced ? Result{} : Result{u"Failed"_s, u"Cannot flush device state journal"_s};
+}
+
+Settings::Settings(QString path, SettingsFile file, Flush flush)
+    : m_path(std::move(path)), m_file(file),
+      m_flush(flush ? std::move(flush) : Flush(flushSettingsDirectory)) {}
 
 static QString digest(const QByteArray &bytes) {
     return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
 
+struct SettingsRead {
+    bool absent = false;
+    QByteArray bytes;
+    QJsonObject object;
+    QString error;
+};
+
+static SettingsRead readSettings(const QString &path, SettingsFile type) {
+    const QFileInfo info(path);
+    if (!info.exists() && !info.isSymLink())
+        return {.absent = true};
+    if (info.isSymLink() || !info.isFile())
+        return {.error = u"Not a regular settings file"_s};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {.error = file.errorString()};
+    auto bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError)
+        return {.error = file.errorString()};
+    QJsonParseError error;
+    const auto document = QJsonDocument::fromJson(bytes, &error);
+    auto object = document.object();
+    QString problem;
+    if (error.error != QJsonParseError::NoError)
+        problem = error.errorString();
+    else if (!document.isObject())
+        problem = u"Expected a settings JSON object"_s;
+    else if (type == SettingsFile::AppSettings && !validAppSettings(object))
+        problem = u"Invalid app settings values"_s;
+    else if (type == SettingsFile::DeviceState && object.contains(u"StateRecovered"_s) &&
+             !object.value(u"StateRecovered"_s).isBool())
+        problem = u"Invalid StateRecovered value"_s;
+    return {false, std::move(bytes), std::move(object), std::move(problem)};
+}
+
+static Result writeSettingsBytes(const QString &path, const QByteArray &bytes) {
+    if (QFileInfo(path).isSymLink() || !QDir().mkpath(QFileInfo(path).absolutePath()))
+        return {u"Failed"_s, u"Cannot create settings file"_s};
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        return {u"Failed"_s, file.errorString()};
+    return {};
+}
+
+static QString preserveDamagedFile(const QString &path) {
+    for (auto time = QDateTime::currentDateTime();; time = time.addSecs(1)) {
+        const auto copy = path + u".damaged-"_s + time.toString(u"yyyyMMddTHHmmss"_s);
+        const QFileInfo info(copy);
+        if (info.exists() || info.isSymLink())
+            continue;
+        return QFile::copy(path, copy) ? copy : QString{};
+    }
+}
+
+static QString recoveryProblem(const QString &path, const QString &error, bool lastGood,
+                               const QString &damagedPath) {
+    const auto source =
+        lastGood ? u"It loaded the last good copy"_s : u"It started with default settings"_s;
+    const auto preservation = damagedPath.isEmpty()
+                                  ? u"left the original in place (could not keep a damaged copy)"_s
+                                  : u"kept the damaged file as %1"_s.arg(damagedPath);
+    return u"iPut could not read %1 (%2). %3 and %4."_s.arg(path, error, source, preservation);
+}
+
+bool stateRecovered(const QJsonObject &state) {
+    return state.value(u"StateRecovered"_s).toBool();
+}
+
+Rows stateRecoveryRows(const QJsonObject &state) {
+    return !stateRecovered(state)
+               ? Rows{}
+               : Rows{{{u"code"_s, u"StateRecovered"_s},
+                       {u"count"_s, 1u},
+                       {u"items"_s, QStringList{}},
+                       {u"detail"_s, state.value(u"StateRecoveryDetail"_s).toString()}}};
+}
+
+void clearStateRecovery(QJsonObject &state) {
+    state.remove(u"StateRecovered"_s);
+    state.remove(u"StateRecoveryDetail"_s);
+}
+
 Result Settings::load() {
-    const QFileInfo info(m_path);
-    if (!info.exists() && !info.isSymLink()) {
-        value = {};
-        revision = digest("absent");
+    const auto primary = readSettings(m_path, m_file);
+    if (primary.error.isEmpty()) {
+        value = primary.object;
+        revision = digest(primary.absent ? QByteArray("absent") : primary.bytes);
+        m_problem.clear();
+        m_damagedRevision.clear();
+        m_damagedPath.clear();
+        m_canReplace = true;
+        if (!primary.absent && revision != m_unflushedRevision)
+            updateLastGood(primary.bytes);
         return {};
     }
-    QFile file(m_path);
-    if (info.isSymLink() || !info.isFile() || !file.open(QIODevice::ReadOnly))
-        return {u"Failed"_s, u"Cannot open settings file"_s};
-    const auto bytes = file.readAll();
-    const auto document = QJsonDocument::fromJson(bytes);
-    if (file.error() != QFileDevice::NoError || !document.isObject())
-        return {u"Failed"_s, u"Cannot read settings JSON object"_s};
-    value = document.object();
+    if (m_file == SettingsFile::DevicePreferences)
+        return {u"Failed"_s, primary.error};
+    revision = digest("damaged\0" + primary.error.toUtf8() + '\0' + primary.bytes);
+    if (m_damagedRevision != revision || m_damagedPath.isEmpty()) {
+        m_damagedPath = preserveDamagedFile(m_path);
+        m_damagedRevision = revision;
+    }
+    m_canReplace = !m_damagedPath.isEmpty();
+    const auto fallback = readSettings(m_path + u".last-good"_s, m_file);
+    const auto lastGood = !fallback.absent && fallback.error.isEmpty();
+    value = lastGood ? fallback.object : QJsonObject{};
+    m_problem = recoveryProblem(m_path, primary.error, lastGood, m_damagedPath);
+    if (m_file == SettingsFile::DeviceState) {
+        value.insert(u"StateRecovered"_s, true);
+        value.insert(u"StateRecoveryDetail"_s, m_problem);
+    }
+    return {};
+}
+
+QString Settings::problem() const {
+    return m_problem;
+}
+
+void Settings::updateLastGood(const QByteArray &bytes) {
+    if (m_file == SettingsFile::DevicePreferences)
+        return;
+    const auto path = m_path + u".last-good"_s;
+    const auto existing = readSettings(path, m_file);
+    if (!existing.absent && existing.error.isEmpty() && existing.bytes == bytes)
+        return;
+    if (const auto saved = writeSettingsBytes(path, bytes); !saved.ok())
+        qWarning().noquote() << path << saved.message;
+}
+
+Result Settings::replace(const QJsonObject &next, const QByteArray &bytes) {
+    if (!m_canReplace)
+        return {u"Failed"_s, u"Cannot replace unpreserved settings: %1"_s.arg(m_path)};
+    if (const auto written = writeSettingsBytes(m_path, bytes); !written.ok())
+        return written;
+    value = next;
     revision = digest(bytes);
     return {};
 }
 
+void Settings::finishSave(const QByteArray &bytes) {
+    m_unflushedRevision.clear();
+    m_problem.clear();
+    m_damagedRevision.clear();
+    m_damagedPath.clear();
+    updateLastGood(bytes);
+}
+
 Result Settings::save(const QJsonObject &next) {
-    if (QFileInfo(m_path).isSymLink() || !QDir().mkpath(QFileInfo(m_path).absolutePath()))
-        return {u"Failed"_s, u"Cannot create settings file"_s};
-    QSaveFile file(m_path);
     const auto bytes = QJsonDocument(next).toJson();
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-        return {u"Failed"_s, file.errorString()};
-    value = next;
-    revision = digest(bytes);
+    if (const auto saved = replace(next, bytes); !saved.ok())
+        return saved;
+    finishSave(bytes);
+    return {};
+}
+
+DurableSaveResult Settings::saveDurable(const QJsonObject &next) {
+    const auto bytes = QJsonDocument(next).toJson();
+    if (const auto saved = replace(next, bytes); !saved.ok())
+        return {saved, DurableSaveFailure::Replace};
+    if (const auto flushed = m_flush(QFileInfo(m_path).absolutePath()); !flushed.ok()) {
+        m_unflushedRevision = revision;
+        return {flushed, DurableSaveFailure::Flush};
+    }
+    finishSave(bytes);
     return {};
 }
 
@@ -203,15 +385,10 @@ Result rememberArtistAlias(Settings &settings, const QString &oldArtist, const Q
 }
 
 std::optional<core::FolderKind> configuredFolderKind(const QJsonObject &folder) {
-    using core::FolderKind;
     if (folder.contains(u"kind"_s))
         return core::parseFolderKind(folder.value(u"kind"_s).toString());
-    const auto legacy = folder.value(u"videoKind"_s).toString();
-    if (legacy == u"music-videos"_s)
-        return FolderKind::All; // Older settings classified video without filtering audio.
-    if (legacy == u"movies"_s)
-        return FolderKind::Movies;
-    return std::nullopt;
+    return core::parseFolderKind(
+        dbus::folderKindForLegacyVideoKind(folder.value(u"videoKind"_s).toString()).toString());
 }
 
 bool validAppSettings(const QJsonObject &object) {

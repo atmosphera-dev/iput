@@ -2,6 +2,8 @@
 #include "fixture.h"
 
 #include <QDBusMetaType>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QtTest>
 #include <algorithm>
 
@@ -104,12 +106,33 @@ private slots:
         QCOMPARE(initial.value(u"Progress"_s).toDouble(), 4.2 / 14.6);
         QCOMPARE(device->property("StatusText").toString(),
                  u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QCOMPARE(device->property("UnplugWarning"), QVariant(QString()));
         QTRY_VERIFY(jobProperties(service, active).value(u"BytesDone"_s).toULongLong() >
                     4200000000ULL);
         const auto updated = jobProperties(service, active);
         QCOMPARE(device->property("StatusText").toString(),
                  updated.value(u"ProgressText"_s).toString());
         QVERIFY(updated.value(u"ItemsDone"_s).toUInt() > initial.value(u"ItemsDone"_s).toUInt());
+    }
+
+    void syncAndSetupFacts() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QVERIFY(device->property("CanSync").toBool());
+        QCOMPARE(device->property("UnplugWarning"), QVariant(QString()));
+        QString revision;
+        device->GetSettings(revision);
+        revision = device->UpdateSettings(revision, uR"({"setupCompleted":false})"_s);
+        QVERIFY(!revision.isEmpty());
+        QVERIFY(device->property("NeedsSetup").toBool());
+        QVERIFY(!device->property("CanSync").toBool());
+        QVERIFY(device->property("CanEject").toBool());
+        QVERIFY(!device->UpdateSettings(revision, uR"({"setupCompleted":true})"_s).isEmpty());
+        QVERIFY(device->property("CanSync").toBool());
+        QVERIFY(device->Sync() != noObject());
+        QCOMPARE(device->property("UnplugWarning"), QVariant(u"Do not unplug"_s));
     }
 
     void mixedPlaylistDrillDown() {
@@ -159,6 +182,70 @@ private slots:
         QVERIFY(stateOfList().isEmpty());
         device->UndoUnstage(undo);
         QCOMPARE(stateOfList(), playlist->value(u"state"_s).toString());
+    }
+
+    void failedImportRetryClearsProblems() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"failed-import"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QVERIFY(device->property("HasInitialBackup").toBool());
+        QVERIFY(device->property("CapacityBytes").toULongLong() > 0);
+        const auto problems = device->property("Problems").value<Rows>();
+        QCOMPARE(problems.size(), 2);
+        QVERIFY(!problems.first().value(u"title"_s).toString().isEmpty());
+        QCOMPARE(problems.first().value(u"reason"_s).toString(),
+                 u"Cannot read device media for fingerprinting"_s);
+        QCOMPARE(problems.last().value(u"reason"_s).toString(),
+                 u"Device media fingerprint changed"_s);
+        QVERIFY(!problems.first().value(u"detail"_s).toString().isEmpty());
+        QCOMPARE(device->property("RecoveryAction").toString(), u"retry-prepare"_s);
+        const auto path = device->Prepare();
+        QVERIFY(path != noObject());
+        QCOMPARE(jobProperties(service, path).value(u"State"_s).toString(), u"done"_s);
+        QVERIFY(device->property("Problems").value<Rows>().isEmpty());
+        QVERIFY(device->property("RecoveryAction").toString().isEmpty());
+    }
+
+    void libraryViewFiltersItemsAfterFolderKindChange() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        QVERIFY(!service.ListLibrary(u"songs"_s, {}).isEmpty());
+        const auto videos = service.ListLibrary(u"music-videos"_s, {});
+        QVERIFY(!videos.isEmpty());
+
+        QString revision;
+        const auto settings = QJsonDocument::fromJson(service.GetSettings(revision).toUtf8());
+        auto folders = settings.object().value(u"libraryFolders"_s).toArray();
+        QCOMPARE(folders.size(), 2);
+        auto mixed = folders.first().toObject();
+        QCOMPARE(mixed.value(u"kind"_s).toString(), u"all"_s);
+        mixed.insert(u"kind"_s, u"music-videos"_s);
+        folders[0] = mixed;
+        const QJsonDocument patch(QJsonObject{{u"libraryFolders"_s, folders}});
+        QVERIFY(!service.UpdateSettings(revision, QString::fromUtf8(patch.toJson())).isEmpty());
+
+        QString summary;
+        QVERIFY(service.BrowseLibrary(u"songs"_s, {}, summary).isEmpty());
+        QCOMPARE(service.ListLibrary(u"music-videos"_s, {}), videos);
+    }
+
+    void libraryScanPublishesPendingFolderAndRejectsSecondAdd() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"scanning-library"_s));
+        const auto pending = service.ListLibrary(u"folders"_s, {});
+        QCOMPARE(pending.size(), 1);
+        QCOMPARE(pending.first().value(u"reason"_s).toString(), u"Scanning..."_s);
+        QCOMPARE(service.AddLibraryFolder(u"relative"_s, u"music"_s), noObject());
+        QCOMPARE(service.AddLibraryFolder(u"/mock/second"_s, u"music"_s), noObject());
+        const auto jobs = service.property("Jobs").value<QList<QDBusObjectPath>>();
+        QCOMPARE(jobs.size(), 1);
+        QCOMPARE(jobProperties(service, jobs.first()).value(u"State"_s).toString(), u"running"_s);
+        QVERIFY(jobProperties(service, jobs.first()).value(u"Progress"_s).toDouble() > 0);
+        QTRY_COMPARE(jobProperties(service, jobs.first()).value(u"State"_s).toString(), u"done"_s);
+        const auto folders = service.ListLibrary(u"folders"_s, {});
+        QCOMPARE(folders.size(), 1);
+        QVERIFY(folders.first().value(u"available"_s).toBool());
     }
 
     void disconnectedPlaylistRemovalIsVisibleAndUndoable() {

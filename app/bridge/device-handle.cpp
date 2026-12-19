@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "device-handle.h"
+#include "app-session.h"
+
+using namespace Qt::StringLiterals;
+
+DeviceHandle::DeviceHandle(AppSession &session, const QString &path, quint64 incarnation)
+    : QObject(&session), m_session(session), m_path(path), m_incarnation(incarnation),
+      m_settings(session.connection(), path) {
+    connect(&m_settings, &IPut::Client::SettingsWriter::changed, this, &DeviceHandle::changed);
+    connect(&m_settings, &IPut::Client::SettingsWriter::notice, this,
+            [this](const QString &message) { m_session.notify(u"Settings"_s, message); });
+}
+
+void DeviceHandle::update(const QVariantMap &device, const QVariantMap &job) {
+    if (m_device == device && m_job == job)
+        return;
+    m_device = device;
+    m_job = job;
+    m_battery = IPut::Client::decodeDeviceBattery(device);
+    m_setupProgress.observe(m_device.value("SetupStep").toInt());
+    emit changed();
+}
+
+void DeviceHandle::retire() {
+    m_current = false;
+    emit changed();
+}
+
+bool DeviceHandle::ready() const {
+    return m_current && !guid().isEmpty();
+}
+
+QString DeviceHandle::string(const QString &key, const QString &fallback) const {
+    return m_device.value(key, fallback).toString();
+}
+
+QString DeviceHandle::sidebarName() const {
+    return needsSetup() ? suggestedName() : name();
+}
+
+QString DeviceHandle::sidebarStatus() const {
+    const auto fraction = backgroundProgress();
+    if (m_job.value("Kind") == u"backup"_s && fraction >= 0)
+        return u"Backing up (%1%)"_s.arg(int(100 * fraction));
+    return shortStatus();
+}
+
+double DeviceHandle::syncProgress() const {
+    return connectionState() == u"syncing"_s ? m_job.value("Progress", -1.0).toDouble() : -1;
+}
+
+bool DeviceHandle::showBackgroundProgress() const {
+    const auto kind = m_job.value("Kind").toString();
+    return ready() && m_job.value("State") == u"running"_s &&
+           (kind == u"backup"_s || kind == u"prepare"_s || kind == u"scan"_s || kind == u"sync"_s ||
+            kind == u"restore"_s);
+}
+
+bool DeviceHandle::showShortStatus() const {
+    return capacityBytes() <= 0 && !showBackgroundProgress() && !canRetry();
+}
+
+double DeviceHandle::backgroundProgress() const {
+    return showBackgroundProgress() ? m_job.value("Progress", -1.0).toDouble() : -1;
+}
+
+QString DeviceHandle::backgroundText() const {
+    if (const auto text = statusText(); !text.isEmpty())
+        return text;
+    return m_job.value("ProgressText").toString();
+}
+
+bool DeviceHandle::showBackupHint() const {
+    return needsSetup() && showBackgroundProgress() && m_job.value("Kind") == u"backup"_s;
+}
+
+QVariantList DeviceHandle::problems() const {
+    QVariantList rows;
+    const auto problems = m_device.value("Problems").toList();
+    for (const auto &entry : problems) {
+        const auto problem = entry.toMap();
+        auto items = problem.value("items").toStringList();
+        const auto title = problem.value("title").toString();
+        if (!title.isEmpty())
+            items = {title};
+        const auto reason = IPut::Client::problemDisplayReason(problem);
+        rows.append(QVariantMap{{u"items"_s, items.join(u", "_s)}, {u"reason"_s, reason}});
+    }
+    return rows;
+}
+
+QString DeviceHandle::restoreHint() const {
+    return IPut::Client::restoreHint(m_device);
+}
+
+bool DeviceHandle::canRetry() const {
+    return ready() && recoveryAction() == u"retry-prepare"_s;
+}
+
+void DeviceHandle::sync() {
+    if (ready() && canSync())
+        m_session.watchIntent(m_session.connection().sync(m_path), u"Sync"_s, m_path);
+}
+
+void DeviceHandle::eject() {
+    if (ready() && canEject())
+        m_session.watchIntent(m_session.connection().eject(m_path), u"Eject"_s, m_path);
+}
+
+void DeviceHandle::backup() {
+    if (ready())
+        m_session.watchIntent(m_session.connection().backup(m_path), u"Backup"_s, m_path);
+}
+
+void DeviceHandle::prepare() {
+    if (ready())
+        m_session.watchIntent(m_session.connection().prepare(m_path), u"Prepare"_s, m_path);
+}
+
+void DeviceHandle::restore(const QString &backupId) {
+    if (ready())
+        m_session.watchIntent(m_session.connection().restore(m_path, backupId), u"Restore"_s,
+                              m_path);
+}
+
+void DeviceHandle::retry() {
+    if (canRetry())
+        prepare();
+}
+
+void DeviceHandle::stage(const QStringList &ids) {
+    if (ready())
+        m_session.watchIntent(m_session.connection().stage(m_path, ids), u"Add to iPod"_s, m_path);
+}
+
+void DeviceHandle::unstage(const QStringList &ids) {
+    if (ready())
+        m_session.watchIntent(m_session.connection().unstage(m_path, ids), u"Remove from iPod"_s,
+                              m_path);
+}
+
+void DeviceHandle::undo(const QString &token, const QString &label) {
+    if (ready())
+        m_session.watchIntent(m_session.connection().undoUnstage(m_path, token), label, m_path);
+}
+
+void DeviceHandle::cleanUp(const QString &scope, const QStringList &ids, const QString &label) {
+    if (ready())
+        m_session.watchIntent(m_session.connection().cleanUp(m_path, scope, ids), label, m_path);
+}
+
+void DeviceHandle::editItem(const QString &id, const QVariantMap &changes, const QString &label) {
+    if (ready())
+        m_session.watchIntent(m_session.connection().editItem(m_path, id, changes), label, m_path);
+}
+
+void DeviceHandle::saveToLibrary(const QString &id, const QString &folder) {
+    if (ready())
+        m_session.watchIntent(m_session.connection().saveToLibrary(m_path, {id}, folder),
+                              u"Save to library"_s, m_path);
+}
+
+IPut::Client::SettingsContext DeviceHandle::settingsContext() const {
+    return {m_session.generation(), m_incarnation, m_path, settingsReady()};
+}
+
+void DeviceHandle::writeSettings(const QJsonObject &patch) {
+    if (settingsReady() && !patch.isEmpty())
+        m_settings.enqueue(patch);
+}
+void DeviceHandle::setAccent(const QString &value) {
+    writeSettings(IPut::Client::accentPatch(value));
+}
+void DeviceHandle::setPlugAction(const QString &value) {
+    writeSettings(IPut::Client::plugActionPatch(value));
+}
+void DeviceHandle::setVideoFraming(const QString &value) {
+    writeSettings(IPut::Client::framingPatch(value));
+}

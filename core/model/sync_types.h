@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "model/probe_result.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QMap>
@@ -15,6 +17,9 @@ struct StagingItem {
     qint64 durationMs = 0;
     bool filePresent = true;
     QString conversionReason; // Nonempty when the file is not ready to sync.
+    bool uncertain = false;   // Observed but not readable; not evidence of removal.
+    QString admissionReason;
+    Container container = Container::Unknown;
 };
 
 struct LastSyncEntry {
@@ -31,9 +36,17 @@ struct DeviceTrack {
 using LastSyncRecord = QMap<QString, LastSyncEntry>;
 using StagingSnapshot = QMap<QString, StagingItem>;
 
+struct UncertainStagingRegion {
+    QString path;
+    QString reason;
+};
+using UncertainStagingRegions = QList<UncertainStagingRegion>;
+
 struct DeviceSnapshot {
     QMap<quint64, DeviceTrack> tracks;
     quint64 freeBytes = 0;
+    QByteArray filesystemType;
+    quint64 rewriteBytes = 0;
 };
 
 enum class SyncProblemKind {
@@ -42,6 +55,8 @@ enum class SyncProblemKind {
     MissingDeviceFile,
     NeedsConversion,
     NotEnoughDeviceSpace,
+    UncertainStagingPath,
+    FileTooLarge,
 };
 
 struct SyncProblem {
@@ -49,6 +64,7 @@ struct SyncProblem {
     QString path;
     quint64 dbid = 0;
     QString detail;
+    qsizetype protectedTracks = 0;
 };
 
 struct SyncPlan {
@@ -58,6 +74,7 @@ struct SyncPlan {
     QList<quint64> imports; // Device-only tracks to copy to staging as not in library.
     QList<SyncProblem> problems;
     QMap<QString, quint64> unchanged; // Carry these associations into the next record.
+    UncertainStagingRegions uncertainRegions;
 };
 
 } // namespace iput::core

@@ -11,7 +11,12 @@ pkgdesc='iPod sync tool for music and music videos'
 url='https://github.com/atmosphera-dev/iput'
 arch=('x86_64')
 license=('GPL-3.0-or-later')
-depends=('qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-dbusqml>=1.1.2' 'qt6-svg' 'libgpod' 'taglib>=2.0' 'sqlite' 'ffmpeg' 'glib2' 'udisks2')
+depends=('qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-svg' 'libgpod' 'taglib>=2.0' 'sqlite' 'ffmpeg' 'glib2' 'udisks2')
+optdepends=(
+    'xdg-desktop-portal: choose folders and cover images in the app'
+    'xdg-desktop-portal-gtk: file chooser for GTK-based desktops'
+    'xdg-desktop-portal-kde: file chooser for KDE Plasma'
+)
 makedepends=('cmake>=3.28' 'ninja' 'qt6-tools')
 source=()
 # Locate the worktree relative to the recipe, not to makepkg's invocation dir.

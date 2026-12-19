@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "client-types.h"
+#include "settings-writer.h"
+#include "setup.h"
+
+#include <QVariantMap>
+#include <QtQmlIntegration/qqmlintegration.h>
+
+class AppSession;
+
+class DeviceHandle final : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Device handles are provided by AppSession")
+
+#define IPUT_DEVICE_ROLE(Type, name) Q_PROPERTY(Type name READ name NOTIFY changed)
+    Q_PROPERTY(QString objectPath READ objectPath CONSTANT)
+    IPUT_DEVICE_ROLE(bool, ready)
+    IPUT_DEVICE_ROLE(QString, guid)
+    IPUT_DEVICE_ROLE(QString, name)
+    IPUT_DEVICE_ROLE(QString, suggestedName)
+    IPUT_DEVICE_ROLE(QString, modelName)
+    IPUT_DEVICE_ROLE(QString, connectionState)
+    IPUT_DEVICE_ROLE(QString, statusText)
+    IPUT_DEVICE_ROLE(QString, shortStatus)
+    IPUT_DEVICE_ROLE(QString, sidebarName)
+    IPUT_DEVICE_ROLE(QString, sidebarStatus)
+    IPUT_DEVICE_ROLE(QString, batteryText)
+    IPUT_DEVICE_ROLE(QString, batteryDetail)
+    IPUT_DEVICE_ROLE(QString, batteryIcon)
+    IPUT_DEVICE_ROLE(QString, capacityText)
+    IPUT_DEVICE_ROLE(QString, storageHeadline)
+    IPUT_DEVICE_ROLE(QString, musicText)
+    IPUT_DEVICE_ROLE(QString, videoText)
+    IPUT_DEVICE_ROLE(double, capacityBytes)
+    IPUT_DEVICE_ROLE(double, musicBytes)
+    IPUT_DEVICE_ROLE(double, videoBytes)
+    IPUT_DEVICE_ROLE(QString, planSummary)
+    IPUT_DEVICE_ROLE(QString, undoText)
+    IPUT_DEVICE_ROLE(QString, undoToken)
+    IPUT_DEVICE_ROLE(QString, unplugWarning)
+    IPUT_DEVICE_ROLE(double, conversionProgress)
+    IPUT_DEVICE_ROLE(double, syncProgress)
+    IPUT_DEVICE_ROLE(bool, showBackgroundProgress)
+    IPUT_DEVICE_ROLE(bool, showShortStatus)
+    IPUT_DEVICE_ROLE(bool, canCleanUp)
+    IPUT_DEVICE_ROLE(bool, canEject)
+    IPUT_DEVICE_ROLE(bool, canSync)
+    IPUT_DEVICE_ROLE(QString, fixAllLabel)
+    IPUT_DEVICE_ROLE(int, needsInfoCount)
+    IPUT_DEVICE_ROLE(bool, needsSetup)
+    IPUT_DEVICE_ROLE(QString, bodyColor)
+    IPUT_DEVICE_ROLE(QString, wheelColor)
+    IPUT_DEVICE_ROLE(QString, accentColor)
+    IPUT_DEVICE_ROLE(bool, lightAccentText)
+    IPUT_DEVICE_ROLE(QString, addText)
+    IPUT_DEVICE_ROLE(QString, accent)
+    IPUT_DEVICE_ROLE(QVariantMap, appearanceLabels)
+    IPUT_DEVICE_ROLE(QString, plugAction)
+    IPUT_DEVICE_ROLE(QString, videoFraming)
+    IPUT_DEVICE_ROLE(QString, recoveryAction)
+    IPUT_DEVICE_ROLE(QVariantList, problems)
+    IPUT_DEVICE_ROLE(QString, restoreHint)
+    IPUT_DEVICE_ROLE(bool, canRetry)
+    IPUT_DEVICE_ROLE(bool, settingsReady)
+    IPUT_DEVICE_ROLE(QString, settingsError)
+#undef IPUT_DEVICE_ROLE
+
+public:
+    DeviceHandle(AppSession &session, const QString &path, quint64 incarnation);
+
+    QString objectPath() const { return m_path; }
+    quint64 incarnation() const { return m_incarnation; }
+    void update(const QVariantMap &device, const QVariantMap &job);
+    void retire();
+    AppSession &session() const { return m_session; }
+    bool ready() const;
+    QString sidebarName() const;
+    QString sidebarStatus() const;
+    double syncProgress() const;
+    bool showBackgroundProgress() const;
+    bool showShortStatus() const;
+    double backgroundProgress() const;
+    QString backgroundText() const;
+    bool showBackupHint() const;
+    QVariantList problems() const;
+    QString restoreHint() const;
+    bool canRetry() const;
+    bool settingsReady() const { return ready() && m_settings.ready(); }
+    bool hasPendingSettings() const { return m_settings.pending(); }
+    QString settingsError() const { return m_settings.error(); }
+    const IPut::Client::SetupProgress &setupProgress() const { return m_setupProgress; }
+    IPut::Client::SettingsContext settingsContext() const;
+    QVariantMap appearanceLabels() const { return m_device.value("AppearanceLabels").toMap(); }
+    QString suggestedName() const { return string("SuggestedName", name()); }
+    QString connectionState() const { return string("State", QStringLiteral("disconnected")); }
+
+#define IPUT_DEVICE_STRING(name, key)                                                              \
+    QString name() const {                                                                         \
+        return string(key);                                                                        \
+    }
+    IPUT_DEVICE_STRING(guid, "Guid")
+    IPUT_DEVICE_STRING(name, "Name")
+    IPUT_DEVICE_STRING(modelName, "ModelName")
+    IPUT_DEVICE_STRING(statusText, "StatusText")
+    IPUT_DEVICE_STRING(shortStatus, "ShortStatusText")
+    IPUT_DEVICE_STRING(capacityText, "CapacityText")
+    IPUT_DEVICE_STRING(storageHeadline, "StorageHeadline")
+    IPUT_DEVICE_STRING(musicText, "MusicText")
+    IPUT_DEVICE_STRING(videoText, "VideoText")
+    IPUT_DEVICE_STRING(planSummary, "PlanSummary")
+    IPUT_DEVICE_STRING(undoText, "UndoText")
+    IPUT_DEVICE_STRING(undoToken, "UndoToken")
+    IPUT_DEVICE_STRING(unplugWarning, "UnplugWarning")
+    IPUT_DEVICE_STRING(fixAllLabel, "FixAllLabel")
+    IPUT_DEVICE_STRING(bodyColor, "BodyColor")
+    IPUT_DEVICE_STRING(wheelColor, "WheelColor")
+    IPUT_DEVICE_STRING(accentColor, "AccentColor")
+    IPUT_DEVICE_STRING(addText, "AddText")
+    IPUT_DEVICE_STRING(accent, "Accent")
+    IPUT_DEVICE_STRING(plugAction, "PlugAction")
+    IPUT_DEVICE_STRING(videoFraming, "VideoFraming")
+    IPUT_DEVICE_STRING(recoveryAction, "RecoveryAction")
+#undef IPUT_DEVICE_STRING
+    QString batteryText() const { return m_battery.text; }
+    QString batteryDetail() const { return m_battery.detail; }
+    QString batteryIcon() const { return m_battery.icon; }
+    double capacityBytes() const { return m_device.value("CapacityBytes").toDouble(); }
+    double musicBytes() const { return m_device.value("MusicBytes").toDouble(); }
+    double videoBytes() const { return m_device.value("VideoBytes").toDouble(); }
+    double conversionProgress() const {
+        return m_device.value("ConversionProgress", -1.0).toDouble();
+    }
+    int needsInfoCount() const { return m_device.value("NeedsInfoCount").toInt(); }
+    bool needsSetup() const { return m_device.value("NeedsSetup").toBool(); }
+    bool canSync() const { return m_device.value("CanSync").toBool(); }
+    bool canEject() const { return m_device.value("CanEject").toBool(); }
+    bool canCleanUp() const { return m_device.value("CanCleanUp").toBool(); }
+    bool lightAccentText() const { return m_device.value("LightAccentText").toBool(); }
+
+    Q_INVOKABLE void sync();
+    Q_INVOKABLE void eject();
+    Q_INVOKABLE void backup();
+    Q_INVOKABLE void prepare();
+    Q_INVOKABLE void restore(const QString &backupId);
+    Q_INVOKABLE void retry();
+    void stage(const QStringList &ids);
+    void unstage(const QStringList &ids);
+    void undo(const QString &token, const QString &label);
+    void cleanUp(const QString &scope, const QStringList &ids, const QString &label);
+    void editItem(const QString &id, const QVariantMap &changes, const QString &label);
+    void saveToLibrary(const QString &id, const QString &folder);
+
+    void writeSettings(const QJsonObject &patch);
+    Q_INVOKABLE void setAccent(const QString &value);
+    Q_INVOKABLE void setPlugAction(const QString &value);
+    Q_INVOKABLE void setVideoFraming(const QString &value);
+
+signals:
+    void changed();
+
+private:
+    QString string(const QString &key, const QString &fallback = {}) const;
+    AppSession &m_session;
+    const QString m_path;
+    const quint64 m_incarnation;
+    IPut::Client::SettingsWriter m_settings;
+    QVariantMap m_device, m_job;
+    IPut::Client::DeviceBattery m_battery;
+    IPut::Client::SetupProgress m_setupProgress;
+    bool m_current = true;
+};

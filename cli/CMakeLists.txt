@@ -2,5 +2,5 @@
 include(GNUInstallDirs)
 
 add_executable(iput main.cpp cli-arguments.cpp cli-arguments.h)
-target_link_libraries(iput PRIVATE iput-client)
+target_link_libraries(iput PRIVATE iput-client iput-dbus-contract)
 install(TARGETS iput RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

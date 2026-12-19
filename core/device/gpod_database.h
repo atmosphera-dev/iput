@@ -7,6 +7,8 @@
 
 namespace iput::core {
 
+QString databaseBackupMediaError(const QString &backup, const QString &mount);
+
 struct DeviceVerification;
 
 // Construct, use, close and destroy one instance on the same worker thread.

@@ -20,6 +20,8 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Property | `DiscoveryState` | `s` | - | `ok`, `udisks-unavailable` |
 | Property | `DiscoveryText` | `s` | - | Daemon display text; empty when discovery is available |
 | Property | `LibrarySummary` | `s` | - | Configured folder count as display text |
+| Property | `LibraryProblems` | `aa{sv}` | - | Latest per-item library scan problems |
+| Property | `SettingsProblem` | `s` | - | App settings recovery diagnostic; empty when there is none |
 | Property | `SettingsRevision` | `s` | - | Opaque app settings revision |
 | Property | `AppIconStyle` | `s` | - | Effective app icon set (`plastic`, `neon`, `drawing`) |
 | Property | `Devices` | `ao` | - | All known devices, including disconnected devices |
@@ -46,10 +48,11 @@ the daemon's settings.
 matched case-insensitively after removing transport characters. The default
 is an empty object. Successful edits can remember a new alias in this object.
 
-Library folder settings use `path` and `kind`. `music` indexes MP3s, `music-videos`
-indexes music videos, and `all` indexes both. All three retain local playlists.
+Library folder settings use `path` and `kind`. `music` indexes MP3 and supported
+AAC-LC M4A audio, `music-videos` indexes music videos, and `all` indexes both.
+All three retain local playlists.
 Old `videoKind` settings retain their original meaning: `music-videos` maps to
-`all`, and `movies` still indexes MP3s and classifies video as movies. Add returns
+`all`, and `movies` still indexes music and classifies video as movies. Add returns
 after saving the folder and invalidating folder views; it need not wait for
 indexed media. The folder can show `Scanning...` while its job is running.
 
@@ -66,13 +69,15 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Property | `ModelName` | `s` | - | Model display name |
 | Property | `Serial` | `s` | - | Hardware serial |
 | Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
-| Property | `CanSync` | `b` | - | Daemon permits Sync |
+| Property | `CanSync` | `b` | - | Daemon permits Sync; false until setup is complete |
+| Property | `RecoveryAction` | `s` | - | Empty, `retry-prepare` (call Prepare), or `restore` (choose a backup and call Restore) |
 | Property | `NeedsInfoCount` | `u` | - | Staged media with missing or suspicious information |
 | Property | `FixAllLabel` | `s` | - | `Fix All Metadata` with a parenthesized nonzero device-wide count |
 | Property | `CanCleanUp` | `b` | - | At least one media item in staging |
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
 | Property | `StatusText` | `s` | - | Display status including active sync, preparation, backup or staging scan progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
+| Property | `UnplugWarning` | `s` | - | Separate unplug warning, empty if not needed or already included in `StatusText` |
 | Property | `BatteryPercent` | `i` | - | Charge from 0 to 100, or -1 when unknown or disconnected |
 | Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging` |
 | Property | `BatteryText` | `s` | - | Compact display text, e.g. `82%`; empty if charge is unknown |
@@ -122,6 +127,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
 | Method | `Eject` | `-` | `o` | returns eject job immediately; queues at the next safe boundary during Sync |
 | Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
+| Method | `Prepare` | `-` | `o` | Retry preparation without starting Sync; resume on a mounted, identity-verified iPod, or run full preparation on an attached iPod in `problem` without verified mounted identity |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |
 | Method | `Restore` | `s` | `o` | backup ID -> restore job |
 | Method | `GetSettings` | `-` | `ss` | settings JSON, revision |
@@ -155,6 +161,7 @@ its last initial import recorded a verified backup. Finish setup with
 | Property | `State` | `s` | - | `queued`, `running`, `done`, `failed`, `cancelled` |
 | Property | `ErrorCode` | `s` | - | Unqualified result code, empty on success |
 | Property | `Message` | `s` | - | Result detail, if any |
+| Property | `SkippedCount` | `u` | - | Number of item skips, set on completion |
 | Property | `UndoToken` | `s` | - | Successful Unstage token; otherwise empty |
 | Property | `Progress` | `d` | - | 0..1; -1 means unknown |
 | Property | `ProgressText` | `s` | - | Readable state and progress, including the current background phase |
@@ -227,7 +234,8 @@ songs and music videos with a `previewPath` (s), an absolute file path, not a
 URL. The path is empty for non-media, offline, missing and pending-removal
 rows, and is never a path on a mounted iPod. `videoResolution` (s) contains the
 known coded video dimensions (e.g. `1920x1080`), or is empty.
-Folder `state` is empty. Targeted library rows
+Folder `state` is `incomplete` after a partial walk or empty otherwise. An
+incomplete folder is reachable and publishes its `issueCount` (`u`). Targeted library rows
 can carry `deviceName` (s); their on-device marker reads `On iPod`. Folder
 `displayPath` uses `~` for the home directory; use `path` for filesystem actions.
 Addable leaf library rows carry `stageIds` (as).
@@ -280,17 +288,40 @@ wins; otherwise the base group/playlist state is used.
 ## Backup rows, problems and errors
 
 Backup keys: `id` (s), `created` (x, Unix seconds), `initial` (b), `bytes` (t),
-`text` (s, formatted for display). Initial IDs end with `-initial`. Full hashes
+`text` (s, formatted for display), `scope` (s, `full` or `database`). Initial IDs end with `-initial`. Full hashes
 are verified at connection preparation. Each Sync checks presence and size
 of all entries from that verified manifest; same-size content damage is only
 detected by full hash verification. Failure blocks Sync with `NeedsInitialBackup`.
+Restore reinstates iPut's sync records from the backup when present; older
+backups without those records clear the current records instead.
 
 Problem keys: `code` (s), `count` (u), `items` (as, staging IDs where applicable),
 `detail` (s). Planner codes: `MissingStagingFile`, `MissingDeviceTrack`,
 `MissingDeviceFile`, `NeedsConversion`, `NotEnoughDeviceSpace` and
-`DeviceIdentityMissing`. Device job failures may also appear here.
+`DeviceIdentityMissing`. Plan problems last until the next plan. Prepare, Sync,
+and Restore failures last until that operation runs again or a Restore succeeds.
 
-Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`,
+`UncertainStagingPath`, `UnreadableStagingItem` and `PlaylistEntrySkipped` last
+until the next staging scan. `UncertainStagingPath` is non-blocking and sets
+`RecoveryAction` to `retry-prepare`. Each row has the staging-relative region
+prefix in `path` and `items`, the explanation in `reason` and `detail`, and the
+number of recorded tracks protected by the region in `count`. Protected tracks
+are not updates or removals: they do not count toward `PendingRemoves` or
+`PlanSummary`, and their staging rows show `added`. A playlist with an uncertain member keeps its name,
+membership and order except for tracks ordinarily removed in that sync.
+`ImportSkipped` rows are updated by Prepare, survive daemon restart, and
+clear as the corresponding tracks are imported. The skip codes and the library's
+`LibraryScanSkipped` report one item per row and include `title`, `path`, and
+`reason` (s). `reason` is the bare reason; `detail` includes the title when present.
+`items` identifies the affected item (device DBID, item ID, or path).
+Independent work can succeed despite skips. Skipped imports do not authorize
+removals. Unreadable staging media and playlists retain their existing device
+associations; unreadable playlist members preserve the existing playlist order.
+Stage and Save skips are reported by the job, not in the device's `Problems`.
+`Message` includes the name, reason and available path for each skipped item;
+`SkippedCount` reports their count.
+
+Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`, `NotReady`,
 `NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,
 `DeviceIdentityMissing`, `VerifyFailed`, or `Failed`. Job cancellation uses
 the unqualified result code `Cancelled`. Standard D-Bus transport/object

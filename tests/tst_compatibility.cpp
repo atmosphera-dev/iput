@@ -68,6 +68,70 @@ class CompatibilityTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void aacMusicFormats_data() {
+        QTest::addColumn<QString>("codec");
+        QTest::addColumn<QString>("profile");
+        QTest::addColumn<int>("channels");
+        QTest::addColumn<int>("rate");
+        QTest::addColumn<int>("bitRate");
+        QTest::addColumn<bool>("ordinary");
+        QTest::addColumn<QString>("suffix");
+        QTest::addColumn<bool>("movingVideo");
+        QTest::addColumn<bool>("accepted");
+        QTest::newRow("mono low rate")
+            << u"aac"_s << u"LC"_s << 1 << 8000 << 24000 << true << u"m4a"_s << false << true;
+        QTest::newRow("stereo upper limits")
+            << u"aac"_s << u"LC"_s << 2 << 48000 << 320000 << true << u"m4a"_s << false << true;
+        QTest::newRow("HE-AAC") << u"aac"_s << u"HE-AAC"_s << 2 << 44100 << 128000 << true
+                                << u"m4a"_s << false << false;
+        QTest::newRow("ALAC") << u"alac"_s << QString() << 2 << 44100 << 128000 << true << u"m4a"_s
+                              << false << false;
+        QTest::newRow("surround") << u"aac"_s << u"LC"_s << 6 << 44100 << 128000 << true << u"m4a"_s
+                                  << false << false;
+        QTest::newRow("out-of-range sample rate")
+            << u"aac"_s << u"LC"_s << 2 << 96000 << 128000 << true << u"m4a"_s << false << false;
+        QTest::newRow("bit rate above limit")
+            << u"aac"_s << u"LC"_s << 2 << 44100 << 320001 << true << u"m4a"_s << false << false;
+        QTest::newRow("nonordinary MP4")
+            << u"aac"_s << u"LC"_s << 2 << 44100 << 128000 << false << u"m4a"_s << false << false;
+        QTest::newRow("protected M4P suffix")
+            << u"aac"_s << u"LC"_s << 2 << 44100 << 128000 << true << u"M4P"_s << false << false;
+        QTest::newRow("ambiguous moving video")
+            << u"aac"_s << u"LC"_s << 2 << 44100 << 128000 << true << u"m4a"_s << true << false;
+    }
+
+    void aacMusicFormats() {
+        QFETCH(QString, codec);
+        QFETCH(QString, profile);
+        QFETCH(int, channels);
+        QFETCH(int, rate);
+        QFETCH(int, bitRate);
+        QFETCH(bool, ordinary);
+        QFETCH(QString, suffix);
+        QFETCH(bool, movingVideo);
+        QFETCH(bool, accepted);
+        auto probe = mp4Probe();
+        probe.inputPath = u"track."_s + suffix;
+        probe.ordinaryUnencryptedMp4 = ordinary;
+        probe.streams[0].attachedPicture = !movingVideo;
+        auto &audio = probe.streams[1];
+        audio.codec = codec;
+        audio.profile = profile;
+        audio.channels = channels;
+        audio.sampleRate = rate;
+        audio.bitRate = bitRate;
+        if (movingVideo) {
+            auto other = probe.streams[0];
+            other.index = 4;
+            probe.streams.append(other);
+        }
+        const auto result = musicAudioFormat(probe);
+        QCOMPARE(result.format.has_value(), accepted);
+        QCOMPARE(result.compatibility.status,
+                 accepted ? CompatibilityStatus::Ready : CompatibilityStatus::NeedsConversion);
+        QCOMPARE(result.compatibility.reason.isEmpty(), accepted);
+    }
+
     void acceptsMpegOneAndTwoLayerThreeIncludingVbr() {
         ProbeResult probe = mp3Probe();
         QCOMPARE(ipodCompatibility(probe).status, CompatibilityStatus::Ready);

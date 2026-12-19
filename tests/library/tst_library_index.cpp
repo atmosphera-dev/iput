@@ -5,8 +5,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <unistd.h>
 
 using namespace iput::core;
 using namespace Qt::StringLiterals;
@@ -135,6 +137,218 @@ private slots:
         QVERIFY(index.removeFolder(folder));
         QCOMPARE(index.items()->size(), 0);
         QCOMPARE(index.playlists()->size(), 0);
+    }
+
+    void offlineKindChangeFiltersItemsOnReconnectWithoutRescan() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir root(dir.path());
+        QVERIFY(root.mkdir(u"media"_s));
+        const auto folder = root.filePath(u"media"_s);
+        const auto song = root.filePath(u"media/Song.mp3"_s);
+        const auto video = root.filePath(u"media/Video.webm"_s);
+        QVERIFY(writeFile(song, "song"));
+        QVERIFY(writeFile(video, "video"));
+        const LibraryIndex index(root.filePath(u"index.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::All));
+        const auto initial = index.snapshot();
+        QVERIFY(initial && initial->items.size() == 2);
+        QCOMPARE(initial->items.first().path, song);
+
+        QVERIFY(root.rename(u"media"_s, u"offline"_s));
+        QVERIFY(index.scanFolder(folder, FolderKind::MusicVideos));
+        const auto offline = index.folders();
+        QVERIFY(offline && offline->size() == 1 && !offline->first().available);
+        QCOMPARE(offline->first().kind, FolderKind::MusicVideos);
+
+        QVERIFY(root.rename(u"offline"_s, u"media"_s));
+        const auto reconnected = index.snapshot();
+        QVERIFY(reconnected && reconnected->folders.first().available);
+        QCOMPARE(reconnected->items.size(), 1);
+        QCOMPARE(reconnected->items.first().path, video);
+        QVERIFY(reconnected->items.first().available);
+        const auto items = index.items();
+        QVERIFY(items);
+        QCOMPARE(items->size(), 1);
+        QCOMPARE(items->first().path, video);
+    }
+
+    void distinguishesAbsentAndUnlistableDirectories() {
+        if (geteuid() == 0)
+            QSKIP("Directory permissions cannot block a root test process");
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir root(dir.path());
+        QVERIFY(root.mkpath(u"media/Absent/Deep"_s));
+        QVERIFY(root.mkpath(u"media/Unlistable/Deep"_s));
+        const auto folder = root.filePath(u"media"_s);
+        const auto absent = folder + u"/Absent"_s;
+        const auto unlistable = folder + u"/Unlistable"_s;
+        for (const auto &subtree : {absent, unlistable}) {
+            QVERIFY(writeFile(subtree + u"/Deep/Track.mp3"_s, "track"));
+            QVERIFY(writeFile(subtree + u"/Deep/List.m3u8"_s, "Track.mp3\n"));
+        }
+        const LibraryIndex index(root.filePath(u"index.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto initial = index.snapshot();
+        QVERIFY(initial);
+        QCOMPARE(initial->items.size(), 2);
+        QCOMPARE(initial->playlists.size(), 2);
+        QVERIFY(root.rename(u"media/Absent"_s, u"media/.hidden"_s));
+        const auto permissions = QFile::permissions(unlistable);
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(unlistable, permissions); });
+        QVERIFY(QFile::setPermissions(unlistable, QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto retained = index.snapshot();
+        QVERIFY(retained);
+        QCOMPARE(retained->items.size(), 1);
+        QCOMPARE(retained->playlists.size(), 1);
+        QCOMPARE(retained->items.first().path, unlistable + u"/Deep/Track.mp3"_s);
+        QCOMPARE(retained->playlists.first().path, unlistable + u"/Deep/List.m3u8"_s);
+        QVERIFY(!retained->items.first().available);
+        QVERIFY(!retained->playlists.first().available);
+    }
+
+    void undecodablePlaylistKeepsPreviousMembers() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto folder = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkdir(folder));
+        const auto playlist = folder + u"/List.m3u"_s;
+        QVERIFY(writeFile(playlist, "First.mp3\nSecond.mp3\n"));
+        const LibraryIndex index(dir.filePath(u"index.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QVERIFY(writeFile(playlist, "First.mp3\n\xff\nhttps://example.invalid/stream\n"));
+        ItemOutcomes outcomes;
+        QVERIFY(index.scanFolder(folder, FolderKind::Music, nullptr, {}, &outcomes));
+        const auto rows = index.playlists();
+        QVERIFY(rows && rows->size() == 1);
+        const auto &retained = rows->first();
+        QVERIFY(!retained.available);
+        QCOMPARE(retained.content.entries.size(), 2);
+        QCOMPARE(retained.content.entries.last().localPath, folder + u"/Second.mp3"_s);
+        QCOMPARE(outcomes.skipped.size(), 2);
+        QVERIFY(outcomes.skipped.last().reason.contains(u"https://example.invalid/stream"_s));
+    }
+
+    void unknownCompatibilityPreservesUnavailableTrack() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto folder = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkdir(folder));
+        const auto path = folder + u"/Track.m4a"_s;
+        QVERIFY(writeFile(path, "track"));
+        ProbeResult probe{
+            .inputPath = path, .container = Container::Mp4, .sizeBytes = 5, .durationMs = 1200};
+        probe.ordinaryUnencryptedMp4 = true;
+        probe.streams.append({.index = 0,
+                              .type = StreamType::Audio,
+                              .codec = u"aac"_s,
+                              .profile = u"LC"_s,
+                              .bitRate = 128000,
+                              .channels = 2,
+                              .sampleRate = 44100});
+        const LibraryIndex index(
+            dir.filePath(u"index.db"_s),
+            {.probe = [&](const QString &) { return probe; }, .tags = fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto first = index.items();
+        QVERIFY(first && first->size() == 1 && first->first().available);
+        probe.ordinaryUnencryptedMp4.reset();
+        ItemOutcomes outcomes;
+        QVERIFY(index.scanFolder(folder, FolderKind::Music, nullptr, {}, &outcomes));
+        const auto retained = index.snapshot();
+        QVERIFY(retained);
+        QCOMPARE(retained->items.size(), 1);
+        QCOMPARE(retained->items.first().id, first->first().id);
+        QVERIFY(!retained->items.first().available);
+        QCOMPARE(outcomes.skipped.size(), 1);
+        QCOMPARE(outcomes.skipped.first().reason, u"MP4 layout or encryption is unverified"_s);
+        QVERIFY(!retained->unsupportedPaths.contains(path));
+
+        probe.ordinaryUnencryptedMp4 = false;
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto unsupported = index.snapshot();
+        QVERIFY(unsupported && unsupported->items.isEmpty());
+        QVERIFY(unsupported->unsupportedPaths.contains(path));
+    }
+
+    void scanIssueDoesNotHideNewerItem() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto folder = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkdir(folder));
+        const auto newer = folder + u"/Newer.mp3"_s;
+        const auto older = folder + u"/Older.mp3"_s;
+        QVERIFY(writeFile(newer, "original"));
+        QVERIFY(writeFile(older, "original"));
+        const LibraryIndex index(dir.filePath(u"index.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        std::optional<LibraryItem> updated;
+        QString error;
+        QVERIFY2(index.scanFolder(folder, FolderKind::Music, &error,
+                                  [&](const auto &progress) {
+                                      if (progress.itemsDone == 0)
+                                          return QFile::remove(newer) && QFile::remove(older);
+                                      if (progress.currentItem.isEmpty()) {
+                                          if (!writeFile(newer, "changed"))
+                                              return false;
+                                          updated = index.indexFile(folder, newer, &error);
+                                          return updated.has_value();
+                                      }
+                                      return true;
+                                  }),
+                 qPrintable(error));
+        QVERIFY(updated);
+        const auto rows = index.items();
+        QVERIFY(rows && rows->size() == 2);
+        QCOMPARE(rows->first().id, updated->id);
+        QVERIFY(rows->first().available);
+        QCOMPARE(rows->last().path, older);
+        QVERIFY(!rows->last().available);
+    }
+
+    void inspectionRetriesAChangedGeneration() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto media = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkpath(media));
+        const auto path = media + u"/Source.mp3"_s;
+        QVERIFY(writeFile(path, "a"));
+        int probes = 0;
+        int changes = 1;
+        bool writes = true;
+        LibraryReaders readers;
+        readers.probe = [&](const QString &file) {
+            auto probe = fakeProbe(file);
+            probe.durationMs = ++probes;
+            if (changes > 0) {
+                --changes;
+                writes &= writeFile(path, QByteArray(probes + 8, char('a' + probes)));
+            }
+            return probe;
+        };
+        const LibraryIndex index(dir.filePath(u"index.db"_s), readers);
+        QVERIFY(index.scanFolder(media, FolderKind::Music));
+        QCOMPARE(probes, 2);
+        QVERIFY(writes);
+        const auto first = index.items();
+        QVERIFY(first && first->size() == 1);
+        QCOMPARE(first->first().durationMs, 2);
+        QCOMPARE(first->first().contentHash, sha256File(path));
+
+        changes = 2;
+        ItemOutcomes outcomes;
+        QVERIFY(index.scanFolder(media, FolderKind::Music, nullptr, {}, &outcomes));
+        QVERIFY(writes);
+        QCOMPARE(probes, 4);
+        QCOMPARE(outcomes.skipped.size(), 1);
+        QCOMPARE(outcomes.skipped.first().path, path);
+        QCOMPARE(outcomes.skipped.first().reason, u"File changed during scan"_s);
+        const auto latest = index.items();
+        QVERIFY(latest && latest->size() == 1);
+        QVERIFY(!latest->first().available);
+        QCOMPARE(latest->first().contentHash, first->first().contentHash);
     }
 
     void targetedIndexing() {

@@ -7,7 +7,7 @@ import IPut.App
 
 T.Button {
     id: control
-    property Device device: null
+    property DeviceHandle device: null
     property string detail
     property string symbol
     property bool selected: false

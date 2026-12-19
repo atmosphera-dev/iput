@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QDBusObjectPath>
 #include <QMap>
 #include <QStringList>
 #include <QVariant>
+#include <optional>
 
 namespace IPut::Client {
 
@@ -29,10 +31,45 @@ struct Item {
     QString reason;
     bool needsInfo = false, canCleanUp = false, canEdit = false;
     QString needsInfoReason, cleanUpLabel, editLabel, categoryCleanUpLabel;
+    QString image, previewPath, videoResolution, sizeText, subtitle;
+    QString marker, markerIcon, countText, durationText;
+    QString needsInfoLabel, undoToken, undoLabel;
+    QString editDialogTitle, unsetTrackLabel, emptyCoverLabel, chooseCoverLabel;
+    QString path, displayPath, openLabel, folderKind, kindLabel, detail;
+    QStringList stageIds, memberIds;
+    bool canPreview = false, video = false, showSize = false, showTrackNumber = false;
+    bool add = false, remove = false, save = false, canUndo = false;
+
+    bool operator==(const Item &) const = default;
+};
+
+struct BrowseTarget {
+    enum class Surface { Library, Staging };
+    Surface surface = Surface::Library;
+    // May be empty for Library; required for Staging.
+    QDBusObjectPath device;
+};
+
+struct BrowseQuery {
+    QString parent;
+    std::optional<uint> offset, limit;
+};
+
+struct BrowseResult {
+    QList<Item> rows;
+    QString summary;
 };
 
 struct JobResult {
     QString state, errorCode, message;
+    uint skippedCount = 0;
+    QString undoToken = {};
+};
+
+struct OperationOutcome {
+    QString jobPath, state, errorCode, message;
+    uint skippedCount = 0;
+    QString undoToken = {};
 };
 
 struct DeviceBattery {
@@ -46,12 +83,21 @@ QVariant unpack(const QVariant &value);
 void mergeProperties(QVariantMap &snapshot, const QVariantMap &changed,
                      const QStringList &invalidated);
 QList<Item> decodeItems(const QVariantList &rows);
+BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summary);
+QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query);
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties);
+QString restoreHint(const QVariantMap &device);
+QString problemDisplayReason(const QVariantMap &row);
 QVariantMap libraryQuery(QVariantMap query);
 QStringList sortedDevicePaths(const ObjectProperties &devices);
 bool isTerminalJobState(const QString &state);
 JobResult jobResultFromProperties(const QVariantMap &properties);
 bool isMissingJobReply(const QString &errorName, bool emptyProperties);
 JobResult unknownJobResult();
+OperationOutcome jobOutcome(const QString &path, const JobResult &result);
+OperationOutcome intentOutcome(const QString &errorName, const QString &message, bool sent);
 
 } // namespace IPut::Client
+
+Q_DECLARE_METATYPE(IPut::Client::BrowseResult)
+Q_DECLARE_METATYPE(IPut::Client::OperationOutcome)

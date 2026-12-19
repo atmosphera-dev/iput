@@ -7,32 +7,25 @@ import IPut.App
 
 RowLayout {
     id: controls
-    required property MediaPreviewPlayer player
+    required property PreviewPlayer player
     spacing: Theme.largeGap
 
     ActionButton {
         text: controls.player.playing ? "Pause" : "Play"
         display: AbstractButton.IconOnly
         glyph: Theme.assets + (controls.player.playing ? "i-player-pause.svg" : "i-player-play.svg")
-        enabled: !controls.player.loading && controls.player.errorText === ""
+        enabled: controls.player.canTogglePlayback
         quiet: true
         onClicked: controls.player.togglePlayPause()
     }
     Text {
-        text: scrub.pressed ? scrub.previewTime : controls.player.positionText
+        text: scrub.pressed ? controls.player.scrubTime(scrub.value) : controls.player.positionText
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.smallSize
     }
     SeekSlider {
         id: scrub
-        readonly property string previewTime: {
-            const seconds = Math.floor(value / 1000)
-            const hours = Math.floor(seconds / 3600)
-            const minutes = Math.floor(seconds / 60) % 60
-            return (hours > 0 ? hours + ":" + (minutes < 10 ? "0" : "") : "") + minutes
-                + ":" + (seconds % 60 < 10 ? "0" : "") + (seconds % 60)
-        }
         Layout.fillWidth: true
         Layout.minimumWidth: Theme.measureWidth
         from: Theme.zero
@@ -40,16 +33,10 @@ RowLayout {
         stepSize: 1000
         snapMode: Slider.NoSnap
         live: true
-        enabled: !controls.player.loading && controls.player.errorText === "" && controls.player.durationMs > 0
+        enabled: controls.player.canSeek
         Accessible.name: "Playback position"
-        onPressedChanged: {
-            if (!pressed)
-                controls.player.seek(Math.round(value))
-        }
-        onMoved: {
-            if (!pressed)
-                controls.player.seek(Math.round(value))
-        }
+        onPressedChanged: controls.player.scrubPressChanged(pressed, value)
+        onMoved: controls.player.scrubMoved(pressed, value)
         Binding on value {
             when: !scrub.pressed
             value: controls.player.positionMs
@@ -63,18 +50,14 @@ RowLayout {
         font.pixelSize: Theme.smallSize
     }
     ActionButton {
-        readonly property bool silent: controls.player.muted || controls.player.volume === 0
+        readonly property bool silent: controls.player.silent
         text: silent ? "Unmute" : "Mute"
         tooltip: silent ? "Unmute" : "Volume " + Math.round(controls.player.volume * 100) + "%"
         display: AbstractButton.IconOnly
         glyph: Theme.assets + (silent ? "i-volume-off.svg"
             : controls.player.volume < 0.5 ? "i-volume-low.svg" : "i-volume.svg")
         quiet: true
-        onClicked: {
-            if (silent && controls.player.volume === 0)
-                controls.player.volume = 0.5
-            controls.player.setMuted(!silent)
-        }
+        onClicked: controls.player.toggleMuted()
     }
     SeekSlider {
         Layout.preferredWidth: Theme.previewVolumeWidth
@@ -85,11 +68,7 @@ RowLayout {
         snapMode: Slider.SnapAlways
         value: controls.player.volume
         Accessible.name: "Volume"
-        onMoved: {
-            controls.player.volume = value
-            if (value > 0)
-                controls.player.setMuted(false)
-        }
+        onMoved: controls.player.volume = value
     }
     ActionButton {
         id: autoplay

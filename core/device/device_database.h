@@ -4,6 +4,9 @@
 #include "model/sync_types.h"
 #include "model/track_tags.h"
 
+#include <functional>
+#include <utility>
+
 namespace iput::core {
 
 enum class DatabaseMode { ReadOnly, ReadWrite, CreateNew };
@@ -43,9 +46,19 @@ struct TrackChange {
     QString error;
 };
 
+struct MediaCopyJournal {
+    QString publicationId;
+    std::function<QString(const QString &, const QString &, const QByteArray &)> journalCopy;
+    std::function<QString(const QString &)> publishedCopy;
+    std::function<QString(const QString &)> rejectedPartial;
+    // Returns errno on failure; empty selects the production no-replace publisher.
+    std::function<int(const QString &, const QString &)> publish;
+};
+
 class DeviceDatabase {
 public:
     virtual ~DeviceDatabase() = default;
+    void setCopyJournal(MediaCopyJournal journal) { m_copyJournal = std::move(journal); }
 
     // Empty error strings mean success. Writable open requires the probed GUID.
     virtual QString open(const QString &mountPoint, DatabaseMode mode = DatabaseMode::ReadOnly,
@@ -63,6 +76,9 @@ public:
     // Delete retired media only after verification and only if no live row refers to it.
     virtual QString write() = 0;
     virtual void close() = 0;
+
+protected:
+    MediaCopyJournal m_copyJournal;
 };
 
 } // namespace iput::core

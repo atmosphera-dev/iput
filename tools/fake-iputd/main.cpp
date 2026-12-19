@@ -10,10 +10,10 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QCommandLineParser parser;
     parser.addHelpOption();
-    const QCommandLineOption mode(
-        QStringLiteral("state"),
-        QStringLiteral("idle, syncing, backup, disconnected, null, or wizard"),
-        QStringLiteral("state"), QStringLiteral("idle"));
+    const QCommandLineOption mode(QStringLiteral("state"),
+                                  QStringLiteral("idle, syncing, backup, disconnected, null, "
+                                                 "wizard, failed-import, or scanning-library"),
+                                  QStringLiteral("state"), QStringLiteral("idle"));
     parser.addOption(mode);
     const QCommandLineOption audio(QStringLiteral("preview-audio"),
                                    QStringLiteral("Real audio file for the preview fixture"),
@@ -22,16 +22,29 @@ int main(int argc, char **argv) {
                                    QStringLiteral("Real video file for the preview fixture"),
                                    QStringLiteral("path"));
     parser.addOptions({audio, video});
+    const QCommandLineOption cliFixture(QStringLiteral("cli-fixture"),
+                                        QStringLiteral("Seed the CLI handle test fixture"));
+    const QCommandLineOption folderError(QStringLiteral("fail-folder-browse"),
+                                         QStringLiteral("Fail the folders browse request"));
+    const QCommandLineOption stageTerminal(QStringLiteral("stage-terminal"),
+                                           QStringLiteral("Force cancelled or unknown Stage"),
+                                           QStringLiteral("outcome"));
+    parser.addOptions({cliFixture, folderError, stageTerminal});
     parser.process(app);
     const auto state = parser.value(mode);
     if (state != "idle" && state != "syncing" && state != "backup" && state != "disconnected" &&
-        state != "null" && state != "wizard")
+        state != "null" && state != "wizard" && state != "failed-import" &&
+        state != "scanning-library")
         parser.showHelp(2);
 
     qDBusRegisterMetaType<Rows>();
     qDBusRegisterMetaType<QList<QDBusObjectPath>>();
     auto bus = QDBusConnection::sessionBus();
     FakeService service(bus);
+    const auto terminal = parser.value(stageTerminal);
+    if (!terminal.isEmpty() && terminal != "cancelled" && terminal != "unknown")
+        parser.showHelp(2);
+    service.setCliFixture({parser.isSet(cliFixture), parser.isSet(folderError), terminal});
     if (!service.setPreviewFiles(parser.value(audio), parser.value(video))) {
         qCritical("fake-iputd: preview fixture is not a playable local file of the expected kind");
         return 2;

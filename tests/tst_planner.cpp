@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "planner/planner.h"
 
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 #include <limits>
 
@@ -136,11 +139,96 @@ private slots:
         QVERIFY(planSync(lastSync, {{a, readyItem("a", max)}}, device).problems.isEmpty());
     }
 
+    void vfatFileLimitAffectsCopiesOnly() {
+        constexpr quint64 limit = 4294967295ULL;
+        QVERIFY(!exceedsDeviceFileLimit(limit, "vfat"));
+        QVERIFY(exceedsDeviceFileLimit(limit + 1, "vfat"));
+        QVERIFY(!exceedsDeviceFileLimit(limit + 1, "ext4"));
+        const auto large = u"Music Videos/large.m4v"_s;
+        const auto update = u"Music Videos/update.m4v"_s;
+        const auto regular = u"Music/regular.mp3"_s;
+        const StagingSnapshot staging{{large, readyItem("large", limit + 1)},
+                                      {update, readyItem("updated", limit + 2)},
+                                      {regular, readyItem("regular", 10)}};
+        const LastSyncRecord record{{update, {7, "old"}}};
+        DeviceSnapshot device{{{7, {u"/device/update"_s, "old"}}}, 3 * limit, "vfat"};
+        const auto fat = planSync(record, staging, device);
+        QCOMPARE(fat.adds, QList<QString>{regular});
+        QVERIFY(fat.updates.isEmpty() && fat.removes.isEmpty());
+        QCOMPARE(fat.problems.size(), 2);
+        QCOMPARE(fat.problems.at(0).kind, SyncProblemKind::FileTooLarge);
+        QCOMPARE(fat.problems.at(0).path, large);
+        QCOMPARE(fat.problems.at(1).kind, SyncProblemKind::FileTooLarge);
+        QCOMPARE(fat.problems.at(1).path, update);
+        device.filesystemType = "ext4";
+        const auto ext = planSync(record, staging, device);
+        QVERIFY(ext.problems.isEmpty());
+        QVERIFY(ext.adds.contains(large));
+        QCOMPARE(ext.updates.value(update), 7u);
+    }
+
+    void countsDatabaseAndArtworkRewriteReserve() {
+        const QTemporaryDir mount;
+        QVERIFY(mount.isValid());
+        const QDir dir(mount.path());
+        QVERIFY(dir.mkpath(u"iPod_Control/iTunes"_s) && dir.mkpath(u"iPod_Control/Artwork"_s));
+        for (const auto &[path, size] :
+             {std::pair{u"iTunes/iTunesDB"_s, 5}, std::pair{u"Artwork/ArtworkDB"_s, 3},
+              std::pair{u"Artwork/F1060_1.ithmb"_s, 7}, std::pair{u"Artwork/not-a-cache"_s, 12},
+              std::pair{u"iTunes/Play Counts"_s, 40}}) {
+            QFile file(dir.filePath(u"iPod_Control/"_s + path));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(QByteArray(size, 'x')), size);
+        }
+        QCOMPARE(databaseRewriteBytes(mount.path()), 15u);
+        const StagingSnapshot staging{{u"Music/A.mp3"_s, readyItem("new", 80)}};
+        DeviceSnapshot device{{}, 94};
+        QVERIFY(planSync({}, staging, device).problems.isEmpty());
+        device.rewriteBytes = databaseRewriteBytes(mount.path());
+        const auto blocked = planSync({}, staging, device);
+        QCOMPARE(blocked.problems.size(), 1);
+        QCOMPARE(blocked.problems.first().kind, SyncProblemKind::NotEnoughDeviceSpace);
+        QCOMPARE(blocked.problems.first().detail,
+                 u"Need 95 bytes including database and artwork; 94 bytes available"_s);
+        device.freeBytes = 95;
+        QVERIFY(planSync({}, staging, device).problems.isEmpty());
+    }
+
     void doesNotRemoveAnAlreadyAbsentDeviceTrack() {
         const LastSyncRecord lastSync{{u"Music/Gone.mp3"_s, {9, "gone"}}};
         const SyncPlan plan = planSync(lastSync, {}, {});
         QVERIFY(plan.removes.isEmpty());
         QVERIFY(plan.problems.isEmpty());
+    }
+
+    void protectsObservedUpdatesAsWellAsMissingTracks() {
+        const auto parent = u"Music/Artist"_s;
+        const auto missing = parent + u"/Missing.mp3"_s;
+        const auto changed = parent + u"/Changed.mp3"_s;
+        const auto newTrack = parent + u"/New.mp3"_s;
+        const auto sibling = u"Music/Artists/Sibling.mp3"_s;
+        const LastSyncRecord record{
+            {missing, {1, "missing"}}, {changed, {2, "old"}}, {sibling, {3, "sibling"}}};
+        const UncertainStagingRegions regions{{parent, u"Unavailable"_s}};
+        QVERIFY(isUncertainStagingPath(parent, regions));
+        QVERIFY(isUncertainStagingPath(changed, regions));
+        QVERIFY(!isUncertainStagingPath(sibling, regions));
+        const StagingSnapshot staging{{changed, readyItem("changed")},
+                                      {newTrack, readyItem("new")}};
+        const DeviceSnapshot device{{{1, {u"/device/missing"_s, "missing"}},
+                                     {2, {u"/device/old"_s, "old"}},
+                                     {3, {u"/device/sibling"_s, "sibling"}}},
+                                    100};
+        const auto plan = planSync(record, staging, device, regions);
+        QCOMPARE(confirmedStagingRemovals(record, staging, regions), QSet<quint64>{3});
+        QCOMPARE(plan.removes, QList<quint64>{3});
+        QCOMPARE(plan.adds, QList<QString>{newTrack});
+        QVERIFY(plan.updates.isEmpty());
+        QCOMPARE(plan.problems.size(), 1);
+        const auto problem = plan.problems.first();
+        QCOMPARE(problem.path, parent);
+        QCOMPARE(problem.detail, u"Unavailable"_s);
+        QCOMPARE(problem.protectedTracks, 2);
     }
 
     void recognizesPublishedUpdateWithoutCommittedRecord() {

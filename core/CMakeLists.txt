@@ -9,6 +9,7 @@ add_library(iput-core STATIC
     device/gpod_database.cpp
     device/plug_action.cpp
     device/scsi_sysinfo.cpp
+    files/rename.cpp
     library/library_index.cpp
     library/m3u8.cpp
     media/artwork.cpp
@@ -16,6 +17,7 @@ add_library(iput-core STATIC
     media/compatibility.cpp
     media/conversion_cache.cpp
     media/converter.cpp
+    media/device_admission.cpp
     media/encode_recipe.cpp
     media/frame_art.cpp
     media/framing.cpp
@@ -23,6 +25,7 @@ add_library(iput-core STATIC
     media/primary_stream.cpp
     media/probe.cpp
     media/probe_cache.cpp
+    media/process_runner.cpp
     media/tag_writer.cpp
     planner/planner.cpp
     staging/media_kind.cpp

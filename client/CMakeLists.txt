@@ -7,7 +7,11 @@ foreach(kind IN ITEMS ROOT DEVICE JOB)
 endforeach()
 
 add_library(iput-client STATIC ${proxies}
-    client-types.cpp client-types.h service-connection.cpp service-connection.h)
+    browser.cpp browser.h row-actions.cpp row-actions.h drafts.cpp drafts.h
+    item-handles.cpp item-handles.h
+    choices.cpp choices.h setup.cpp setup.h settings-drafts.cpp settings-drafts.h
+    client-types.cpp client-types.h service-connection.cpp service-connection.h
+    notice-center.cpp notice-center.h settings-writer.cpp settings-writer.h)
 set_target_properties(iput-client PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
 target_include_directories(iput-client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

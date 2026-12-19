@@ -7,27 +7,28 @@
 namespace iput::daemon {
 
 struct DeviceCallbacks {
-    std::function<void()> activity, libraryChanged, refreshLibrary;
+    std::function<void()> activity, libraryChanged;
     std::function<void(int)> pendingCalls;
     std::function<QJsonObject()> appSettings;
     std::function<Result(const QString &, const QString &)> rememberAlias;
     std::function<JobObject *(const QString &, const QDBusObjectPath &)> addJob;
     std::function<void(JobObject *, const Result &)> finishJob;
     std::function<void(const QString &, quint64)> forgotten;
-    std::function<bool(const QStringList &)> indexedPaths;
+    IndexSavedFile indexSavedFile;
+    std::function<QSet<QString>()> libraryFolders;
 };
 
 class DeviceObject : public BusObject {
     Q_OBJECT
 public:
     DeviceObject(const QDBusConnection &bus, const Paths &paths, const QString &guid,
-                 DeviceCallbacks callbacks, QObject *parent);
+                 DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers = {});
     ~DeviceObject() override;
     void updateDisk(const Disk &disk);
     void detach(const QString &objectPath = {});
     void reconsider();
     void loadStaging();
-    void refreshStaging(std::function<void(Result)> done = {});
+    void scheduleStagingRefresh();
     void setDiscoveryAvailable(bool available);
 
     Rows ListStaging(const QString &view, const QVariantMap &query);
@@ -43,6 +44,7 @@ public:
     QDBusObjectPath Sync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
+    QDBusObjectPath Prepare();
     Rows ListBackups();
     QDBusObjectPath Restore(const QString &backupId);
     QString GetSettings(QString &revision);
@@ -74,18 +76,19 @@ private:
     void jobFinished(Operation operation, WorkResult result, JobObject *job, bool current,
                      bool automatic);
     void apply(WorkResult &out);
+    void applyProblems(const ProblemUpdate &update, QVariantMap values = {});
     void updateProgress(const Progress &progress);
     QString removalTitle(const QStringList &ids) const;
     void applySettings();
     void changeState(DeviceEvent event);
-    DeviceActions actions() const;
-    void publishActions();
+    DeviceActions actions(std::optional<bool> backupVerified = {}) const;
+    void publishActions(QVariantMap values = {});
     void publishDisplay();
     void setBusy(bool busy);
     void syncAndEjectAfterPrepare(const WorkResult &out);
     void sessionChecked(const Attachment &live, const WorkResult &out);
     bool startPrepareIfReady();
-    void scheduleStagingRefresh();
+    void refreshStaging();
     void checkSession();
     void refreshBattery();
     void clearBattery();
@@ -108,7 +111,8 @@ private:
     Rows m_tracks, m_playlists;
     uint m_summaryRemovals = 0;
     QByteArray m_stagingStamp;
-    QList<std::function<void(Result)>> m_browseWaiters;
+    quint64 m_stagingVersion = 0;
+    bool m_checkingStaging = false;
     bool m_refreshing = false, m_discoveryAvailable = true;
     bool m_stagingLoadEnabled = false, m_loadStaging = false, m_refreshScheduled = false;
     QVariantMap m_converting;
@@ -118,7 +122,10 @@ private:
     QQueue<QueuedJob> m_queue;
     JobObject *m_job = nullptr;
     quint64 m_actedSequence = 0, m_openedSequence = 0;
-    bool m_busy = false, m_ready = false, m_waitForSeat = false, m_waitForGui = false;
+    bool m_busy = false, m_waitForSeat = false, m_waitForGui = false;
+    DeviceReadiness m_readiness;
+    DeviceProblems m_problems;
+    DeviceState m_beforeEject = DeviceState::Disconnected;
     bool m_autoSyncOnAttachment = false;
     bool m_checkingSession = false, m_seatReady = false, m_ejected = false;
     Progress m_progress;

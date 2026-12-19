@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "client-types.h"
+
+namespace IPut::Client {
+
+enum class RowAction { None, Open, Add, Undo, Edit, Save, Remove, CleanUp };
+
+struct ActionState {
+    bool visible = false;
+    bool enabled = false;
+};
+
+struct RowActions {
+    bool open = false;
+    ActionState add, undo, edit, save, remove, cleanUp;
+};
+
+struct RowIntent {
+    QStringList ids;
+    QString token, scope, label;
+};
+
+bool opensGroup(const Item &row);
+RowActions describeRow(const Item &row, bool library, bool ready, bool target, bool destination);
+RowAction keyboardAction(const RowActions &actions, bool revealed);
+std::optional<RowIntent> rowIntent(RowAction action, const Item &row, const RowActions &actions);
+std::optional<RowIntent> cleanupIntent(bool allowed, const QString &label,
+                                       const QString &view = {});
+bool containsFolder(const QList<Item> &rows, const QString &path);
+
+class UndoBanner {
+public:
+    QString token(bool library, const QString &deviceToken) const;
+    std::optional<RowIntent> intent(bool library, bool ready, const QString &deviceToken) const;
+    void dismiss(bool library, const QString &deviceToken);
+    void reset();
+
+private:
+    QString m_dismissed;
+};
+
+} // namespace IPut::Client

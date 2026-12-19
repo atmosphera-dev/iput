@@ -2,6 +2,8 @@
 #include "media/compatibility.h"
 #include "media/primary_stream.h"
 
+#include <QFileInfo>
+
 #include <algorithm>
 #include <array>
 
@@ -26,6 +28,40 @@ CompatibilityResult mp3Compatibility(const ProbeStream &audio) {
                                  : rate == 16000 || rate == 22050 || rate == 24000;
     if (audio.channels > 2 || !knownRate || audio.bitRate < 8000 || audio.bitRate > 320000)
         return {NeedsConversion, u"MP3 channels, sample rate or average bitrate out of range"_s};
+    return {Ready, {}};
+}
+
+CompatibilityResult m4aAudioCompatibility(const ProbeStream &audio) {
+    if (audio.codec != u"aac"_s)
+        return {NeedsConversion, u"Expected AAC-LC audio; found %1"_s.arg(audio.codec)};
+    if (audio.profile.isEmpty() || audio.channels <= 0 || audio.sampleRate <= 0 ||
+        audio.bitRate <= 0)
+        return {Unknown, u"Incomplete M4A audio stream information"_s};
+    if (audio.profile != u"LC"_s)
+        return {NeedsConversion, u"Expected AAC-LC audio; found AAC %1"_s.arg(audio.profile)};
+    constexpr std::array rates{8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000};
+    if (audio.channels > 2 || !std::ranges::binary_search(rates, audio.sampleRate) ||
+        audio.bitRate > 320000)
+        return {NeedsConversion,
+                u"Expected mono or stereo AAC-LC up to 48 kHz and 320 kb/s; found %1 channels, "
+                "%2 Hz and %3 b/s"_s.arg(audio.channels)
+                    .arg(audio.sampleRate)
+                    .arg(audio.bitRate)};
+    return {Ready, {}};
+}
+
+bool hasMovingVideo(const ProbeResult &probe) {
+    return std::ranges::any_of(probe.streams, [](const auto &stream) {
+        return stream.type == StreamType::Video && !stream.attachedPicture &&
+               !stream.auxiliaryStill && stream.codec != u"png"_s;
+    });
+}
+
+CompatibilityResult mp4LayoutCompatibility(const ProbeResult &probe) {
+    if (!probe.ordinaryUnencryptedMp4.has_value())
+        return {Unknown, u"MP4 layout or encryption is unverified"_s};
+    if (!*probe.ordinaryUnencryptedMp4)
+        return {NeedsConversion, u"Expected an ordinary, unencrypted MP4"_s};
     return {Ready, {}};
 }
 
@@ -59,22 +95,62 @@ CompatibilityResult mp4Compatibility(const ProbeStream &video, const ProbeStream
 
 } // namespace
 
+QString musicAudioSuffix(MusicAudioFormat format) {
+    return format == MusicAudioFormat::Mp3 ? u"mp3"_s : u"m4a"_s;
+}
+
+std::optional<MusicAudioFormat> musicAudioFormatForSuffix(const QString &suffix) {
+    for (const auto format : {MusicAudioFormat::Mp3, MusicAudioFormat::AacM4a}) {
+        if (suffix.compare(musicAudioSuffix(format), Qt::CaseInsensitive) == 0)
+            return format;
+    }
+    return {};
+}
+
+MusicAudioDecision musicAudioFormat(const ProbeResult &probe) {
+    if (QFileInfo(probe.inputPath).suffix().compare(u"m4p"_s, Qt::CaseInsensitive) == 0)
+        return {{}, {NeedsConversion, u"Protected M4P audio is not supported"_s}};
+    if (probe.container == Container::Unknown)
+        return {{}, {Unknown, u"Cannot identify a readable MP3 or AAC/M4A container"_s}};
+    if (probe.container != Container::Mp3 && probe.container != Container::Mp4)
+        return {{}, {NeedsConversion, u"Music requires MP3 or AAC-LC in M4A"_s}};
+    if (probe.container == Container::Mp4 && hasMovingVideo(probe))
+        return {{}, {NeedsConversion, u"Music requires audio-only MP4; found moving video"_s}};
+    if (probe.container == Container::Mp4) {
+        const auto layout = mp4LayoutCompatibility(probe);
+        if (layout.status != Ready)
+            return {{}, layout};
+    }
+    const auto audio = selectPrimaryStream(probe, StreamType::Audio);
+    if (!audio)
+        return {{}, {Unknown, u"No unambiguous primary audio stream"_s}};
+    const auto measured = probe.sizeBytes > 0 && probe.durationMs > 0;
+    if (probe.container == Container::Mp3)
+        return {MusicAudioFormat::Mp3,
+                measured ? mp3Compatibility(*audio)
+                         : CompatibilityResult{Unknown, u"Missing MP3 duration or file size"_s}};
+    const auto result = measured
+                            ? m4aAudioCompatibility(*audio)
+                            : CompatibilityResult{Unknown, u"Missing M4A duration or file size"_s};
+    return {result.status == Ready ? std::optional{MusicAudioFormat::AacM4a} : std::nullopt,
+            result};
+}
+
 CompatibilityResult ipodCompatibility(const ProbeResult &probe) {
     if (probe.sizeBytes <= 0 || probe.durationMs <= 0 || probe.container == Container::Unknown)
         return {Unknown, u"Missing container, duration or file size"_s};
     if (probe.container != Container::Mp3 && probe.container != Container::Mp4)
         return {NeedsConversion, u"Expected an MP3 or MP4 container"_s};
 
+    if (probe.container == Container::Mp3 || !hasMovingVideo(probe))
+        return musicAudioFormat(probe).compatibility;
+
+    const auto layout = mp4LayoutCompatibility(probe);
+    if (layout.status != Ready)
+        return layout;
     const auto audio = selectPrimaryStream(probe, StreamType::Audio);
     if (!audio)
         return {Unknown, u"No unambiguous primary audio stream"_s};
-    if (probe.container == Container::Mp3)
-        return mp3Compatibility(*audio);
-
-    if (!probe.ordinaryUnencryptedMp4.has_value())
-        return {Unknown, u"MP4 layout or encryption is unverified"_s};
-    if (!*probe.ordinaryUnencryptedMp4)
-        return {NeedsConversion, u"Expected an ordinary, unencrypted MP4"_s};
     const auto video = selectPrimaryStream(probe, StreamType::Video);
     if (!video || video->index == audio->index)
         return {Unknown, u"No unambiguous primary video stream"_s};

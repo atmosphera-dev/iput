@@ -113,10 +113,13 @@ QString parsePortalResponseUris(const QVariantMap &results) {
     if (!uri.isValid() || !uri.isLocalFile() || !uri.host().isEmpty() || uri.hasQuery() ||
         uri.hasFragment())
         return {};
-    const auto path = uri.toLocalFile();
-    return QDir::isAbsolutePath(path) && !path.startsWith(u"//") && !path.contains(QChar::Null)
-               ? QDir::cleanPath(path)
-               : QString();
+    auto path = uri.toLocalFile();
+    if (!QDir::isAbsolutePath(path) || path.startsWith(u"//") || path.contains(QChar::Null))
+        return {};
+    // Lexical normalization can change what link/.. resolves to.
+    if (path.size() > 1 && path.endsWith(u'/'))
+        path.chop(1);
+    return path;
 }
 
 PortalChooser::PortalChooser(QObject *parent)

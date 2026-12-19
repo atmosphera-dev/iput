@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "model/item_outcome.h"
+
 #include "library/library_index.h"
 #include "media/cleanup.h"
 #include "media/converter.h"
 #include "model/sync_types.h"
 
 #include <QUuid>
+#include <QHash>
+#include <system_error>
 
 namespace iput::core {
 
@@ -35,14 +39,22 @@ struct StageOptions {
 
 struct StagingMedia {
     LibraryReaders readers;
-    std::function<bool(const QString &, const TrackTags &, const QByteArray &)> write;
+    std::function<bool(const QString &, const TrackTags &, const ArtworkIntent &)> write;
+    std::function<std::optional<quint64>(const QString &, std::error_code &)> filesystemDevice;
 };
 
 struct ScanProgress {
     quint32 itemsDone = 0, itemsTotal = 0;
     QString currentItem;
 };
-using ReportScan = std::function<void(const ScanProgress &)>;
+using ReportScan = std::function<bool(const ScanProgress &)>;
+
+using TypedFolderMounts = QMap<QString, bool>;
+
+struct StagingCoverage {
+    UncertainStagingRegions uncertain;
+    TypedFolderMounts observedMounts;
+};
 
 struct SavedLibraryTrack {
     QString absolutePath;
@@ -62,6 +74,30 @@ struct StagedItemChange {
     QString oldArtist, artist;
 };
 
+class StagingNameAllocator {
+public:
+    using Lister = std::function<std::optional<QStringList>(const QString &, bool recursive)>;
+    explicit StagingNameAllocator(QString root, Lister lister = {});
+    bool load();
+    bool loadParent(const QString &relative);
+    bool refresh(const QString &relative);
+    bool occupied(const QString &relative, const QString &except = {}) const;
+    QStringList filesIn(const QString &parent) const;
+    void reservePending(const QString &relative);
+    void finishPending(const QString &relative, bool published);
+    void release(const QString &relative);
+
+private:
+    bool merge(const QString &parent, bool recursive);
+    void remember(const QString &relative);
+    QString m_root;
+    Lister m_lister;
+    QHash<QString, QSet<QString>> m_paths;
+    QHash<QString, QSet<QString>> m_children;
+    QSet<QString> m_pending, m_listedParents, m_unlistable;
+    bool m_loaded = false;
+};
+
 // Call on a serialized worker. Undo tokens belong to this instance and expire at commit of sync.
 class StagingFolder {
 public:
@@ -72,10 +108,19 @@ public:
     bool initialize(const StagingDevice &device, QString *error = nullptr) const;
     std::optional<StagingDevice> readDevice(QString *error = nullptr) const;
     std::optional<LastSyncRecord> readLastSync(QString *error = nullptr) const;
-    bool writeLastSync(const LastSyncRecord &record, QString *error = nullptr);
-    std::optional<StagingSnapshot> scan(QString *error = nullptr,
-                                        const ReportScan &progress = {}) const;
-    std::optional<QList<LibraryPlaylist>> scanPlaylists(QString *error = nullptr) const;
+    bool writeLastSync(const LastSyncRecord &record, QString *error = nullptr,
+                       const TypedFolderMounts &observedMounts = {});
+    std::optional<TypedFolderMounts> readLastSyncMounts(QString *error = nullptr) const;
+    bool replaceLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
+                         QString *error = nullptr);
+    std::optional<StagingSnapshot> scan(QString *error = nullptr, const ReportScan &progress = {},
+                                        ItemOutcomes *outcomes = nullptr,
+                                        StagingCoverage *coverage = nullptr,
+                                        const MediaProcess &process = {}) const;
+    std::optional<QList<LibraryPlaylist>>
+    scanPlaylists(QString *error = nullptr, ItemOutcomes *outcomes = nullptr,
+                  ItemOutcomes *entrySkips = nullptr, bool requireReadable = false,
+                  UncertainStagingRegions *regions = nullptr) const;
     std::optional<QString> stagePlaylist(const QString &name, const QStringList &members,
                                          const QString &replace = {},
                                          QString *error = nullptr) const;
@@ -83,30 +128,43 @@ public:
 
     // Successful add/import returns the relative staging path.
     std::optional<QString> stageFromLibrary(const LibraryItem &item, const StageOptions &options,
-                                            QString *error = nullptr) const;
+                                            QString *error = nullptr,
+                                            StagingNameAllocator *batch = nullptr) const;
     std::optional<StagedItemChange>
     cleanUpStagedItem(const QString &relativePath, const ArtistAliases &aliases,
                       const CoverNormalizer &normalizer = normalizeCoverArt,
-                      QString *error = nullptr) const;
+                      QString *error = nullptr, StagingNameAllocator *batch = nullptr,
+                      const MediaProcess &process = {}) const;
     std::optional<StagedItemChange>
     editStagedItem(const QString &relativePath, const StagedItemEdits &edits,
-                   const CoverNormalizer &normalizer = normalizeCoverArt,
-                   QString *error = nullptr) const;
+                   const CoverNormalizer &normalizer = normalizeCoverArt, QString *error = nullptr,
+                   StagingNameAllocator *batch = nullptr, const MediaProcess &process = {}) const;
     std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr);
     bool canUndoUnstage(const QUuid &token) const;
     bool undoUnstage(const QUuid &token, QString *error = nullptr);
     std::optional<SavedLibraryTrack> saveToLibrary(const QString &relativePath,
                                                    const QString &folder, const LibraryIndex &index,
-                                                   QString *error = nullptr) const;
+                                                   QString *error = nullptr,
+                                                   StagingNameAllocator *batch = nullptr,
+                                                   const MediaProcess &process = {}) const;
+    std::optional<QString> publishToLibrary(const QString &relativePath, const QString &folder,
+                                            const LibraryIndex &index, QString *error = nullptr,
+                                            StagingNameAllocator *batch = nullptr,
+                                            const MediaProcess &process = {}) const;
     std::optional<QString> importDeviceTrack(const QString &sourcePath, TrackTags tags,
-                                             bool sourceIsBackup, QString *error = nullptr) const;
+                                             bool sourceIsBackup, QString *error = nullptr,
+                                             StagingNameAllocator *batch = nullptr,
+                                             const MediaProcess &process = {}) const;
 
 private:
+    bool storeLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
+                       bool replaceMounts, QString *error);
     std::optional<StagedItemChange> rewriteStagedItem(const QString &relativePath,
                                                       const ArtistAliases &aliases,
                                                       const StagedItemEdits *edits,
                                                       const CoverNormalizer &normalizer,
-                                                      QString *error) const;
+                                                      QString *error, StagingNameAllocator *batch,
+                                                      const MediaProcess &process) const;
     struct RemovedFile {
         QString relativePath;
         QString trashPath;

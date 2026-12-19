@@ -347,34 +347,48 @@ QString mountDevice(const Disk &disk, const Attachment &live, QString *error) {
     return path;
 }
 
-Result ejectDevice(const Disk &disk, const Attachment &live) {
+EjectResult ejectDevice(const Disk &disk, const Attachment &live) {
     const auto bus = QDBusConnection::systemBus();
     for (auto fs = disk.mounts.cbegin(); fs != disk.mounts.cend(); ++fs) {
         if (!attachmentPresent(disk, live) || !activeSeat(disk))
-            return {u"NotConnected"_s, u"Device or active seat changed before unmount"_s};
+            return {{u"NotConnected"_s, u"Device or active seat changed before unmount"_s}, {}};
         const auto current = get(bus, disk.owner, fs.key(), filesystemInterface, u"MountPoints"_s);
         if (!current.isValid())
-            return {u"Failed"_s, u"Cannot check mount points before eject"_s};
+            return {{u"Failed"_s, u"Cannot check mount points before eject"_s}, {}};
         if (mountPoints(current).isEmpty())
             continue;
         const auto reply =
             call(bus, disk.owner, fs.key(), filesystemInterface, u"Unmount"_s, {noPrompt}, 30000);
-        if (reply.type() != QDBusMessage::ReplyMessage)
-            return {u"Failed"_s, reply.errorMessage()};
         const auto remaining =
             get(bus, disk.owner, fs.key(), filesystemInterface, u"MountPoints"_s);
-        if (!remaining.isValid() || !mountPoints(remaining).isEmpty())
-            return {u"Failed"_s, u"Cannot confirm the filesystem is unmounted"_s};
+        const auto result = reply.type() == QDBusMessage::ReplyMessage
+                                ? Result{}
+                                : Result{u"Failed"_s, reply.errorMessage()};
+        if (!remaining.isValid())
+            return {result.ok()
+                        ? Result{u"Failed"_s, u"Cannot confirm the filesystem is unmounted"_s}
+                        : result,
+                    {}};
+        if (!mountPoints(remaining).isEmpty())
+            return {result.ok() ? Result{u"Failed"_s, u"The filesystem is still mounted"_s}
+                                : result,
+                    EjectOutcome::StillMounted};
+        if (!result.ok())
+            return {result, {}};
     }
     if (!disk.canPowerOff)
-        return {u"Failed"_s, u"Unmounted, but the drive does not support power off"_s};
+        return {{u"Failed"_s, u"Unmounted, but the drive does not support power off"_s},
+                EjectOutcome::Unmounted};
     if (!attachmentPresent(disk, live) || !activeSeat(disk))
-        return {u"NotConnected"_s, u"Device or active seat changed before power off"_s};
+        return {{u"NotConnected"_s, u"Device or active seat changed before power off"_s},
+                EjectOutcome::Unmounted};
     const auto reply =
         call(bus, disk.owner, disk.drive, driveInterface, u"PowerOff"_s, {noPrompt}, 30000);
     return reply.type() == QDBusMessage::ReplyMessage
-               ? Result{}
-               : Result{u"Failed"_s, u"Unmounted, but power off failed: "_s + reply.errorMessage()};
+               ? EjectResult{{}, EjectOutcome::PoweredOff}
+               : EjectResult{
+                     {u"Failed"_s, u"Unmounted, but power off failed: "_s + reply.errorMessage()},
+                     EjectOutcome::Unmounted};
 }
 
 QString activationFailure(const QString &guid, const QDBusMessage &reply) {

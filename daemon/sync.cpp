@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sync.h"
+#include "library/m3u8.h"
+#include "media/conversion_cache.h"
+#include "media/device_admission.h"
+#include "media/tag_writer.h"
+#include "planner/planner.h"
+#include "staging/media_kind.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QSet>
 #include <algorithm>
 
@@ -8,28 +17,188 @@ namespace iput::daemon {
 using namespace Qt::StringLiterals;
 using namespace core;
 
+QJsonObject beginPublicationJournal(QJsonObject state, const QString &snapshot) {
+    state.insert(u"PendingPublication"_s,
+                 QJsonObject{{u"snapshot"_s, snapshot}, {u"created"_s, QJsonObject{}}});
+    return state;
+}
+
+std::optional<QJsonObject> updatePublicationCopy(QJsonObject state, CopyJournalUpdate update,
+                                                 const QString &path, const QString &partial,
+                                                 const QByteArray &hash) {
+    auto journal = state.value(u"PendingPublication"_s).toObject();
+    if (path.isEmpty() || journal.value(u"snapshot"_s).toString().isEmpty())
+        return std::nullopt;
+    auto created = journal.value(u"created"_s).toObject();
+    auto row = created.value(path).toObject();
+    if (update == CopyJournalUpdate::Intent) {
+        if (created.contains(path) || partial.isEmpty() || hash.size() != 32)
+            return std::nullopt;
+        created.insert(path, QJsonObject{{u"path"_s, path},
+                                         {u"partial"_s, partial},
+                                         {u"sha256"_s, QString::fromLatin1(hash.toHex())},
+                                         {u"state"_s, u"intent"_s}});
+    } else {
+        if (row.value(u"state"_s) != u"intent"_s)
+            return std::nullopt;
+        if (update == CopyJournalUpdate::Published) {
+            row.insert(u"state"_s, u"published"_s);
+            created.insert(path, row);
+        } else {
+            created.remove(path);
+        }
+    }
+    journal.insert(u"created"_s, created);
+    state.insert(u"PendingPublication"_s, journal);
+    return state;
+}
+
+bool rollbackDeletesFinal(bool published, bool referenced, const QByteArray &actual,
+                          const QByteArray &expected) {
+    return published && !referenced && actual.size() == 32 && actual == expected;
+}
+
+namespace {
+Result commitVerifiedPublication(const SyncOperations &ops, qsizetype count) {
+    if (const auto verified = ops.verify(count); !verified.ok())
+        return verified;
+    return ops.commitPublication();
+}
+} // namespace
+
+PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers) {
+    if (!failedMembers)
+        return PlaylistStageDecision::Write;
+    return existing ? PlaylistStageDecision::Preserve : PlaylistStageDecision::WritePartial;
+}
+
+QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist, const StagingSnapshot &staging,
+                                     const UncertainStagingRegions &regions) {
+    QStringList uncertain;
+    for (const auto &path : playlist.members) {
+        const auto item = staging.constFind(path);
+        const auto evidence = isUncertainStagingPath(path, regions)
+                                  ? PlaylistEntryEvidence::Unavailable
+                              : item == staging.cend() ? PlaylistEntryEvidence::Unsupported
+                              : item->uncertain        ? PlaylistEntryEvidence::Unreadable
+                                                       : PlaylistEntryEvidence::ReadableMember;
+        if (classifyPlaylistEntry(evidence) == PlaylistEntryClass::Uncertain)
+            uncertain.append(path);
+    }
+    uncertain.removeDuplicates();
+    return uncertain;
+}
+
+namespace {
+void rejectSyncItem(const QString &relative, const QString &source, const QString &reason,
+                    SyncPlan &plan, const LastSyncRecord &previous,
+                    const QMap<quint64, DatabaseTrack> &tracks, PreparedSync &prepared) {
+    auto outcome = reason;
+    const auto id = previous.value(relative).dbid;
+    const auto track = tracks.constFind(id);
+    if (id && track != tracks.cend()) {
+        if (track->filePresent) {
+            prepared.rejectedUpdates.insert(relative);
+        } else {
+            if (!plan.removes.contains(id))
+                plan.removes.append(id);
+            outcome = u"removed from the iPod's list because its old copy was missing and the new "
+                      "version can't be added: "_s +
+                      reason;
+        }
+    }
+    prepared.skips.skip(relative, source, QFileInfo(source).fileName(), outcome);
+    plan.adds.removeAll(relative);
+    plan.updates.remove(relative);
+}
+} // namespace
+
+Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, SyncPlan &plan,
+                         StagingSnapshot &staging, const LastSyncRecord &previous,
+                         const QMap<quint64, DatabaseTrack> &tracks, const std::atomic_bool &cancel,
+                         PreparedSync &prepared) {
+    const QDir root(stagingRoot), work(workRoot);
+    for (auto it = staging.cbegin(); it != staging.cend(); ++it) {
+        if (!it->admissionReason.isEmpty())
+            rejectSyncItem(it.key(), root.filePath(it.key()), it->admissionReason, plan, previous,
+                           tracks, prepared);
+    }
+    auto paths = plan.adds;
+    paths.append(plan.updates.keys());
+    qsizetype candidate = 0;
+    for (const auto &relative : paths) {
+        if (cancel.load())
+            return {u"Cancelled"_s, u"Cancelled"_s};
+        const auto source = root.filePath(relative);
+        const auto scratch = QString::number(candidate++);
+        const auto file = work.filePath(scratch + u'.' + QFileInfo(source).suffix());
+        auto &item = staging[relative];
+        // Read from the copied generation, using the container observed for these same bytes.
+        if (reflinkOrCopy(source, file) == CopyResult::Failed ||
+            sha256File(file) != item.fingerprint)
+            return {u"Failed"_s, u"Staging changed during sync preparation: "_s + relative};
+        const auto kind = mediaKindForStagingPath(relative);
+        if (!kind)
+            return {u"Failed"_s, u"Unsupported staging media kind: "_s + relative};
+        const auto tags = readTags(file, item.container);
+        ProbeResult details;
+        details.sizeBytes = QFileInfo(file).size();
+        details.durationMs = item.durationMs;
+        auto reason = deviceAdmission(file, details, *kind, tags ? tags->cover : QByteArray{});
+        if (reason.isEmpty() && !tags)
+            reason = u"Cannot read staged track metadata: "_s + file;
+        if (!reason.isEmpty()) {
+            reason.replace(file, source);
+            item.conversionReason = item.admissionReason = reason;
+            rejectSyncItem(relative, source, reason, plan, previous, tracks, prepared);
+            continue;
+        }
+        TrackInput input{tags->tags, item.durationMs, file, {}};
+        input.tags.kind = *kind;
+        if (!tags->cover.isEmpty()) {
+            const auto format = coverFormat(tags->cover);
+            QFile cover(
+                work.filePath(scratch + (format == CoverFormat::Png ? u".png"_s : u".jpg"_s)));
+            if (!cover.open(QIODevice::WriteOnly) ||
+                cover.write(tags->cover) != tags->cover.size() || !cover.flush())
+                return {u"Failed"_s, u"Cannot prepare embedded artwork"_s};
+            input.artworkFile = cover.fileName();
+        }
+        prepared.inputs.insert(relative, input);
+    }
+    return {};
+}
+
 LastSyncRecord nextRecord(const SyncPlan &plan, const StagingSnapshot &staging,
                           const LastSyncRecord &previous) {
+    const QSet<quint64> removed(plan.removes.cbegin(), plan.removes.cend());
     auto record = previous;
     for (auto it = record.begin(); it != record.end();) {
-        if (!staging.contains(it.key()))
+        if (removed.contains(it->dbid) ||
+            (!staging.contains(it.key()) &&
+             !isUncertainStagingPath(it.key(), plan.uncertainRegions)))
             it = record.erase(it);
         else
             ++it;
     }
-    for (auto it = plan.unchanged.begin(); it != plan.unchanged.end(); ++it)
-        record.insert(it.key(), {it.value(), staging.value(it.key()).fingerprint});
+    for (auto it = plan.unchanged.cbegin(); it != plan.unchanged.cend(); ++it) {
+        if (!removed.contains(it.value()))
+            record.insert(it.key(), {it.value(), staging.value(it.key()).fingerprint});
+    }
     return record;
 }
 
 QList<quint64> playlistTrackIds(const QStringList &members, const LastSyncRecord &record,
-                                const StagingSnapshot &staging) {
+                                const StagingSnapshot &staging,
+                                const QSet<QString> &rejectedUpdates) {
     QList<quint64> ids;
     for (const auto &path : members) {
         const auto item = staging.constFind(path);
         const auto track = record.constFind(path);
-        if (item != staging.cend() && track != record.cend() && track->dbid &&
-            playableStagingTrack(*item) && track->fingerprint == item->fingerprint)
+        if (track != record.cend() && track->dbid &&
+            (rejectedUpdates.contains(path) ||
+             (item != staging.cend() && playableStagingTrack(*item) &&
+              track->fingerprint == item->fingerprint)))
             ids.append(track->dbid);
     }
     return ids;
@@ -38,14 +207,26 @@ QList<quint64> playlistTrackIds(const QStringList &members, const LastSyncRecord
 namespace {
 Result applyPlaylists(DeviceDatabase &db, const SyncOperations &ops, const StagingSnapshot &staging,
                       const LastSyncRecord &record, PlaylistIds &current,
-                      QList<DatabasePlaylist> &expected, QSet<quint64> &removed) {
+                      QList<DatabasePlaylist> &expected, QSet<quint64> &removed,
+                      const QSet<QString> &uncertain) {
     QMap<quint64, DatabasePlaylist> device;
     for (const auto &list : db.playlists())
         device.insert(list.id, list);
     auto journal = ops.previousPlaylists;
+    for (const auto &path : uncertain) {
+        const auto id = ops.previousPlaylists.value(path);
+        if (id) {
+            current.insert(path, id);
+            const auto former = device.value(id);
+            if (former.id && !former.master && !former.special)
+                expected.append(former);
+        }
+    }
     for (auto it = ops.playlists.cbegin(); it != ops.playlists.cend(); ++it) {
+        if (uncertain.contains(it.key()))
+            continue;
         const auto former = device.value(ops.previousPlaylists.value(it.key()));
-        const auto tracks = playlistTrackIds(it->members, record, staging);
+        const auto tracks = playlistTrackIds(it->members, record, staging, ops.rejectedUpdates);
         if (former.master || former.special)
             return {u"Failed"_s, u"Staging playlist ID refers to a protected iPod playlist"_s};
         auto id = former.id;
@@ -106,6 +287,11 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         return result;
     if (const auto error = db.open(mount, DatabaseMode::ReadWrite, guid); !error.isEmpty())
         return {u"Failed"_s, error};
+    auto uncertain = ops.uncertainPlaylists;
+    for (auto it = ops.playlists.cbegin(); it != ops.playlists.cend(); ++it) {
+        if (!uncertainPlaylistMembers(it.value(), staging, plan.uncertainRegions).isEmpty())
+            uncertain.insert(it.key());
+    }
     auto record = nextRecord(plan, staging, previous);
     const auto copy = [&](const QString &path, quint64 dbid) -> Result {
         if (auto result = ops.guard(); !result.ok())
@@ -118,14 +304,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
             dbid ? db.updateTrack(dbid, inputs.value(path)) : db.addTrack(inputs.value(path));
         if (!change.error.isEmpty() || change.dbid == 0)
             return {u"Failed"_s, change.error};
-        QString copied;
-        for (const auto &track : db.tracks()) {
-            if (track.dbid == change.dbid)
-                copied = track.mediaPath;
-        }
-        if (copied.isEmpty())
-            return {u"Failed"_s, u"Copied media was not found in the prepared database"_s};
-        if (auto result = ops.journal(copied, change.retiredMediaPath); !result.ok())
+        if (auto result = ops.journalRetired(change.retiredMediaPath); !result.ok())
             return result;
         record.insert(path, {change.dbid, staging.value(path).fingerprint});
         if (ops.copyProgress)
@@ -145,7 +324,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         const auto change = db.removeTrack(id); // Removes DB refs, not files.
         if (!change.error.isEmpty())
             return {u"Failed"_s, change.error};
-        if (auto result = ops.journal({}, change.retiredMediaPath); !result.ok())
+        if (auto result = ops.journalRetired(change.retiredMediaPath); !result.ok())
             return result;
     }
     const auto expected = db.tracks().size();
@@ -154,8 +333,8 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
     PlaylistIds playlistIds;
     QList<DatabasePlaylist> expectedLists;
     QSet<quint64> removedLists;
-    if (auto result =
-            applyPlaylists(db, ops, staging, record, playlistIds, expectedLists, removedLists);
+    if (auto result = applyPlaylists(db, ops, staging, record, playlistIds, expectedLists,
+                                     removedLists, uncertain);
         !result.ok())
         return result;
     if (auto result = ops.guard(); !result.ok())
@@ -187,6 +366,8 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         referenced.insert(track.mediaPath.toCaseFolded());
     }
     db.close();
+    if (const auto result = commitVerifiedPublication(ops, expected); !result.ok())
+        return result;
     if (auto result = ops.removeFiles(referenced, expected);
         !result.ok()) // 5. Unlink retired media.
         return result;

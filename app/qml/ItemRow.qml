@@ -7,51 +7,39 @@ import IPut.App
 
 FocusScope {
     id: row
-    required property var entry
+    required property browserRow entry
+    required property browserActions actions
     required property color accent
     required property bool highlighted
-    property bool hasTarget: true
-    property bool hasDestination: true
     property bool library: false
-    property bool opensGroup: false
     property bool previewActive: false
     property bool previewPlaying: false
     property string addText
     signal picked()
-    signal addRequested()
-    signal removeRequested()
-    signal saveRequested(string itemId)
-    signal cleanUpRequested()
-    signal editRequested(string itemId)
-    signal undoRequested()
+    signal actionRequested(int action)
     signal previewRequested()
     implicitHeight: layout.implicitHeight
     readonly property bool reveal: hover.hovered || highlighted || activeFocus
-    readonly property bool showDeviceActions: !library && reveal
     readonly property bool showNeedsInfo: !library && entry.needsInfo === true
     readonly property bool showSubtitle: (entry.subtitle ?? "") !== ""
 
     component PlainText: Text { textFormat: Text.PlainText }
 
-    function activate() {
-        if (opensGroup)
-            picked()
-        else if (addButton.visible && addButton.enabled)
-            addButton.click()
-        else if (undoButton.visible && undoButton.enabled)
-            undoButton.forceActiveFocus(Qt.TabFocusReason)
-        else if (editButton.visible && editButton.enabled)
-            editButton.forceActiveFocus(Qt.TabFocusReason)
-        else if (saveButton.visible && saveButton.enabled)
-            saveButton.forceActiveFocus(Qt.TabFocusReason)
-        else if (removeButton.visible)
-            removeButton.forceActiveFocus(Qt.TabFocusReason)
+    function activate(action: int) {
+        switch (action) {
+        case BrowserModel.Open: picked(); break
+        case BrowserModel.Add: addButton.click(); break
+        case BrowserModel.Undo: undoButton.forceActiveFocus(Qt.TabFocusReason); break
+        case BrowserModel.Edit: editButton.forceActiveFocus(Qt.TabFocusReason); break
+        case BrowserModel.Save: saveButton.forceActiveFocus(Qt.TabFocusReason); break
+        case BrowserModel.Remove: removeButton.forceActiveFocus(Qt.TabFocusReason); break
+        }
     }
 
     HoverHandler { id: hover }
     MouseArea {
         anchors.fill: parent
-        cursorShape: row.opensGroup ? Qt.PointingHandCursor : Qt.ArrowCursor
+        cursorShape: row.actions.opensGroup ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: row.picked()
     }
     Rectangle {
@@ -131,51 +119,50 @@ FocusScope {
         }
         RowLayout {
             spacing: Theme.gap
-            visible: row.showDeviceActions && (row.entry.canCleanUp || row.entry.canEdit
-                || row.entry.save || row.entry.remove)
+            visible: row.reveal && row.actions.showDeviceActions
             ActionButton {
-                visible: row.entry.canCleanUp === true
-                enabled: row.hasTarget
+                visible: row.actions.cleanUpVisible
+                enabled: row.actions.cleanUpEnabled
                 text: row.entry.cleanUpLabel ?? ""
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-wand.svg"
                 quiet: true
-                onClicked: row.cleanUpRequested()
+                onClicked: row.actionRequested(BrowserModel.CleanUp)
             }
             ActionButton {
                 id: editButton
-                visible: row.entry.canEdit === true
-                enabled: row.hasTarget
+                visible: row.actions.editVisible
+                enabled: row.actions.editEnabled
                 text: row.entry.editLabel ?? ""
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-pencil.svg"
                 quiet: true
-                onClicked: row.editRequested(row.entry.id)
+                onClicked: row.actionRequested(BrowserModel.Edit)
             }
             ActionButton {
                 id: saveButton
-                visible: row.entry.save
-                enabled: row.hasTarget && row.hasDestination
+                visible: row.actions.saveVisible
+                enabled: row.actions.saveEnabled
                 text: "Save to library..."
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-folder-down.svg"
-                onClicked: row.saveRequested(row.entry.id)
+                onClicked: row.actionRequested(BrowserModel.Save)
             }
             Rectangle {
-                visible: removeButton.visible && (editButton.visible || saveButton.visible || row.entry.canCleanUp)
+                visible: removeButton.visible && (editButton.visible || saveButton.visible || row.actions.cleanUpVisible)
                 implicitWidth: Theme.ruleWidth
                 implicitHeight: Theme.markerIcon
                 color: Theme.ruleStrong
             }
             ActionButton {
                 id: removeButton
-                visible: row.entry.remove
-                enabled: row.hasTarget
+                visible: row.actions.removeVisible
+                enabled: row.actions.removeEnabled
                 text: "Remove"
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-trash.svg"
                 quiet: true
-                onClicked: row.removeRequested()
+                onClicked: row.actionRequested(BrowserModel.Remove)
             }
         }
         PlainText {
@@ -200,10 +187,10 @@ FocusScope {
                 id: addButton
                 Layout.fillWidth: true
                 Layout.maximumWidth: implicitWidth
-                visible: row.library && row.hasTarget && row.entry.add
-                enabled: visible
+                visible: row.actions.addVisible
+                enabled: row.actions.addEnabled
                 text: row.addText
-                onClicked: row.addRequested()
+                onClicked: row.actionRequested(BrowserModel.Add)
             }
             Rectangle {
                 visible: row.entry.marker !== ""
@@ -247,11 +234,11 @@ FocusScope {
             }
             ActionButton {
                 id: undoButton
-                visible: !row.library && row.entry.canUndo === true
-                enabled: row.hasTarget
+                visible: row.actions.undoVisible
+                enabled: row.actions.undoEnabled
                 quiet: true
                 text: row.entry.undoLabel ?? ""
-                onClicked: row.undoRequested()
+                onClicked: row.actionRequested(BrowserModel.Undo)
             }
             PlainText {
                 visible: !row.library && row.entry.showSize

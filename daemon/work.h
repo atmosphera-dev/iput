@@ -13,6 +13,8 @@
 #include <QDir>
 #include <QDateTime>
 
+class LogicTest;
+
 namespace iput::daemon {
 
 enum class BackgroundPhase {
@@ -22,7 +24,9 @@ enum class BackgroundPhase {
     CopyBackup,
     VerifyBackup,
     ScanStaging,
-    ScanLibrary
+    ScanLibrary,
+    UpdateLibrary,
+    ImportDevice
 };
 
 struct Progress {
@@ -37,14 +41,17 @@ struct Progress {
     QVariantMap copyRow;
     BackgroundPhase phase = BackgroundPhase::None;
     QString folderName;
+    QVariantMap observedProperties;
 };
 Progress backupJobProgress(const core::BackupProgress &backup);
 Progress stagingJobProgress(const core::ScanProgress &scan);
 
 QVariantMap trackRow(const QString &id, const core::TrackTags &tags, quint64 bytes,
                      quint64 duration, const QString &artwork = {});
-QVariantMap libraryTrackRow(const core::LibraryItem &item, const QString &artwork = {});
-void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount = {});
+QVariantMap libraryTrackRow(const core::LibraryItem &item, const QString &artwork = {},
+                            const core::MediaProcess &process = {});
+void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount = {},
+                     const core::MediaProcess &process = {});
 Rows libraryFolderRows(const core::LibrarySnapshot &snapshot);
 QVariantMap libraryFolderRow(const core::LibraryFolder &folder, uint count = 0);
 Progress conversionProgress(Progress progress, QVariantMap item, double fraction);
@@ -56,9 +63,20 @@ struct WorkResult {
     Result result;
     QVariantMap properties;
     Rows tracks, playlists, folders, backups;
+    ProblemUpdate problems;
+    core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips;
+    bool mountedIdentity = false;
+    bool requiresRestore = false;
+    bool recoveredStateCheckFailed = false;
+    std::optional<bool> databaseReadable;
+    bool importComplete = false;
+    bool explicitPrepare = false;
+    std::optional<EjectOutcome> ejectOutcome;
+    bool sameMountAfterEject = false;
+    qsizetype importedCount = 0, processedCount = 0;
     bool stagingChanged = false;
     bool libraryChanged = false;
-    bool hasPlan = false;
+    bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;
     bool undoExpired = false;
@@ -66,11 +84,14 @@ struct WorkResult {
     bool graphical = false;
     uint summaryRemovals = 0;
     QString undo;
+    QString publicationNotice;
+    QStringList pendingLibraryScans;
     QByteArray stagingStamp;
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
 
 QByteArray stagingStamp(const QString &root);
+bool recoveredDeviceChecksOut(const QString &mount);
 bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
 
 enum class Operation {
@@ -90,6 +111,8 @@ enum class Operation {
     Backups,
     CheckSession
 };
+inline const auto explicitPrepareArgument = QStringLiteral("mounted-only");
+inline const auto fullPrepareArgument = QStringLiteral("retry-full-prepare");
 bool queuesBehindSync(Operation operation);
 Progress initialBackgroundProgress(Operation operation);
 WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool checkGui);
@@ -109,9 +132,23 @@ struct DeviceRequest {
     QStringList ids;
     QString argument;
     std::optional<EditFields> edit;
+    std::optional<QSet<QString>> libraryFolders;
 };
 
+using IndexSavedFile =
+    std::function<std::optional<core::LibraryItem>(const QString &, const QString &, QString *)>;
+
 using Report = std::function<void(const Progress &)>;
+
+class DeviceImportProgress {
+public:
+    DeviceImportProgress(uint total, Report report);
+    void next(const QString &title);
+
+private:
+    uint m_done = 0, m_total;
+    Report m_report;
+};
 using Work = std::function<WorkResult(const std::atomic_bool &, const Report &)>;
 using Done = std::function<void(WorkResult)>;
 
@@ -119,6 +156,7 @@ class Worker {
 public:
     Worker();
     ~Worker();
+    bool invoke(const std::function<bool()> &work);
     void submit(QObject *context, Work work, Done done, std::shared_ptr<std::atomic_bool> cancel,
                 Report report = {});
 
@@ -129,33 +167,61 @@ private:
 
 class DeviceWork {
 public:
-    DeviceWork(Paths paths, QString guid);
+    DeviceWork(Paths paths, QString guid, core::LibraryReaders readers = {},
+               IndexSavedFile indexSavedFile = {});
     WorkResult run(const DeviceRequest &request, const std::atomic_bool &cancel,
                    const Report &report);
 
 private:
+    friend class ::LogicTest;
     Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
-    Result stage(const DeviceRequest &request, const std::atomic_bool &cancel,
+    Result stage(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
     Result rewrite(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
-                bool import, const QString &backup = {}, const core::ReportScan &report = {});
+                bool import, const QString &backup = {}, const core::ReportScan &report = {},
+                const Report &reportImport = {});
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
                   QString *dest = nullptr, const core::ReportBackup &report = {});
-    Result restore(const DeviceRequest &request, const std::atomic_bool &cancel);
-    Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel);
+    Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
+    Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel,
+                        core::BackupScope scope);
+    Result captureBackupState(core::BackupState &snapshot) const;
+    Result applyRestoreRecords(const std::optional<core::BackupState> &snapshot);
+    Result resumeRestore(const DeviceRequest &request, WorkResult &out,
+                         const std::atomic_bool &cancel);
+    Result recoverPublication(const DeviceRequest &request, QString &notice);
+    Result cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
+                             QString &notice);
+    Result completeRestoreJournal(const DeviceRequest &request, const MountHandle &mount,
+                                  const std::optional<core::BackupState> &snapshot,
+                                  WorkResult &out);
     Result ensureStaging(const DeviceRequest &request);
-    Result readStaging(WorkResult &out);
+    struct StagingScan {
+        core::StagingSnapshot tracks;
+        core::StagingCoverage coverage;
+        std::optional<QList<core::LibraryPlaylist>> playlists;
+        QString playlistError;
+        QSet<QString> uncertainPlaylists;
+    };
+    std::optional<StagingScan> scanStaging(WorkResult &out, QString &error,
+                                           const core::ReportScan &report = {},
+                                           bool requireReadablePlaylists = false,
+                                           const core::MediaProcess &process = {});
+    Result readStaging(WorkResult &out, const StagingScan &scan,
+                       const core::MediaProcess &process = {});
     QString undoForPath(const QString &path) const;
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
 
     Paths m_paths;
+    core::LibraryReaders m_libraryReaders;
+    IndexSavedFile m_indexSavedFile;
     QString m_guid;
     Settings m_state;
     std::unique_ptr<core::StagingFolder> m_staging;
@@ -167,33 +233,46 @@ private:
     QByteArray m_raw;
     QString m_mount;
     quint64 m_mountId = 0;
+    std::weak_ptr<std::atomic_bool> m_failedRecoveryAttachment;
     QString m_verifiedInitial;
     core::BackupSizes m_backupSizes;
     core::DeviceIdentity m_identity;
     core::SyncPlan m_plan;
     core::LastSyncRecord m_previous;
     core::StagingSnapshot m_snapshot;
+    core::TypedFolderMounts m_observedMounts;
     QMap<quint64, core::DatabaseTrack> m_tracks;
     QMap<quint64, core::DatabasePlaylist> m_devicePlaylists;
     StagedPlaylists m_playlists;
+    QSet<QString> m_uncertainPlaylists;
 };
 
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
-                          const QString &onlyFolder = {});
+                          const QString &onlyFolder = {}, core::LibraryReaders readers = {},
+                          const QStringList &stagingRoots = {},
+                          const core::LibraryWrite &write = {}, bool reconcile = false);
+WorkResult refreshLibraryAvailability(const Paths &paths, const core::LibraryReaders &readers,
+                                      const Rows &cached, const std::atomic_bool &cancel,
+                                      const Report &report);
 WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &folder,
                                          const std::atomic_bool &cancel, const Report &report);
 std::optional<QList<core::LibraryItem>> resolveStageItems(const QList<core::LibraryItem> &items,
                                                           const QStringList &ids, bool paths);
+bool validStagePaths(const QStringList &paths);
 struct StageSelection {
     QList<core::LibraryItem> items;
     StagedPlaylists playlists; // library playlist path -> name and ordered library item IDs
+    QSet<QString> incompletePlaylists;
 };
 std::optional<StageSelection> resolveStageSelection(const core::LibrarySnapshot &snapshot,
-                                                    const QStringList &ids, bool paths);
+                                                    const QStringList &ids, bool paths,
+                                                    core::ItemOutcomes *outcomes = nullptr);
 QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint);
 bool validBackupId(const QString &id);
+Result restoreJournalRemovalResult(const DurableSaveResult &saved, const QString &stateFile);
 bool hasVerifiedInitialBackup(const QString &id, const QString &verifiedId);
+bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype skipped);
 Result initialBackupGate(const QString &root, const QString &id, QString &verifiedId,
                          core::BackupSizes &sizes, bool reverify, const std::atomic_bool &cancel,
                          const core::ReportBackup &report = {});

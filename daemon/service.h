@@ -12,7 +12,7 @@ Result removeLibraryFolderSetting(Settings &settings, const QString &folder);
 class Service : public ManagedRoot {
     Q_OBJECT
 public:
-    explicit Service(Paths paths, const QDBusConnection &bus);
+    explicit Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders readers = {});
     ~Service() override;
     bool start();
 
@@ -42,9 +42,11 @@ private:
     void finishJob(JobObject *job, const Result &result);
     void applyLibrary(WorkResult &out);
     bool reconcileConfiguredFolders();
+    QMap<QString, QString> stagingLocations() const;
+    QDBusObjectPath addLibraryFolder(const QString &path, const QString &kindKey);
     void refreshLibraryViews();
-    bool libraryNeedsRefresh() const;
-    void finishLibraryRefresh(Result result);
+    void checkLibraryAvailability();
+    void finishLibraryRefresh();
     Rows browseLibrary(const QString &view, const QVariantMap &query, QString *summary);
     Rows libraryView(const QString &view, const QVariantMap &query,
                      const DeviceObject *device) const;
@@ -59,6 +61,7 @@ private:
     void idleTimeout();
 
     Paths m_paths;
+    core::LibraryReaders m_libraryReaders;
     Settings m_settings;
     UdisksWatcher m_watcher;
     QDBusServiceWatcher m_appWatcher;
@@ -66,14 +69,16 @@ private:
     QMap<QString, JobObject *> m_jobs;
     QMap<QString, quint64> m_forgotten;
     Rows m_tracks, m_playlists, m_folders;
-    QList<std::function<void(Result)>> m_libraryWaiters;
-    std::unique_ptr<Worker> m_library;
+    quint64 m_libraryVersion = 0;
+    std::unique_ptr<Worker> m_library, m_libraryScanner;
+    QStringList m_startupScans;
     QTimer m_idle;
     QTimer m_sessionPoll;
     qsizetype m_attached = 0;
     int m_pendingCalls = 0;
     quint64 m_jobId = 0, m_activityEpoch = 0, m_confirmEpoch = 0;
     bool m_libraryBusy = false, m_libraryDirty = false;
+    bool m_checkingLibraryAvailability = false;
     bool m_appOpen = false;
     bool m_graceElapsed = false, m_confirming = false, m_confirmed = false;
 };

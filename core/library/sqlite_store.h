@@ -12,11 +12,13 @@ class SqliteStore {
 public:
     using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
 
-    explicit SqliteStore(const QString &path) {
+    explicit SqliteStore(const QString &path, bool readOnly = false) {
         sqlite3 *raw = nullptr;
         const int rc = sqlite3_open_v2(
             path.toUtf8().constData(), &raw,
-            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nullptr);
+            (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) |
+                SQLITE_OPEN_NOFOLLOW,
+            nullptr);
         db.reset(raw);
         if (rc == SQLITE_OK) {
             sqlite3_busy_timeout(raw, 3000);

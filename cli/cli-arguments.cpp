@@ -1,14 +1,91 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cli-arguments.h"
+#include "browser.h"
+#include "choices.h"
+#include "folder-kind-compat.h"
+#include "item-handles.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QTextStream>
 #include <algorithm>
 #include <limits>
 
 namespace IPut::Cli {
+IntentReply retryBrowse(const std::function<IntentReply()> &read,
+                        const std::function<bool()> &waitForChange) {
+    auto reply = read();
+    while (Client::browseNotReady(reply.error) && waitForChange())
+        reply = read();
+    return reply;
+}
+
+int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream &out,
+                     QTextStream &err) {
+    if (!reply.error.isEmpty()) {
+        err << "iput: " << reply.error;
+        if (!reply.message.isEmpty())
+            err << ": " << reply.message;
+        err << '\n';
+        return 1;
+    }
+    const auto write = [&](std::initializer_list<QStringView> fields) {
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            if (it != fields.begin())
+                out << '\t';
+            out << Client::escapeField(*it);
+        }
+        out << '\n';
+    };
+    using namespace Qt::StringLiterals;
+    const auto result = reply.result.value<Client::BrowseResult>();
+    if (view == u"folders") {
+        write({u"ID", u"KIND", u"STATE", u"DETAIL"});
+        for (const auto &row : result.rows) {
+            const auto state = row.state.isEmpty()
+                                   ? (row.available ? u"available"_s : u"unavailable"_s)
+                                   : row.state;
+            write({row.id, row.folderKind, state, row.detail});
+        }
+    } else {
+        write({u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE"});
+        for (const auto &row : result.rows)
+            write({Client::ItemHandle{row.kind, row.id}.text(), row.title,
+                   row.artist.isEmpty() ? row.albumArtist : row.artist, row.album, row.state});
+    }
+    return 0;
+}
+
 namespace {
+Arguments setupArguments(const QString &device, const QStringList &operands) {
+    using Action = Client::SetupDraft::Action;
+    Arguments result{Command::Setup, device, {}};
+    if (operands.isEmpty())
+        return result;
+    if (operands == QStringList{"next"})
+        result.setupAction = Action::Next;
+    else if (operands == QStringList{"back"})
+        result.setupAction = Action::Back;
+    else if (operands == QStringList{"skip"})
+        result.setupAction = Action::Skip;
+    else if (operands == QStringList{"finish"})
+        result.setupAction = Action::Finish;
+    else if (operands.size() == 2 && operands.first() == "step") {
+        result.setupAction = Action::Tab;
+        result.setupStep = Client::setupStepIndex(operands.last());
+        if (result.setupStep < 0)
+            return {};
+    } else {
+        return {};
+    }
+    return result;
+}
+
+bool canonicalChoice(Client::ChoiceKind kind, const QString &key) {
+    return Client::choiceIndex(kind, key) >= 0;
+}
+
 Arguments fixMetadataArguments(const QStringList &values) {
     const auto device = values.first();
     const auto operands = values.mid(1);
@@ -99,29 +176,62 @@ Arguments parseArguments(const QStringList &args) {
 
     if (verb == "status" && values == QStringList{"--verbose"})
         return {Command::Status, {}, {}, true};
+    if (verb == "app-icon" && values.size() == 1 &&
+        canonicalChoice(Client::ChoiceKind::AppIcon, values.first()))
+        return {Command::AppIcon, {}, values};
     if (verb == "library") {
+        if (values == QStringList{"list"})
+            return {Command::ListLibrary, {}, {}};
         if (values.size() < 2 || values[1].startsWith("--"))
             return {};
         const QStringList folder{values[1]};
         if (values.first() == "add") {
             if (values.size() == 2)
                 return {Command::AddLibrary, {}, folder, false, "all"};
-            if (values.size() == 4 && (values[2] == "--kind" || values[2] == "--video-kind") &&
-                (values[3] == "music" || values[3] == "music-videos" || values[3] == "all" ||
-                 (values[2] == "--video-kind" && values[3] == "movies")))
-                return {Command::AddLibrary, {}, folder, false, values[3]};
+            if (values.size() == 4 && (values[2] == "--kind" || values[2] == "--video-kind")) {
+                if (values[2] == "--video-kind") {
+                    const auto legacy = iput::dbus::folderKindForLegacyVideoKind(values[3]);
+                    if (!legacy.isEmpty())
+                        return {Command::AddLibrary, {}, folder, false, legacy.toString()};
+                }
+                if (canonicalChoice(Client::ChoiceKind::Folder, values[3]))
+                    return {Command::AddLibrary, {}, folder, false, values[3]};
+            }
         } else if (values.first() == "remove" && values.size() == 2) {
             return {Command::RemoveLibrary, {}, folder};
         }
         return {};
+    }
+    if (verb == "browse") {
+        if ((values.size() != 2 && values.size() != 4) || values.first().startsWith("--") ||
+            !canonicalChoice(Client::ChoiceKind::MediaView, values[1]) ||
+            (values.size() == 4 && values[2] != "--in"))
+            return {};
+        return {Command::Browse, values.first() == "library" ? QString() : values.first(),
+                values.size() == 2 ? QStringList{values[1]} : QStringList{values[1], values[3]}};
+    }
+    const auto &device = values.first();
+    const auto operands = values.mid(1);
+    if (!device.startsWith("--")) {
+        if (verb == "stage" && !operands.isEmpty())
+            return {Command::Stage, device, operands};
+        if (verb == "remove" && !operands.isEmpty())
+            return {Command::Remove, device, operands};
+        if (verb == "save" && operands.size() >= 2)
+            return {Command::Save, device, operands};
     }
     for (const auto &value : values) {
         if (value.startsWith("--"))
             return {};
     }
 
-    const auto &device = values.first();
-    const auto operands = values.mid(1);
+    if (verb == "setup")
+        return setupArguments(device, operands);
+    if (verb == "color" && operands.size() == 2 && Client::appearancePart(operands[0])) {
+        static const QRegularExpression hex(QStringLiteral("\\A#[0-9a-fA-F]{6}\\z"));
+        if (operands[1] == "default" || hex.match(operands[1]).hasMatch())
+            return {Command::Color, device, operands};
+    }
     if (operands.isEmpty()) {
         if (verb == "sync")
             return {Command::Sync, device, {}};
@@ -129,11 +239,19 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::Eject, device, {}};
         if (verb == "backup")
             return {Command::Backup, device, {}};
+        if (verb == "prepare")
+            return {Command::Prepare, device, {}};
         if (verb == "backups")
             return {Command::ListBackups, device, {}};
-    } else if (verb == "stage") {
-        return {Command::Stage, device, operands};
     } else if (operands.size() == 1) {
+        if (verb == "undo")
+            return {Command::Undo, device, operands};
+        if (verb == "rename")
+            return {Command::Rename, device, operands};
+        if (verb == "accent" && canonicalChoice(Client::ChoiceKind::Accent, operands.first()))
+            return {Command::Accent, device, operands};
+        if (verb == "framing" && canonicalChoice(Client::ChoiceKind::Framing, operands.first()))
+            return {Command::Framing, device, operands};
         if (verb == "restore")
             return {Command::Restore, device, operands};
         if (verb == "plug-action" &&
@@ -141,14 +259,6 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::PlugAction, device, operands};
     }
     return {};
-}
-
-QStringList absolutePaths(const QStringList &paths, const QDir &directory) {
-    QStringList result;
-    result.reserve(paths.size());
-    for (const auto &path : paths)
-        result.append(directory.absoluteFilePath(path));
-    return result;
 }
 
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector) {
@@ -184,10 +294,44 @@ QString jobCompletionLine(const QString &path, const Client::JobResult &result) 
     return result.message.isEmpty() ? line : line + QStringLiteral(": ") + result.message;
 }
 
+int jobExitCode(const Client::JobResult &result) {
+    return result.state == QStringLiteral("done") ? (result.skippedCount ? 2 : 0) : 1;
+}
+
+bool stageBatchCanContinue(const Client::JobResult &result) {
+    // The daemon reports a Stage job that only skipped items as failed. A separate
+    // batch of this invocation can still do useful work.
+    return result.state == QStringLiteral("done") ||
+           (result.state == QStringLiteral("failed") &&
+            result.errorCode == QStringLiteral("StageSkipped") && result.skippedCount > 0);
+}
+
+int mixedStageExitCode(const Client::JobResult &items, const Client::JobResult &paths) {
+    if (!stageBatchCanContinue(items) || !stageBatchCanContinue(paths) ||
+        (items.state != QStringLiteral("done") && paths.state != QStringLiteral("done")))
+        return 1;
+    return items.skippedCount || paths.skippedCount ? 2 : 0;
+}
+
+QString jobErrorLine(const QString &path, const Client::JobResult &result) {
+    if (result.state == Client::unknownJobResult().state || result.state.isEmpty())
+        return jobCompletionLine(path, Client::unknownJobResult()) +
+               QStringLiteral("; check iput status before retrying");
+    if (result.state == QStringLiteral("done"))
+        return jobCompletionLine(path, result);
+    const auto label = result.errorCode.isEmpty() ? result.state : result.errorCode;
+    return path + QLatin1Char(' ') + label +
+           (result.message.isEmpty() ? QString{} : QStringLiteral(": ") + result.message);
+}
+
 QStringList backupLines(const QVariantList &rows) {
     QStringList lines;
-    for (const auto &row : rows)
-        lines.append(row.toMap().value("text").toString());
+    for (const auto &row : rows) {
+        const auto values = row.toMap();
+        const auto text = values.value("text").toString();
+        const auto scope = values.value("scope").toString();
+        lines.append(scope.isEmpty() ? text : text + QStringLiteral(" [%1]").arg(scope));
+    }
     return lines;
 }
 

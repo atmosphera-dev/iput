@@ -17,6 +17,58 @@
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
 
+Rows uncertainStagingRows(const QList<core::SyncProblem> &problems) {
+    Rows rows;
+    for (const auto &problem : problems) {
+        rows.append({{u"code"_s, problemCode(problem.kind)},
+                     {u"path"_s, problem.path},
+                     {u"reason"_s, problem.detail},
+                     {u"items"_s, QStringList{problem.path}},
+                     {u"detail"_s, problem.detail},
+                     {u"count"_s, uint(problem.protectedTracks)}});
+    }
+    return rows;
+}
+
+Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code) {
+    Rows rows;
+    for (const auto &item : outcomes.skipped) {
+        const auto name = item.artist.isEmpty() ? item.title : item.title + u" / "_s + item.artist;
+        rows.append({{u"code"_s, code},
+                     {u"count"_s, 1u},
+                     {u"items"_s, QStringList{item.id.isEmpty() ? item.path : item.id}},
+                     {u"title"_s, name},
+                     {u"path"_s, item.path},
+                     {u"reason"_s, item.reason},
+                     {u"detail"_s, name.isEmpty() ? item.reason : name + u": "_s + item.reason}});
+    }
+    return rows;
+}
+
+static QString outcomeDetailWithPath(const QVariantMap &row) {
+    const auto path = row.value(u"path"_s).toString();
+    return row.value(u"detail"_s).toString() + (path.isEmpty() ? QString{} : u" (%1)"_s.arg(path));
+}
+
+Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qsizetype successful,
+                     OutcomeDetailDestination details, const QString &summary) {
+    const auto rows = outcomeRows(outcomes, code);
+    if (rows.isEmpty())
+        return {};
+    QString message = summary.isEmpty() ? QString() : summary + u". "_s;
+    if (rows.size() == 1) {
+        message += u"Skipped 1: "_s + outcomeDetailWithPath(rows.first());
+    } else if (details == OutcomeDetailDestination::Message) {
+        message += u"Skipped %1 items:"_s.arg(rows.size());
+        for (const auto &row : rows)
+            message += u'\n' + outcomeDetailWithPath(row);
+    } else {
+        message +=
+            u"Skipped %1 items; see Problems for individual paths and reasons"_s.arg(rows.size());
+    }
+    return {successful > 0 ? QString{} : code, message, uint(rows.size())};
+}
+
 QString lastSyncText(qint64 seconds) {
     return seconds ? QDateTime::fromSecsSinceEpoch(seconds).toLocalTime().toString(Qt::ISODate)
                    : u"never"_s;
@@ -187,12 +239,29 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
         return items(u"Verifying backup"_s) + (shortForm ? QString() : u"..."_s);
     case ScanStaging:
         return items(u"Checking staging files"_s) + (shortForm ? QString() : u"..."_s);
+    case ImportDevice:
+        return progress.total ? u"Importing %1 of %2: %3"_s.arg(progress.done + 1)
+                                    .arg(progress.total)
+                                    .arg(progress.current)
+                              : u"Importing device tracks"_s;
     case ScanLibrary:
         return items(u"Scanning %1"_s.arg(progress.folderName)) +
                (shortForm ? QString() : u"..."_s);
+    case UpdateLibrary:
+        return items(u"Updating library"_s);
     case None:
         return {};
     }
+    return {};
+}
+
+QString unplugWarning(const QString &runningJobKind, const Progress &progress) {
+    using enum BackgroundPhase;
+    if (progress.phase == ReadBackupSource || progress.phase == CopyBackup)
+        return {};
+    if (runningJobKind == u"backup"_s || runningJobKind == u"prepare"_s ||
+        runningJobKind == u"sync"_s || runningJobKind == u"restore"_s)
+        return u"Do not unplug"_s;
     return {};
 }
 
@@ -329,8 +398,7 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     const auto previewPath = row.value(u"previewPath"_s).toString();
     const bool canPreview = (kind == u"song"_s || kind == u"music-video"_s) &&
                             state != u"offline"_s && state != u"missing"_s &&
-                            state != u"will-be-removed"_s && !previewPath.isEmpty() &&
-                            QFileInfo(previewPath).isFile();
+                            state != u"will-be-removed"_s && !previewPath.isEmpty();
     result.insert(u"canPreview"_s, canPreview);
     result.insert(u"previewPath"_s, canPreview ? previewPath : QString());
     result.insert(u"videoResolution"_s, kind == u"music-video"_s
@@ -448,8 +516,9 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
             const auto n = raw.value(u"count"_s).toUInt();
             const auto count = u"%1 %2"_s.arg(QLocale(QLocale::English).toString(n),
                                               n == 1 ? u"item"_s : u"items"_s);
-            row.insert(u"detail"_s,
-                       available ? count : raw.value(u"reason"_s, u"Offline"_s).toString());
+            row.insert(u"detail"_s, available && raw.value(u"state"_s) != u"incomplete"_s
+                                        ? count
+                                        : raw.value(u"reason"_s, u"Offline"_s).toString());
         }
         result.append(row);
     }

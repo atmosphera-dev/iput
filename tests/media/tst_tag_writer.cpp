@@ -2,6 +2,7 @@
 #include "ffmpeg_fixture.h"
 #include "media/music_video.h"
 #include "media/artwork.h"
+#include "media/device_admission.h"
 #include "media/probe.h"
 #include "media/tag_writer.h"
 
@@ -9,6 +10,12 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <limits>
+#include <taglib/attachedpictureframe.h>
+#include <taglib/id3v2tag.h>
+#include <taglib/mp4file.h>
+#include <taglib/mp4tag.h>
+#include <taglib/mpegfile.h>
 
 using namespace iput::core;
 using namespace Qt::StringLiterals;
@@ -140,6 +147,105 @@ private slots:
         QCOMPARE(coverFormat(fileBytes(first)), CoverFormat::Png);
         QCOMPARE(cacheArtworkThumbnail(cache, jpeg), first);
         QVERIFY(cacheArtworkThumbnail(cache, {}).isEmpty());
+    }
+
+    void preservesAllEmbeddedPictures_data() {
+        QTest::addColumn<bool>("video");
+        QTest::newRow("MP3 APIC frames") << false;
+        QTest::newRow("MP4 covr items") << true;
+    }
+
+    void preservesAllEmbeddedPictures() {
+        QFETCH(bool, video);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(video ? u"video.m4v"_s : u"song.mp3"_s);
+        const auto image = dir.filePath(u"cover.png"_s);
+        QByteArray error;
+        if (video)
+            QVERIFY2(iput::test::videoFixture(path, error), error.constData());
+        else
+            QVERIFY2(iput::test::ffmpeg(
+                         {u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.3"_s, path}, error),
+                     error.constData());
+        QVERIFY2(imageFixture(image, error), error.constData());
+        const auto png = fileBytes(image);
+        auto large = png;
+        large.append(QByteArray(17 * 1024 * 1024, 'x'));
+        const auto native = QFile::encodeName(path);
+        const auto blob = [](const QByteArray &bytes) {
+            return TagLib::ByteVector(bytes.constData(), unsigned(bytes.size()));
+        };
+        if (video) {
+            TagLib::MP4::File media(native.constData(), false);
+            TagLib::MP4::CoverArtList covers;
+            for (const auto &bytes : {large, png})
+                covers.append(TagLib::MP4::CoverArt(TagLib::MP4::CoverArt::PNG, blob(bytes)));
+            media.tag()->setItem("covr", TagLib::MP4::Item(covers));
+            QVERIFY(media.save());
+        } else {
+            TagLib::MPEG::File media(native.constData(), false);
+            auto *tag = media.ID3v2Tag(true);
+            for (const auto &bytes : {large, png}) {
+                auto *frame = new TagLib::ID3v2::AttachedPictureFrame;
+                frame->setMimeType("image/png");
+                frame->setTextEncoding(TagLib::String::UTF8);
+                frame->setDescription("Preserve me");
+                frame->setPicture(blob(bytes));
+                tag->addFrame(frame);
+            }
+            QVERIFY(media.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripNone,
+                               TagLib::ID3v2::v4, TagLib::File::DoNotDuplicate));
+        }
+        const auto pictures = [&] {
+            QList<QByteArray> result;
+            const auto append = [&](const TagLib::ByteVector &bytes) {
+                result.append(QByteArray(bytes.data(), bytes.size()));
+            };
+            if (video) {
+                TagLib::MP4::File media(native.constData(), false);
+                for (const auto &cover : media.tag()->item("covr").toCoverArtList())
+                    append(cover.data());
+            } else {
+                TagLib::MPEG::File media(native.constData(), false);
+                for (const auto *frame : media.ID3v2Tag()->frameList("APIC"))
+                    append(frame->render());
+            }
+            return result;
+        };
+        const auto before = pictures();
+        QCOMPARE(before.size(), 2);
+        TrackTags tags;
+        tags.kind = video ? MediaKind::MusicVideo : MediaKind::Music;
+        tags.title = u"Updated title"_s;
+        QVERIFY(writeTagsWithArtwork(path, tags, {}));
+        QCOMPARE(pictures(), before);
+        QCOMPARE(readTags(path)->tags.title, tags.title);
+    }
+
+    void deviceAdmissionExplainsSuffixSizeAndArtwork() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ProbeResult probe;
+        probe.durationMs = 1000;
+        probe.sizeBytes = 1;
+        for (const auto &suffix : {u"mp3"_s, u"mpga"_s, u"m4v"_s}) {
+            QFile file(dir.filePath(u"candidate."_s + suffix));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write("x"), 1);
+        }
+        const auto song = dir.filePath(u"candidate.mp3"_s);
+        const auto renamed = dir.filePath(u"candidate.mpga"_s);
+        QVERIFY(deviceAdmission(song, probe, MediaKind::Music).isEmpty());
+        QVERIFY(deviceAdmission(renamed, probe, MediaKind::Music).contains(renamed));
+        QCOMPARE(deviceAdmission(song, probe, MediaKind::Music, "not decodable"),
+                 u"Cover art could not be read"_s);
+        const auto video = dir.filePath(u"candidate.m4v"_s);
+        probe.sizeBytes = std::numeric_limits<qint32>::max();
+        QVERIFY(deviceAdmission(video, probe, MediaKind::MusicVideo).isEmpty());
+        ++probe.sizeBytes;
+        QCOMPARE(deviceAdmission(video, probe, MediaKind::MusicVideo),
+                 u"Invalid iPod-ready media file: %1"_s.arg(video));
     }
 };
 

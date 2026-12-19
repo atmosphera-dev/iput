@@ -7,8 +7,8 @@ import IPut.App
 
 Rectangle {
     id: rail
-    required property var devices
-    required property Device selectedDevice
+    required property DeviceListModel devices
+    required property DeviceHandle selectedDevice
     required property int page
     required property string folderCount
     required property url appIconSource
@@ -31,7 +31,7 @@ Rectangle {
             AbstractButton {
                 id: brand
                 anchors.fill: parent
-                enabled: rail.devices.length === 0
+                enabled: deviceList.count === 0
                 padding: Theme.zero
                 Accessible.name: "iPut home"
                 contentItem: Image {
@@ -61,15 +61,13 @@ Rectangle {
             ScrollBar.vertical: AppScrollBar { }
             delegate: SourceButton {
                 id: source
-                required property string modelData
+                required property DeviceHandle handle
                 width: deviceList.width
-                device: IputBus.deviceAt(modelData)
+                device: handle
                 enabled: device?.ready ?? false
-                text: device?.needsSetup ? device.suggestedName : device?.name ?? ""
-                detail: device?.runningJob?.kind === "backup" && device.backgroundProgress >= 0
-                    ? "Backing up (" + Math.floor(100 * device.backgroundProgress) + "%)"
-                    : device?.shortStatus ?? ""
-                selected: rail.page === 0 && rail.selectedDevice?.objectPath === source.modelData
+                text: device?.sidebarName ?? ""
+                detail: device?.sidebarStatus ?? ""
+                selected: rail.page === 0 && rail.selectedDevice === source.device
                 keyboardCurrent: ListView.isCurrentItem && deviceList.activeFocus
                 onClicked: rail.devicePicked(device.guid)
             }

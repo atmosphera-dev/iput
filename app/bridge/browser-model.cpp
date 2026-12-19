@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "browser-model.h"
+#include "app-session.h"
+
+#include <utility>
+
+using namespace IPut::Client;
+using namespace Qt::StringLiterals;
+using iput::preview::PreviewEntry;
+using iput::preview::PreviewSession;
+
+namespace {
+enum RowRole { RowInfo = Qt::UserRole + 1, Actions };
+}
+
+BrowserModel::BrowserModel(QObject *parent)
+    : QAbstractListModel(parent), m_session(AppSession::current()),
+      m_browser(m_session.connection()), m_edit(*this), m_save(*this) {
+    connect(&m_session, &AppSession::changed, this, &BrowserModel::syncDevice);
+    connect(&m_session, &AppSession::generationChanged, this, &BrowserModel::syncDevice);
+    connect(&m_session, &AppSession::listsInvalidated, &m_browser, &Browser::invalidateLists);
+    connect(&m_session, &AppSession::foldersInvalidated, &m_browser, &Browser::invalidateFolders);
+    connect(&m_browser, &Browser::rowsAboutToChange, this, &BrowserModel::beginResetModel);
+    connect(&m_browser, &Browser::rowsChanged, this, [this] {
+        endResetModel();
+        syncPreviewContext(true);
+    });
+    connect(&m_browser, &Browser::changed, this, [this] {
+        syncPreviewContext();
+        m_edit.revalidate();
+        m_save.revalidate();
+        if (videoPreviewActive())
+            emit previewChanged(); // The device's context action may have changed.
+        emit changed();
+    });
+    connect(&m_browser, &Browser::undoContextChanged, this, [this] { m_undo.reset(); });
+    syncDevice();
+}
+
+BrowserModel::~BrowserModel() {
+    if (m_preview) {
+        disconnect(&m_preview->session(), nullptr, this, nullptr);
+        m_preview->session().contextHidden(m_previewContext);
+    }
+}
+
+int BrowserModel::rowCount(const QModelIndex &parent) const {
+    return parent.isValid() ? 0 : int(m_browser.rows().size());
+}
+
+QHash<int, QByteArray> BrowserModel::roleNames() const {
+    return {{RowInfo, "rowInfo"}, {Actions, "rowActions"}};
+}
+
+QVariant BrowserModel::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= rowCount())
+        return {};
+    const auto &row = m_browser.rows().at(index.row());
+    if (role == RowInfo)
+        return QVariant::fromValue(BrowserRow(row));
+    if (role == Actions)
+        return QVariant::fromValue(BrowserActions(describe(row)));
+    return {};
+}
+
+const QList<Item> &BrowserModel::destinationRows() const {
+    static const QList<Item> emptyRows;
+    return m_destinations ? m_destinations->browser().rows() : emptyRows;
+}
+
+void BrowserModel::setDestinations(BrowserModel *model) {
+    if (m_destinations == model)
+        return;
+    if (m_destinations)
+        disconnect(m_destinations, nullptr, this, nullptr);
+    m_destinations = model;
+    if (model) {
+        connect(model, &BrowserModel::changed, this, &BrowserModel::updateActions);
+        connect(model, &QObject::destroyed, this, [this] {
+            updateActions();
+            emit destinationsChanged();
+        });
+    }
+    updateActions();
+    emit destinationsChanged();
+}
+
+void BrowserModel::setDefaultDevice(DeviceHandle *device) {
+    if (m_defaultDevice == device)
+        return;
+    m_defaultDevice = device;
+    syncDevice();
+    emit defaultDeviceChanged();
+}
+
+void BrowserModel::setLibrary(bool library) {
+    if (m_library != library) {
+        m_library = library;
+        syncDevice();
+        emit libraryChanged();
+    }
+}
+
+void BrowserModel::pickTarget(const QString &path) {
+    m_pickedTarget = path;
+    syncDevice();
+}
+
+void BrowserModel::pickTargetChoice(int index) {
+    if (const auto path = m_session.devices()->choicePath(index); !path.isEmpty())
+        pickTarget(path);
+}
+
+void BrowserModel::syncDevice() {
+    auto *device = m_defaultDevice.data();
+    if (m_library && !m_pickedTarget.isEmpty()) {
+        device = m_session.deviceAt(libraryTarget(m_pickedTarget, m_session.devices()->paths(),
+                                                  device ? device->objectPath() : QString()));
+    }
+    const bool switched = m_device != device;
+    if (switched) {
+        if (m_device)
+            disconnect(m_device, nullptr, this, nullptr);
+        m_device = device;
+        if (device)
+            connect(device, &DeviceHandle::changed, this, &BrowserModel::syncDevice);
+    }
+    BrowserDevice target;
+    if (device)
+        target = {device->objectPath(), device->incarnation(), device->ready(),
+                  device->connectionState() == u"disconnected"_s};
+    m_browser.setContext(m_library ? BrowseTarget::Surface::Library
+                                   : BrowseTarget::Surface::Staging,
+                         m_session.generation(), m_session.ready(), std::move(target));
+    if (switched)
+        emit deviceChanged();
+    emit undoMessageChanged();
+}
+
+void BrowserModel::updateActions() {
+    m_save.revalidate();
+    if (hasRows())
+        emit dataChanged(index(0), index(rowCount() - 1), {Actions});
+}
+
+RowActions BrowserModel::describe(const Item &row) const {
+    return describeRow(row, library(), ready(), m_browser.hasTarget(),
+                       hasAvailableFolder(destinationRows()));
+}
+
+QString BrowserModel::readError() const {
+    return Browser::readError(m_browser.state());
+}
+
+QString BrowserModel::undoMessage() const {
+    return m_device && !m_undo.token(library(), m_device->undoToken()).isEmpty()
+               ? m_device->undoText()
+               : QString();
+}
+
+void BrowserModel::setPreview(PreviewPlayer *preview) {
+    if (m_preview == preview)
+        return;
+    if (m_preview) {
+        disconnect(m_preview, nullptr, this, nullptr);
+        disconnect(&m_preview->session(), nullptr, this, nullptr);
+        m_preview->session().contextHidden(m_previewContext);
+    }
+    m_preview = preview;
+    if (preview) {
+        connect(&preview->session(), &PreviewSession::mediaChanged, this,
+                &BrowserModel::previewChanged);
+        connect(&preview->session(), &PreviewSession::advanced, this, [this](int index) {
+            if (previewIndex() == index)
+                emit revealPreview(index);
+        });
+        connect(preview, &QObject::destroyed, this, [this] {
+            emit previewChanged();
+            emit previewPlayerChanged();
+        });
+    }
+    syncPreviewContext();
+    emit previewPlayerChanged();
+    emit previewChanged();
+}
+
+void BrowserModel::setPreviewVisible(bool visible) {
+    if (m_previewVisible == visible)
+        return;
+    m_previewVisible = visible;
+    syncPreviewContext();
+    emit previewVisibilityChanged();
+}
+
+QString BrowserModel::previewContextKey() const {
+    if (!m_preview || !m_previewVisible || !ready())
+        return {};
+    // Include the browser epoch (groups, daemon and device changes) and list instance.
+    const auto source = library() ? u"library"_s : (device() ? device()->guid() : QString());
+    return u"%1/%2/%3/%4"_s.arg(source, view(), m_previewScope.toString()).arg(m_browser.context());
+}
+
+void BrowserModel::syncPreviewContext(bool rowsReplaced) {
+    const auto key = previewContextKey();
+    if (key != m_previewContext) {
+        const auto previous = std::exchange(m_previewContext, key);
+        if (m_preview)
+            m_preview->session().contextHidden(previous);
+    } else if (rowsReplaced && m_preview && m_preview->session().ownsContext(key)) {
+        m_preview->session().updateQueue(key, previewEntries());
+    }
+}
+
+QList<PreviewEntry> BrowserModel::previewEntries() const {
+    QList<PreviewEntry> entries;
+    entries.reserve(rowCount());
+    for (const auto &row : m_browser.rows()) {
+        entries.append(PreviewEntry{.id = row.id,
+                                    .path = row.previewPath,
+                                    .title = row.title,
+                                    .artist = row.subtitle,
+                                    .album = row.album,
+                                    .artUrl = QUrl(row.image),
+                                    .durationMs = qint64(row.durationMs),
+                                    .resolution = row.videoResolution,
+                                    .sizeText = row.sizeText,
+                                    .badge = row.needsInfoLabel,
+                                    .video = row.video,
+                                    .playable = row.canPreview && row.available});
+    }
+    return entries;
+}
+
+int BrowserModel::previewIndex() const {
+    if (!m_preview || !m_preview->session().ownsContext(m_previewContext))
+        return -1;
+    return m_preview->session().currentIndex();
+}
+
+const Item *BrowserModel::previewRow() const {
+    const auto index = previewIndex();
+    return index < 0 ? nullptr
+                     : indexedRow(m_browser.rows(), index, m_preview->session().currentId());
+}
+
+bool BrowserModel::audioPreviewActive() const {
+    return previewIndex() >= 0 && !m_preview->session().isVideo();
+}
+
+bool BrowserModel::videoPreviewActive() const {
+    return previewIndex() >= 0 && m_preview->session().isVideo();
+}
+
+QString BrowserModel::previewBadgeDetails() const {
+    const auto *row = previewRow();
+    return row ? row->needsInfoReason : QString();
+}
+
+QString BrowserModel::previewActionText() const {
+    if (!m_device || !m_device->ready())
+        return {};
+    const auto *row = previewRow();
+    if (!row)
+        return {};
+    return library() ? (row->add ? m_device->addText() : QString()) : row->editLabel;
+}
+
+void BrowserModel::requestPreview(int index, const QString &id) {
+    if (m_previewContext.isEmpty() || !m_preview)
+        return;
+    const auto *row = indexedRow(m_browser.rows(), index, id);
+    if (!row || !row->canPreview || !row->available || row->previewPath.isEmpty())
+        return;
+    auto &session = m_preview->session();
+    if (previewIndex() == index && session.currentId() == id &&
+        session.source() == row->previewPath) {
+        session.togglePlayPause();
+    } else {
+        session.playFrom(m_previewContext, previewEntries(), index);
+    }
+}
+
+bool BrowserModel::toggleAudioPreview() {
+    if (!audioPreviewActive())
+        return false;
+    m_preview->togglePlayPause();
+    return true;
+}
+
+void BrowserModel::closeVideoPreview() {
+    if (videoPreviewActive())
+        m_preview->stop();
+}
+
+void BrowserModel::activatePreviewAction() {
+    if (!videoPreviewActive() || previewActionText().isEmpty())
+        return;
+    const auto index = previewIndex();
+    const auto id = m_preview->session().currentId();
+    const auto context = m_previewContext;
+    const auto action = library() ? Add : Edit;
+    m_preview->stop();
+    if (context == m_previewContext)
+        act(action, index, id);
+}
+
+void BrowserModel::selectView(const QString &view) {
+    m_browser.selectView(view);
+}
+
+void BrowserModel::reload() {
+    m_browser.reload();
+}
+
+void BrowserModel::back() {
+    m_browser.back();
+}
+
+bool BrowserModel::canOpenFolder(const BrowserRow &row) const {
+    return m_browser.canOpenFolder(row.m_row);
+}
+
+void BrowserModel::openFolder(int index, const QString &id, BrowserModel *source) {
+    if (source)
+        m_browser.openGroup(index, id, source->browser());
+}
+
+BrowserModel::Action BrowserModel::keyboardAction(int index, const QString &id,
+                                                  bool revealed) const {
+    const auto *row = indexedRow(m_browser.rows(), index, id);
+    return row ? Action(IPut::Client::keyboardAction(describe(*row), revealed)) : None;
+}
+
+void BrowserModel::act(Action action, int index, const QString &id) {
+    const auto *row = indexedRow(m_browser.rows(), index, id);
+    if (!row)
+        return;
+    if (action == Open) {
+        m_browser.openGroup(index, id, m_browser);
+        return;
+    }
+    if (action == Edit) {
+        m_edit.begin(index, id);
+        return;
+    }
+    if (action == Save) {
+        m_save.begin(index, id);
+        return;
+    }
+    if (!m_device)
+        return;
+    const auto intent = rowIntent(RowAction(action), *row, describe(*row));
+    if (!intent)
+        return;
+    switch (action) {
+    case Add:
+        m_device->stage(intent->ids);
+        break;
+    case Remove:
+        m_device->unstage(intent->ids);
+        break;
+    case Undo:
+        m_device->undo(intent->token, intent->label);
+        break;
+    case CleanUp:
+        m_device->cleanUp(intent->scope, intent->ids, intent->label);
+        break;
+    default:
+        break;
+    }
+}
+
+void BrowserModel::undo() {
+    if (!m_device)
+        return;
+    if (auto intent = m_undo.intent(library(), ready(), m_device->undoToken()))
+        m_device->undo(intent->token, intent->label);
+}
+
+void BrowserModel::dismissUndo() {
+    if (m_device) {
+        m_undo.dismiss(library(), m_device->undoToken());
+        emit undoMessageChanged();
+    }
+}
+
+void BrowserModel::cleanUpAll() {
+    if (!m_device)
+        return;
+    if (auto intent = cleanupIntent(m_device->canCleanUp(), m_device->fixAllLabel()))
+        m_device->cleanUp(intent->scope, intent->ids, intent->label);
+}
+
+void BrowserModel::cleanUpCategory() {
+    if (!m_device)
+        return;
+    if (auto intent = cleanupIntent(m_device->canCleanUp(), categoryCleanUpLabel(), view()))
+        m_device->cleanUp(intent->scope, intent->ids, intent->label);
+}
+
+bool BrowserModel::isFolderSource() const {
+    return library() && view() == u"folders"_s;
+}
+
+void BrowserModel::addFolder(const QString &path, const QString &kind) {
+    if (isFolderSource() && ready() && choiceIndex(ChoiceKind::Folder, kind) >= 0)
+        m_session.addFolder(path, kind);
+}
+
+void BrowserModel::removeFolder(const QString &path) {
+    if (containsFolder(m_browser.rows(), path))
+        m_session.removeFolder(path);
+}
+
+void BrowserModel::changeVideoKind(const QString &path, const QString &kind) {
+    if (choiceIndex(ChoiceKind::Folder, kind) >= 0 && containsFolder(m_browser.rows(), path))
+        m_session.changeFolderKind(path, kind);
+}

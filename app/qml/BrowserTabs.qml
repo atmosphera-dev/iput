@@ -47,12 +47,12 @@ ColumnLayout {
         RowLayout {
             spacing: Theme.hairGap
             Repeater {
-                model: Theme.mediaTabs
+                model: ChoiceCatalog.mediaTabs
                 delegate: TabButton {
                     id: tab
                     required property var modelData
                     Layout.fillHeight: false
-                    text: modelData.title
+                    text: modelData.name
                     checkable: false
                     opacity: bar.offlineVideos && modelData.key === "music-videos" ? Theme.offlineOpacity : 1
                     topPadding: Theme.headerPadding
@@ -64,7 +64,7 @@ ColumnLayout {
                         Impl.IconImage {
                             Layout.preferredWidth: Theme.tabIcon
                             Layout.preferredHeight: Theme.tabIcon
-                            source: Theme.assets + "i-" + tab.modelData.icon + ".svg"
+                            source: Theme.assets + "i-" + tab.modelData.detail + ".svg"
                             color: label.color
                         }
                         Text {

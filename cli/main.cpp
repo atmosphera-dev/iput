@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cli-arguments.h"
+#include "browser.h"
+#include "item-handles.h"
+#include "row-actions.h"
 #include "service-connection.h"
+#include "settings-writer.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -8,11 +12,23 @@
 #include <QProcess>
 #include <QTextStream>
 #include <QTimer>
+#include <algorithm>
 #include <cstdio>
+#include <initializer_list>
 
 namespace {
 using namespace IPut::Cli;
 using namespace IPut::Client;
+using namespace Qt::StringLiterals;
+
+void writeTsvRow(QTextStream &out, std::initializer_list<QStringView> fields) {
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
+        if (it != fields.begin())
+            out << '\t';
+        out << escapeField(*it);
+    }
+    out << '\n';
+}
 
 void printUsage(FILE *stream) {
     QTextStream(stream)
@@ -21,13 +37,28 @@ void printUsage(FILE *stream) {
         << "       iput plug-action <dev> nothing|open|sync-eject\n"
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
         << "       iput library remove <folder>\n"
-        << "       iput stage <dev> <paths...>\n"
+        << "       iput library list\n"
+        << "       iput browse library|<dev> <view> [--in <id>]\n"
+        << "       iput stage <dev> <kind:id|absolute-file-path>...\n"
+        << "       iput remove <dev> <kind:id>... | undo <dev> <undo-token>\n"
+        << "       iput save <dev> <library-folder> <kind:id>...\n"
+        << "       iput rename <dev> <name> | color <dev> body|wheel <#rrggbb|default>\n"
+        << "       iput accent <dev> body|wheel | framing <dev> fill|whole\n"
+        << "       iput app-icon plastic|neon|drawing\n"
+        << "       iput setup <dev> [next|back|skip|finish|step <meet|library|plug-in>]\n"
         << "       iput fix-metadata <dev> [--all | --category <cat> | <staging-ids...>]\n"
         << "       iput edit <dev> <staging-id> [--title ...] [--artist ...]\n"
         << "           [--album ...] [--album-artist ...] [--track N] [--disc N]\n"
         << "           [--cover <path>] [--remember-alias]\n"
         << "       iput backup <dev> | backups <dev> | restore <dev> <backup-id>\n"
-        << "<dev> is a GUID or an exact device name.\n";
+        << "       iput prepare <dev>\n"
+        << "<dev> is a GUID or an exact device name.\n"
+        << R"(TSV fields escape backslash as \\, tab as \t, line feed as \n, and carriage return as \r.)"
+        << '\n'
+        << "Copy handles as printed into stage, remove or save; these commands decode the "
+           "escapes.\n"
+        << "Bare absolute stage paths are not decoded. Other input fields use their original "
+           "text.\n";
 }
 
 int failure(const QString &error, const QString &message = {}) {
@@ -69,12 +100,7 @@ QString waitForSnapshot(ServiceConnection &service) {
     return error.isEmpty() ? QString("Timed out waiting for the iPut snapshot") : error;
 }
 
-struct IntentReply {
-    QVariant result;
-    QString error, message;
-};
-
-IntentReply await(ServiceConnection &service, quint64 id) {
+IntentReply await(ServiceConnection &service, quint64 id, QTimer *timeout = nullptr) {
     QEventLoop loop;
     IntentReply reply;
     QObject::connect(&service, &ServiceConnection::intentFinished, &loop,
@@ -85,6 +111,8 @@ IntentReply await(ServiceConnection &service, quint64 id) {
                              loop.quit();
                          }
                      });
+    if (timeout)
+        QObject::connect(timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
     loop.exec();
     return reply;
 }
@@ -100,12 +128,11 @@ int waitForJob(ServiceConnection &service, const QString &owner, const QString &
             return;
         finished = true;
         loop.quit();
-        if (const auto line = jobCompletionLine(path, result); !line.isEmpty()) {
-            out << line << Qt::endl;
-            exitCode = 0;
-        } else {
-            failure(result.errorCode.isEmpty() ? result.state : result.errorCode, result.message);
-        }
+        exitCode = jobExitCode(result);
+        if (exitCode == 0)
+            out << jobCompletionLine(path, result) << Qt::endl;
+        else
+            QTextStream(stderr) << jobErrorLine(path, result) << Qt::endl;
     };
     const auto update = [&] {
         if (finished)
@@ -144,12 +171,317 @@ int waitForJob(ServiceConnection &service, const QString &owner, const QString &
     return exitCode;
 }
 
-void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose) {
+template <typename Start>
+JobResult followJob(ServiceConnection &service, Start start, bool printUndo = false) {
+    QEventLoop loop;
+    quint64 id = 0;
+    QString path, lastLine;
+    const auto owner = service.owner();
+    OperationOutcome outcome;
+    QTextStream out(stdout);
+    QObject::connect(
+        &service, &ServiceConnection::intentFinished, &loop,
+        [&](quint64 finished, const QVariant &reply, const QString &error, const QString &) {
+            if (finished == id && error.isEmpty())
+                path = reply.toString();
+        });
+    QObject::connect(&service, &ServiceConnection::operationFinished, &loop,
+                     [&](quint64 finished, const OperationOutcome &result, const QString &) {
+                         if (finished == id) {
+                             outcome = result;
+                             loop.quit();
+                         }
+                     });
+    QObject::connect(&service, &ServiceConnection::jobReadFailed, &loop,
+                     [&](const QString &job, const QString &error, const QString &message) {
+                         if (job == path && owner == service.owner()) {
+                             outcome = {path, unknownJobResult().state, error, message};
+                             loop.quit();
+                         }
+                     });
+    QObject::connect(&service, &ServiceConnection::changed, &loop, [&] {
+        if (path.isEmpty() || service.owner() != owner || !outcome.state.isEmpty())
+            return;
+        const auto job = service.snapshot().jobs.value(path);
+        if (job.isEmpty() || isTerminalJobState(job.value("State").toString()))
+            return;
+        const auto line = jobProgressLine(path, job);
+        if (line != lastLine) {
+            lastLine = line;
+            out << line << Qt::endl;
+        }
+    });
+    id = start();
+    loop.exec();
+    const JobResult result{outcome.state, outcome.errorCode, outcome.message, outcome.skippedCount,
+                           outcome.undoToken};
+    if (outcome.jobPath.isEmpty()) {
+        if (outcome.state == unknownJobResult().state)
+            failure(u"Job result unknown; check iput status before retrying"_s);
+        else
+            failure(outcome.errorCode, outcome.message);
+        return result;
+    }
+    if (jobExitCode(result) == 0)
+        out << jobCompletionLine(path, result) << '\n';
+    else
+        QTextStream(stderr) << jobErrorLine(path, result) << '\n';
+    if (printUndo && !outcome.undoToken.isEmpty())
+        writeTsvRow(out, {u"undo-token", outcome.undoToken});
+    return result;
+}
+
+IntentReply browse(ServiceConnection &service, const QString &device, const QString &view,
+                   const QString &parent = {}) {
+    const BrowseTarget target =
+        device.isEmpty() ? BrowseTarget{}
+                         : BrowseTarget{BrowseTarget::Surface::Staging, QDBusObjectPath(device)};
+    QEventLoop changed;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    deadline.setTimerType(Qt::PreciseTimer);
+    quint64 revision = 0, seen = 0;
+    bool waiting = false;
+    IntentReply notReady;
+    const auto invalidated = [&] {
+        ++revision;
+        changed.quit();
+    };
+    if (device.isEmpty())
+        QObject::connect(&service, &ServiceConnection::libraryChanged, &changed, invalidated);
+    else
+        QObject::connect(&service, &ServiceConnection::stagingChanged, &changed,
+                         [&](const QString &name) {
+                             if (name == device)
+                                 invalidated();
+                         });
+    QObject::connect(&deadline, &QTimer::timeout, &changed, &QEventLoop::quit);
+    return retryBrowse(
+        [&] {
+            seen = revision;
+            auto reply = await(service,
+                               service.browse(target, parent.isEmpty() ? view : u"members"_s,
+                                              {.parent = parent, .offset = {}, .limit = {}}),
+                               waiting ? &deadline : nullptr);
+            if (waiting && !deadline.isActive())
+                return notReady;
+            if (browseNotReady(reply.error))
+                notReady = reply;
+            return reply;
+        },
+        [&] {
+            if (!waiting) {
+                waiting = true;
+                deadline.start(30000);
+            }
+            if (deadline.isActive() && revision == seen)
+                changed.exec();
+            return deadline.isActive() && revision != seen;
+        });
+}
+
+int printBrowse(ServiceConnection &service, const QString &device, const QString &view,
+                const QString &parent = {}) {
+    const auto reply = browse(service, device, view, parent);
+    QTextStream out(stdout), err(stderr);
+    return writeBrowseReply(reply, view, out, err);
+}
+
+int unsupportedOperand(const QString &operand) {
+    QTextStream(stderr) << "Use <kind>:<id> from iput browse, or an absolute file path: " << operand
+                        << '\n';
+    return 1;
+}
+
+int organize(const Arguments &args, ServiceConnection &service, const QString &device) {
+    const bool stage = args.command == Command::Stage;
+    const bool save = args.command == Command::Save;
+    QList<ItemHandle> handles;
+    QStringList absoluteFiles, views;
+    for (const auto &operand : (save ? args.values.mid(1) : args.values)) {
+        if (stage && operand.startsWith(u'/') && !operand.contains(u'\0')) {
+            absoluteFiles.append(operand);
+            continue;
+        }
+        const auto decoded = unescapeField(operand);
+        if (!decoded)
+            return failure(u"Invalid escape in item handle"_s, operand);
+        if (const auto handle = parseItemHandle(*decoded)) {
+            handles.append(*handle);
+            const auto view = itemViewForKind(handle->kind);
+            if (handle->kind != u"folder" && !views.contains(view))
+                views.append(view);
+        } else {
+            return unsupportedOperand(operand);
+        }
+    }
+
+    const auto owner = service.owner();
+    QList<Item> rows;
+    for (const auto &view : views) {
+        const auto reply = browse(service, stage ? QString{} : device, view);
+        if (!reply.error.isEmpty())
+            return failure(reply.error, reply.message);
+        rows.append(reply.result.value<BrowseResult>().rows);
+    }
+    QString destination;
+    bool destinationAvailable = false;
+    if (save) {
+        destination = QDir::cleanPath(QDir::current().absoluteFilePath(args.values.first()));
+        const auto reply = browse(service, {}, u"folders"_s);
+        if (!reply.error.isEmpty())
+            return failure(reply.error, reply.message);
+        const auto folders = reply.result.value<BrowseResult>();
+        destinationAvailable =
+            hasAvailableFolder(folders.rows) &&
+            std::any_of(folders.rows.cbegin(), folders.rows.cend(),
+                        [&](const Item &row) { return row.id == destination && row.available; });
+        if (!destinationAvailable)
+            return failure(u"Library folder is not available"_s, destination);
+    }
+    QStringList ids;
+    const auto matches = resolveHandles(handles, rows);
+    for (qsizetype i = 0; i < handles.size(); ++i) {
+        const auto *row = matches[i];
+        if (stage) {
+            if (!row || (opensGroup(*row) && row->kind != u"playlist" && row->stageIds.isEmpty())) {
+                // Not a wire media ID or a playlist path, so it can only be a named skip.
+                ids.append(handles[i].text());
+            } else if (opensGroup(*row) && row->kind != u"playlist") {
+                ids.append(row->stageIds);
+            } else {
+                ids.append(row->id);
+            }
+        } else {
+            if (!row)
+                return failure(u"Staging item not found"_s, handles[i].text());
+            const auto actions = describeRow(*row, false, true, true, destinationAvailable);
+            if (save && !opensGroup(*row) && actions.save.enabled)
+                ids.append(row->id);
+            else if (!save) {
+                const auto intent = rowIntent(RowAction::Remove, *row, actions);
+                if (!intent)
+                    return failure(u"Cannot remove this staging item"_s, handles[i].text());
+                ids.append(intent->ids);
+            } else {
+                return failure(u"Cannot save this staging item to the Library"_s,
+                               handles[i].text());
+            }
+        }
+    }
+    if (service.owner() != owner)
+        return failure(u"The iPut service owner changed"_s);
+    if (save)
+        return jobExitCode(
+            followJob(service, [&] { return service.saveToLibrary(device, ids, destination); }));
+    if (!stage)
+        return jobExitCode(followJob(service, [&] { return service.unstage(device, ids); }, true));
+
+    const auto stagePaths = [&] {
+        return followJob(service, [&] { return service.stagePaths(device, absoluteFiles); });
+    };
+    if (ids.isEmpty())
+        return jobExitCode(stagePaths());
+
+    const auto items = followJob(service, [&] { return service.stage(device, ids); });
+    if (absoluteFiles.isEmpty() || !stageBatchCanContinue(items))
+        return jobExitCode(items);
+    if (service.owner() != owner)
+        return failure(u"The iPut service owner changed"_s);
+    return mixedStageExitCode(items, stagePaths());
+}
+
+int applySettings(SettingsWriter &writer, const QJsonObject &patch) {
+    if (!writer.ready())
+        return failure(u"Settings are not available."_s);
+    if (patch.isEmpty())
+        return 0;
+    QEventLoop loop;
+    QObject::connect(&writer, &SettingsWriter::changed, &loop, [&] {
+        if (!writer.pending())
+            loop.quit();
+    });
+    writer.enqueue(patch);
+    if (writer.pending())
+        loop.exec();
+    return writer.error().isEmpty() ? 0 : failure(writer.error());
+}
+
+SettingsContext settingsContext(const QVariantMap &device, const QString &path,
+                                const SettingsWriter &writer) {
+    // Like DeviceHandle, require a current snapshot with a GUID and a ready writer.
+    return {1, 1, path, !device.value("Guid").toString().isEmpty() && writer.ready()};
+}
+
+int setupCommand(const Arguments &args, ServiceConnection &service, const QString &path) {
+    SettingsWriter writer(service, path);
+    const auto owner = service.owner();
+    auto device = service.snapshot().devices.value(path);
+    const auto complete = [&] {
+        if (args.setupAction)
+            return failure(u"Setup is already complete."_s);
+        QTextStream out(stdout);
+        writeTsvRow(out, {u"STATUS"});
+        writeTsvRow(out, {u"complete"});
+        return 0;
+    };
+    if (!device.value("NeedsSetup").toBool())
+        return complete();
+
+    using Action = SetupDraft::Action;
+    SetupState state;
+    state.progress.observe(device.value("SetupStep").toInt());
+    if (state.progress.step() == 2 && (!args.setupAction || args.setupAction == Action::Finish) &&
+        writer.ready()) {
+        const auto folders = browse(service, {}, u"folders"_s);
+        state.foldersLoaded = folders.error.isEmpty();
+        state.hasFolders = !folders.result.value<BrowseResult>().rows.isEmpty();
+        if (!state.foldersLoaded)
+            state.folderError = Browser::readError(Browser::State::Failed);
+        if (service.owner() != owner || !service.snapshot().devices.contains(path))
+            return failure(u"The iPod is not available."_s);
+        device = service.snapshot().devices.value(path);
+        if (!device.value("NeedsSetup").toBool())
+            return complete();
+        state.progress = {};
+        state.progress.observe(device.value("SetupStep").toInt());
+    }
+    state.context = settingsContext(device, path, writer);
+    state.suggestedName = device.value("SuggestedName", device.value("Name")).toString();
+    state.plugAction = device.value("PlugAction").toString();
+    SetupDraft draft;
+    draft.update(state);
+    if (args.setupAction) {
+        const auto reason = draft.blockedReason(*args.setupAction, args.setupStep);
+        return reason.isEmpty()
+                   ? applySettings(writer, draft.navigate(*args.setupAction, args.setupStep))
+                   : failure(reason);
+    }
+    QTextStream out(stdout);
+    writeTsvRow(out, {u"STEP", u"ACTION", u"ENABLED", u"REASON"});
+    const auto key = setupStepKey(draft.step());
+    const auto print = [&](const QString &label, Action action, int index = -1) {
+        const auto reason = draft.blockedReason(action, index);
+        writeTsvRow(out, {key, label, reason.isEmpty() ? u"yes" : u"no", reason});
+    };
+    print(u"next"_s, Action::Next);
+    print(u"back"_s, Action::Back);
+    print(u"skip"_s, Action::Skip);
+    for (int i = 0; !setupStepKey(i).isEmpty(); ++i)
+        print(u"step "_s + setupStepKey(i), Action::Tab, i);
+    print(u"finish"_s, Action::Finish);
+    return 0;
+}
+
+void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool status) {
     const auto &devices = snapshot.devices;
     for (const auto &path : sortedDevicePaths(devices)) {
         const auto row = devices.value(path);
-        out << row.value("Guid").toString() << '\t' << row.value("Name").toString() << '\t'
-            << row.value("StatusText").toString() << '\n';
+        writeTsvRow(out, {row.value("Guid").toString(), row.value("Name").toString(),
+                          row.value("StatusText").toString()});
+        if (const auto warning = row.value("UnplugWarning").toString();
+            status && !warning.isEmpty())
+            out << "  " << warning << '\n';
         if (!verbose)
             continue;
         out << "  " << row.value("ModelName").toString() << " ("
@@ -192,13 +524,17 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::Status:
     case Command::Devices: {
         QTextStream out(stdout);
-        if (args.command == Command::Status)
+        if (args.command == Command::Status) {
             out << "iPut: " << snapshot.root.value("State").toString() << '\n'
                 << "Library: " << snapshot.root.value("LibrarySummary").toString() << '\n';
+            if (const auto problem = snapshot.root.value("SettingsProblem").toString();
+                !problem.isEmpty())
+                out << problem << '\n';
+        }
         const auto discovery = snapshot.root.value("DiscoveryText").toString();
         if (!discovery.isEmpty())
             out << discovery << '\n';
-        printDevices(out, snapshot, args.verbose);
+        printDevices(out, snapshot, args.verbose, args.command == Command::Status);
         if (args.verbose) {
             out << "API version: " << snapshot.root.value("ApiVersion").toUInt() << '\n';
             for (const auto &job : snapshot.root.value("Jobs").toStringList())
@@ -213,7 +549,8 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
         if (service.owner() != owner)
             return failure("The iPut service owner changed");
         const auto revision = settings.result.toMap().value("revision").toString();
-        id = service.updateDeviceSettings(path, revision, plugActionPatch(args.values.first()));
+        id = service.updateDeviceSettings(path, revision,
+                                          IPut::Cli::plugActionPatch(args.values.first()));
         break;
     }
     case Command::Sync:
@@ -232,10 +569,46 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::RemoveLibrary:
         id = service.removeLibraryFolder(QDir::current().absoluteFilePath(args.values.first()));
         break;
+    case Command::ListLibrary:
+        return printBrowse(service, {}, u"folders"_s);
+    case Command::Browse:
+        return printBrowse(service, path, args.values.first(), args.values.value(1));
     case Command::Stage:
-        returnsJob = true;
-        id = service.stagePaths(path, absolutePaths(args.values, QDir::current()));
+    case Command::Remove:
+    case Command::Save:
+        return organize(args, service, path);
+    case Command::Undo:
+        id = service.undoUnstage(path, args.values.first());
         break;
+    case Command::Rename:
+    case Command::Color:
+    case Command::Accent:
+    case Command::Framing:
+    case Command::AppIcon: {
+        SettingsWriter writer(service, path);
+        const auto &value = args.values.first();
+        if (args.command == Command::AppIcon)
+            return applySettings(writer, appIconPatch(value));
+        const auto device = snapshot.devices.value(path);
+        const auto context = settingsContext(device, path, writer);
+        if (!context.valid())
+            return failure(u"The iPod is not available."_s);
+        if (args.command == Command::Rename) {
+            RenameDraft rename;
+            rename.edit(context, value);
+            return applySettings(writer, rename.commit(context, device.value("Name").toString()));
+        }
+        if (args.command == Command::Color) {
+            const auto part = *appearancePart(value);
+            const auto color = args.values.last();
+            return applySettings(writer, color == u"default" ? resetColorPatch(part)
+                                                             : colorPatch(part, color));
+        }
+        return applySettings(writer, args.command == Command::Accent ? accentPatch(value)
+                                                                     : framingPatch(value));
+    }
+    case Command::Setup:
+        return setupCommand(args, service, path);
     case Command::FixMetadata:
         returnsJob = true;
         id = service.cleanUp(path, args.cleanupScope, args.values);
@@ -252,6 +625,10 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::Backup:
         returnsJob = true;
         id = service.backup(path);
+        break;
+    case Command::Prepare:
+        returnsJob = true;
+        id = service.prepare(path);
         break;
     case Command::ListBackups: {
         const auto reply = await(service, service.listBackups(path));

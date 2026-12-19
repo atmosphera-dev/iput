@@ -48,7 +48,12 @@ private:
     int m_fd = -1;
 };
 
-Result ejectDevice(const Disk &disk, const Attachment &live);
+enum class EjectOutcome { StillMounted, Unmounted, PoweredOff };
+struct EjectResult {
+    Result result;
+    std::optional<EjectOutcome> outcome;
+};
+EjectResult ejectDevice(const Disk &disk, const Attachment &live);
 QString activationFailure(const QString &guid, const QDBusMessage &reply);
 void activateApp(const QString &guid, QObject *context);
 

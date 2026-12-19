@@ -7,7 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
+#include <set>
 #include <QRegularExpression>
 #include <QtEndian>
 #include <taglib/mpegfile.h>
@@ -223,26 +223,27 @@ bool onlySkippedGeobDiagnostic(const QString &detail) {
     return geob.match(detail).hasMatch();
 }
 
-std::optional<QByteArray> ffprobe(const QStringList &args, int timeout, QString *error = nullptr,
+std::optional<QByteArray> ffprobe(const MediaProcess &media, const QString &step,
+                                  const QString &path, const QStringList &args, int timeout,
+                                  ProcessOutput capture, QString *error,
                                   ProbeOutput output = ProbeOutput::Strict) {
-    QProcess process;
-    process.start(u"ffprobe"_s, QStringList{u"-protocol_whitelist"_s, u"file"_s} + args,
-                  QIODevice::ReadOnly);
-    const bool exited = process.waitForStarted() && process.waitForFinished(timeout);
-    const auto detail = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
-    if (exited && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
-        auto bytes = process.readAllStandardOutput();
-        if (detail.isEmpty() ||
-            (output == ProbeOutput::ContainerMetadata && onlySkippedGeobDiagnostic(detail) &&
-             parseProbeJson(bytes).container == Container::Mp3))
-            return bytes;
-    }
+    const ProcessRequest request{.tool = u"ffprobe"_s,
+                                 .step = step,
+                                 .file = path,
+                                 .args = QStringList{u"-protocol_whitelist"_s, u"file"_s} + args,
+                                 .out = std::move(capture),
+                                 .idleMs = timeout};
+    auto result = media.run(request);
+    const auto detail = QString::fromLocal8Bit(result.err).trimmed();
+    if (result.ok() &&
+        (detail.isEmpty() ||
+         (output == ProbeOutput::ContainerMetadata && onlySkippedGeobDiagnostic(detail) &&
+          parseProbeJson(result.out).container == Container::Mp3)))
+        return std::move(result.out);
+    if (result.ok())
+        result.status = ProcessStatus::ExitFailure;
     if (error)
-        *error = detail.isEmpty() ? process.errorString() : detail;
-    if (process.state() != QProcess::NotRunning) {
-        process.kill();
-        process.waitForFinished();
-    }
+        *error = result.message(request);
     return std::nullopt;
 }
 
@@ -346,7 +347,101 @@ std::optional<qint64> packetPeriod(const QByteArray &packetOutput) {
     return std::nullopt;
 }
 
-void readVideoCadence(ProbeResult &parsed, const ProbeStream &primary, const QByteArray &json) {
+// Store numeric PTS in presentation order rather than collecting stdout. Only nearest
+// neighbors can affect the minimum; DTS and decoded-frame timestamps arrive in order.
+struct OrderedTiming {
+    qsizetype count = 0;
+    qint64 last = 0, shortest = std::numeric_limits<qint64>::max();
+    void add(qint64 ticks) {
+        if (count++)
+            shortest = qMin(shortest, timestampDelta(last, ticks));
+        last = ticks;
+    }
+    qint64 period() const { return count < 2 ? 0 : shortest; }
+};
+
+struct PacketTiming {
+    std::set<qint64> pts;
+    qsizetype ptsCount = 0, count = 0, durationCount = 0;
+    OrderedTiming dts;
+    qint64 duration = std::numeric_limits<qint64>::max();
+    bool invalid = false;
+
+    bool add(const QByteArray &line) {
+        if (invalid || (line != "packet" && !line.startsWith("packet|")))
+            return true;
+        ++count;
+        for (const auto &field : line.split('|')) {
+            const auto sep = field.indexOf('=');
+            const auto key = field.first(qMax<qsizetype>(0, sep));
+            if (key != "pts" && key != "dts" && key != "duration")
+                continue;
+            const auto value = field.sliced(sep + 1).trimmed();
+            if (value == "N/A")
+                continue;
+            bool ok;
+            const auto ticks = value.toLongLong(&ok);
+            if (!ok) {
+                invalid = true;
+                break;
+            }
+            if (key == "pts") {
+                pts.insert(ticks);
+                ++ptsCount;
+            } else if (key == "dts") {
+                dts.add(ticks);
+            } else if (ticks > 0) {
+                ++durationCount;
+                duration = qMin(duration, ticks);
+            }
+        }
+        return true;
+    }
+    std::optional<qint64> period() const {
+        if (invalid)
+            return 0;
+        if (count >= 2 && ptsCount == count) {
+            if (pts.size() != size_t(count))
+                return 0;
+            OrderedTiming ordered;
+            for (const auto ptsValue : pts)
+                ordered.add(ptsValue);
+            return ordered.period();
+        }
+        if (count >= 2 && dts.count == count)
+            return dts.period();
+        if (count >= 2 && durationCount == count)
+            return duration;
+        return std::nullopt;
+    }
+};
+
+struct FrameTiming {
+    OrderedTiming timing;
+    bool invalid = false;
+    bool add(const QByteArray &line) {
+        if (line == "frame")
+            invalid = true;
+        if (invalid || !line.startsWith("frame|"))
+            return true;
+        constexpr auto prefix = "frame|best_effort_timestamp=";
+        bool ok = false;
+        if (line.startsWith(prefix)) {
+            const auto ticks = line.mid(sizeof("frame|best_effort_timestamp=") - 1)
+                                   .split('|')
+                                   .first()
+                                   .toLongLong(&ok);
+            if (ok)
+                timing.add(ticks);
+        }
+        invalid = !ok;
+        return true;
+    }
+    qint64 period() const { return invalid ? 0 : timing.period(); }
+};
+
+void readVideoCadence(ProbeResult &parsed, const ProbeStream &primary, const QByteArray &json,
+                      const MediaProcess &media, QString *error, const QString &purpose) {
     const auto objects = QJsonDocument::fromJson(json).object().value(u"streams"_s).toArray();
     for (const auto &entry : objects) {
         const auto obj = entry.toObject();
@@ -355,23 +450,32 @@ void readVideoCadence(ProbeResult &parsed, const ProbeStream &primary, const QBy
         const QStringList selector{u"-v"_s, u"error"_s, u"-select_streams"_s,
                                    QString::number(primary.index)};
         const QStringList input{u"-of"_s, u"compact=p=1:nk=0"_s, u"-i"_s, parsed.inputPath};
+        PacketTiming packetTiming;
         const auto packets = ffprobe(
+            media, purpose + u"packets"_s, parsed.inputPath,
             selector +
                 QStringList{u"-show_packets"_s, u"-show_entries"_s, u"packet=pts,dts,duration"_s} +
                 input,
-            120000);
+            120000, ProcessOutput::lines([&](const auto &line) { return packetTiming.add(line); }),
+            error);
         if (!packets)
             return;
         const auto timeBase = ratio(text(obj, "time_base"), u'/');
-        Ratio cadence = measurePacketFrameRate(*packets, timeBase);
-        if (cadence.denominator == 0 && !packetPeriod(*packets)) {
-            const auto frames = ffprobe(selector +
+        const auto packetPeriod = packetTiming.period();
+        Ratio cadence = rateFromPeriod(packetPeriod.value_or(0), timeBase);
+        if (cadence.denominator == 0 && !packetPeriod) {
+            FrameTiming frameTiming;
+            const auto frames = ffprobe(media, purpose + u"frames"_s, parsed.inputPath,
+                                        selector +
                                             QStringList{u"-show_frames"_s, u"-show_entries"_s,
                                                         u"frame=best_effort_timestamp"_s} +
                                             input,
-                                        120000);
+                                        120000, ProcessOutput::lines([&](const auto &line) {
+                                            return frameTiming.add(line);
+                                        }),
+                                        error);
             if (frames)
-                cadence = measureFrameRate(*frames, timeBase);
+                cadence = rateFromPeriod(frameTiming.period(), timeBase);
         }
         for (auto &stream : parsed.streams)
             if (stream.index == primary.index)
@@ -446,7 +550,8 @@ bool hasClassicMp4Layout(const QString &path) {
            !boxes->protectedOrFragmented;
 }
 
-ProbeResult runProbe(const QString &path, QString *error) {
+ProbeResult runProbe(const QString &path, QString *error, const MediaProcess &media,
+                     const QString &purpose) {
     if (error)
         error->clear();
     const QFileInfo info(path);
@@ -456,9 +561,12 @@ ProbeResult runProbe(const QString &path, QString *error) {
         return {};
     }
     const QString absolutePath = info.absoluteFilePath();
-    const auto json = ffprobe({u"-v"_s, u"error"_s, u"-of"_s, u"json"_s, u"-show_streams"_s,
-                               u"-show_format"_s, u"-i"_s, absolutePath},
-                              30000, error, ProbeOutput::ContainerMetadata);
+    const auto step = purpose.isEmpty() ? QString{} : purpose + u' ';
+    const auto json =
+        ffprobe(media, step + u"metadata"_s, absolutePath,
+                {u"-v"_s, u"error"_s, u"-of"_s, u"json"_s, u"-show_streams"_s, u"-show_format"_s,
+                 u"-i"_s, absolutePath},
+                30000, ProcessOutput::collect(), error, ProbeOutput::ContainerMetadata);
     if (!json)
         return {};
     auto result = parseProbeJson(*json);
@@ -477,7 +585,7 @@ ProbeResult runProbe(const QString &path, QString *error) {
                                                 !boxes->protectedOrFragmented;
         }
         if (const auto video = selectPrimaryStream(result, StreamType::Video))
-            readVideoCadence(result, *video, *json);
+            readVideoCadence(result, *video, *json, media, error, step);
     }
     return result;
 }

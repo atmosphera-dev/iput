@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "iput-dbus-contract.h"
+#include "notice-center.h"
+#include "service-connection.h"
+#include "settings-writer.h"
+
+#include <QDBusArgument>
+#include <QDBusError>
+#include <QDBusVirtualObject>
+#include <QtTest>
+
+using namespace IPut::Client;
+using namespace Qt::StringLiterals;
+namespace contract = iput::dbus;
+
+namespace {
+const auto root = QString::fromLatin1(contract::Root);
+const auto name = QString::fromLatin1(contract::Service);
+const auto device = QString::fromLatin1(contract::Devices) + u"000A270001020304"_s;
+const auto job = QString::fromLatin1(contract::Jobs) + u"1"_s;
+const auto summary = u"  3 items \u00b7 8 min  "_s;
+
+class Stub final : public QDBusVirtualObject {
+public:
+    QString introspect(const QString &) const override { return {}; }
+
+    bool handleMessage(const QDBusMessage &request, const QDBusConnection &bus) override {
+        const auto path = request.path();
+        const auto method = request.member();
+        if (method == "GetAll") {
+            QVariantMap values;
+            if (path == root) {
+                values = {{"ApiVersion", 1u},
+                          {"Devices", QVariant::fromValue(QList{QDBusObjectPath(device)})},
+                          {"Jobs", QVariant::fromValue(rootJob ? QList{QDBusObjectPath(job)}
+                                                               : QList<QDBusObjectPath>{})}};
+            } else if (path == device) {
+                values = {
+                    {"Guid", "000A270001020304"},
+                    {"ActiveJob", QVariant::fromValue(QDBusObjectPath(deviceJob ? job : u"/"_s))}};
+            } else if (path == job) {
+                if (deferJob) {
+                    pendingJob = request;
+                    return true;
+                }
+                values = {{"State", jobRunning ? "running" : "done"},
+                          {"ErrorCode", ""},
+                          {"Message", "Skipped a file"},
+                          {"SkippedCount", 1u}};
+            } else {
+                return false;
+            }
+            if (path == root || path == device) {
+                values.insert("SettingsRevision", revision);
+                snapshotPaths.append(path);
+            }
+            return bus.send(request.createReply(QVariant::fromValue(values)));
+        }
+        if (method == "BrowseLibrary" || method == "BrowseStaging") {
+            browseEndpoint = path;
+            browseView = request.arguments().first().toString();
+            browseQuery = qdbus_cast<QVariantMap>(request.arguments().last());
+            const QVariantMap song{{"id", "same"},
+                                   {"kind", "song"},
+                                   {"image", "file:///art.png"},
+                                   {"canPreview", true},
+                                   {"previewPath", "/track.mp3"},
+                                   {"stageIds", QStringList{"copy-a", "copy-b"}},
+                                   {"memberIds", QStringList{"one", "one", "two"}},
+                                   {"add", true},
+                                   {"remove", true},
+                                   {"save", true},
+                                   {"undoToken", "token"},
+                                   {"canUndo", true},
+                                   {"canEdit", true},
+                                   {"canCleanUp", true},
+                                   {"needsInfoLabel", "Missing info"},
+                                   {"videoResolution", "1920x1080"},
+                                   {"sizeText", "42 MB"},
+                                   {"subtitle", "Artist"},
+                                   {"editDialogTitle", "Edit song"}};
+            const DictionaryList rows{song, {{"id", "between"}, {"kind", "music-video"}}, song};
+            return bus.send(request.createReply({QVariant::fromValue(rows), summary}));
+        }
+        if (method == "Prepare")
+            return bus.send(request.createReply(QVariant::fromValue(QDBusObjectPath(job))));
+        if (method == "UpdateSettings") {
+            requestPaths.append(path);
+            expectedRevisions.append(request.arguments().first().toString());
+            patches.append(request.arguments().last().toString());
+            if (failWrite || expectedRevisions.last() != revision) {
+                failWrite = false;
+                revision = u"external"_s;
+                return bus.send(request.createErrorReply(u"org.iput.IPut1.Error.Conflict"_s,
+                                                         u"Stale revision"_s));
+            }
+            revision = QString::number(patches.size());
+            return bus.send(request.createReply(revision));
+        }
+        if (method == "GetSettings") {
+            recoveryPaths.append(path);
+            if (failRecovery)
+                return bus.send(request.createErrorReply(QDBusError::Failed, u"Unavailable"_s));
+            return bus.send(request.createReply({QStringLiteral("{}"), revision}));
+        }
+        return false;
+    }
+
+    QString revision = u"initial"_s;
+    QStringList requestPaths, snapshotPaths, recoveryPaths, expectedRevisions, patches;
+    QString browseEndpoint, browseView;
+    QVariantMap browseQuery;
+    bool rootJob = false, deviceJob = false, failWrite = false, failRecovery = false;
+    bool deferJob = false, jobRunning = false;
+    QDBusMessage pendingJob;
+};
+} // namespace
+
+class ClientOperationsTest : public QObject {
+    Q_OBJECT
+private slots:
+    void init() {
+        m_server = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"operations-stub"_s);
+        m_stub = std::make_unique<Stub>();
+        QVERIFY(m_server.registerVirtualObject(root, m_stub.get(), QDBusConnection::SubPath));
+        QVERIFY(m_server.registerService(name));
+    }
+
+    void cleanup() {
+        m_server.unregisterService(name);
+        QDBusConnection::disconnectFromBus(u"operations-stub"_s);
+        m_server = QDBusConnection(u"operations-disconnected"_s);
+        m_stub.reset();
+    }
+
+    void browseDecodesPageInOrder() {
+        ServiceConnection service;
+        QSignalSpy replies(&service, &ServiceConnection::intentFinished);
+        service.start();
+        QTRY_VERIFY(service.ready());
+        const auto id = service.browse({BrowseTarget::Surface::Library, QDBusObjectPath(device)},
+                                       u"members"_s, {u"playlist"_s, 0, 5});
+        QTRY_COMPARE(replies.size(), 1);
+        const auto reply = replies.takeFirst();
+        QCOMPARE(reply[0].toULongLong(), id);
+        QVERIFY(reply[2].toString().isEmpty());
+        const auto browse = reply[1].value<BrowseResult>();
+        QCOMPARE(browse.summary, summary);
+        QCOMPARE(m_stub->browseEndpoint, root);
+        QCOMPARE(m_stub->browseView, u"members"_s);
+        QCOMPARE(m_stub->browseQuery,
+                 (QVariantMap{{"device", QVariant::fromValue(QDBusObjectPath(device))},
+                              {"parent", "playlist"},
+                              {"offset", 0u},
+                              {"limit", 5u}}));
+        QCOMPARE(browse.rows.size(), 3);
+        QCOMPARE(browse.rows[0].id, u"same"_s);
+        QCOMPARE(browse.rows[1].id, u"between"_s);
+        QCOMPARE(browse.rows[2].id, u"same"_s);
+        const auto &row = browse.rows[0];
+        QCOMPARE(row.kind, u"song"_s);
+        QCOMPARE(row.image, u"file:///art.png"_s);
+        QCOMPARE(row.previewPath, u"/track.mp3"_s);
+        QCOMPARE(row.stageIds, (QStringList{u"copy-a"_s, u"copy-b"_s}));
+        QCOMPARE(row.memberIds, (QStringList{u"one"_s, u"one"_s, u"two"_s}));
+        QVERIFY(row.canPreview && row.add && row.remove && row.save && row.canUndo && row.canEdit &&
+                row.canCleanUp);
+        QCOMPARE(row.undoToken, u"token"_s);
+        QCOMPARE(row.needsInfoLabel, u"Missing info"_s);
+        QCOMPARE(row.videoResolution, u"1920x1080"_s);
+        QCOMPARE(row.sizeText, u"42 MB"_s);
+        QCOMPARE(row.subtitle, u"Artist"_s);
+        QCOMPARE(row.editDialogTitle, u"Edit song"_s);
+        service.browse({BrowseTarget::Surface::Staging, QDBusObjectPath(device)}, u"songs"_s);
+        QTRY_COMPARE(replies.size(), 1);
+        QVERIFY(replies.first()[2].toString().isEmpty());
+        QCOMPARE(replies.first()[1].value<BrowseResult>().summary, summary);
+        QCOMPARE(m_stub->browseEndpoint, device);
+        QVERIFY(m_stub->browseQuery.isEmpty());
+    }
+
+    void operationOutcomes_data() {
+        QTest::addColumn<bool>("fromRoot");
+        QTest::addColumn<bool>("fromDevice");
+        QTest::newRow("root job") << true << false;
+        QTest::newRow("active job") << false << true;
+        QTest::newRow("both") << true << true;
+        QTest::newRow("client job") << false << false;
+    }
+
+    void operationOutcomes() {
+        QFETCH(bool, fromRoot);
+        QFETCH(bool, fromDevice);
+        m_stub->rootJob = fromRoot;
+        m_stub->deviceJob = fromDevice;
+        ServiceConnection service;
+        QSignalSpy outcomes(&service, &ServiceConnection::operationFinished);
+        service.start();
+        QTRY_VERIFY(service.ready());
+        const auto id = fromRoot || fromDevice ? 0 : service.prepare(device);
+        QTRY_COMPARE(outcomes.size(), 1);
+        const auto result = outcomes.first()[1].value<OperationOutcome>();
+        QCOMPARE(outcomes.first()[0].toULongLong(), id);
+        QCOMPARE(outcomes.first()[2].toString(), service.owner());
+        QCOMPARE(result.jobPath, job);
+        QCOMPARE(result.state, u"done"_s);
+        QCOMPARE(result.skippedCount, 1u);
+        QCOMPARE(result.message, u"Skipped a file"_s);
+        service.refresh();
+        QTRY_VERIFY(m_stub->snapshotPaths.count(device) > 1);
+        QCOMPARE(outcomes.size(), 1);
+    }
+
+    void deferredTerminalOutcome_data() {
+        QTest::addColumn<QString>("event");
+        for (const auto &event :
+             {"owner retired", "GetAll error", "GetAll result", "PropertiesChanged"})
+            QTest::newRow(event) << QString::fromLatin1(event);
+    }
+
+    void deferredTerminalOutcome() {
+        QFETCH(QString, event);
+        const bool changed = event == u"PropertiesChanged"_s;
+        m_stub->rootJob = true;
+        m_stub->jobRunning = changed;
+        m_stub->deferJob = !changed;
+        ServiceConnection client;
+        QSignalSpy outcomes(&client, &ServiceConnection::operationFinished);
+        QSignalSpy finished(&client, &ServiceConnection::jobFinished);
+        client.start();
+        QTRY_COMPARE(client.owner(), m_server.baseService());
+        const auto owner = client.owner();
+        if (changed) {
+            QTRY_VERIFY(client.snapshot().jobs.contains(job));
+            m_stub->deferJob = true;
+        } else
+            QTRY_COMPARE(m_stub->pendingJob.type(), QDBusMessage::MethodCallMessage);
+        auto signal = QDBusMessage::createSignal(job, u"org.iput.IPut1.Job1"_s, u"Finished"_s);
+        signal << u"done"_s << QString{} << u"Completed from Finished"_s;
+        QVERIFY(m_server.send(signal));
+        QTRY_COMPARE(finished.size(), 1);
+        QTRY_COMPARE(m_stub->pendingJob.type(), QDBusMessage::MethodCallMessage);
+        QCOMPARE(outcomes.size(), 0);
+        const QVariantMap props{{"State", "done"},
+                                {"ErrorCode", ""},
+                                {"Message", "Completed from Finished"},
+                                {"SkippedCount", 5u},
+                                {"UndoToken", "kept token"}};
+        if (event == u"owner retired"_s) {
+            QVERIFY(m_server.unregisterService(name));
+            QTRY_VERIFY(client.owner().isEmpty());
+        } else if (event == u"GetAll error"_s) {
+            QVERIFY(m_server.send(
+                m_stub->pendingJob.createErrorReply(QDBusError::AccessDenied, u"Read failed"_s)));
+        } else if (changed) {
+            auto updates = QDBusMessage::createSignal(job, u"org.freedesktop.DBus.Properties"_s,
+                                                      u"PropertiesChanged"_s);
+            updates << u"org.iput.IPut1.Job1"_s << props << QStringList{};
+            QVERIFY(m_server.send(updates));
+        } else {
+            QVERIFY(m_server.send(m_stub->pendingJob.createReply(QVariant::fromValue(props))));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(outcomes.size(), 1, 1500);
+        const auto result = outcomes.first()[1].value<OperationOutcome>();
+        QCOMPARE(outcomes.first()[2].toString(), owner);
+        QCOMPARE(result.state, u"done"_s);
+        QCOMPARE(result.message, u"Completed from Finished"_s);
+        if (changed || event == u"GetAll result"_s) {
+            QCOMPARE(result.skippedCount, 5u);
+            QCOMPARE(client.jobResult(job, owner).skippedCount, 5u);
+            QCOMPARE(client.jobResult(job, owner).undoToken, u"kept token"_s);
+            QVERIFY(m_server.unregisterService(name));
+            QTRY_VERIFY(client.owner().isEmpty());
+            QCOMPARE(client.jobResult(job, owner).undoToken, u"kept token"_s);
+            QCOMPARE(outcomes.size(), 1);
+        }
+    }
+
+    void noticesDeduplicateAndDismissById() {
+        NoticeCenter notices;
+        notices.collect(jobOutcome(job, {u"done"_s, {}, {}, 0}), u"Prepare"_s, u":1.2"_s);
+        QVERIFY(notices.notices().isEmpty());
+        const auto skipped = jobOutcome(job, {u"done"_s, {}, u"Named track reason"_s, 1});
+        notices.collect(skipped, u"Prepare"_s, u":1.2"_s);
+        notices.collect(skipped, u"Retry"_s, u":1.2"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        QCOMPARE(notices.notices().first().message, u"Named track reason"_s);
+        const auto id = notices.notices().first().id;
+        const auto unknown = intentOutcome(u"org.freedesktop.DBus.Error.NoReply"_s, {}, true);
+        QCOMPARE(unknown.state, unknownJobResult().state);
+        notices.collect(unknown, u"Remove"_s, u":1.2"_s);
+        notices.dismiss(id);
+        notices.collect(skipped, u"Prepare"_s, u":1.2"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        QCOMPARE(notices.notices().first().message, u"Finished, result unknown."_s);
+        notices.collect(skipped, u"Prepare"_s, u":1.3"_s);
+        QCOMPARE(notices.notices().size(), 2);
+        const auto failed = intentOutcome(u"org.iput.IPut1.Error.Busy"_s, u"A job is busy"_s, true);
+        notices.collect(failed, u"Retry"_s, u":1.3"_s);
+        QCOMPARE(notices.notices().last().message, u"A job is busy"_s);
+    }
+
+    void settingsProblemsAppearOncePerDistinctText() {
+        NoticeCenter notices;
+        notices.collectSettingsProblem({});
+        notices.collectSettingsProblem(u"Loaded the last good copy"_s);
+        notices.collectSettingsProblem(u"Loaded the last good copy"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        notices.dismiss(notices.notices().first().id);
+        notices.collectSettingsProblem(u"Loaded the last good copy"_s);
+        QVERIFY(notices.notices().isEmpty());
+        notices.collectSettingsProblem(u"Started with defaults"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        QCOMPARE(notices.notices().first().message, u"Started with defaults"_s);
+    }
+
+    void settingsQueue_data() {
+        QTest::addColumn<QString>("target");
+        QTest::addColumn<bool>("failedWrite");
+        QTest::addColumn<bool>("failedReload");
+        for (const auto &target : {QString(), device}) {
+            const auto label = target.isEmpty() ? QByteArray("root ") : QByteArray("device ");
+            QTest::newRow(label + "success") << target << false << false;
+            QTest::newRow(label + "recovery") << target << true << false;
+            QTest::newRow(label + "abandon") << target << true << true;
+        }
+    }
+
+    void settingsQueue() {
+        QFETCH(QString, target);
+        QFETCH(bool, failedWrite);
+        QFETCH(bool, failedReload);
+        const auto path = target.isEmpty() ? root : target;
+        ServiceConnection service;
+        SettingsWriter writer(service, target);
+        QSignalSpy notices(&writer, &SettingsWriter::notice);
+        service.start();
+        QTRY_VERIFY(writer.ready());
+        m_stub->failWrite = failedWrite;
+        m_stub->failRecovery = failedReload;
+        const auto snapshots = m_stub->snapshotPaths.count(path);
+        writer.enqueue({{"key", "first"}});
+        writer.enqueue({{"key", "second"}});
+        QVERIFY(writer.pending());
+        QTRY_VERIFY(!writer.pending());
+        QCOMPARE(m_stub->patches.first(), u"{\"key\":\"first\"}"_s);
+        QCOMPARE(m_stub->expectedRevisions.first(), u"initial"_s);
+        QCOMPARE(m_stub->recoveryPaths, failedWrite ? QStringList{path} : QStringList{});
+        QVERIFY(m_stub->snapshotPaths.count(path) > snapshots);
+        QCOMPARE(notices.size(), failedWrite ? 1 : 0);
+        if (failedReload) {
+            QCOMPARE(m_stub->patches.size(), 1);
+            QCOMPARE(m_stub->requestPaths, QStringList{path});
+            QCOMPARE(writer.error(),
+                     u"Could not reload settings. Remaining changes were not saved."_s);
+        } else {
+            QCOMPARE(m_stub->patches.size(), 2);
+            QCOMPARE(m_stub->requestPaths, (QStringList{path, path}));
+            QCOMPARE(m_stub->patches.last(), u"{\"key\":\"second\"}"_s);
+            QCOMPARE(m_stub->expectedRevisions.last(), failedWrite ? u"external"_s : u"1"_s);
+            QCOMPARE(service.settingsRevision(target), u"2"_s);
+        }
+    }
+
+private:
+    QDBusConnection m_server{u"operations-disconnected"_s};
+    std::unique_ptr<Stub> m_stub;
+};
+
+QTEST_GUILESS_MAIN(ClientOperationsTest)
+#include "client-operations-test.moc"

@@ -17,6 +17,7 @@ JobObject::JobObject(const QDBusConnection &bus, quint64 id, const QString &kind
              {u"State"_s, jobStateName(m_state)},
              {u"ErrorCode"_s, QString()},
              {u"Message"_s, QString()},
+             {u"SkippedCount"_s, 0u},
              {u"UndoToken"_s, QString()}});
     update({});
 }
@@ -73,6 +74,7 @@ void JobObject::finish(const Result &result) {
     publish({{u"State"_s, state},
              {u"ErrorCode"_s, result.code},
              {u"Message"_s, result.message},
+             {u"SkippedCount"_s, result.skippedCount},
              {u"CurrentItem"_s, QString()}});
     if (result.ok())
         publish({{u"Progress"_s, 1.0}});

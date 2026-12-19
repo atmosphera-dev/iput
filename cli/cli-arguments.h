@@ -2,8 +2,11 @@
 #pragma once
 
 #include "client-types.h"
+#include "setup.h"
 
-#include <QDir>
+#include <functional>
+
+class QTextStream;
 
 namespace IPut::Cli {
 
@@ -22,8 +25,20 @@ enum class Command {
     FixMetadata,
     Edit,
     Backup,
+    Prepare,
     ListBackups,
-    Restore
+    Restore,
+    ListLibrary,
+    Browse,
+    Remove,
+    Undo,
+    Save,
+    Rename,
+    Color,
+    Accent,
+    Framing,
+    AppIcon,
+    Setup
 };
 
 struct Arguments {
@@ -34,6 +49,8 @@ struct Arguments {
     QString videoKind = {};
     QString cleanupScope = {};
     QVariantMap fields = {};
+    std::optional<Client::SetupDraft::Action> setupAction = {};
+    int setupStep = -1;
 };
 
 enum class DeviceMatch { Found, NotFound, Ambiguous };
@@ -44,11 +61,23 @@ struct ResolvedDevice {
 };
 
 Arguments parseArguments(const QStringList &args);
-QStringList absolutePaths(const QStringList &paths, const QDir &directory);
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector);
 QString plugActionPatch(const QString &action);
 QString jobProgressLine(const QString &path, const QVariantMap &properties);
 QString jobCompletionLine(const QString &path, const Client::JobResult &result);
+int jobExitCode(const Client::JobResult &result);
+bool stageBatchCanContinue(const Client::JobResult &result);
+int mixedStageExitCode(const Client::JobResult &items, const Client::JobResult &paths);
+QString jobErrorLine(const QString &path, const Client::JobResult &result);
 QStringList backupLines(const QVariantList &rows);
+
+struct IntentReply {
+    QVariant result;
+    QString error, message;
+};
+IntentReply retryBrowse(const std::function<IntentReply()> &read,
+                        const std::function<bool()> &waitForChange);
+int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream &out,
+                     QTextStream &err);
 
 } // namespace IPut::Cli

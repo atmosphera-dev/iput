@@ -61,31 +61,82 @@ QList<Item> decodeItems(const QVariantList &rows) {
     items.reserve(rows.size());
     for (const auto &value : rows) {
         const auto row = value.toMap();
-        items.append(Item{row.value("id").toString(),
-                          row.value("kind").toString(),
-                          row.value("title").toString(),
-                          row.value("artist").toString(),
-                          row.value("album").toString(),
-                          row.value("albumArtist").toString(),
-                          row.value("trackNumber").toUInt(),
-                          row.value("discNumber").toUInt(),
-                          row.value("durationMs").toULongLong(),
-                          row.value("sizeBytes").toULongLong(),
-                          row.value("count").toUInt(),
-                          row.value("state").toString(),
-                          row.value("progress", -1.0).toDouble(),
-                          row.value("artwork").toString(),
-                          row.value("available", true).toBool(),
-                          row.value("reason").toString(),
-                          row.value("needsInfo").toBool(),
-                          row.value("canCleanUp").toBool(),
-                          row.value("canEdit").toBool(),
-                          row.value("needsInfoReason").toString(),
-                          row.value("cleanUpLabel").toString(),
-                          row.value("editLabel").toString(),
-                          row.value("categoryCleanUpLabel").toString()});
+        items.append(Item{
+            .id = row.value("id").toString(),
+            .kind = row.value("kind").toString(),
+            .title = row.value("title").toString(),
+            .artist = row.value("artist").toString(),
+            .album = row.value("album").toString(),
+            .albumArtist = row.value("albumArtist").toString(),
+            .trackNumber = row.value("trackNumber").toUInt(),
+            .discNumber = row.value("discNumber").toUInt(),
+            .durationMs = row.value("durationMs").toULongLong(),
+            .sizeBytes = row.value("sizeBytes").toULongLong(),
+            .count = row.value("count").toUInt(),
+            .state = row.value("state").toString(),
+            .progress = row.value("progress", -1.0).toDouble(),
+            .artwork = row.value("artwork").toString(),
+            .available = row.value("available", true).toBool(),
+            .reason = row.value("reason").toString(),
+            .needsInfo = row.value("needsInfo").toBool(),
+            .canCleanUp = row.value("canCleanUp").toBool(),
+            .canEdit = row.value("canEdit").toBool(),
+            .needsInfoReason = row.value("needsInfoReason").toString(),
+            .cleanUpLabel = row.value("cleanUpLabel").toString(),
+            .editLabel = row.value("editLabel").toString(),
+            .categoryCleanUpLabel = row.value("categoryCleanUpLabel").toString(),
+            .image = row.value("image").toString(),
+            .previewPath = row.value("previewPath").toString(),
+            .videoResolution = row.value("videoResolution").toString(),
+            .sizeText = row.value("sizeText").toString(),
+            .subtitle = row.value("subtitle").toString(),
+            .marker = row.value("marker").toString(),
+            .markerIcon = row.value("markerIcon").toString(),
+            .countText = row.value("countText").toString(),
+            .durationText = row.value("durationText").toString(),
+            .needsInfoLabel = row.value("needsInfoLabel").toString(),
+            .undoToken = row.value("undoToken").toString(),
+            .undoLabel = row.value("undoLabel").toString(),
+            .editDialogTitle = row.value("editDialogTitle").toString(),
+            .unsetTrackLabel = row.value("unsetTrackLabel").toString(),
+            .emptyCoverLabel = row.value("emptyCoverLabel").toString(),
+            .chooseCoverLabel = row.value("chooseCoverLabel").toString(),
+            .path = row.value("path").toString(),
+            .displayPath = row.value("displayPath").toString(),
+            .openLabel = row.value("openLabel").toString(),
+            .folderKind = row.value("folderKind").toString(),
+            .kindLabel = row.value("kindLabel").toString(),
+            .detail = row.value("detail").toString(),
+            .stageIds = row.value("stageIds").toStringList(),
+            .memberIds = row.value("memberIds").toStringList(),
+            .canPreview = row.value("canPreview").toBool(),
+            .video = row.value("video").toBool(),
+            .showSize = row.value("showSize").toBool(),
+            .showTrackNumber = row.value("showTrackNumber").toBool(),
+            .add = row.value("add").toBool(),
+            .remove = row.value("remove").toBool(),
+            .save = row.value("save").toBool(),
+            .canUndo = row.value("canUndo").toBool(),
+        });
     }
     return items;
+}
+
+BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summary) {
+    return {decodeItems(unpack(QVariant::fromValue(rows)).toList()), summary};
+}
+
+QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query) {
+    QVariantMap arguments;
+    if (target.surface == BrowseTarget::Surface::Library && target.device != QDBusObjectPath{})
+        arguments.insert("device", QVariant::fromValue(target.device));
+    if (!query.parent.isEmpty())
+        arguments.insert("parent", query.parent);
+    if (query.offset)
+        arguments.insert("offset", QVariant::fromValue(*query.offset));
+    if (query.limit)
+        arguments.insert("limit", QVariant::fromValue(*query.limit));
+    return arguments;
 }
 
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties) {
@@ -97,6 +148,19 @@ DeviceBattery decodeDeviceBattery(const QVariantMap &properties) {
             properties.value("BatteryText").toString(),
             properties.value("BatteryDetail").toString(),
             properties.value("BatteryIcon").toString()};
+}
+
+QString restoreHint(const QVariantMap &device) {
+    const auto guid = device.value("Guid").toString();
+    if (guid.isEmpty() || device.value("RecoveryAction").toString() != "restore")
+        return {};
+    return QStringLiteral(
+               "Restore from a backup with: iput backups %1, then iput restore %1 <backup>")
+        .arg(guid);
+}
+
+QString problemDisplayReason(const QVariantMap &row) {
+    return row.value("reason", row.value("detail")).toString();
 }
 
 QStringList sortedDevicePaths(const ObjectProperties &devices) {
@@ -136,8 +200,8 @@ JobResult jobResultFromProperties(const QVariantMap &properties) {
     if (!isTerminalJobState(state) || !properties.contains("ErrorCode") ||
         !properties.contains("Message"))
         return {};
-    return {state, properties.value("ErrorCode").toString(),
-            properties.value("Message").toString()};
+    return {state, properties.value("ErrorCode").toString(), properties.value("Message").toString(),
+            properties.value("SkippedCount").toUInt(), properties.value("UndoToken").toString()};
 }
 
 bool isMissingJobReply(const QString &errorName, bool emptyProperties) {
@@ -151,6 +215,23 @@ bool isMissingJobReply(const QString &errorName, bool emptyProperties) {
 JobResult unknownJobResult() {
     // Client-only outcome, not a Job1 wire state.
     return {QStringLiteral("finished-unknown"), {}, {}};
+}
+
+OperationOutcome jobOutcome(const QString &path, const JobResult &result) {
+    return {path,           result.state,        result.errorCode,
+            result.message, result.skippedCount, result.undoToken};
+}
+
+OperationOutcome intentOutcome(const QString &error, const QString &message, bool sent) {
+    if (error.isEmpty())
+        return {{}, QStringLiteral("done"), {}, {}};
+    const bool unknown = sent && (error == "org.iput.Client.Error.OwnerChanged" ||
+                                  error == "org.iput.Client.Error.InvalidReply" ||
+                                  error == "org.freedesktop.DBus.Error.Disconnected" ||
+                                  error == "org.freedesktop.DBus.Error.NameHasNoOwner" ||
+                                  error == "org.freedesktop.DBus.Error.ServiceUnknown" ||
+                                  error == "org.freedesktop.DBus.Error.NoReply");
+    return {{}, unknown ? unknownJobResult().state : QStringLiteral("failed"), error, message};
 }
 
 } // namespace IPut::Client

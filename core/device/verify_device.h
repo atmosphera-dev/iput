@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "device/device_database.h"
+
 #include <QList>
 #include <QString>
 
@@ -39,5 +41,6 @@ struct DeviceVerification {
 };
 
 DeviceVerification verifyDevice(const QString &mountPoint, qsizetype expectedTrackCount);
+bool artworkExpected(const QList<DatabaseTrack> &tracks);
 
 } // namespace iput::core

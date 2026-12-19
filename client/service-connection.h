@@ -41,6 +41,7 @@ public:
     quint64 addLibraryFolder(const QString &path, const QString &videoKind);
     quint64 removeLibraryFolder(const QString &path);
     quint64 listLibrary(const QString &view, const QVariantMap &query = {});
+    quint64 browse(const BrowseTarget &target, const QString &view, const BrowseQuery &query = {});
     quint64 rescanLibrary();
 
     quint64 listStaging(const QString &device, const QString &view, const QVariantMap &query = {});
@@ -55,6 +56,7 @@ public:
     quint64 sync(const QString &device);
     quint64 eject(const QString &device);
     quint64 backup(const QString &device);
+    quint64 prepare(const QString &device);
     quint64 listBackups(const QString &device);
     quint64 restore(const QString &device, const QString &backupId);
     quint64 getDeviceSettings(const QString &device);
@@ -64,12 +66,19 @@ public:
 
     quint64 cancel(const QString &job);
 
+    QString settingsRevision(const QString &device = {}) const;
+    quint64 refreshSettingsSnapshot(const QString &device = {});
+
 signals:
     void changed();
     // job -> QString path; settings -> map {json, revision}; lists -> QVariantList
-    // of maps; strings -> QString; void -> invalid QVariant.
+    // of maps; browse -> BrowseResult; strings -> QString; void -> invalid QVariant.
     void intentFinished(quint64 id, const QVariant &result, const QString &errorName,
                         const QString &message);
+    // id is 0 for a job not started by this connection. The owner identifies
+    // the job namespace, including when reporting loss of that owner.
+    void operationFinished(quint64 id, const OperationOutcome &outcome, const QString &owner);
+    void settingsSnapshotRefreshed(quint64 id, bool ok);
     void libraryChanged();
     void stagingChanged(const QString &device);
     void jobFinished(const QString &job, const QString &state, const QString &errorCode,
@@ -94,6 +103,7 @@ private:
         QVariantMap changed;
         QStringList invalidated;
         bool again = false;
+        QList<quint64> settingsRefreshes;
     };
 
     using Completion = std::function<void(const QDBusMessage &)>;
@@ -106,9 +116,12 @@ private:
     void refreshDeviceState();
     void finishMissingJob(const QString &path);
     void reconcileInventory();
+    void observeDeviceJob(const QVariantMap &device);
     void rememberTerminal(const QString &path);
+    void reportJobOutcome(const QString &path, const JobResult &result, const QString &owner);
+    void abandonSettingsRefreshes(const QString &path);
     void finish(quint64 id, const QVariant &value, const QString &error = {},
-                const QString &text = {});
+                const QString &text = {}, const QString &job = {});
     template <typename Proxy, typename Call> quint64 invoke(const QString &path, Call call);
 
     QDBusConnection m_bus;
@@ -117,10 +130,12 @@ private:
     QHash<QString, Read> m_reads;
     QMap<QString, QString> m_readErrors;
     QSet<QString> m_followedJobs, m_retainedJobs;
+    QSet<QString> m_reportedJobs;
+    QHash<QString, QList<quint64>> m_jobIntents, m_settingsRefreshes;
     QHash<QString, JobResult> m_results;
     QHash<QString, QHash<QString, JobResult>> m_retiredResults;
     QString m_lastOwner;
-    QSet<quint64> m_intents;
+    QHash<quint64, bool> m_intents;
     quint64 m_generation = 0, m_nextIntent = 0, m_nextRead = 0;
     bool m_started = false, m_discovering = false;
 };

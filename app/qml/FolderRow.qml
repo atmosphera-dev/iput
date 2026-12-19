@@ -6,7 +6,7 @@ import IPut.App
 
 ColumnLayout {
     id: folder
-    required property var entry
+    required property browserRow entry
     property bool showKindBadge: true
     property alias actions: tools.data
     spacing: Theme.zero
@@ -48,7 +48,7 @@ ColumnLayout {
             }
             Text {
                 Layout.fillWidth: true
-                text: folder.entry.displayPath ?? folder.entry.path ?? ""
+                text: folder.entry.displayPath
                 textFormat: Text.PlainText
                 elide: Text.ElideMiddle
                 color: Theme.muted

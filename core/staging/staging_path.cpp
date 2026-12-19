@@ -41,13 +41,24 @@ QString safeComponent(QString value, qsizetype maxBytes) {
     return value;
 }
 
-QString collisionKey(const QString &path) {
+} // namespace
+
+QString stagingCollisionKey(const QString &path) {
     return path.normalized(QString::NormalizationForm_C).toCaseFolded();
 }
 
-} // namespace
+QString stagingPathFor(const TrackTags &tags, MediaKind kind, const QSet<QString> &occupiedPaths,
+                       MusicAudioFormat audioFormat) {
+    QSet<QString> occupied;
+    for (const QString &path : occupiedPaths)
+        occupied.insert(stagingCollisionKey(path));
+    return allocateStagingPath(tags, kind, audioFormat, [&](const QString &path) {
+        return occupied.contains(stagingCollisionKey(path));
+    });
+}
 
-QString stagingPathFor(const TrackTags &tags, MediaKind kind, const QSet<QString> &occupiedPaths) {
+QString allocateStagingPath(const TrackTags &tags, MediaKind kind, MusicAudioFormat audioFormat,
+                            const StagingPathOccupied &occupied) {
     constexpr qsizetype componentLimit = 255;
     QString directory;
     QString stem;
@@ -61,7 +72,7 @@ QString stagingPathFor(const TrackTags &tags, MediaKind kind, const QSet<QString
                              safeComponent(tags.album, componentLimit));
         const QString number = QStringLiteral("%1").arg(qMax(0, tags.trackNumber), 2, 10, u'0');
         stem = number + u' ' + safeComponent(tags.title, componentLimit);
-        extension = QStringLiteral(".mp3");
+        extension = u'.' + musicAudioSuffix(audioFormat);
         break;
     }
     case MediaKind::MusicVideo:
@@ -74,16 +85,12 @@ QString stagingPathFor(const TrackTags &tags, MediaKind kind, const QSet<QString
         return {};
     }
 
-    QSet<QString> occupied;
-    for (const QString &path : occupiedPaths)
-        occupied.insert(collisionKey(path));
-
     QString suffix;
     for (qsizetype number = 2;; ++number) {
         const QString candidate =
             directory + safeComponent(stem, componentLimit - suffix.size() - extension.size()) +
             suffix + extension;
-        if (!occupied.contains(collisionKey(candidate)))
+        if (!occupied(candidate))
             return candidate;
         suffix = QStringLiteral(" (%1)").arg(number);
     }
@@ -92,12 +99,12 @@ QString stagingPathFor(const TrackTags &tags, MediaKind kind, const QSet<QString
 QString stagingPlaylistPath(const QString &name, const QSet<QString> &occupiedPaths) {
     QSet<QString> occupied;
     for (const auto &path : occupiedPaths)
-        occupied.insert(collisionKey(path));
+        occupied.insert(stagingCollisionKey(path));
     QString suffix;
     for (qsizetype number = 2;; ++number) {
         const auto stem = safeComponent(name, 250 - suffix.size());
         const auto path = QStringLiteral("Playlists/") + stem + suffix + QStringLiteral(".m3u8");
-        if (!occupied.contains(collisionKey(path)))
+        if (!occupied.contains(stagingCollisionKey(path)))
             return path;
         suffix = QStringLiteral(" (%1)").arg(number);
     }

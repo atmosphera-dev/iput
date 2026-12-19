@@ -6,9 +6,7 @@
 #include "media/probe.h"
 
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFileInfo>
-#include <QProcess>
 #include <QTemporaryDir>
 
 namespace iput::core {
@@ -26,55 +24,33 @@ bool cancelled(const ConvertOptions &options) {
     return options.cancel && options.cancel->load();
 }
 
-void deliverProgress(QByteArray &pending, QByteArray &block,
+void deliverProgress(const QByteArray &line, QByteArray &block,
                      const std::function<void(const EncodeProgress &)> &callback) {
-    qsizetype newline;
-    while ((newline = pending.indexOf('\n')) >= 0) {
-        const QByteArray line = pending.left(newline);
-        pending.remove(0, newline + 1);
-        block += line + '\n';
-        if (!line.startsWith("progress="))
-            continue;
-        if (callback) {
-            if (const auto value = parseProgressBlock(block))
-                callback(*value);
-        }
-        block.clear();
+    block += line + '\n';
+    if (!line.startsWith("progress="))
+        return;
+    if (callback) {
+        if (const auto value = parseProgressBlock(block))
+            callback(*value);
     }
+    block.clear();
 }
 
-ConvertResult encode(const QStringList &args, VideoEncoder encoder, const ConvertOptions &options) {
-    QProcess process;
-    process.start(u"ffmpeg"_s, args, QIODevice::ReadOnly);
-    if (!process.waitForStarted())
-        return {false, cancelled(options), encoder, process.errorString()};
-
-    QByteArray pending, block, diagnostics;
-    QElapsedTimer stopping;
-    do {
-        if (cancelled(options) && process.state() != QProcess::NotRunning) {
-            if (!stopping.isValid()) {
-                stopping.start();
-                process.terminate();
-            } else if (stopping.hasExpired(3000)) {
-                process.kill();
-            }
-        }
-        process.waitForFinished(100);
-        pending += process.readAllStandardOutput();
-        deliverProgress(pending, block, options.progress);
-        diagnostics += process.readAllStandardError();
-        diagnostics = diagnostics.right(16384);
-    } while (process.state() != QProcess::NotRunning);
-
-    if (cancelled(options) || stopping.isValid())
-        return {false, true, encoder, u"Conversion cancelled"_s};
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        return {false, false, encoder,
-                diagnostics.isEmpty() ? process.errorString()
-                                      : QString::fromLocal8Bit(diagnostics).trimmed()};
-    }
-    return {true, false, encoder, {}};
+ConvertResult encode(const QStringList &args, const QString &source, VideoEncoder encoder,
+                     const ConvertOptions &options) {
+    QByteArray block;
+    const ProcessRequest request{.tool = u"ffmpeg"_s,
+                                 .step = u"encode"_s,
+                                 .file = source,
+                                 .args = args,
+                                 .out = ProcessOutput::lines([&](const auto &line) {
+                                     deliverProgress(line, block, options.progress);
+                                     return !cancelled(options);
+                                 }),
+                                 .idleMs = 120000};
+    const auto result = MediaProcess{options.cancel, options.runner}.run(request);
+    return {result.ok(), result.status == ProcessStatus::Cancelled, encoder,
+            result.ok() ? QString{} : result.message(request)};
 }
 
 } // namespace
@@ -113,58 +89,52 @@ QList<VideoEncoder> encoderCandidates(bool vaapiAvailable) {
                           : QList{VideoEncoder::Libx264};
 }
 
-bool probeVaapi(const QString &renderNode) {
+bool probeVaapi(const QString &renderNode, const MediaProcess &media) {
     if (!renderNode.startsWith(u'/') || renderNode.contains(u'\0') ||
         !QFileInfo::exists(renderNode))
         return false;
-    QProcess process;
-    process.setStandardOutputFile(QProcess::nullDevice());
-    process.setStandardErrorFile(QProcess::nullDevice());
-    process.start(u"ffmpeg"_s,
-                  {u"-nostdin"_s,
-                   u"-v"_s,
-                   u"error"_s,
-                   u"-init_hw_device"_s,
-                   u"vaapi=va:"_s + renderNode,
-                   u"-filter_hw_device"_s,
-                   u"va"_s,
-                   u"-f"_s,
-                   u"lavfi"_s,
-                   u"-i"_s,
-                   u"color=size=640x480:rate=25"_s,
-                   u"-vf"_s,
-                   u"format=nv12,hwupload"_s,
-                   u"-frames:v"_s,
-                   u"1"_s,
-                   u"-c:v"_s,
-                   u"h264_vaapi"_s,
-                   u"-profile:v"_s,
-                   u"constrained_baseline"_s,
-                   u"-level:v"_s,
-                   u"30"_s,
-                   u"-coder:v"_s,
-                   u"cavlc"_s,
-                   u"-bf:v"_s,
-                   u"0"_s,
-                   u"-rc_mode:v"_s,
-                   u"VBR"_s,
-                   u"-b:v"_s,
-                   u"1200k"_s,
-                   u"-maxrate:v"_s,
-                   u"1500k"_s,
-                   u"-bufsize:v"_s,
-                   u"3000k"_s,
-                   u"-f"_s,
-                   u"null"_s,
-                   u"-"_s},
-                  QIODevice::ReadOnly);
-    if (process.waitForStarted() && process.waitForFinished(5000))
-        return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
-    if (process.state() != QProcess::NotRunning) {
-        process.kill();
-        process.waitForFinished();
-    }
-    return false;
+    return media
+        .run({.tool = u"ffmpeg"_s,
+              .step = u"VAAPI test"_s,
+              .file = renderNode,
+              .args = {u"-nostdin"_s,
+                       u"-v"_s,
+                       u"error"_s,
+                       u"-init_hw_device"_s,
+                       u"vaapi=va:"_s + renderNode,
+                       u"-filter_hw_device"_s,
+                       u"va"_s,
+                       u"-f"_s,
+                       u"lavfi"_s,
+                       u"-i"_s,
+                       u"color=size=640x480:rate=25"_s,
+                       u"-vf"_s,
+                       u"format=nv12,hwupload"_s,
+                       u"-frames:v"_s,
+                       u"1"_s,
+                       u"-c:v"_s,
+                       u"h264_vaapi"_s,
+                       u"-profile:v"_s,
+                       u"constrained_baseline"_s,
+                       u"-level:v"_s,
+                       u"30"_s,
+                       u"-coder:v"_s,
+                       u"cavlc"_s,
+                       u"-bf:v"_s,
+                       u"0"_s,
+                       u"-rc_mode:v"_s,
+                       u"VBR"_s,
+                       u"-b:v"_s,
+                       u"1200k"_s,
+                       u"-maxrate:v"_s,
+                       u"1500k"_s,
+                       u"-bufsize:v"_s,
+                       u"3000k"_s,
+                       u"-f"_s,
+                       u"null"_s,
+                       u"-"_s},
+              .idleMs = 5000})
+        .ok();
 }
 
 bool isClassicVideoDerivative(const ProbeResult &probe) {
@@ -173,6 +143,15 @@ bool isClassicVideoDerivative(const ProbeResult &probe) {
            video->rotationDegrees % 360 == 0 && video->sampleAspectRatio.numerator > 0 &&
            video->sampleAspectRatio.numerator == video->sampleAspectRatio.denominator &&
            hasClassicMp4Layout(probe.inputPath);
+}
+
+QString effectiveEncodeRecipe(const ProbeResult &probe, Framing framing, VideoEncoder encoder,
+                              const QString &renderNode, const QString &toolVersion) {
+    auto input = probe;
+    input.inputPath = u"/<source>"_s;
+    const auto args = buildEncodeArgs(input, framing, {encoder, u"/<output>"_s, renderNode});
+    return args.isEmpty() || toolVersion.isEmpty() ? QString{}
+                                                   : toolVersion + u'\n' + args.join(u'\n');
 }
 
 ConvertResult runConversionWithEncoder(const ProbeResult &probe, Framing framing,
@@ -194,12 +173,16 @@ ConvertResult runConversionWithEncoder(const ProbeResult &probe, Framing framing
     const auto input = args.indexOf(u"-i"_s);
     args.insert(input, u"-protocol_whitelist"_s);
     args.insert(input + 1, u"file"_s);
-    const auto result = encode(args, encoder, options);
+    const auto result = encode(args, probe.inputPath, encoder, options);
     if (!result.ok)
         return result;
-    const auto verified = runProbe(output);
+    QString probeError;
+    const auto verified =
+        runProbe(output, &probeError, {options.cancel, options.runner}, u"validation"_s);
     if (cancelled(options))
         return {false, true, encoder, u"Conversion cancelled"_s};
+    if (!probeError.isEmpty())
+        return {false, false, encoder, probeError};
     if (!isClassicVideoDerivative(verified))
         return {false, false, encoder, u"Encoded file failed Classic compatibility checks"_s};
     QString error;
@@ -211,7 +194,7 @@ ConvertResult runConversionWithEncoder(const ProbeResult &probe, Framing framing
 ConvertResult runConversion(const ProbeResult &probe, Framing framing, const QString &destination,
                             const ConvertOptions &options) {
     ConvertResult result;
-    const bool vaapiAvailable = !cancelled(options) && probeVaapi(options.renderNode);
+    const bool vaapiAvailable = probeVaapi(options.renderNode, {options.cancel, options.runner});
     for (const auto encoder : encoderCandidates(vaapiAvailable)) {
         result = runConversionWithEncoder(probe, framing, destination, encoder, options);
         if (result.ok || result.cancelled)

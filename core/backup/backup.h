@@ -2,9 +2,12 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QMap>
 #include <QString>
 #include <functional>
+#include <optional>
+#include "model/sync_types.h"
 
 namespace iput::core {
 
@@ -21,13 +24,26 @@ struct BackupProgress {
 // Counters are per phase: reading the source, copying, or verifying the backup.
 using ReportBackup = std::function<void(const BackupProgress &)>;
 
+struct BackupState {
+    QJsonObject deviceState;
+    LastSyncRecord lastSync;
+    QMap<QString, bool> mounts;
+};
+
 // Empty string means success. Serialize these operations with sync on the same mount.
 QString createSmallBackup(const QString &mountPoint, const QString &dest,
-                          const BackupGuard &guard = {});
+                          const BackupGuard &guard = {},
+                          const std::optional<BackupState> &state = std::nullopt);
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended = {},
-                            const BackupGuard &guard = {}, const ReportBackup &progress = {});
-QString verifyBackup(const QString &dest, const BackupGuard &guard = {});
+                            const BackupGuard &guard = {}, const ReportBackup &progress = {},
+                            const std::optional<BackupState> &state = std::nullopt);
+enum class BackupScope { Full, Database };
+std::optional<BackupScope> backupScope(const QString &directory);
+QString backupScopeName(BackupScope scope);
+QString verifyBackup(const QString &dest, const BackupGuard &guard = {},
+                     BackupScope *verifiedScope = nullptr,
+                     std::optional<BackupState> *state = nullptr);
 using BackupSizes = QMap<QString, qint64>; // -1 denotes a directory.
 QString verifyInitialBackup(const QString &dest, const BackupGuard &guard = {},
                             BackupSizes *sizes = nullptr, const ReportBackup &progress = {});
@@ -38,8 +54,12 @@ QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
 // Recovery capture beside iPod_Control is verified but never installed by restore.
 // Preflight may cancel. After beginCommit succeeds, only the mount guard can stop writes.
 // Device-file identity stays in place; a backup with different identity bytes is rejected.
+using RestoreAvailableBytes = std::function<qint64(const QString &)>;
 QString restoreBackup(const QString &backup, const QString &mountPoint,
                       const BackupGuard &guard = {}, const BackupGuard &beginCommit = {},
-                      const BackupGuard &preflight = {}, bool preserveIdentity = false);
+                      const BackupGuard &preflight = {}, bool preserveIdentity = false,
+                      std::optional<BackupScope> requiredScope = std::nullopt,
+                      std::optional<BackupState> *state = nullptr,
+                      const RestoreAvailableBytes &availableBytes = {});
 
 } // namespace iput::core

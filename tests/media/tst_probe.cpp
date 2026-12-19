@@ -227,6 +227,36 @@ private slots:
         QCOMPARE(cachedProbe(db, path, probe).sizeBytes, 8);
         QCOMPARE(calls, 4);
     }
+
+    void sameSizeAndMtimeReplacementMissesProbeCache() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(u"source.mp4"_s);
+        const auto next = dir.filePath(u"next.mp4"_s);
+        const auto db = dir.filePath(u"probe.db"_s);
+        QVERIFY(writeFile(path, "first"));
+        QVERIFY(writeFile(next, "other"));
+        QFile replacement(next);
+        QVERIFY(replacement.open(QIODevice::ReadOnly));
+        const auto old = QFileInfo(path).lastModified();
+        QVERIFY(replacement.setFileTime(old, QFileDevice::FileModificationTime));
+        replacement.close();
+        int calls = 0;
+        const auto probe = [&](const QString &input) {
+            ProbeStream stream;
+            stream.type = StreamType::Audio;
+            return ProbeResult{input, Container::Mp3, QFileInfo(input).size(), ++calls,
+                               {},    {stream}};
+        };
+        QCOMPARE(cachedProbe(db, path, probe).durationMs, 1);
+        QCOMPARE(cachedProbe(db, path, probe).durationMs, 1);
+        QVERIFY(QFile::rename(path, dir.filePath(u"old.mp4"_s)));
+        QVERIFY(QFile::rename(next, path));
+        QCOMPARE(QFileInfo(path).size(), 5);
+        QCOMPARE(QFileInfo(path).lastModified(), old);
+        QCOMPARE(cachedProbe(db, path, probe).durationMs, 2);
+        QCOMPARE(cachedProbe(db, path, probe).durationMs, 2);
+    }
 };
 
 QTEST_GUILESS_MAIN(ProbeTest)

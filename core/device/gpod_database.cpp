@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/gpod_database.h"
+#include "media/compatibility.h"
 #include "device/device_identity.h"
 #include "device/verify_device.h"
+#include "files/rename.h"
+#include "media/conversion_cache.h"
+#include "media/device_admission.h"
 #include "media/music_video.h"
 
 #include <gpod/itdb.h>
@@ -12,13 +16,19 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMessageAuthenticationCode>
+#include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
 
 #include <array>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
 #include <limits>
 #include <numeric>
 #include <utility>
+#include <unistd.h>
 
 namespace iput::core {
 namespace {
@@ -93,6 +103,11 @@ QString musicFile(Itdb_Track *track, const QString &music) {
     return path.isEmpty() ? QString{} : existingMusicPath(music, QFileInfo(path));
 }
 
+bool backupMediaMatches(Itdb_Track *track, const QString &music) {
+    const auto path = musicFile(track, music);
+    return !path.isEmpty() && track->size > 0 && QFileInfo(path).size() == track->size;
+}
+
 Itdb_Track *findTrack(Itdb_iTunesDB *db, quint64 dbid) {
     if (dbid != 0) {
         for (auto *item = db->tracks; item; item = item->next) {
@@ -136,7 +151,12 @@ void applyFields(Itdb_Track &track, const TrackInput &input) {
     setText(track.album, tags.album);
     setText(track.albumartist, tags.albumArtist);
     setText(track.genre, tags.genre);
-    setText(track.filetype, video ? u"MPEG-4 video file"_s : u"MPEG audio file"_s);
+    if (!input.mediaFile.isEmpty()) {
+        const auto audio = musicAudioFormatForSuffix(QFileInfo(input.mediaFile).suffix());
+        setText(track.filetype, video                               ? u"MPEG-4 video file"_s
+                                : audio == MusicAudioFormat::AacM4a ? u"AAC audio file"_s
+                                                                    : u"MPEG audio file"_s);
+    }
     setText(track.sort_artist, tags.sortArtist);
     setText(track.sort_title, tags.sortTitle);
     setText(track.sort_album, tags.sortAlbum);
@@ -153,20 +173,10 @@ void applyFields(Itdb_Track &track, const TrackInput &input) {
 }
 
 QString validateInput(const TrackInput &input) {
-    constexpr qint64 limit = std::numeric_limits<gint32>::max();
-    if (input.durationMs <= 0 || input.durationMs > limit)
-        return u"Track duration is missing or out of range"_s;
-    if (input.tags.kind != MediaKind::Music && input.tags.kind != MediaKind::MusicVideo)
-        return u"Unsupported media kind"_s;
-    if (input.mediaFile.isEmpty())
-        return {};
-    const QFileInfo source(input.mediaFile);
-    const auto suffix = source.suffix().toLower();
-    if (!source.isAbsolute() || !source.isFile() || source.size() <= 0 || source.size() > limit ||
-        (input.tags.kind == MediaKind::Music && suffix != u"mp3"_s) ||
-        (input.tags.kind == MediaKind::MusicVideo && suffix != u"m4v"_s && suffix != u"mp4"_s))
-        return u"Invalid iPod-ready media file: %1"_s.arg(input.mediaFile);
-    return {};
+    ProbeResult probe;
+    probe.durationMs = input.durationMs;
+    probe.sizeBytes = QFileInfo(input.mediaFile).size();
+    return deviceAdmission(input.mediaFile, probe, input.tags.kind);
 }
 
 QString stageArtwork(Itdb_Device *device, Itdb_Track *track, const QString &path) {
@@ -177,19 +187,56 @@ QString stageArtwork(Itdb_Device *device, Itdb_Track *track, const QString &path
         !file.open(QIODevice::ReadOnly))
         return u"Cannot open cover art: %1"_s.arg(path);
     const auto data = file.readAll();
-    if (data.isEmpty() || file.error() != QFileDevice::NoError ||
-        !itdb_track_set_thumbnails_from_data(
-            track, reinterpret_cast<const guchar *>(data.constData()), data.size()))
+    if (data.isEmpty() || file.error() != QFileDevice::NoError)
         return u"Cannot stage cover art: %1"_s.arg(path);
-    auto *image = itdb_thumb_to_pixbuf_at_size(device, track->artwork->thumbnail, -1, -1);
-    if (!image)
-        return u"Cannot decode cover art: %1"_s.arg(path);
-    g_object_unref(image);
-    return {};
+    return detail::attachDecodableArtwork(device, track, path, data);
+}
+
+QString partialMediaPath(const QString &final, const QString &id) {
+    return u"%1.iput-%2-%3.partial"_s.arg(final, id).arg(QRandomGenerator::system()->generate64(),
+                                                         16, 16, u'0');
+}
+
+QString publishMediaCopy(const QString &partial, const QString &final, const QString &mount,
+                         const MediaCopyJournal &journal) {
+    int failure = 0;
+    if (journal.publish)
+        failure = journal.publish(partial, final);
+    else
+        renameNewFile(partial, final, nullptr, &failure);
+    switch (failure) {
+    case 0:
+        return {};
+    case EEXIST:
+        return u"Unsafe or already used device media path: %1"_s.arg(final);
+    case EINVAL:
+    case ENOSYS:
+    case EOPNOTSUPP:
+        return u"This filesystem cannot publish files without risking an overwrite: %1"_s.arg(
+            mount);
+    default:
+        return u"Cannot publish iPod media %1: %2"_s.arg(
+            final, QString::fromLocal8Bit(std::strerror(failure)));
+    }
+}
+
+bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize) {
+    QFile in(source), out;
+    if (!in.open(QIODevice::ReadOnly) || !out.open(fd, QIODevice::WriteOnly))
+        return false;
+    qint64 written = 0;
+    while (!in.atEnd()) {
+        const auto bytes = in.read(1024 * 1024);
+        if (bytes.isEmpty() || out.write(bytes) != bytes.size())
+            return false;
+        written += bytes.size();
+    }
+    return in.error() == QFileDevice::NoError && written == expectedSize && out.flush() &&
+           out.size() == expectedSize && ::fsync(fd) == 0;
 }
 
 QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &music,
-                     const QString &source) {
+                     const QString &source, const MediaCopyJournal &journal) {
     const auto mountBytes = QFile::encodeName(mount);
     const auto input = QFile::encodeName(source);
     GError *error = nullptr;
@@ -207,17 +254,54 @@ QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &mus
         QFileInfo(output.path()).canonicalFilePath() != QDir(realMusic).filePath(relative) ||
         output.exists() || output.isSymLink())
         return u"Unsafe or already used device media path: %1"_s.arg(output.filePath());
+    const auto final = output.filePath();
+    const auto partial = partialMediaPath(
+        final, journal.publicationId.isEmpty() ? u"standalone"_s : journal.publicationId);
+    const auto partialInfo = QFileInfo(partial);
+    if (partialInfo.exists() || partialInfo.isSymLink())
+        return u"Unsafe or already used device media path: %1"_s.arg(partial);
     const qint64 expectedSize = QFileInfo(source).size();
-    // Unlike the convenience libgpod copy function, QFile::copy will not clobber a live file.
-    if (!QFile::copy(source, output.filePath()))
-        return u"Cannot copy media to %1"_s.arg(output.filePath());
+    if (journal.journalCopy) {
+        const auto fingerprint = sha256File(source);
+        if (fingerprint.isEmpty())
+            return u"Cannot fingerprint prepared media: %1"_s.arg(source);
+        if (const auto error = journal.journalCopy(final, partial, fingerprint); !error.isEmpty())
+            return error;
+    }
+    const int fd = ::open(QFile::encodeName(partial).constData(),
+                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (fd < 0) {
+        const int failure = errno;
+        if (failure == EEXIST) {
+            if (journal.rejectedPartial) {
+                if (const auto rejected = journal.rejectedPartial(final); !rejected.isEmpty())
+                    return rejected;
+            }
+            return u"Unsafe or already used device media path: %1"_s.arg(partial);
+        }
+        return u"Cannot copy media to %1: %2"_s.arg(partial,
+                                                    QString::fromLocal8Bit(std::strerror(failure)));
+    }
+    bool moved = false;
+    auto cleanup = qScopeGuard([&] { QFile::remove(moved ? final : partial); });
+    const bool copied = writeMediaCopy(source, fd, expectedSize);
+    if (::close(fd) != 0 || !copied)
+        return u"Cannot copy media to %1"_s.arg(partial);
+    if (const auto error = publishMediaCopy(partial, final, mount, journal); !error.isEmpty())
+        return error;
+    moved = true;
+    if (journal.publishedCopy) {
+        if (const auto error = journal.publishedCopy(final); !error.isEmpty())
+            return error;
+    }
 
     if (QFileInfo(output.filePath()).size() == expectedSize && expectedSize > 0 &&
         expectedSize <= std::numeric_limits<gint32>::max() &&
-        itdb_cp_finalize(track, mountBytes.constData(), chosen.get(), &error) && !error)
+        itdb_cp_finalize(track, mountBytes.constData(), chosen.get(), &error) && !error) {
+        cleanup.dismiss();
         return {};
+    }
 
-    QFile::remove(output.filePath()); // This copy was never referenced by the live database.
     return takeError(error, u"Cannot finalize copied media: %1"_s.arg(output.filePath()));
 }
 
@@ -446,6 +530,36 @@ QList<DatabaseTrack> GpodDatabase::tracks() const {
     return result;
 }
 
+QString databaseBackupMediaError(const QString &backup, const QString &mount) {
+    GError *error = nullptr;
+    const DbPtr db(itdb_parse(QFile::encodeName(backup).constData(), &error), itdb_free);
+    if (!db || error)
+        return takeError(error, u"Cannot parse the database backup"_s);
+    const auto target = QFile::encodeName(mount);
+    const auto music = pathOf(itdb_get_music_dir(target.constData()));
+    itdb_set_mountpoint(db.get(), target.constData());
+    QStringList missing;
+    qsizetype total = 0;
+    for (auto *item = db->tracks; item; item = item->next) {
+        auto *track = static_cast<Itdb_Track *>(item->data);
+        if (backupMediaMatches(track, music))
+            continue;
+        ++total;
+        if (missing.size() < 10) {
+            auto path = QString::fromUtf8(track->ipod_path);
+            path.replace(u':', u'/');
+            missing.append(u"%1 / %2 (%3)"_s.arg(QString::fromUtf8(track->title),
+                                                 QString::fromUtf8(track->artist), path));
+        }
+    }
+    if (!total)
+        return {};
+    if (total > missing.size())
+        missing.append(u"%1 more"_s.arg(total - missing.size()));
+    return u"Cannot restore database backup; media is missing or has the wrong size:\n%1"_s.arg(
+        missing.join(u'\n'));
+}
+
 QList<DatabasePlaylist> GpodDatabase::playlists() const {
     QList<DatabasePlaylist> result;
     if (!m_state)
@@ -487,8 +601,8 @@ TrackChange GpodDatabase::addTrack(const TrackInput &input) {
     if (const auto error = stageArtwork(db->device, track.get(), input.artworkFile);
         !error.isEmpty())
         return {0, {}, error};
-    if (const auto error =
-            copyNewMedia(track.get(), m_state->mount, m_state->music, input.mediaFile);
+    if (const auto error = copyNewMedia(track.get(), m_state->mount, m_state->music,
+                                        input.mediaFile, m_copyJournal);
         !error.isEmpty())
         return {0, {}, error};
     auto *attached = track.release();
@@ -516,8 +630,8 @@ TrackChange GpodDatabase::updateTrack(quint64 dbid, const TrackInput &input) {
         !error.isEmpty())
         return {0, {}, error};
     if (!input.mediaFile.isEmpty()) {
-        if (const auto error =
-                copyNewMedia(staged.get(), m_state->mount, m_state->music, input.mediaFile);
+        if (const auto error = copyNewMedia(staged.get(), m_state->mount, m_state->music,
+                                            input.mediaFile, m_copyJournal);
             !error.isEmpty())
             return {0, {}, error};
         adoptMedia(*track, *staged);
@@ -609,6 +723,10 @@ void GpodDatabase::close() {
     m_state.reset();
 }
 
+bool artworkExpected(const QList<DatabaseTrack> &tracks) {
+    return std::ranges::any_of(tracks, &DatabaseTrack::hasArtwork);
+}
+
 DeviceVerification verifyDevice(const QString &mountPoint, qsizetype expectedTrackCount) {
     DeviceVerification report{expectedTrackCount, 0, {}};
     GpodDatabase database;
@@ -629,7 +747,8 @@ DeviceVerification verifyDevice(const QString &mountPoint, qsizetype expectedTra
     if (!verifyHash58(dbPath, parseIdentity(readIdentityBytes(database.m_state->mount))))
         report.issues.append({DeviceIssueKind::Hash58, 0, dbPath});
     const auto artDir = QDir(database.m_state->mount).filePath(u"iPod_Control/Artwork"_s);
-    verifyArtworkFiles(artDir, report);
+    if (artworkExpected(tracks))
+        verifyArtworkFiles(artDir, report);
 
     for (auto *item = db->tracks; item; item = item->next) {
         auto *track = static_cast<Itdb_Track *>(item->data);

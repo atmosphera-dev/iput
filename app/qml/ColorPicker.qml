@@ -10,13 +10,19 @@ RowLayout {
     id: picker
     required property string part
     required property string title
-    required property App.Device device
+    required property App.DeviceHandle device
     required property string defaultName
     required property color defaultColor
     required property color value
-    signal picked(string hex)
     enabled: device?.settingsReady ?? false
     spacing: Theme.mediumGap
+
+    App.ColorSelection {
+        id: selection
+        device: picker.device
+        part: picker.part
+        enabled: picker.enabled
+    }
 
     component Swatch: AbstractButton {
         id: option
@@ -77,7 +83,7 @@ RowLayout {
         text: picker.defaultName
         material: "Default"
         sample: picker.defaultColor
-        onClicked: picker.picked(sample.toString())
+        onClicked: selection.pick(sample.toString())
     }
     Rectangle {
         Layout.fillHeight: true
@@ -93,13 +99,16 @@ RowLayout {
                 sample: modelData.hex
                 text: modelData.label
                 material: modelData.material
-                onClicked: picker.picked(modelData.hex)
+                onClicked: selection.pick(modelData.hex)
             }
         }
         App.ActionButton {
             Layout.leftMargin: Theme.rowPadding
             text: "More colors..."
-            onClicked: more.openForDevice()
+            onClicked: {
+                if (selection.begin())
+                    more.open()
+            }
         }
     }
     App.OverlayDialog {
@@ -107,24 +116,14 @@ RowLayout {
         title: picker.title
         footer: App.DialogActions { onRejected: more.reject() }
         modal: true
-        property var selection: null
-        readonly property bool currentSelection: !!selection && picker.enabled
-            && selection.owner === picker.device?.owner && selection.path === picker.device?.objectPath
-            && selection.device === picker.device && selection.part === picker.part
-
-        function openForDevice() {
-            const target = picker.device
-            if (target?.settingsReady) {
-                selection = { owner: target.owner, path: target.objectPath, device: target, part: picker.part }
-                open()
+        Connections {
+            target: selection
+            function onChanged() {
+                if (!selection.active && more.visible)
+                    more.close()
             }
         }
-
-        onCurrentSelectionChanged: {
-            if (!currentSelection && visible)
-                close()
-        }
-        onClosed: selection = null
+        onClosed: selection.discard()
         contentItem: ListView {
             id: options
             implicitWidth: Theme.nameWidth
@@ -142,7 +141,7 @@ RowLayout {
                 text: modelData.name
                 checkable: false
                 checked: Qt.color(modelData.hex) === picker.value
-                enabled: more.currentSelection
+                enabled: selection.active
                 keyboardCurrent: ListView.isCurrentItem && options.activeFocus
                 contentItem: RowLayout {
                     spacing: Theme.gap
@@ -156,11 +155,7 @@ RowLayout {
                     }
                     Text { Layout.fillWidth: true; text: choice.modelData.name; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
                 }
-                onClicked: {
-                    if (more.currentSelection)
-                        picker.picked(modelData.hex)
-                    more.close()
-                }
+                onClicked: selection.apply(modelData.hex)
             }
             Keys.onReturnPressed: (currentItem as App.ActionButton)?.click()
             Keys.onEnterPressed: (currentItem as App.ActionButton)?.click()
