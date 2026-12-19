@@ -291,12 +291,14 @@ Backup keys: `id` (s), `created` (x, Unix seconds), `initial` (b), `bytes` (t),
 are verified at connection preparation. Each Sync checks presence and size
 of all entries from that verified manifest; same-size content damage is only
 detected by full hash verification. Failure blocks Sync with `NeedsInitialBackup`.
+Restore reinstates iPut's sync records from the backup when present; older
+backups without those records clear the current records instead.
 
 Problem keys: `code` (s), `count` (u), `items` (as, staging IDs where applicable),
 `detail` (s). Planner codes: `MissingStagingFile`, `MissingDeviceTrack`,
 `MissingDeviceFile`, `NeedsConversion`, `NotEnoughDeviceSpace` and
 `DeviceIdentityMissing`. Plan problems last until the next plan. Prepare, Sync,
-and Restore failures last until that operation runs again.
+and Restore failures last until that operation runs again or a Restore succeeds.
 
 `UncertainStagingPath`, `UnreadableStagingItem` and `PlaylistEntrySkipped` last
 until the next staging scan. `UncertainStagingPath` is non-blocking and sets

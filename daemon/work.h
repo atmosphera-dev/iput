@@ -167,11 +167,16 @@ private:
     Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
     Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel,
                         core::BackupScope scope);
+    Result captureBackupState(core::BackupState &snapshot) const;
+    Result applyRestoreRecords(const std::optional<core::BackupState> &snapshot);
+    Result resumeRestore(const DeviceRequest &request, WorkResult &out,
+                         const std::atomic_bool &cancel);
     Result recoverPublication(const DeviceRequest &request, QString &notice);
     Result cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
                              QString &notice);
     Result completeRestoreJournal(const DeviceRequest &request, const MountHandle &mount,
-                                  QString &notice);
+                                  const std::optional<core::BackupState> &snapshot,
+                                  WorkResult &out);
     Result ensureStaging(const DeviceRequest &request);
     struct StagingScan {
         core::StagingSnapshot tracks;
@@ -230,6 +235,7 @@ std::optional<StageSelection> resolveStageSelection(const core::LibrarySnapshot 
                                                     core::ItemOutcomes *outcomes = nullptr);
 QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint);
 bool validBackupId(const QString &id);
+Result restoreJournalRemovalResult(const DurableSaveResult &saved, const QString &stateFile);
 bool hasVerifiedInitialBackup(const QString &id, const QString &verifiedId);
 bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype skipped);
 Result initialBackupGate(const QString &root, const QString &id, QString &verifiedId,

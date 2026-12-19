@@ -121,6 +121,12 @@ Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVari
 }
 
 namespace {
+const QStringList restoreStateKeys{u"PlaylistIds"_s, u"SyncedPlaylists"_s, u"LastSync"_s};
+
+bool verifiedRestorePending(const QJsonObject &state) {
+    return state.value(u"PendingRestore"_s).toObject().value(u"verified"_s).toBool();
+}
+
 PlaylistIds playlistIds(const QJsonObject &state) {
     PlaylistIds ids;
     const auto saved = state.value(u"PlaylistIds"_s).toObject();
@@ -803,6 +809,32 @@ Result DeviceWork::ensureStaging(const DeviceRequest &request) {
     return {};
 }
 
+Result DeviceWork::captureBackupState(BackupState &snapshot) const {
+    for (const auto &key : restoreStateKeys) {
+        if (m_state.value.contains(key))
+            snapshot.deviceState.insert(key, m_state.value.value(key));
+    }
+    const auto path = m_state.value.value(u"StagingPath"_s).toString();
+    if (path.isEmpty())
+        return {};
+    const StagingFolder staging(path);
+    QString error;
+    const auto device = staging.readDevice(&error);
+    if (!device)
+        return failed(error);
+    if (device->guid != m_guid)
+        return failed(u"Staging belongs to another iPod"_s);
+    const auto record = staging.readLastSync(&error);
+    if (!record)
+        return failed(error);
+    const auto mounts = staging.readLastSyncMounts(&error);
+    if (!mounts)
+        return failed(error);
+    snapshot.lastSync = *record;
+    snapshot.mounts = *mounts;
+    return {};
+}
+
 Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &cancel,
                           bool initial, QString *dest, const ReportBackup &report) {
     if (cancel.load())
@@ -826,6 +858,12 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
     const auto id = QDateTime::currentDateTimeUtc().toString(u"yyyyMMdd'T'hhmmsszzz"_s) +
                     (initial ? u"-initial"_s : QString());
     const auto path = QDir(root).filePath(id);
+    std::optional<BackupState> snapshot;
+    if (initial) {
+        snapshot.emplace();
+        if (const auto captured = captureBackupState(*snapshot); !captured.ok())
+            return captured;
+    }
     Result checked;
     const auto error = createInitialBackup(
         mount.path(), path, m_raw,
@@ -833,7 +871,7 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
             checked = cancel.load() ? cancelled() : checkMount(request);
             return checked.message;
         },
-        report);
+        report, snapshot);
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
@@ -892,6 +930,12 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     out.mountedIdentity = m_identity.hasFireWireGuid();
     if (out.explicitPrepare && !out.mountedIdentity)
         return {u"DeviceIdentityMissing"_s, u"Cannot verify the mounted iPod's identity"_s};
+    Result completion;
+    if (verifiedRestorePending(m_state.value)) {
+        completion = resumeRestore(request, out, cancel);
+        if (!completion.ok())
+            return completion;
+    }
     auto state = m_state.value;
     if (!m_identity.modelNumber.isEmpty()) {
         state.insert(u"ModelNumber"_s, m_identity.modelNumber);
@@ -953,9 +997,12 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         return result;
     if (!verified.ok())
         return verified;
-    return outcomeResult(out.imports, u"ImportSkipped"_s, 1, OutcomeDetailDestination::Problems,
-                         u"Imported %1 of %2 tracks"_s.arg(out.importedCount)
-                             .arg(out.importedCount + out.imports.skipped.size()));
+    auto resultWithImports =
+        outcomeResult(out.imports, u"ImportSkipped"_s, 1, OutcomeDetailDestination::Problems,
+                      u"Imported %1 of %2 tracks"_s.arg(out.importedCount)
+                          .arg(out.importedCount + out.imports.skipped.size()));
+    resultWithImports.message += completion.message;
+    return resultWithImports;
 }
 
 bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype skipped) {
@@ -1789,7 +1836,7 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &not
     auto state = m_state.value;
     state.remove(u"PendingPublication"_s);
     const auto saved = m_state.saveDurable(state);
-    return saved.ok() ? saved : failure(saved.message);
+    return saved.ok() ? Result{} : failure(saved.message);
 }
 
 Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
@@ -1890,11 +1937,17 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         if (!QDir().mkpath(root))
             return failed(u"Cannot create pre-sync backup directory"_s);
         const auto id = QDateTime::currentDateTimeUtc().toString(u"yyyyMMdd'T'hhmmsszzz"_s);
+        BackupState snapshot;
+        if (const auto captured = captureBackupState(snapshot); !captured.ok())
+            return captured;
         Result checked;
-        const auto error = createSmallBackup(mount.path(), QDir(root).filePath(id), [&] {
-            checked = cancel.load() ? cancelled() : checkMount(request);
-            return checked.message;
-        });
+        const auto error = createSmallBackup(
+            mount.path(), QDir(root).filePath(id),
+            [&] {
+                checked = cancel.load() ? cancelled() : checkMount(request);
+                return checked.message;
+            },
+            snapshot);
         if (!checked.ok())
             return checked;
         if (!error.isEmpty())
@@ -1938,7 +1991,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         const auto error = writeIdentityFiles(bound, m_raw, m_identity);
         return error.isEmpty() ? Result{} : failed(error);
     };
-    ops.journalRetired = [&](const QString &path) {
+    ops.journalRetired = [&](const QString &path) -> Result {
         if (path.isEmpty())
             return Result{};
         auto state = m_state.value;
@@ -1953,7 +2006,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         state.insert(u"Retired"_s, candidates);
         return m_state.saveDurable(state);
     };
-    ops.commitPublication = [&] {
+    ops.commitPublication = [&]() -> Result {
         if (const auto result = ops.mountGuard(); !result.ok())
             return result;
         if (!mount.flush())
@@ -2088,37 +2141,101 @@ Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_
         return result;
     if (cancel.load())
         return cancelled();
-    QString error;
-    // Never reuse potentially destructive DBID associations after restoring a different DB.
-    if (m_staging && !m_staging->writeLastSync({}, &error))
-        return failed(error);
-    m_undo.clear();
     auto state = m_state.value;
-    state.remove(u"Retired"_s);
-    state.remove(u"LastSync"_s);
-    state.remove(u"PlaylistIds"_s);
-    state.remove(u"SyncedPlaylists"_s);
     state.insert(u"PendingRestore"_s, QJsonObject{{u"backup"_s, request.argument},
                                                   {u"scope"_s, backupScopeName(scope)}});
     return m_state.saveDurable(state);
 }
 
+Result DeviceWork::applyRestoreRecords(const std::optional<BackupState> &snapshot) {
+    const BackupState records = snapshot.value_or(BackupState{});
+    const auto path = m_state.value.value(u"StagingPath"_s).toString();
+    if (!path.isEmpty()) {
+        StagingFolder store(path);
+        auto &staging = m_staging ? *m_staging : store;
+        QString error;
+        const auto device = staging.readDevice(&error);
+        if (!device)
+            return failed(error);
+        if (device->guid != m_guid)
+            return failed(u"Staging belongs to another iPod"_s);
+        if (!staging.replaceLastSync(records.lastSync, records.mounts, &error))
+            return failed(error);
+    } else if (!records.lastSync.isEmpty() || !records.mounts.isEmpty()) {
+        return failed(u"Staging is not ready"_s);
+    }
+    m_undo.clear();
+    auto state = m_state.value;
+    state.remove(u"Retired"_s);
+    for (const auto &key : restoreStateKeys) {
+        if (records.deviceState.contains(key))
+            state.insert(key, records.deviceState.value(key));
+        else
+            state.remove(key);
+    }
+    return m_state.saveDurable(state);
+}
+
+Result restoreJournalRemovalResult(const DurableSaveResult &saved, const QString &stateFile) {
+    if (saved.failure != DurableSaveFailure::Flush)
+        return saved;
+    qWarning().noquote() << stateFile << saved.message;
+    return {
+        {},
+        u" iPut could not confirm the last save to disk; it will check again when the iPod reconnects."_s};
+}
+
 Result DeviceWork::completeRestoreJournal(const DeviceRequest &request, const MountHandle &mount,
-                                          QString &notice) {
-    if (!m_state.value.contains(u"PendingPublication"_s) &&
-        !m_state.value.contains(u"PendingRestore"_s))
-        return {};
-    if (const auto cleaned = cleanCreatedMedia(request, mount, notice); !cleaned.ok())
+                                          const std::optional<BackupState> &snapshot,
+                                          WorkResult &out) {
+    if (const auto guarded = checkMount(request); !guarded.ok())
+        return guarded;
+    if (const auto applied = applyRestoreRecords(snapshot); !applied.ok())
+        return applied;
+    out.undoExpired = true;
+    if (const auto cleaned = cleanCreatedMedia(request, mount, out.publicationNotice);
+        !cleaned.ok())
         return cleaned;
     auto state = m_state.value;
     // Persist the pair together so an interrupted Restore never exposes only one marker.
     state.remove(u"PendingPublication"_s);
     state.remove(u"PendingRestore"_s);
-    return m_state.saveDurable(state);
+    return restoreJournalRemovalResult(m_state.saveDurable(state), m_paths.deviceState(m_guid));
+}
+
+Result DeviceWork::resumeRestore(const DeviceRequest &request, WorkResult &out,
+                                 const std::atomic_bool &cancel) {
+    const auto marker = m_state.value.value(u"PendingRestore"_s).toObject();
+    const auto id = marker.value(u"backup"_s).toString();
+    const auto cannotResume = [&](const QString &error) {
+        return failed(u"Cannot complete restored records from backup %1: %2"_s.arg(id, error));
+    };
+    if (!validBackupId(id))
+        return cannotResume(u"Invalid backup ID"_s);
+    if (!m_identity.hasFireWireGuid())
+        return {u"DeviceIdentityMissing"_s, u"Cannot verify the connected device's identity"_s};
+    if (const auto checked = checkMount(request, true); !checked.ok())
+        return checked;
+    const MountHandle mount(m_mount, m_mountId);
+    if (mount.path().isEmpty())
+        return {u"NotConnected"_s, u"Cannot bind restore to the iPod mount"_s};
+    std::optional<BackupState> snapshot;
+    BackupScope scope;
+    const auto error = verifyBackup(
+        QDir(m_paths.backups(m_guid)).filePath(id),
+        [&] { return cancel.load() ? cancelled().message : QString{}; }, &scope, &snapshot);
+    if (!error.isEmpty())
+        return cancel.load() ? cancelled() : cannotResume(error);
+    if (backupScopeName(scope) != marker.value(u"scope"_s).toString())
+        return cannotResume(u"Backup scope changed"_s);
+    out.databaseReadable = true;
+    return completeRestoreJournal(request, mount, snapshot, out);
 }
 
 Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel) {
+    if (verifiedRestorePending(m_state.value))
+        return resumeRestore(request, out, cancel);
     if (!validBackupId(request.argument))
         return {u"InvalidArgument"_s, u"Invalid backup ID"_s};
     if (!m_identity.hasFireWireGuid())
@@ -2157,6 +2274,7 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
         checked = checkMount(request);
         return checked.message;
     };
+    std::optional<BackupState> snapshot;
     const auto error = restoreBackup(
         path, mount.path(), guard,
         [&] {
@@ -2167,7 +2285,7 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
             checked = cancel.load() ? cancelled() : checkMount(request);
             return checked.message;
         },
-        fromFiles, scope);
+        fromFiles, scope, &snapshot);
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
@@ -2178,7 +2296,14 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
         return failed(u"Cannot flush restored filesystem"_s);
     if (const auto result = checkMount(request); !result.ok())
         return result;
-    return completeRestoreJournal(request, mount, out.publicationNotice);
+    auto state = m_state.value;
+    auto marker = state.value(u"PendingRestore"_s).toObject();
+    marker.insert(u"verified"_s, true);
+    state.insert(u"PendingRestore"_s, marker);
+    if (const auto marked = m_state.saveDurable(state); !marked.ok())
+        return marked;
+    out.databaseReadable = true;
+    return completeRestoreJournal(request, mount, snapshot, out);
 }
 
 Progress backupJobProgress(const BackupProgress &backup) {
@@ -2258,7 +2383,13 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         if (out.result.ok()) {
             const auto staging = ensureStaging(request);
             if (!staging.ok()) {
-                out.result = staging;
+                const auto message =
+                    u"Restored. iPut could not open the iPod folder: %1"_s.arg(staging.message);
+                out.result.message.prepend(message);
+                ItemOutcomes stagingProblems;
+                stagingProblems.skip({}, m_state.value.value(u"StagingPath"_s).toString(), {},
+                                     message);
+                out.problems.staging = outcomeRows(stagingProblems, u"UnreadableStagingItem"_s);
             } else {
                 const std::atomic_bool refreshCancel{false};
                 const auto refreshed = plan(request, out, refreshCancel, true);

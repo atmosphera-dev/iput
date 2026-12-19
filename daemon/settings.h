@@ -25,12 +25,17 @@ struct Paths {
     QString deviceState(const QString &guid) const;
 };
 
+enum class DurableSaveFailure { None, Replace, Flush };
+struct DurableSaveResult : Result {
+    DurableSaveFailure failure = DurableSaveFailure::None;
+};
+
 class Settings {
 public:
     explicit Settings(QString path);
     Result load();
     Result save(const QJsonObject &value);
-    Result saveDurable(const QJsonObject &value);
+    DurableSaveResult saveDurable(const QJsonObject &value);
     Result update(const QString &expected, const QString &patch,
                   const std::function<bool(const QJsonObject &)> &valid,
                   const std::function<QJsonObject(QJsonObject)> &normalize = {});

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "backup/backup.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -42,6 +45,8 @@ private slots:
     void initialBackupProgress();
     void restorePreservesOnDeviceIdentity();
     void corruptBackupCannotBeRestored();
+    void verifiesManifestSidecar();
+    void roundTripsSidecarWithUnsignedTrackId();
     void refusesPartialCollisionAndNestedBackup();
     void rejectsLinksAndRestorePathConflict();
     void guardedBackupIsNotPublishedAfterInterruption();
@@ -200,6 +205,72 @@ void BackupTest::corruptBackupCannotBeRestored() {
     QVERIFY(putFile(mount, db, "live"));
     QVERIFY(!restoreBackup(backup.path(), mount.path()).isEmpty());
     QCOMPARE(readFile(mount, db), QByteArray("live"));
+}
+
+void BackupTest::verifiesManifestSidecar() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    const QDir backup(temp.filePath(u"backup"_s));
+    const auto sidecar = u"iput-state.json"_s;
+    const auto manifest = u"manifest.json"_s;
+    QVERIFY(putFile(mount, db, "database"));
+    QCOMPARE(createInitialBackup(mount.path(), backup.path(), "raw"), QString{});
+    const auto addSidecar = [&](const QByteArray &bytes) {
+        auto saved = QJsonDocument::fromJson(readFile(backup, manifest)).object();
+        auto entries = saved.value(u"entries"_s).toObject();
+        entries.insert(sidecar,
+                       QString::fromLatin1(
+                           QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()));
+        saved.insert(u"entries"_s, entries);
+        return putFile(backup, sidecar, bytes) &&
+               putFile(backup, manifest, QJsonDocument(saved).toJson());
+    };
+    const QByteArray valid = R"({"format":1,"deviceState":{},"lastSync":{},"mounts":{}})";
+    QVERIFY(addSidecar(valid));
+    QCOMPARE(verifyBackup(backup.path()), QString{});
+    QCOMPARE(verifyInitialBackup(backup.path()), QString{});
+    QCOMPARE(restoreBackup(backup.path(), mount.path()), QString{});
+    QVERIFY(!mount.exists(sidecar));
+    QVERIFY(putFile(backup, sidecar, valid + ' '));
+    QVERIFY(!verifyBackup(backup.path()).isEmpty());
+    for (
+        const QByteArray invalid :
+        {QByteArray("not JSON"),
+         QByteArray(R"({"format":2,"deviceState":{},"lastSync":{},"mounts":{}})"),
+         QByteArray(
+             R"({"format":1,"deviceState":{},"lastSync":{"Music/A.mp3":{"dbid":"0","fingerprint":"ff"}},"mounts":{}})")}) {
+        QVERIFY(addSidecar(invalid));
+        const auto error = u"Backup backup has an unreadable iput-state.json"_s;
+        QCOMPARE(verifyBackup(backup.path()), error);
+        QCOMPARE(verifyInitialBackup(backup.path()), error);
+    }
+}
+
+void BackupTest::roundTripsSidecarWithUnsignedTrackId() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    const auto backup = temp.filePath(u"backup"_s);
+    const auto track = u"Music/song.mp3"_s;
+    const quint64 id = 11598758528483558779ull;
+    const BackupState state{
+        {{u"LastSync"_s, u"123"_s}}, {{track, {id, "\xab"}}}, {{u"Music"_s, true}}};
+    QVERIFY(putFile(mount, db, "old database"));
+    QCOMPARE(createSmallBackup(mount.path(), backup, {}, state), QString{});
+    QCOMPARE(verifyBackup(backup), QString{});
+    QVERIFY(putFile(mount, db, "new database"));
+    std::optional<BackupState> restored;
+    QCOMPARE(
+        restoreBackup(backup, mount.path(), {}, {}, {}, false, BackupScope::Database, &restored),
+        QString{});
+    QVERIFY(restored);
+    QCOMPARE(restored->deviceState, state.deviceState);
+    QCOMPARE(restored->lastSync.value(track).dbid, id);
+    QCOMPARE(restored->lastSync.value(track).fingerprint, QByteArray("\xab"));
+    QCOMPARE(restored->mounts, state.mounts);
+    QCOMPARE(readFile(mount, db), QByteArray("old database"));
+    QVERIFY(!mount.exists(u"iput-state.json"_s));
 }
 
 void BackupTest::refusesPartialCollisionAndNestedBackup() {

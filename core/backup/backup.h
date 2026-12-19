@@ -2,10 +2,12 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QMap>
 #include <QString>
 #include <functional>
 #include <optional>
+#include "model/sync_types.h"
 
 namespace iput::core {
 
@@ -22,17 +24,26 @@ struct BackupProgress {
 // Counters are per phase: reading the source, copying, or verifying the backup.
 using ReportBackup = std::function<void(const BackupProgress &)>;
 
+struct BackupState {
+    QJsonObject deviceState;
+    LastSyncRecord lastSync;
+    QMap<QString, bool> mounts;
+};
+
 // Empty string means success. Serialize these operations with sync on the same mount.
 QString createSmallBackup(const QString &mountPoint, const QString &dest,
-                          const BackupGuard &guard = {});
+                          const BackupGuard &guard = {},
+                          const std::optional<BackupState> &state = std::nullopt);
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended = {},
-                            const BackupGuard &guard = {}, const ReportBackup &progress = {});
+                            const BackupGuard &guard = {}, const ReportBackup &progress = {},
+                            const std::optional<BackupState> &state = std::nullopt);
 enum class BackupScope { Full, Database };
 std::optional<BackupScope> backupScope(const QString &directory);
 QString backupScopeName(BackupScope scope);
 QString verifyBackup(const QString &dest, const BackupGuard &guard = {},
-                     BackupScope *verifiedScope = nullptr);
+                     BackupScope *verifiedScope = nullptr,
+                     std::optional<BackupState> *state = nullptr);
 bool restoreSpaceSufficient(quint64 needed, quint64 available, quint64 replaced);
 using BackupSizes = QMap<QString, qint64>; // -1 denotes a directory.
 QString verifyInitialBackup(const QString &dest, const BackupGuard &guard = {},
@@ -47,6 +58,7 @@ QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
 QString restoreBackup(const QString &backup, const QString &mountPoint,
                       const BackupGuard &guard = {}, const BackupGuard &beginCommit = {},
                       const BackupGuard &preflight = {}, bool preserveIdentity = false,
-                      std::optional<BackupScope> requiredScope = std::nullopt);
+                      std::optional<BackupScope> requiredScope = std::nullopt,
+                      std::optional<BackupState> *state = nullptr);
 
 } // namespace iput::core

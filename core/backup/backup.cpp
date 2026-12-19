@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "backup/backup.h"
+#include "staging/media_kind.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -28,6 +29,50 @@ using Manifest = QMap<QString, QByteArray>; // Empty digest denotes a directory.
 const QString controlName = u"iPod_Control"_s;
 const QString manifestName = u"manifest.json"_s;
 const QString captureName = u"SysInfoExtended"_s;
+const QString stateName = u"iput-state.json"_s;
+
+QByteArray encodeBackupState(const BackupState &state) {
+    QJsonObject record, mounts;
+    for (auto it = state.lastSync.cbegin(); it != state.lastSync.cend(); ++it)
+        record.insert(it.key(), QJsonObject{{u"dbid"_s, QString::number(it->dbid)},
+                                            {u"fingerprint"_s,
+                                             QString::fromLatin1(it->fingerprint.toHex())}});
+    for (auto it = state.mounts.cbegin(); it != state.mounts.cend(); ++it)
+        mounts.insert(it.key(), int(it.value()));
+    return QJsonDocument(QJsonObject{{u"format"_s, 1},
+                                     {u"deviceState"_s, state.deviceState},
+                                     {u"lastSync"_s, record},
+                                     {u"mounts"_s, mounts}})
+        .toJson(QJsonDocument::Compact);
+}
+
+std::optional<BackupState> decodeBackupState(const QByteArray &bytes) {
+    const auto object = QJsonDocument::fromJson(bytes).object();
+    if (object.value(u"format"_s).toInt() != 1 || !object.value(u"deviceState"_s).isObject() ||
+        !object.value(u"lastSync"_s).isObject() || !object.value(u"mounts"_s).isObject())
+        return std::nullopt;
+    BackupState state{.deviceState = object.value(u"deviceState"_s).toObject()};
+    const auto record = object.value(u"lastSync"_s).toObject();
+    for (auto it = record.begin(); it != record.end(); ++it) {
+        const auto row = it.value().toObject();
+        bool ok = false;
+        const auto dbid = row.value(u"dbid"_s).toString().toULongLong(&ok);
+        const auto hex = row.value(u"fingerprint"_s).toString().toLatin1();
+        const auto fingerprint = QByteArray::fromHex(hex);
+        if (!ok || !dbid || !mediaKindForStagingPath(it.key()) ||
+            !row.value(u"fingerprint"_s).isString() || fingerprint.toHex() != hex)
+            return std::nullopt;
+        state.lastSync.insert(it.key(), {dbid, fingerprint});
+    }
+    const auto mounts = object.value(u"mounts"_s).toObject();
+    for (auto it = mounts.begin(); it != mounts.end(); ++it) {
+        const int flag = it.value().toInt(-1);
+        if (flag != 0 && flag != 1)
+            return std::nullopt;
+        state.mounts.insert(it.key(), flag == 1);
+    }
+    return state;
+}
 
 QString check(const BackupGuard &guard) {
     return guard ? guard() : QString{};
@@ -96,7 +141,7 @@ public:
     explicit BackupReporter(const ReportBackup &report) : m_report(report) {}
 
     void start(const QString &phase, const QString &root, const Inventory &files, Scope scope,
-               std::optional<quint64> captureSize = std::nullopt) {
+               const QList<quint64> &extraSizes = {}) {
         if (!m_report)
             return;
         m_progress = {};
@@ -108,9 +153,9 @@ public:
                 m_progress.bytesTotal += QFileInfo(dir.filePath(it.key())).size();
             }
         }
-        if (captureSize) {
+        for (const auto size : extraSizes) {
             ++m_progress.itemsTotal;
-            m_progress.bytesTotal += *captureSize;
+            m_progress.bytesTotal += size;
         }
         publish();
     }
@@ -296,7 +341,8 @@ QJsonObject manifestObject(const Manifest &manifest) {
 }
 
 QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
-                     const BackupGuard &guard, const ReportBackup &report = {}) {
+                     const BackupGuard &guard, const ReportBackup &report = {},
+                     std::optional<BackupState> *state = nullptr) {
     const QFileInfo root(dest);
     const QFileInfo manifestInfo(QDir(dest).filePath(manifestName));
     QFile file(manifestInfo.filePath());
@@ -316,9 +362,15 @@ QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
     const bool hasCapture = capture.exists() || capture.isSymLink();
     if (hasCapture && (scope != Scope::Initial || capture.isSymLink() || !capture.isFile()))
         return u"Unexpected probe capture in %1"_s.arg(dest);
+    const QFileInfo sidecar(QDir(dest).filePath(stateName));
+    const bool hasSidecar = sidecar.exists() || sidecar.isSymLink();
+    QList<quint64> extras;
+    if (hasCapture)
+        extras.append(capture.size());
+    if (hasSidecar)
+        extras.append(sidecar.size());
     BackupReporter progress(report);
-    progress.start(u"verify"_s, dest, all, scope,
-                   hasCapture ? std::optional<quint64>(capture.size()) : std::nullopt);
+    progress.start(u"verify"_s, dest, all, scope, extras);
     if (const auto error =
             makeManifest(dest, all, scope, manifest, guard, report ? &progress : nullptr);
         !error.isEmpty())
@@ -331,18 +383,40 @@ QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
         manifest.insert(captureName, digest);
         progress.endItem();
     }
+    std::optional<BackupState> snapshot;
+    if (hasSidecar) {
+        if (const auto error = check(guard); !error.isEmpty())
+            return error;
+        progress.beginItem(stateName);
+        QFile stateFile(sidecar.filePath());
+        if (!sidecar.isSymLink() && sidecar.isFile() && stateFile.open(QIODevice::ReadOnly)) {
+            const auto bytes = stateFile.readAll();
+            if (stateFile.error() == QFileDevice::NoError)
+                snapshot = decodeBackupState(bytes);
+            manifest.insert(stateName,
+                            QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+            progress.advance(bytes.size());
+        }
+        if (!snapshot)
+            return u"Backup %1 has an unreadable iput-state.json"_s.arg(root.fileName());
+        progress.endItem();
+    }
     for (auto it = all.cbegin(); it != all.cend(); ++it) {
         if (!it.value() && !manifest.contains(it.key()))
             return u"File outside the backup scope: %1"_s.arg(it.key());
     }
-    return saved.value(u"entries"_s).toObject() == manifestObject(manifest)
-               ? QString{}
-               : u"Backup paths or SHA-256 digests do not match in %1"_s.arg(dest);
+    if (saved.value(u"entries"_s).toObject() != manifestObject(manifest))
+        return u"Backup paths or SHA-256 digests do not match in %1"_s.arg(dest);
+    if (const auto error = check(guard); !error.isEmpty())
+        return error;
+    if (state)
+        *state = std::move(snapshot);
+    return {};
 }
 
 QString createBackup(const QString &mountPoint, const QString &dest, Scope scope,
-                     const QByteArray &raw, const BackupGuard &guard,
-                     const ReportBackup &report = {}) {
+                     const QByteArray &raw, const BackupGuard &guard, const ReportBackup &report,
+                     const std::optional<BackupState> &state) {
     if (!QDir::isAbsolutePath(mountPoint) || !QDir::isAbsolutePath(dest) ||
         mountPoint.contains(u'\0') || dest.contains(u'\0'))
         return u"Backup requires absolute mount and destination paths"_s;
@@ -371,21 +445,29 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
         return error;
     if (!QDir().mkdir(partial))
         return u"Cannot create new backup workspace: %1"_s.arg(partial);
-    progress.start(u"copy"_s, mountPoint, all, scope,
-                   raw.isEmpty() ? std::nullopt : std::optional<quint64>(raw.size()));
+    QMap<QString, QByteArray> extraFiles;
+    if (!raw.isEmpty())
+        extraFiles.insert(captureName, raw);
+    if (state)
+        extraFiles.insert(stateName, encodeBackupState(*state));
+    QList<quint64> extraSizes;
+    for (const auto &bytes : std::as_const(extraFiles))
+        extraSizes.append(bytes.size());
+    progress.start(u"copy"_s, mountPoint, all, scope, extraSizes);
     QString error =
         copyManifest(mountPoint, partial, manifest, guard, {}, report ? &progress : nullptr);
     if (error.isEmpty())
         error = check(guard);
-    if (error.isEmpty() && !raw.isEmpty()) {
-        progress.beginItem(captureName);
-        error = writeBytes(QDir(partial).filePath(captureName), raw);
-        if (error.isEmpty()) {
-            progress.advance(raw.size());
-            progress.endItem();
-        }
-        const auto digest = QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex();
-        manifest.insert(captureName, digest);
+    for (auto it = extraFiles.cbegin(); error.isEmpty() && it != extraFiles.cend(); ++it) {
+        progress.beginItem(it.key());
+        error = writeBytes(QDir(partial).filePath(it.key()), it.value());
+        if (!error.isEmpty())
+            break;
+        progress.advance(it.value().size());
+        progress.endItem();
+        manifest.insert(it.key(),
+                        QCryptographicHash::hash(it.value(), QCryptographicHash::Sha256).toHex());
+        error = check(guard);
     }
     if (error.isEmpty())
         error = check(guard);
@@ -446,15 +528,16 @@ QString removeExtras(const QString &mount, const Inventory &present, Scope scope
 
 } // namespace
 
-QString createSmallBackup(const QString &mountPoint, const QString &dest,
-                          const BackupGuard &guard) {
-    return createBackup(mountPoint, dest, Scope::Small, {}, guard);
+QString createSmallBackup(const QString &mountPoint, const QString &dest, const BackupGuard &guard,
+                          const std::optional<BackupState> &state) {
+    return createBackup(mountPoint, dest, Scope::Small, {}, guard, {}, state);
 }
 
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended, const BackupGuard &guard,
-                            const ReportBackup &progress) {
-    return createBackup(mountPoint, dest, Scope::Initial, rawSysInfoExtended, guard, progress);
+                            const ReportBackup &progress, const std::optional<BackupState> &state) {
+    return createBackup(mountPoint, dest, Scope::Initial, rawSysInfoExtended, guard, progress,
+                        state);
 }
 
 std::optional<BackupScope> backupScope(const QString &directory) {
@@ -477,10 +560,11 @@ QString backupScopeName(BackupScope scope) {
     return scope == BackupScope::Full ? u"full"_s : u"database"_s;
 }
 
-QString verifyBackup(const QString &dest, const BackupGuard &guard, BackupScope *verifiedScope) {
+QString verifyBackup(const QString &dest, const BackupGuard &guard, BackupScope *verifiedScope,
+                     std::optional<BackupState> *state) {
     Scope scope;
     Manifest manifest;
-    const auto error = loadVerified(dest, scope, manifest, guard);
+    const auto error = loadVerified(dest, scope, manifest, guard, {}, state);
     if (error.isEmpty() && verifiedScope)
         *verifiedScope = scope == Scope::Initial ? BackupScope::Full : BackupScope::Database;
     return error;
@@ -526,7 +610,8 @@ bool restoreSpaceSufficient(quint64 needed, quint64 available, quint64 replaced)
 
 QString restoreBackup(const QString &backup, const QString &mountPoint, const BackupGuard &guard,
                       const BackupGuard &beginCommit, const BackupGuard &preflight,
-                      bool preserveIdentity, std::optional<BackupScope> requiredScope) {
+                      bool preserveIdentity, std::optional<BackupScope> requiredScope,
+                      std::optional<BackupState> *state) {
     if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0'))
         return u"Restore requires an absolute mount path"_s;
     const auto mount = QFileInfo(mountPoint).canonicalFilePath();
@@ -535,12 +620,15 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
         return u"Restore requires a backup separate from the mounted device"_s;
     Scope scope;
     Manifest expected;
-    if (const auto error = loadVerified(backup, scope, expected, preflight); !error.isEmpty())
+    std::optional<BackupState> snapshot;
+    if (const auto error = loadVerified(backup, scope, expected, preflight, {}, &snapshot);
+        !error.isEmpty())
         return error;
     if (requiredScope &&
         *requiredScope != (scope == Scope::Initial ? BackupScope::Full : BackupScope::Database))
         return u"Backup scope changed before restore"_s;
     expected.remove(captureName);
+    expected.remove(stateName);
 
     Inventory present;
     if (const auto error = scanControl(mountPoint, present, guard); !error.isEmpty())
@@ -588,7 +676,11 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
     if (const auto error = makeManifest(mountPoint, restored, scope, actual, guard);
         !error.isEmpty())
         return error;
-    return actual == expected ? QString{} : u"Restored device does not match backup"_s;
+    if (actual != expected)
+        return u"Restored device does not match backup"_s;
+    if (state)
+        *state = std::move(snapshot);
+    return {};
 }
 
 } // namespace iput::core

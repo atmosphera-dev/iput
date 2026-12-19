@@ -124,6 +124,29 @@ private slots:
         QVERIFY(reopened.readLastSync()->isEmpty());
     }
 
+    void restoreReplacesLastSyncAndMountFlags() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        StagingFolder stage(dir.path());
+        QVERIFY(stage.initialize(device));
+        QVERIFY(stage.writeLastSync({{u"Music/new.mp3"_s, {23, "new"}}}, nullptr,
+                                    {{u"Music"_s, true}, {u"Music Videos"_s, true}}));
+        const auto path = u"Music/old.mp3"_s;
+        const LastSyncRecord records{{path, {11598758528483558779ull, "old"}}};
+        const TypedFolderMounts mounts{{u"Music Videos"_s, false}};
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(stage.replaceLastSync(records, mounts));
+            QCOMPARE(*stage.readLastSyncMounts(), mounts);
+            const auto restored = stage.readLastSync();
+            QVERIFY(restored && restored->size() == 1);
+            QCOMPARE(restored->value(path).dbid, records.value(path).dbid);
+            QCOMPARE(restored->value(path).fingerprint, records.value(path).fingerprint);
+        }
+        QVERIFY(stage.replaceLastSync({}, {}));
+        QVERIFY(stage.readLastSync()->isEmpty());
+        QVERIFY(stage.readLastSyncMounts()->isEmpty());
+    }
+
     void scanAndPlaylists() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

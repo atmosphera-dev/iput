@@ -83,6 +83,9 @@ public:
     std::optional<LastSyncRecord> readLastSync(QString *error = nullptr) const;
     bool writeLastSync(const LastSyncRecord &record, QString *error = nullptr,
                        const TypedFolderMounts &observedMounts = {});
+    std::optional<TypedFolderMounts> readLastSyncMounts(QString *error = nullptr) const;
+    bool replaceLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
+                         QString *error = nullptr);
     std::optional<StagingSnapshot> scan(QString *error = nullptr, const ReportScan &progress = {},
                                         ItemOutcomes *outcomes = nullptr,
                                         StagingCoverage *coverage = nullptr) const;
@@ -116,6 +119,8 @@ public:
                                              bool sourceIsBackup, QString *error = nullptr) const;
 
 private:
+    bool storeLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
+                       bool replaceMounts, QString *error);
     std::optional<StagedItemChange> rewriteStagedItem(const QString &relativePath,
                                                       const ArtistAliases &aliases,
                                                       const StagedItemEdits *edits,

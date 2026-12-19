@@ -24,6 +24,7 @@ private slots:
     void browsesCachedRowsDuringBackgroundWork();
     void detachClearsBattery();
     void problemsSurviveUnrelatedJobs();
+    void successfulRestoreSupersedesJobFailures();
     void recoveryMatchesProblemCategories();
     void prepareRecoveryOnMockDevice_data();
     void prepareRecoveryOnMockDevice();
@@ -54,6 +55,29 @@ void DeviceQueueTest::problemsSurviveUnrelatedJobs() {
     QCOMPARE(device.property("Problems").value<Rows>(), failure);
     device.jobFinished(Operation::Prepare, {}, &job, true, false);
     QVERIFY(device.property("Problems").value<Rows>().isEmpty());
+}
+
+void DeviceQueueTest::successfulRestoreSupersedesJobFailures() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    DeviceCallbacks callbacks;
+    callbacks.finishJob = [](JobObject *, const Result &) {};
+    const QDBusConnection bus(u"restore-problems"_s);
+    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+    JobObject job(bus, 1, u"restore"_s, device.path(), [] {}, nullptr);
+    const Rows unrelated{{{u"code"_s, u"PlaylistEntrySkipped"_s}}};
+    WorkResult refresh;
+    refresh.problems.staging = unrelated;
+    device.jobFinished(Operation::Refresh, refresh, &job, true, false);
+    for (const auto op : {Operation::Prepare, Operation::Sync, Operation::Restore}) {
+        WorkResult failed;
+        failed.result = {u"Failed"_s, u"Job failed"_s};
+        device.jobFinished(op, failed, &job, true, false);
+    }
+    QCOMPARE(device.property("Problems").value<Rows>().size(), 4);
+    device.jobFinished(Operation::Restore, {}, &job, true, false);
+    QCOMPARE(device.property("Problems").value<Rows>(), unrelated);
 }
 
 void DeviceQueueTest::recoveryMatchesProblemCategories() {

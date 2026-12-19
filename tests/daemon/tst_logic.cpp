@@ -49,6 +49,7 @@ private slots:
     void mountBinding();
     void activationError();
     void initialBackupVerification();
+    void restoreJournalRemovalOutcomes();
     void libraryRemovalCanRetryAfterSettingsCommit();
     void libraryFolderVisibleBeforeScan();
     void idle();
@@ -69,6 +70,24 @@ private slots:
     void localMediaPreview();
     void offlineRemovalSummary();
 };
+
+void LogicTest::restoreJournalRemovalOutcomes() {
+    const auto path = u"/device-state.json"_s;
+    const auto success = restoreJournalRemovalResult({}, path);
+    QVERIFY(success.ok());
+    QVERIFY(success.message.isEmpty());
+    const auto replace = restoreJournalRemovalResult(
+        {{u"Failed"_s, u"Cannot replace"_s}, DurableSaveFailure::Replace}, path);
+    QVERIFY(!replace.ok());
+    QCOMPARE(replace.message, u"Cannot replace"_s);
+    QTest::ignoreMessage(QtWarningMsg, "/device-state.json Cannot flush");
+    const auto flush = restoreJournalRemovalResult(
+        {{u"Failed"_s, u"Cannot flush"_s}, DurableSaveFailure::Flush}, path);
+    QVERIFY(flush.ok());
+    QCOMPARE(
+        flush.message,
+        u" iPut could not confirm the last save to disk; it will check again when the iPod reconnects."_s);
+}
 
 void LogicTest::localMediaPreview() {
     const QTemporaryDir scratch;

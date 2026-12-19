@@ -106,16 +106,19 @@ Result Settings::save(const QJsonObject &next) {
     return {};
 }
 
-Result Settings::saveDurable(const QJsonObject &next) {
+DurableSaveResult Settings::saveDurable(const QJsonObject &next) {
     if (const auto saved = save(next); !saved.ok())
-        return saved;
+        return {saved, DurableSaveFailure::Replace};
     const auto directory = QFile::encodeName(QFileInfo(m_path).absolutePath());
     const int fd = ::open(directory.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0)
-        return {u"Failed"_s, u"Cannot open device state directory for flushing"_s};
+        return {{u"Failed"_s, u"Cannot open device state directory for flushing"_s},
+                DurableSaveFailure::Flush};
     const bool synced = ::syncfs(fd) == 0;
     ::close(fd);
-    return synced ? Result{} : Result{u"Failed"_s, u"Cannot flush device state journal"_s};
+    if (!synced)
+        return {{u"Failed"_s, u"Cannot flush device state journal"_s}, DurableSaveFailure::Flush};
+    return {};
 }
 
 Result Settings::update(const QString &expected, const QString &patch,

@@ -538,11 +538,22 @@ std::optional<LastSyncRecord> StagingFolder::readLastSync(QString *error) const 
 
 bool StagingFolder::writeLastSync(const LastSyncRecord &record, QString *error,
                                   const TypedFolderMounts &observedMounts) {
+    return storeLastSync(record, observedMounts, false, error);
+}
+
+bool StagingFolder::replaceLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
+                                    QString *error) {
+    return storeLastSync(record, mounts, true, error);
+}
+
+bool StagingFolder::storeLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
+                                  bool replaceMounts, QString *error) {
     if (!readDevice(error))
         return false;
     const SqliteStore db(statePath(m_root));
     if (!db.isOpen() || !db.exec(stateSchema) || !db.exec(mountSchema) ||
-        !db.exec("BEGIN IMMEDIATE") || !db.exec("DELETE FROM last_sync"))
+        !db.exec("BEGIN IMMEDIATE") || !db.exec("DELETE FROM last_sync") ||
+        (replaceMounts && !db.exec("DELETE FROM last_sync_mounts")))
         return fail(error, db.error());
     for (auto it = record.cbegin(); it != record.cend(); ++it) {
         if (!mediaKindForStagingPath(it.key()) || it->dbid == 0)
@@ -554,7 +565,7 @@ bool StagingFolder::writeLastSync(const LastSyncRecord &record, QString *error,
             sqlite3_step(stmt.get()) != SQLITE_DONE)
             return fail(error, db.error());
     }
-    for (auto it = observedMounts.cbegin(); it != observedMounts.cend(); ++it) {
+    for (auto it = mounts.cbegin(); it != mounts.cend(); ++it) {
         auto stmt = db.prepare("INSERT OR REPLACE INTO last_sync_mounts VALUES (?, ?)");
         if (!stmt || !SqliteStore::bind(stmt.get(), 1, it.key()) ||
             sqlite3_bind_int(stmt.get(), 2, it.value()) != SQLITE_OK ||
@@ -575,8 +586,12 @@ struct StagingScanEntry {
     MediaKind kind;
 };
 
-std::optional<TypedFolderMounts> readSyncMounts(const QString &root, QString *error) {
-    const SqliteStore db(statePath(root));
+} // namespace
+
+std::optional<TypedFolderMounts> StagingFolder::readLastSyncMounts(QString *error) const {
+    if (!readDevice(error))
+        return std::nullopt;
+    const SqliteStore db(statePath(m_root));
     if (!db.isOpen() || !db.exec(mountSchema)) {
         fail(error, db.error());
         return std::nullopt;
@@ -591,6 +606,8 @@ std::optional<TypedFolderMounts> readSyncMounts(const QString &root, QString *er
     fail(error, db.error());
     return std::nullopt;
 }
+
+namespace {
 
 std::optional<dev_t> filesystemDevice(const QString &path, std::error_code &error) {
     struct stat info{};
@@ -677,7 +694,7 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     const auto record = readLastSync(error);
     if (!record)
         return std::nullopt;
-    const auto mounts = readSyncMounts(m_root, error);
+    const auto mounts = readLastSyncMounts(error);
     if (!mounts)
         return std::nullopt;
     StagingCoverage observed;
