@@ -247,6 +247,8 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     case ScanLibrary:
         return items(u"Scanning %1"_s.arg(progress.folderName)) +
                (shortForm ? QString() : u"..."_s);
+    case UpdateLibrary:
+        return items(u"Updating library"_s);
     case None:
         return {};
     }

@@ -785,9 +785,10 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     StagingSnapshot result;
     ScanProgress progress{0, quint32(entries.size()), {}};
     for (const auto &[file, relative, kind] : entries) {
-        if (report) {
-            progress.currentItem = file.fileName();
-            report(progress);
+        progress.currentItem = file.fileName();
+        if (process.cancelled() || (report && !report(progress))) {
+            fail(error, u"Staging scan cancelled"_s);
+            return std::nullopt;
         }
         const auto path = file.filePath();
         const auto hash = sha256File(path);
@@ -816,9 +817,10 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     }
     if (coverage)
         *coverage = std::move(observed);
-    if (report) {
-        progress.currentItem.clear();
-        report(progress);
+    progress.currentItem.clear();
+    if (process.cancelled() || (report && !report(progress))) {
+        fail(error, u"Staging scan cancelled"_s);
+        return std::nullopt;
     }
     return result;
 }

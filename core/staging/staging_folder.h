@@ -45,7 +45,7 @@ struct ScanProgress {
     quint32 itemsDone = 0, itemsTotal = 0;
     QString currentItem;
 };
-using ReportScan = std::function<void(const ScanProgress &)>;
+using ReportScan = std::function<bool(const ScanProgress &)>;
 
 using TypedFolderMounts = QMap<QString, bool>;
 

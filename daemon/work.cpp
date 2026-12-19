@@ -725,6 +725,10 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                 out.result = cancel.load() ? cancelled() : failed(error);
         }
     }
+    if (scan && cancel.load()) {
+        out.result = cancelled();
+        return out;
+    }
     const auto snapshot = index.snapshot(&error);
     if (!snapshot) {
         if (out.result.ok())
@@ -732,22 +736,48 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
         return out;
     }
     QMap<QString, QVariantMap> byPath;
+    uint done = 0;
+    const uint total = uint(snapshot->items.size() + snapshot->playlists.size());
+    const auto reportPublication = [&](const QString &current) {
+        if (scan && report) {
+            Progress progress{current, done, total};
+            progress.phase = BackgroundPhase::UpdateLibrary;
+            report(progress);
+        }
+        if (cancel.load()) {
+            out.result = cancelled();
+            return false;
+        }
+        return true;
+    };
+    if (!reportPublication({}))
+        return out;
     for (const auto &item : snapshot->items) {
-        if (item.kind == LibraryKind::Movie)
-            continue;
-        auto tags = item.tags;
-        tags.kind = item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
-        const auto artwork =
-            item.available
-                ? trackThumbnail(paths, item.path, tags.kind,
-                                 readTags(item.path).value_or(ReadTagsResult{}).cover, process)
-                : QString();
-        const auto row = libraryTrackRow(item, artwork, process);
-        out.tracks.append(row);
-        byPath.insert(item.path, row);
+        if (item.kind != LibraryKind::Movie) {
+            const auto kind =
+                item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
+            const auto artwork =
+                item.available
+                    ? trackThumbnail(paths, item.path, kind,
+                                     readTags(item.path).value_or(ReadTagsResult{}).cover, process)
+                    : QString();
+            const auto row = libraryTrackRow(item, artwork, process);
+            out.tracks.append(row);
+            byPath.insert(item.path, row);
+        }
+        ++done;
+        if (!reportPublication(item.tags.title))
+            return out;
     }
     out.folders = libraryFolderRows(*snapshot);
-    out.playlists = playlistRows(snapshot->playlists, byPath, QDir(), true);
+    for (const auto &playlist : snapshot->playlists) {
+        out.playlists.append(playlistRows({playlist}, byPath, QDir(), true));
+        ++done;
+        if (!reportPublication(QFileInfo(playlist.path).completeBaseName()))
+            return out;
+    }
+    if (!reportPublication({}))
+        return out;
     out.properties.insert(u"LibraryProblems"_s, QVariant::fromValue(outcomeRows(
                                                     snapshot->outcomes, u"LibraryScanSkipped"_s)));
     if (out.result.ok() && !out.librarySkips.isEmpty())
@@ -1006,7 +1036,11 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         return result;
     const auto result = plan(
         request, out, cancel, verified.ok(), out.firstConnect && verified.ok() ? source : QString(),
-        [&report](const ScanProgress &p) { report(stagingJobProgress(p)); }, report);
+        [&report, &cancel](const ScanProgress &p) {
+            report(stagingJobProgress(p));
+            return !cancel.load();
+        },
+        report);
     if (!result.ok())
         return result;
     if (!verified.ok())
@@ -1567,10 +1601,12 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     if (const auto result = ensureStaging(request); !result.ok())
         return result;
     const auto operation = request.operation;
-    const ReportScan scanProgress =
-        operation == Operation::Refresh
-            ? ReportScan([&report](const ScanProgress &p) { report(stagingJobProgress(p)); })
-            : ReportScan{};
+    const auto refresh = operation == Operation::Refresh;
+    const ReportScan scanProgress = refresh ? ReportScan([&](const ScanProgress &p) {
+        report(stagingJobProgress(p));
+        return !cancel.load();
+    })
+                                            : ReportScan{};
     QString error;
     Result result;
     const LibraryIndex index(m_paths.library(), {}, {&cancel});
@@ -1586,21 +1622,29 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         }
         QMap<QString, QUuid> tokens;
         for (const auto &id : unique) {
+            if (cancel.load()) {
+                result = {u"Cancelled"_s,
+                          u"Cancelled after moving %1 item(s) to Trash"_s.arg(tokens.size())};
+                break;
+            }
             const auto token = m_staging->unstage(id, &error);
             if (!token) {
                 result = failed(error);
                 break;
             }
             tokens.insert(id, *token);
+            ++out.processedCount;
+            if (report)
+                report({id, uint(tokens.size()), uint(unique.size())});
         }
-        if (!result.ok()) {
+        if (!result.ok() && result.code != u"Cancelled"_s) {
             for (auto it = tokens.end(); it != tokens.begin();) {
                 --it;
                 QString rollback;
                 if (!m_staging->undoUnstage(*it, &rollback))
                     result.message += u"; file remains in Trash: "_s + rollback;
             }
-        } else {
+        } else if (!tokens.isEmpty()) {
             out.undo = QUuid::createUuid().toString(QUuid::WithoutBraces);
             m_undo.append({out.undo, tokens});
         }
@@ -1656,7 +1700,8 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     // Do not import in response to a local edit. In particular, undo stays valid until sync.
     if (checkMount(request).ok()) {
         const std::atomic_bool refreshCancel{false};
-        const auto refreshed = plan(request, out, refreshCancel, false, {}, scanProgress);
+        const auto refreshed =
+            plan(request, out, refresh ? cancel : refreshCancel, false, {}, scanProgress);
         if (operation == Operation::Unstage && result.ok() && !refreshed.ok()) {
             qWarning().noquote() << refreshed.message;
             return result; // The move completed; the client must receive the undo token.
@@ -1664,13 +1709,13 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         return result.ok() ? refreshed : result;
     }
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    auto scan = scanStaging(out, error, scanProgress);
+    auto scan = scanStaging(out, error, scanProgress, false, {refresh ? &cancel : nullptr});
     if (!scan) {
         if (operation == Operation::Unstage && result.ok()) {
             qWarning().noquote() << error;
             return result;
         }
-        return result.ok() ? failed(error) : result;
+        return result.ok() ? (refresh && cancel.load() ? cancelled() : failed(error)) : result;
     }
     m_snapshot = std::move(scan->tracks);
     const auto previous = m_staging->readLastSync(&error);
@@ -1682,7 +1727,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         return result.ok() ? failed(error) : result;
     }
     m_previous = *previous;
-    const auto refreshed = readStaging(out, *scan);
+    const auto refreshed = readStaging(out, *scan, {refresh ? &cancel : nullptr});
     if (operation == Operation::Unstage && result.ok() && !refreshed.ok()) {
         qWarning().noquote() << refreshed.message;
         return result;

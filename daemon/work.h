@@ -23,6 +23,7 @@ enum class BackgroundPhase {
     VerifyBackup,
     ScanStaging,
     ScanLibrary,
+    UpdateLibrary,
     ImportDevice
 };
 

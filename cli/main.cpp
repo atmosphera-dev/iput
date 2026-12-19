@@ -226,7 +226,7 @@ JobResult followJob(ServiceConnection &service, Start start, bool printUndo = fa
         out << jobCompletionLine(path, result) << '\n';
     else
         QTextStream(stderr) << jobErrorLine(path, result) << '\n';
-    if (printUndo && outcome.state == u"done" && !outcome.undoToken.isEmpty())
+    if (printUndo && !outcome.undoToken.isEmpty())
         writeTsvRow(out, {u"undo-token", outcome.undoToken});
     return result;
 }

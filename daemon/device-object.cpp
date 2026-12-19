@@ -589,8 +589,8 @@ void DeviceObject::startJob(QueuedJob queued) {
         publishDisplay();
     }
     submit(req, object, [this, live = req.live, op, object, automatic, title](WorkResult out) {
-        if (op == Operation::Unstage && out.result.ok()) {
-            m_removedTitle = title;
+        if (op == Operation::Unstage && !out.undo.isEmpty()) {
+            m_removedTitle = out.result.ok() ? title : u"%1 item(s)"_s.arg(out.processedCount);
             m_undoToken = out.undo;
             object->setUndoToken(out.undo);
         }

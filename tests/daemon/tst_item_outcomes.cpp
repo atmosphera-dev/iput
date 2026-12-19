@@ -46,6 +46,88 @@ class ItemOutcomesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void cancelRefreshAndTrashAtBoundaries() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const QDir root(paths.staging);
+        StagingFolder stage(root.path());
+        QVERIFY(stage.initialize({guid, {}, {}}));
+        QVERIFY(root.mkpath(u"Music"_s));
+        const QStringList ids{u"Music/One.mp3"_s, u"Music/Two.mp3"_s};
+        for (const auto &id : ids)
+            QVERIFY(song(root.filePath(id), id, 300));
+        QVERIFY(Settings(paths.deviceState(guid)).save({{u"StagingPath"_s, root.path()}}).ok());
+        DeviceWork worker(paths, guid);
+        std::atomic_bool cancel{false};
+        QList<uint> ticks;
+        const auto refresh = worker.run({Operation::Refresh}, cancel, [&](const Progress &p) {
+            if (p.phase == BackgroundPhase::ScanStaging) {
+                ticks.append(p.done);
+                if (p.done == 1)
+                    cancel.store(true);
+            }
+        });
+        QCOMPARE(ticks, QList<uint>({0u, 1u}));
+        QCOMPARE(refresh.result.code, u"Cancelled"_s);
+        QVERIFY(!refresh.stagingChanged);
+        cancel.store(false);
+        QString moved;
+        DeviceRequest remove{Operation::Unstage};
+        remove.ids = ids;
+        const auto trash = worker.run(remove, cancel, [&](const Progress &p) {
+            moved = p.current;
+            QCOMPARE(p.done, 1u);
+            cancel.store(true);
+        });
+        QCOMPARE(trash.result.code, u"Cancelled"_s);
+        QVERIFY(trash.result.message.contains(u"moving 1 item"_s));
+        QVERIFY(!trash.undo.isEmpty());
+        QVERIFY(ids.contains(moved));
+        for (const auto &id : ids)
+            QCOMPARE(QFileInfo::exists(root.filePath(id)), id != moved);
+        cancel.store(false);
+        DeviceRequest undo{Operation::Undo};
+        undo.argument = trash.undo;
+        const auto restored = worker.run(undo, cancel, [](const auto &) {});
+        QVERIFY2(restored.result.ok(), qPrintable(restored.result.message));
+        for (const auto &id : ids)
+            QVERIFY(QFileInfo::exists(root.filePath(id)));
+    }
+
+    void cancelLibraryPublication() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const QDir root(dir.filePath(u"music"_s));
+        QVERIFY(QDir().mkpath(root.path()));
+        QVERIFY(song(root.filePath(u"old.mp3"_s), u"old"_s, 500));
+        const QJsonObject settings{
+            {u"libraryFolders"_s,
+             QJsonArray{QJsonObject{{u"path"_s, root.path()}, {u"kind"_s, u"music"_s}}}}};
+        std::atomic_bool cancel{false};
+        const auto original = refreshLibrary(paths, settings, true, cancel, [](const auto &) {});
+        QVERIFY2(original.result.ok(), qPrintable(original.result.message));
+        QVERIFY(original.libraryChanged);
+        QCOMPARE(original.tracks.size(), 1);
+        QVERIFY(song(root.filePath(u"new.mp3"_s), u"new"_s, 700));
+        QList<uint> updates;
+        const auto stopped = refreshLibrary(paths, settings, true, cancel, [&](const Progress &p) {
+            if (p.phase == BackgroundPhase::UpdateLibrary) {
+                QCOMPARE(p.total, 2u);
+                updates.append(p.done);
+                if (p.done == 1)
+                    cancel.store(true);
+            }
+        });
+        QCOMPARE(updates, QList<uint>({0u, 1u}));
+        QCOMPARE(stopped.result.code, u"Cancelled"_s);
+        QVERIFY(!stopped.libraryChanged);
+        QCOMPARE(original.tracks.first().value(u"title"_s).toString(), u"old"_s);
+        const auto indexed = LibraryIndex(paths.library()).items();
+        QVERIFY(indexed);
+        QCOMPARE(indexed->size(), 2);
+    }
     void importProgressKeepsCandidateOrder() {
         QList<Progress> events;
         const QStringList titles{u"First"_s, u"Second"_s, u"Third"_s};

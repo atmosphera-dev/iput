@@ -257,7 +257,10 @@ private slots:
         QList<ScanProgress> progress;
         const StagingFolder stage(dir.path(), {{fakeProbe, fakeTags}, {}});
         QVERIFY(stage.initialize(device));
-        const auto snapshot = stage.scan(nullptr, [&](const ScanProgress &p) { progress << p; });
+        const auto snapshot = stage.scan(nullptr, [&](const ScanProgress &p) {
+            progress << p;
+            return true;
+        });
         QVERIFY(snapshot);
         QCOMPARE(snapshot->size(), 2);
         QCOMPARE(progress.size(), 3);
