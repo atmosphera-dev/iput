@@ -94,6 +94,7 @@ class PreviewPlayerTest : public QObject {
 
 private slots:
     void timeline();
+    void prerollRule();
     void metadata();
     void decodeAudio();
     void blockedReadCanBeAbandoned();
@@ -113,6 +114,7 @@ private slots:
     void browserPreview();
     void replayWithoutDuration();
     void decodeVideo();
+    void audioFirstVideo();
     void missingFile();
     void retryFailedPreview();
 };
@@ -127,6 +129,15 @@ void PreviewPlayerTest::timeline() {
     QCOMPARE(clampPreviewSeek(5000, 0), 0);
     QCOMPARE(previewFrameDelay(50000, 40000), 10000);
     QCOMPARE(previewFrameDelay(28000, 40000), 0);
+}
+
+void PreviewPlayerTest::prerollRule() {
+    QCOMPARE(previewPreroll(false, false, 0), PrerollAction::NormalPlayback);
+    QCOMPARE(previewPreroll(true, true, 0), PrerollAction::NormalPlayback);
+    QCOMPARE(previewPreroll(true, false, 0), PrerollAction::KeepDecoding);
+    QCOMPARE(previewPreroll(true, false, 1'999'999), PrerollAction::KeepDecoding);
+    QCOMPARE(previewPreroll(true, false, 2'000'000), PrerollAction::StartClockOnAudio);
+    QCOMPARE(previewPreroll(true, false, 2'100'000), PrerollAction::StartClockOnAudio);
 }
 
 void PreviewPlayerTest::metadata() {
@@ -789,6 +800,64 @@ void PreviewPlayerTest::decodeVideo() {
     player.stop();
     QVERIFY(player.source().isEmpty());
     QVERIFY(player.frame().isNull());
+}
+
+void PreviewPlayerTest::audioFirstVideo() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") != u"dummy"_s)
+        QSKIP("This preroll case needs a real audio queue (SDL dummy output).");
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"audio-first.mp4"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s,
+                                 u"lavfi"_s,
+                                 u"-i"_s,
+                                 u"sine=duration=8"_s,
+                                 u"-itsoffset"_s,
+                                 u"5"_s,
+                                 u"-f"_s,
+                                 u"lavfi"_s,
+                                 u"-i"_s,
+                                 u"testsrc2=s=160x120:r=10:d=3"_s,
+                                 u"-map"_s,
+                                 u"0:a"_s,
+                                 u"-map"_s,
+                                 u"1:v"_s,
+                                 u"-c:a"_s,
+                                 u"aac"_s,
+                                 u"-c:v"_s,
+                                 u"libx264"_s,
+                                 u"-bf"_s,
+                                 u"0"_s,
+                                 path},
+                                error),
+             error.constData());
+    PreviewPlayer adapter;
+    auto &player = adapter.session();
+    VideoSurface surface;
+    surface.setWidth(160);
+    surface.setHeight(120);
+    surface.setPlayer(&adapter);
+    auto video = entry(path);
+    video.video = true;
+    player.playFrom(context, {video}, 0);
+    QTRY_VERIFY(player.playing() && !player.loading() && player.positionMs() > 150);
+    QVERIFY(player.frame().isNull());
+    QTRY_VERIFY_WITH_TIMEOUT(!player.frame().isNull(), 7000);
+    QImage image(160, 120, QImage::Format_RGB32);
+    image.fill(Qt::black);
+    {
+        QPainter painter(&image);
+        surface.paint(&painter);
+    }
+    QVERIFY(image.pixelColor(80, 50) != QColor(Qt::black));
+    player.pause();
+    player.seek(1200); // Seek back across the gap with no video packets.
+    QCOMPARE(player.positionMs(), 1200);
+    QVERIFY(!player.playing());
+    player.play();
+    QTRY_VERIFY(player.playing() && player.positionMs() > 1350);
+    QVERIFY(player.errorText().isEmpty());
 }
 
 void PreviewPlayerTest::missingFile() {

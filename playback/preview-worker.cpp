@@ -22,6 +22,7 @@ extern "C" {
 #include <deque>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -93,6 +94,7 @@ private:
     qint64 frameTime(const AVStream *stream, qint64 fallback) const;
     bool decode(AVCodecContext *codec, const AVPacket *packet);
     void bufferedDecode();
+    PrerollAction preroll() const;
     bool decodeVideo();
     bool decodeAudio();
     bool configureResampler();
@@ -405,9 +407,21 @@ bool Session::decode(AVCodecContext *codec, const AVPacket *packet) {
     return false;
 }
 
+PrerollAction Session::preroll() const {
+    if (!m_video || m_videoSeen)
+        return PrerollAction::NormalPlayback;
+    const auto audio = audioState();
+    const auto queued = std::accumulate(
+        m_audioFrames.begin(), m_audioFrames.end(), audio ? audio->queued : 0,
+        [](int total, const auto &frame) { return total + frame.frames() - frame.offset; });
+    return previewPreroll(true, false, audioTime(queued));
+}
+
 void Session::bufferedDecode() {
     for (int i = 0; i < 32 && !m_eof && !m_error && !interrupted(); ++i) {
-        if (m_videoFrames.size() >= 12 || m_audioFrames.size() >= 24 ||
+        const auto startup = m_ready ? PrerollAction::NormalPlayback : preroll();
+        if (m_videoFrames.size() >= 12 || startup == PrerollAction::StartClockOnAudio ||
+            (startup == PrerollAction::NormalPlayback && m_audioFrames.size() >= 24) ||
             (!m_video && m_audioEnd - m_position > audioAheadUs))
             break;
         const int status = av_read_frame(m_format, m_packet);
@@ -540,7 +554,8 @@ PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
                 if (!m_ready)
                     break;
             }
-            if (!m_ready && (m_video ? m_stillReady : m_audioSeen)) {
+            if (!m_ready && (m_video ? m_stillReady || preroll() == PrerollAction::StartClockOnAudio
+                                     : m_audioSeen)) {
                 m_ready = true;
                 m_tick = Clock::now();
             }
