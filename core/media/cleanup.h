@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "media/process_runner.h"
+
 #include "model/track_tags.h"
 
 #include <QByteArrayView>
@@ -52,5 +54,8 @@ CleanupProposal cleanTrackTags(const CleanupInput &input);
 bool isDummyCoverDigest(QByteArrayView sha256);
 bool isDummyCoverHash(QByteArrayView bytes);
 QByteArray normalizeCoverArt(const QByteArray &bytes, int maxDim, const QString &workDir);
+QByteArray normalizeCoverArtWithProcess(const QByteArray &bytes, int maxDim, const QString &workDir,
+                                        const MediaProcess &media, const QString &source,
+                                        QString *error);
 
 } // namespace iput::core

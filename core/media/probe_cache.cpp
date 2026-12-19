@@ -174,10 +174,18 @@ ProbeResult cachedProbe(const QString &dbPath, const QString &filePath,
     return result;
 }
 
-ProbeResult probeWithDefaultCache(const QString &filePath) {
+ProbeResult probeWithDefaultCache(const QString &filePath, QString *error,
+                                  const MediaProcess &media) {
+    if (error)
+        error->clear();
+    if (media.cancelled())
+        return runProbe(filePath, error, media);
     const auto base = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
     const auto dbPath = base.isEmpty() ? QString() : QDir(base).filePath(u"iput/probe-cache.db"_s);
-    return cachedProbe(dbPath, filePath, [](const QString &path) { return runProbe(path); });
+    return cachedProbe(dbPath, filePath, [&](const QString &path) {
+        auto result = runProbe(path, error, media);
+        return media.cancelled() ? ProbeResult{} : result;
+    });
 }
 
 } // namespace iput::core

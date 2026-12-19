@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "media/process_runner.h"
+
 #include "model/track_tags.h"
 
 #include <QByteArray>
@@ -20,6 +22,7 @@ struct ArtworkSource {
 ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, bool hasEmbeddedArt,
                                    const QSet<QString> &sidecars = {});
 QByteArray readArtworkCover(const QString &trackPath, MediaKind kind, const QByteArray &embedded);
-QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &cover);
+QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &cover,
+                              const MediaProcess &media = {}, const QString &source = {});
 
 } // namespace iput::core

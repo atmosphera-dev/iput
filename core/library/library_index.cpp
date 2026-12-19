@@ -101,9 +101,8 @@ bool mediaCandidate(const QFileInfo &info) {
 }
 
 std::optional<LibraryItem> inspectItem(const QString &path, FolderKind folderKind,
-                                       const LibraryReaders &readers) {
+                                       const LibraryReaders &readers, const ProbeResult &probe) {
     const QFileInfo info(path);
-    const ProbeResult probe = readers.probe(path);
     const auto kind = libraryKindFor(probe, folderKind);
     if (!kind || probe.durationMs <= 0 || info.size() <= 0)
         return std::nullopt;
@@ -228,11 +227,18 @@ std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind k
     return std::nullopt;
 }
 
-LibraryIndex::LibraryIndex(const QString &dbPath, LibraryReaders readers)
-    : m_dbPath(absolute(dbPath)), m_readers(std::move(readers)),
-      m_requiresFfprobe(!m_readers.probe) {
-    if (!m_readers.probe)
-        m_readers.probe = probeWithDefaultCache;
+ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path, QString *error,
+                           const MediaProcess &media) {
+    if (readers.probe && !media.cancelled()) {
+        if (error)
+            error->clear();
+        return readers.probe(path);
+    }
+    return probeWithDefaultCache(path, error, media);
+}
+
+LibraryIndex::LibraryIndex(const QString &dbPath, LibraryReaders readers, MediaProcess media)
+    : m_dbPath(absolute(dbPath)), m_readers(std::move(readers)), m_media(media) {
     if (!m_readers.tags)
         m_readers.tags = readTags;
 }
@@ -268,8 +274,10 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     const QStorageInfo volume(folder);
     if (!online(folder, previousVolume))
         return putFolder(db, {folder, kind, false}, previousVolume) || fail(error, db.error());
-    if (m_requiresFfprobe && QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())
-        return fail(error, u"ffprobe is required to scan the library"_s);
+    if (!m_readers.probe && !m_media.runner &&
+        QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())
+        return fail(error, ProcessResult{ProcessStatus::MissingExecutable}.message(
+                               {.tool = u"ffprobe"_s, .step = u"library scan"_s, .file = folder}));
     ItemOutcomes walks, unreadable, skipped, unsupported;
     const auto files = detail::scanLocalPaths(folder, walks);
 
@@ -310,11 +318,16 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                                  u"Unsupported playlist entry on line %1: %2"_s.arg(issue.line)
                                      .arg(issue.spelling));
             }
-        } else if (const auto item = inspectItem(file, kind, m_readers)) {
-            indexed.append(*item);
         } else {
-            const auto probe = m_readers.probe(file);
-            if (!libraryKindFor(probe, FolderKind::All) || probe.durationMs <= 0) {
+            QString probeError;
+            const auto probe = readMediaProbe(m_readers, file, &probeError, m_media);
+            if (m_media.cancelled())
+                return fail(error, u"Library scan cancelled"_s);
+            if (!probeError.isEmpty()) {
+                unreadable.skip(file, file, info.completeBaseName(), probeError);
+            } else if (const auto item = inspectItem(file, kind, m_readers, probe)) {
+                indexed.append(*item);
+            } else if (!libraryKindFor(probe, FolderKind::All) || probe.durationMs <= 0) {
                 auto diagnosis = musicAudioFormat(probe).compatibility.reason;
                 if (diagnosis.isEmpty())
                     diagnosis = u"Unreadable or unsupported media"_s;
@@ -419,7 +432,13 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
         }
         kind = static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 0));
     }
-    auto item = inspectItem(file, kind, m_readers);
+    QString probeError;
+    const auto probe = readMediaProbe(m_readers, file, &probeError, m_media);
+    if (!probeError.isEmpty()) {
+        fail(error, probeError);
+        return std::nullopt;
+    }
+    auto item = inspectItem(file, kind, m_readers, probe);
     if (!item) {
         fail(error, u"Cannot read library item"_s);
         return std::nullopt;

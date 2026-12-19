@@ -4,6 +4,7 @@
 #include "library/m3u8.h"
 #include "model/item_outcome.h"
 #include "media/tag_writer.h"
+#include "media/process_runner.h"
 
 #include <functional>
 #include <QSet>
@@ -52,6 +53,9 @@ struct LibraryReaders {
     std::function<bool(QString *)> beginSnapshot;
 };
 
+ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path, QString *error,
+                           const MediaProcess &media);
+
 struct LibrarySnapshot {
     QList<LibraryFolder> folders;
     QList<LibraryItem> items;
@@ -73,7 +77,8 @@ using LibraryScanReport = std::function<bool(const LibraryScanProgress &)>;
 
 class LibraryIndex {
 public:
-    explicit LibraryIndex(const QString &dbPath, LibraryReaders readers = {});
+    explicit LibraryIndex(const QString &dbPath, LibraryReaders readers = {},
+                          MediaProcess media = {});
 
     // True also for a successfully recorded offline folder; old items remain visible.
     bool scanFolder(const QString &path, FolderKind kind, QString *error = nullptr,
@@ -89,7 +94,7 @@ public:
 private:
     QString m_dbPath;
     LibraryReaders m_readers;
-    bool m_requiresFfprobe;
+    MediaProcess m_media;
 };
 
 } // namespace iput::core

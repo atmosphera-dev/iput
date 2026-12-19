@@ -2,6 +2,7 @@
 #pragma once
 
 #include "media/encode_recipe.h"
+#include "media/process_runner.h"
 
 #include <QByteArray>
 #include <atomic>
@@ -21,12 +22,13 @@ std::optional<EncodeProgress> parseProgressBlock(const QByteArray &block);
 // Fraction in [0, 1); use the conversion result, not the progress stream, to show completion.
 std::optional<double> progressFraction(const EncodeProgress &progress, qint64 durationMs);
 QList<VideoEncoder> encoderCandidates(bool vaapiAvailable);
-bool probeVaapi(const QString &renderNode);
+bool probeVaapi(const QString &renderNode, const MediaProcess &media = {});
 
 struct ConvertOptions {
     QString renderNode = QStringLiteral("/dev/dri/renderD128"); // Empty disables VAAPI.
     const std::atomic_bool *cancel = nullptr;
     std::function<void(const EncodeProgress &)> progress;
+    const ProcessRunner *runner = nullptr;
 };
 
 struct ConvertResult {

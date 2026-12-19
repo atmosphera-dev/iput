@@ -45,8 +45,10 @@ Progress stagingJobProgress(const core::ScanProgress &scan);
 
 QVariantMap trackRow(const QString &id, const core::TrackTags &tags, quint64 bytes,
                      quint64 duration, const QString &artwork = {});
-QVariantMap libraryTrackRow(const core::LibraryItem &item, const QString &artwork = {});
-void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount = {});
+QVariantMap libraryTrackRow(const core::LibraryItem &item, const QString &artwork = {},
+                            const core::MediaProcess &process = {});
+void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount = {},
+                     const core::MediaProcess &process = {});
 Rows libraryFolderRows(const core::LibrarySnapshot &snapshot);
 QVariantMap libraryFolderRow(const core::LibraryFolder &folder, uint count = 0);
 Progress conversionProgress(Progress progress, QVariantMap item, double fraction);
@@ -197,8 +199,10 @@ private:
     };
     std::optional<StagingScan> scanStaging(WorkResult &out, QString &error,
                                            const core::ReportScan &report = {},
-                                           bool requireReadablePlaylists = false);
-    Result readStaging(WorkResult &out, const StagingScan &scan);
+                                           bool requireReadablePlaylists = false,
+                                           const core::MediaProcess &process = {});
+    Result readStaging(WorkResult &out, const StagingScan &scan,
+                       const core::MediaProcess &process = {});
     QString undoForPath(const QString &path) const;
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
 

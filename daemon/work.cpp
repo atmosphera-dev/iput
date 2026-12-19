@@ -72,9 +72,9 @@ Rows listBackups(const QString &root) {
 }
 
 QString trackThumbnail(const Paths &paths, const QString &file, MediaKind kind,
-                       const QByteArray &embedded) {
+                       const QByteArray &embedded, const MediaProcess &process = {}) {
     return cacheArtworkThumbnail(QDir(paths.cache).filePath(u"artwork"_s),
-                                 readArtworkCover(file, kind, embedded));
+                                 readArtworkCover(file, kind, embedded), process, file);
 }
 
 } // namespace
@@ -299,7 +299,8 @@ QVariantMap trackRow(const QString &id, const TrackTags &tags, quint64 bytes, qu
             {u"artwork"_s, artwork}};
 }
 
-QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork) {
+QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork,
+                            const MediaProcess &process) {
     auto tags = item.tags;
     tags.kind = item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
     auto row = trackRow(item.id, tags, quint64(item.sizeBytes), quint64(item.durationMs), artwork);
@@ -308,11 +309,12 @@ QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork) {
     row.insert(u"reason"_s, item.available ? QString() : u"Library folder is offline"_s);
     row.insert(u"folder"_s, item.folder);
     if (item.available && item.kind != LibraryKind::Movie)
-        setPreviewMedia(row, item.path);
+        setPreviewMedia(row, item.path, {}, process);
     return row;
 }
 
-void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount) {
+void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount,
+                     const MediaProcess &process) {
     const auto kind = row.value(u"kind"_s).toString();
     if ((kind != u"song"_s && kind != u"music-video"_s) || !QDir::isAbsolutePath(path))
         return;
@@ -327,7 +329,7 @@ void setPreviewMedia(QVariantMap &row, const QString &path, const QString &devic
         return;
 
     const bool video = kind == u"music-video"_s;
-    const auto probe = probeWithDefaultCache(canonical);
+    const auto probe = probeWithDefaultCache(canonical, nullptr, process);
     const auto stream = selectPrimaryStream(probe, video ? StreamType::Video : StreamType::Audio);
     if (!stream || stream->codec.isEmpty() || stream->codec == u"unknown"_s)
         return;
@@ -674,7 +676,8 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                           const std::atomic_bool &cancel, const Report &report,
                           const QString &onlyFolder, LibraryReaders readers) {
     WorkResult out;
-    const LibraryIndex index(paths.library(), std::move(readers));
+    const MediaProcess process{&cancel};
+    const LibraryIndex index(paths.library(), std::move(readers), process);
     QString error;
     const auto configured = settings.value(u"libraryFolders"_s).toArray();
     if (scan) {
@@ -735,10 +738,11 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
         auto tags = item.tags;
         tags.kind = item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
         const auto artwork =
-            item.available ? trackThumbnail(paths, item.path, tags.kind,
-                                            readTags(item.path).value_or(ReadTagsResult{}).cover)
-                           : QString();
-        const auto row = libraryTrackRow(item, artwork);
+            item.available
+                ? trackThumbnail(paths, item.path, tags.kind,
+                                 readTags(item.path).value_or(ReadTagsResult{}).cover, process)
+                : QString();
+        const auto row = libraryTrackRow(item, artwork, process);
         out.tracks.append(row);
         byPath.insert(item.path, row);
     }
@@ -1050,9 +1054,9 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         return failed(error);
     m_previous = *previous;
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    auto scan = scanStaging(out, error, report);
+    auto scan = scanStaging(out, error, report, false, {&cancel});
     if (!scan)
-        return failed(error);
+        return cancel.load() ? cancelled() : failed(error);
     m_snapshot = std::move(scan->tracks);
     const QStorageInfo storage(m_mount);
     if (!storage.isReady() || storage.bytesAvailable() < 0)
@@ -1178,8 +1182,10 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
             }
             if (relative.isEmpty()) {
                 const auto path = m_staging->importDeviceTrack(
-                    source, track.tags, source != track.mediaPath, &error, &names);
+                    source, track.tags, source != track.mediaPath, &error, &names, {&cancel});
                 if (!path) {
+                    if (cancel.load())
+                        return cancelled();
                     if (const auto mounted = checkMount(request); !mounted.ok())
                         return mounted;
                     if (const auto saved = skip(id, track, title, error); !saved.ok())
@@ -1214,9 +1220,9 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                 return saved;
         }
         if (successful) {
-            scan = scanStaging(out, error, report);
+            scan = scanStaging(out, error, report, false, {&cancel});
             if (!scan)
-                return failed(error);
+                return cancel.load() ? cancelled() : failed(error);
             m_snapshot = std::move(scan->tracks);
             m_plan = planSync(m_previous, m_snapshot, device, scan->coverage.uncertain);
         }
@@ -1225,15 +1231,16 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
     out.properties.insert(u"PendingAdds"_s, uint(m_plan.adds.size()));
     out.properties.insert(u"PendingUpdates"_s, uint(m_plan.updates.size()));
     out.properties.insert(u"PendingRemoves"_s, uint(m_plan.removes.size()));
-    return readStaging(out, *scan);
+    return readStaging(out, *scan, {&cancel});
 }
 
 std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, QString &error,
                                                                const ReportScan &report,
-                                                               bool requireReadablePlaylists) {
+                                                               bool requireReadablePlaylists,
+                                                               const MediaProcess &process) {
     ItemOutcomes mediaProblems, playlistProblems, entrySkips;
     StagingScan scan;
-    auto tracks = m_staging->scan(&error, report, &mediaProblems, &scan.coverage);
+    auto tracks = m_staging->scan(&error, report, &mediaProblems, &scan.coverage, process);
     if (!tracks)
         return std::nullopt;
     scan.tracks = std::move(*tracks);
@@ -1271,7 +1278,8 @@ std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, 
     return scan;
 }
 
-Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
+Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
+                               const MediaProcess &process) {
     if (!scan.playlists)
         return failed(scan.playlistError);
     m_uncertainPlaylists = scan.uncertainPlaylists;
@@ -1294,9 +1302,9 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan) {
         tags.title = stagingTitle(tags.title, it.key());
         auto row =
             trackRow(it.key(), tags, it->sizeBytes, quint64(std::max<qint64>(0, it->durationMs)),
-                     trackThumbnail(m_paths, absolute, tags.kind, read.cover));
+                     trackThumbnail(m_paths, absolute, tags.kind, read.cover, process));
         if (it->filePresent)
-            setPreviewMedia(row, absolute, m_mount);
+            setPreviewMedia(row, absolute, m_mount, process);
         const bool eligible = playableStagingTrack(*it);
         const bool protectedTrack = m_previous.contains(it.key()) &&
                                     isUncertainStagingPath(it.key(), scan.coverage.uncertain);
@@ -1456,9 +1464,9 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
     options.conversion.cancel = &cancel;
     const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
     StagingNameAllocator names(staging.path());
-    const auto current = scanStaging(out, error);
+    const auto current = scanStaging(out, error, {}, false, {&cancel});
     if (!current)
-        return failed(error);
+        return cancel.load() ? cancelled() : failed(error);
     const auto linked = [&](const QString &id) {
         const auto link = m_state.value.value(u"LibraryLinks"_s).toObject().value(id).toObject();
         const auto path = link.value(u"path"_s).toString();
@@ -1492,8 +1500,9 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
             auto tags = item.tags;
             tags.title = title;
             tags.kind = MediaKind::MusicVideo;
-            const auto art = trackThumbnail(m_paths, item.path, tags.kind,
-                                            readTags(item.path).value_or(ReadTagsResult{}).cover);
+            const auto art =
+                trackThumbnail(m_paths, item.path, tags.kind,
+                               readTags(item.path).value_or(ReadTagsResult{}).cover, {&cancel});
             row = trackRow(relative, tags, quint64(item.sizeBytes), quint64(item.durationMs), art);
             row.insert(u"libraryId"_s, item.id);
             report(conversionProgress(progress, row, 0.0));
@@ -1564,7 +1573,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             : ReportScan{};
     QString error;
     Result result;
-    const LibraryIndex index(m_paths.library());
+    const LibraryIndex index(m_paths.library(), {}, {&cancel});
     if (operation == Operation::Stage || operation == Operation::StagePaths) {
         result = stage(request, out, cancel, report);
     } else if (operation == Operation::CleanUp || operation == Operation::Edit) {
@@ -1622,7 +1631,11 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             }
             report({id, done, uint(request.ids.size())});
             const auto saved =
-                m_staging->saveToLibrary(id, request.argument, index, &error, &names);
+                m_staging->saveToLibrary(id, request.argument, index, &error, &names, {&cancel});
+            if (cancel.load() && !saved) {
+                result = cancelled();
+                break;
+            }
             if (saved)
                 out.libraryChanged = true;
             if (!saved || saved->libraryItemId.isEmpty()) {
@@ -1692,9 +1705,9 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             return {u"NotFound"_s, u"Staging media item not found: "_s + id};
         paths = {id};
     } else {
-        const auto scan = scanStaging(out, error, {}, true);
+        const auto scan = scanStaging(out, error, {}, true, {&cancel});
         if (!scan)
-            return failed(error);
+            return cancel.load() ? cancelled() : failed(error);
         if (!scan->playlists)
             return failed(scan->playlistError);
         Rows tracks;
@@ -1724,10 +1737,10 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
         report({path, done, uint(paths.size())});
         const auto previous = rewriteFingerprints(m_state, root, path);
         const auto change =
-            request.edit
-                ? m_staging->editStagedItem(path, request.edit->edits, normalizeCoverArt, &error,
-                                            &names)
-                : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error, &names);
+            request.edit ? m_staging->editStagedItem(path, request.edit->edits, normalizeCoverArt,
+                                                     &error, &names, {&cancel})
+                         : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error,
+                                                        &names, {&cancel});
         if (!change) {
             problems.append(path + u": "_s + error);
         } else {

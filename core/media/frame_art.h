@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "media/process_runner.h"
+
 #include "model/probe_result.h"
 
 #include <QByteArray>
@@ -25,6 +27,8 @@ QStringList buildSignalStatsArgs(const QString &imagePath);
 std::optional<SignalStats> parseSignalStats(const QByteArray &text);
 bool passesFrameThresholds(const SignalStats &stats);
 std::optional<qsizetype> pickBestFrame(const QList<FrameSample> &samples);
-std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir);
+std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir,
+                                           const MediaProcess &media = {},
+                                           QString *error = nullptr);
 
 } // namespace iput::core

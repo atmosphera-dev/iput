@@ -5,7 +5,6 @@
 
 #include <QDir>
 #include <QFile>
-#include <QProcess>
 #include <QTemporaryDir>
 
 #include <cmath>
@@ -38,25 +37,27 @@ bool betterFrame(const SignalStats &candidate, const SignalStats &current) {
 }
 
 std::optional<FrameSample> sampleFrame(const ProbeResult &source, const ProbeStream &video,
-                                       double fraction, const QString &path, int batch) {
+                                       double fraction, const QString &path, int batch,
+                                       const MediaProcess &media, QString &error, bool &stop) {
     QFile::remove(path); // Private scratch path; FFmpeg itself never overwrites.
     const auto args = buildFrameExtractArgs(source.inputPath, video.index,
                                             double(source.durationMs) * fraction / 1000, path,
                                             video.sampleAspectRatio.denominator > 0, batch);
     if (args.isEmpty())
         return std::nullopt;
-    QProcess process;
-    process.start(u"ffmpeg"_s, args, QIODevice::ReadOnly);
-    if (!process.waitForStarted() || !process.waitForFinished(30000)) {
-        if (process.state() != QProcess::NotRunning) {
-            process.kill();
-            process.waitForFinished();
-        }
+    const ProcessRequest request{.tool = u"ffmpeg"_s,
+                                 .step = u"frame art"_s,
+                                 .file = source.inputPath,
+                                 .args = args,
+                                 .out = ProcessOutput::collect()};
+    const auto result = media.run(request);
+    if (!result.ok()) {
+        error = result.message(request);
+        stop = result.status == ProcessStatus::Cancelled ||
+               result.status == ProcessStatus::MissingExecutable;
         return std::nullopt;
     }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return std::nullopt;
-    const auto stats = parseSignalStats(process.readAllStandardOutput());
+    const auto stats = parseSignalStats(result.out);
     QFile file(path);
     if (!stats || !file.open(QIODevice::ReadOnly) || file.size() > 16 * 1024 * 1024)
         return std::nullopt;
@@ -165,7 +166,8 @@ std::optional<qsizetype> pickBestFrame(const QList<FrameSample> &samples) {
     return best;
 }
 
-std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir) {
+std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir,
+                                           const MediaProcess &media, QString *error) {
     const auto video = selectPrimaryStream(source, StreamType::Video);
     if (!video || source.durationMs <= 0 || !localPath(workDir))
         return std::nullopt;
@@ -174,10 +176,17 @@ std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QStr
         return std::nullopt;
     const auto jpeg = stage.filePath(u"frame.jpg"_s);
     QList<FrameSample> samples;
+    bool stop = false;
+    QString failure;
     for (const double fraction : {0.25, 0.12, 0.35, 0.50, 0.65, 0.80}) {
-        auto sample = sampleFrame(source, *video, fraction, jpeg, 24);
-        if (!sample)
-            sample = sampleFrame(source, *video, fraction, jpeg, 1);
+        auto sample = sampleFrame(source, *video, fraction, jpeg, 24, media, failure, stop);
+        if (!sample && !stop)
+            sample = sampleFrame(source, *video, fraction, jpeg, 1, media, failure, stop);
+        if (stop) {
+            if (error)
+                *error = failure;
+            return std::nullopt;
+        }
         if (!sample)
             continue;
         if (fraction == 0.25 && passesFrameThresholds(sample->stats))
@@ -185,6 +194,8 @@ std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QStr
         samples.append(*sample);
     }
     const auto best = pickBestFrame(samples);
+    if (!best && error)
+        *error = failure;
     return best ? std::optional<FrameSample>(samples[*best]) : std::nullopt;
 }
 
