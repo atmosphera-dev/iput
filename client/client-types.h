@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QDBusObjectPath>
 #include <QMap>
 #include <QStringList>
 #include <QVariant>
@@ -43,8 +44,8 @@ struct Item {
 struct BrowseTarget {
     enum class Surface { Library, Staging };
     Surface surface = Surface::Library;
-    // Optional target for Library; required device object path for Staging.
-    QString device;
+    // May be empty for Library; required for Staging.
+    QDBusObjectPath device;
 };
 
 struct BrowseQuery {
@@ -81,6 +82,7 @@ QList<Item> decodeItems(const QVariantList &rows);
 BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summary);
 QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query);
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties);
+QString restoreHint(const QVariantMap &device);
 QVariantMap libraryQuery(QVariantMap query);
 QStringList sortedDevicePaths(const ObjectProperties &devices);
 bool isTerminalJobState(const QString &state);

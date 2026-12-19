@@ -2,6 +2,7 @@
 #include "device-object.h"
 #include "device/battery.h"
 #include "presentation.h"
+#include "../media/ffmpeg_fixture.h"
 
 #include <QDBusPendingCallWatcher>
 #include <QDBusMetaType>
@@ -21,7 +22,120 @@ private slots:
     void udisksUnavailableBlocksMountedWork();
     void browsesCachedRowsDuringBackgroundWork();
     void detachClearsBattery();
+    void prepareRecoveryOnMockDevice_data();
+    void prepareRecoveryOnMockDevice();
 };
+
+void DeviceQueueTest::prepareRecoveryOnMockDevice_data() {
+    QTest::addColumn<QString>("fault");
+    QTest::newRow("mount") << u"mount"_s;
+    QTest::newRow("identity") << u"identity"_s;
+    QTest::newRow("unreadable staging item") << u"staging"_s;
+}
+
+// Opt in only on the project VM with the documented emulator and a verified
+// disk-backed snapshot of its iPod_Control tree. The normal suite is disk-independent.
+void DeviceQueueTest::prepareRecoveryOnMockDevice() {
+    const auto baseline = qEnvironmentVariable("IPUT_MOCK_CONTROL_SNAPSHOT");
+    if (baseline.isEmpty())
+        QSKIP("Requires the project VM's emulator and IPUT_MOCK_CONTROL_SNAPSHOT");
+    QFETCH(QString, fault);
+    QCOMPARE(QSysInfo::machineHostName(), u"arch-iput"_s);
+    QVERIFY(baseline.startsWith(u"/home/tester/iput/mock-baseline/"_s));
+    const auto guid = u"000A270021397D25"_s;
+    Disk disk;
+    UdisksWatcher watcher;
+    connect(&watcher, &UdisksWatcher::inventory, this, [&](const auto &disks) {
+        for (const auto &entry : disks) {
+            if (entry.guid == guid && entry.node == u"/dev/sda"_s &&
+                entry.identitySource == IdentitySource::DeviceFiles &&
+                !entry.mounts.value(entry.filesystem).isEmpty())
+                disk = entry;
+        }
+    });
+    QVERIFY(watcher.start());
+    QTRY_VERIFY(!disk.guid.isEmpty());
+    const auto identity = QDir(disk.mounts.value(disk.filesystem).first())
+                              .filePath(u"iPod_Control/Device/SysInfoExtended"_s);
+    const auto heldIdentity = identity + u".prepare-recovery-test"_s;
+    QFile source(identity), saved(QDir(baseline).filePath(u"Device/SysInfoExtended"_s));
+    QVERIFY(source.open(QIODevice::ReadOnly) && saved.open(QIODevice::ReadOnly));
+    QCOMPARE(source.readAll(), saved.readAll());
+    source.close();
+    QVERIFY(!QFile::exists(heldIdentity));
+    const auto restoreIdentity = qScopeGuard([&] {
+        if (QFile::exists(heldIdentity))
+            QVERIFY(QFile::rename(heldIdentity, identity));
+    });
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"stage"_s)};
+    const QDBusConnection bus(u"prepare-recovery-test"_s);
+    QObject owner;
+    QList<Result> results;
+    quint64 sequence = 0;
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    callbacks.appSettings = [] { return QJsonObject{}; };
+    callbacks.addJob = [&](const QString &kind, const QDBusObjectPath &device) {
+        return new JobObject(bus, ++sequence, kind, device, [] {}, &owner);
+    };
+    callbacks.finishJob = [&](JobObject *job, const Result &result) {
+        job->finish(result);
+        results.append(result);
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.m_disk = disk;
+    device.changeState(DeviceEvent::Attach);
+    if (fault == u"mount"_s)
+        device.m_disk.filesystem.clear();
+    if (fault == u"identity"_s)
+        QVERIFY(QFile::rename(identity, heldIdentity));
+
+    QVERIFY(device.job(Operation::Prepare) != noObject());
+    QTRY_COMPARE(results.size(), 1);
+    if (fault != u"staging"_s) {
+        QVERIFY(!results.first().ok());
+        QCOMPARE(device.property("State").toString(), u"problem"_s);
+        if (fault == u"identity"_s) {
+            QCOMPARE(results.first().code, u"DeviceIdentityMissing"_s);
+            QVERIFY(QFile::rename(heldIdentity, identity));
+        } else {
+            QVERIFY(results.first().message.contains(u"active seat"_s));
+        }
+        device.m_disk = disk;
+    } else {
+        QVERIFY2(results.first().ok(), qPrintable(results.first().message));
+        QCOMPARE(device.property("State").toString(), u"ready"_s);
+        const QDir staging(device.property("StagingPath").toString());
+        QVERIFY(staging.mkpath(u"Music"_s));
+        const auto path = staging.filePath(u"Music/Prepare recovery.mp3"_s);
+        QByteArray error;
+        QVERIFY2(
+            iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=frequency=600:duration=0.4"_s,
+                                u"-c:a"_s, u"libmp3lame"_s, path},
+                               error),
+            error.constData());
+        QVERIFY(QFile::setPermissions(path, {}));
+        QVERIFY(device.job(Operation::Refresh) != noObject());
+        QTRY_COMPARE(results.size(), 2);
+        QVERIFY(hasUnreadableStagingItems(device.property("Problems").value<Rows>()));
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner));
+    }
+
+    QCOMPARE(device.property("RecoveryAction").toString(), u"retry-prepare"_s);
+    const auto count = results.size();
+    QVERIFY(device.Prepare() != noObject());
+    QTRY_COMPARE(results.size(), count + 1);
+    QVERIFY2(results.last().ok(), qPrintable(results.last().message));
+    QCOMPARE(device.property("State").toString(), u"ready"_s);
+    QVERIFY(device.property("HasInitialBackup").toBool());
+    QVERIFY(!hasUnreadableStagingItems(device.property("Problems").value<Rows>()));
+    QVERIFY(device.property("RecoveryAction").toString().isEmpty());
+}
 
 void DeviceQueueTest::detachClearsBattery() {
     const QTemporaryDir dir;

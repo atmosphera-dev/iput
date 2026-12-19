@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import DBus 1.0 as Bus
 import IPut.App
 
 // Bindings and intents for one browse context. Rows and wording come from iputd.
 Item {
     id: items
-    property Device device: null
+    property DeviceHandle device: null
     property string view
     property bool library: false
     property ItemView destinations: null
-    readonly property Bus.DBus endpoint: library ? IputBus.endpoint : device?.endpoint ?? null
-    readonly property bool ready: IputBus.ready && (library ? !device || device.ready : !!device?.ready)
-    readonly property string targetGuid: library ? device?.guid ?? "" : ""
+    readonly property bool ready: AppSession.ready && (library ? !device || device.ready : !!device?.ready)
     property var group: null
     readonly property string groupTitle: group?.title ?? ""
     property var rows: []
@@ -28,20 +25,23 @@ Item {
     readonly property string undoToken: library || device?.undoToken === dismissedUndoToken
         ? "" : device?.undoToken ?? ""
     property string dismissedUndoToken: ""
-    property var pendingRead: null
+    property int pendingRead: 0
+    property int readGeneration: 0
+    property DeviceHandle readDevice: null
     property var saveSelection: null
     readonly property bool canSaveSelection: !!saveSelection && ready && hasDestination
-        && saveSelection.owner === IputBus.owner && saveSelection.device === device
+        && saveSelection.generation === AppSession.generation && saveSelection.device === device
         && saveSelection.path === device?.objectPath
         && rows.some(row => row.id === saveSelection.id && row.save)
     property var editSelection: null
     readonly property bool canEditSelection: !!editSelection && ready
-        && editSelection.owner === IputBus.owner && editSelection.device === device
+        && editSelection.generation === AppSession.generation && editSelection.device === device
         && editSelection.path === device?.objectPath
         && rows.some(row => row.id === editSelection.id && row.canEdit)
 
     function reset() {
-        pendingRead = null
+        pendingRead = 0
+        readDevice = null
         rows = []
         summary = ""
         readError = ""
@@ -57,36 +57,26 @@ Item {
     }
 
     function reload() {
-        if (!ready || view === "" || !endpoint)
+        if (!ready || view === "")
             return
-        const query = {}
-        if (targetGuid)
-            query.device = targetGuid
-        if (group)
-            query.parent = group.id
-        const proxy = endpoint
-        const target = device
-        const owner = IputBus.owner
-        const reply = proxy.call(library ? "BrowseLibrary" : "BrowseStaging",
-                                 [group ? "members" : view, query])
-        pendingRead = reply
-        reply.finished.connect(() => {
-            if (items.pendingRead !== reply || owner !== IputBus.owner
-                    || items.endpoint !== proxy || items.device !== target || !items.ready)
+        readGeneration = AppSession.generation
+        readDevice = device
+        pendingRead = relay.request(library, device, group ? "members" : view, group?.id ?? "")
+    }
+
+    BrowseRelay {
+        id: relay
+        onCompleted: (requestId, entries, text, error) => {
+            if (items.pendingRead !== requestId || items.readGeneration !== AppSession.generation
+                    || items.device !== items.readDevice || !items.ready)
                 return
-            items.pendingRead = null
-            if (reply.isError) {
-                items.readError = "Could not load this list."
-                items.rows = []
-                items.summary = ""
-                items.loaded = false
-                return
-            }
-            items.readError = ""
-            items.rows = reply.values[0] ?? []
-            items.summary = reply.values[1] ?? ""
-            items.loaded = true
-        })
+            items.pendingRead = 0
+            items.readDevice = null
+            items.readError = error
+            items.rows = entries
+            items.summary = text
+            items.loaded = error === ""
+        }
     }
 
     function isGroup(row) {
@@ -104,7 +94,7 @@ Item {
     function startSave(id) {
         if (!device)
             return false
-        saveSelection = { owner: IputBus.owner, device: device, path: device.objectPath, id: id }
+        saveSelection = { generation: AppSession.generation, device: device, path: device.objectPath, id: id }
         if (canSaveSelection)
             return true
         clearSave()
@@ -115,14 +105,14 @@ Item {
 
     function saveTo(folder) {
         if (canSaveSelection && destinations.rows.some(row => row.id === folder && row.available))
-            sendDevice("SaveToLibrary", [[saveSelection.id], folder], "Save to library", true)
+            device.saveToLibrary(saveSelection.id, folder)
     }
 
     function startEdit(id) {
         const row = rows.find(entry => entry.id === id && entry.canEdit)
         if (!ready || library || !device || !row)
             return null
-        editSelection = { owner: IputBus.owner, device: device, path: device.objectPath, id: id }
+        editSelection = { generation: AppSession.generation, device: device, path: device.objectPath, id: id }
         return row
     }
 
@@ -149,15 +139,10 @@ Item {
             device.cleanUp("items", [id], row.cleanUpLabel)
     }
 
-    function sendDevice(method, args, label, returnsJob) {
-        if (device?.ready)
-            IputBus.send(device, method, args, label, returnsJob)
-    }
-
     function add(index, id) {
         const row = rows[index]
         if (ready && row?.id === id && row.add && row.stageIds?.length)
-            sendDevice("Stage", [row.stageIds], "Add to iPod", true)
+            device?.stage(row.stageIds)
     }
 
     function remove(index, id) {
@@ -167,61 +152,58 @@ Item {
         // A playlist's memberIds for removal contains just its .m3u8 path.
         const ids = isGroup(row) ? row.memberIds : [row.id]
         if (ids?.length)
-            sendDevice("Unstage", [ids], "Remove from iPod", true)
+            device?.unstage(ids)
     }
 
     function undo() {
         if (undoToken)
-            sendDevice("UndoUnstage", [undoToken], "Undo removal", false)
+            device?.undo(undoToken, "Undo removal")
     }
     function undoRow(index, id) {
         const row = rows[index]
         if (ready && !library && row?.id === id && row.canUndo && row.undoToken)
-            sendDevice("UndoUnstage", [row.undoToken], row.undoLabel, false)
+            device?.undo(row.undoToken, row.undoLabel)
     }
     function dismissUndo() { dismissedUndoToken = undoToken }
     function sync() {
         if (device?.canSync)
-            sendDevice("Sync", [], "Sync", true)
+            device.sync()
     }
     function eject() {
         if (device?.canEject)
-            sendDevice("Eject", [], "Eject", true)
+            device.eject()
     }
     function addFolder(path, kind) {
-        IputBus.send(null, "AddLibraryFolder", [path, kind], "Add library folder", true)
+        AppSession.addFolder(path, kind)
     }
     function removeFolder(path) {
         if (rows.some(row => row.id === path))
-            IputBus.send(null, "RemoveLibraryFolder", [path], "Remove library folder", false)
+            AppSession.removeFolder(path)
     }
     function changeVideoKind(path, kind) {
         if (rows.some(row => row.id === path))
-            IputBus.send(null, "AddLibraryFolder", [path, kind], "Change folder kind", true)
+            AppSession.changeFolderKind(path, kind)
     }
 
     onReadyChanged: reset()
     onViewChanged: resetContext()
-    onEndpointChanged: reset()
-    onTargetGuidChanged: reset()
     onGroupChanged: reset()
     onDeviceChanged: {
         dismissedUndoToken = ""
         resetContext()
     }
     Connections {
-        target: IputBus
-        function onOwnerChanged() {
+        target: AppSession
+        function onGenerationChanged() {
             items.dismissedUndoToken = ""
             items.resetContext()
         }
-        function onReloadLists() { refreshSoon.restart() }
-    }
-    Connections {
-        target: items.endpoint
-        function onSignalReceived(name, args) {
-            if (name === "LibraryChanged" || name === "StagingChanged"
-                    || (name === "SettingsChanged" && items.view === "folders"))
+        function onListsInvalidated(devicePath) {
+            if (devicePath === "" || (!items.library && devicePath === items.device?.objectPath))
+                refreshSoon.restart()
+        }
+        function onFoldersInvalidated() {
+            if (items.view === "folders")
                 refreshSoon.restart()
         }
     }

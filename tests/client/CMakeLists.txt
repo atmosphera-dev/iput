@@ -4,6 +4,15 @@ set_target_properties(iput-client-types-test PROPERTIES AUTOMOC ON)
 target_link_libraries(iput-client-types-test PRIVATE iput-client Qt6::Test)
 add_test(NAME iput-client-types COMMAND iput-client-types-test)
 
+set(app_bridge "${PROJECT_SOURCE_DIR}/app/bridge")
+add_executable(iput-app-status-test app-status-test.cpp
+    "${app_bridge}/app-session.cpp" "${app_bridge}/app-session.h"
+    "${app_bridge}/device-handle.cpp" "${app_bridge}/device-handle.h")
+set_target_properties(iput-app-status-test PROPERTIES AUTOMOC ON)
+target_include_directories(iput-app-status-test PRIVATE "${app_bridge}")
+target_link_libraries(iput-app-status-test PRIVATE iput-client Qt6::Qml Qt6::Test)
+add_test(NAME iput-app-status COMMAND iput-app-status-test)
+
 add_executable(iput-client-jobs-test client-jobs-test.cpp)
 set_target_properties(iput-client-jobs-test PROPERTIES AUTOMOC ON)
 target_link_libraries(iput-client-jobs-test PRIVATE iput-client iput-dbus-contract Qt6::Test)
@@ -18,6 +27,19 @@ target_link_libraries(iput-client-operations-test PRIVATE iput-client iput-dbus-
 if(DBUS_RUN_SESSION)
     add_test(NAME iput-client-operations COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
         $<TARGET_FILE:iput-client-operations-test>)
+endif()
+
+add_executable(iput-browse-contract-test browse-contract-test.cpp)
+set_target_properties(iput-browse-contract-test PROPERTIES AUTOMOC ON)
+target_link_libraries(iput-browse-contract-test PRIVATE iput-client iput-daemon Qt6::Test)
+add_test(NAME iput-browse-contract COMMAND iput-browse-contract-test)
+
+add_executable(iput-client-browse-test client-browse-test.cpp)
+set_target_properties(iput-client-browse-test PROPERTIES AUTOMOC ON)
+target_link_libraries(iput-client-browse-test PRIVATE iput-client iput-fake-fixture Qt6::Test)
+if(DBUS_RUN_SESSION)
+    add_test(NAME iput-client-browse COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
+        $<TARGET_FILE:iput-client-browse-test>)
 endif()
 
 set(cli_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../cli")

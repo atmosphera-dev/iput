@@ -9,7 +9,7 @@ import IPut.App
 ColumnLayout {
     id: screen
     required property MediaPreviewPlayer preview
-    required property Device device
+    required property DeviceHandle device
     required property ItemView folders
     readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
     readonly property color videoSwatch: Theme.storageVideo(accent)
@@ -126,8 +126,7 @@ ColumnLayout {
                         Item { Layout.fillWidth: true; Layout.preferredWidth: Theme.zero }
                     }
                     Text {
-                        visible: !screen.hasStorage && !(screen.device?.showBackgroundProgress ?? false)
-                            && !(screen.device?.canRetryInitialBackup ?? false) && text !== ""
+                        visible: (screen.device?.showShortStatus ?? true) && text !== ""
                         Layout.fillWidth: true
                         text: screen.device === null ? "No iPods yet." : screen.device.shortStatus
                         textFormat: Text.PlainText
@@ -240,6 +239,12 @@ ColumnLayout {
         }
     }
 
+    DeviceProblems {
+        Layout.fillWidth: true
+        device: screen.device
+        visible: !screen.onboarding && hasContent
+    }
+
     BrowserTabs {
         Layout.fillWidth: true
         visible: screen.device !== null && !screen.onboarding
@@ -307,11 +312,11 @@ ColumnLayout {
     }
     Item { visible: screen.device === null; Layout.fillHeight: true }
     ActionButton {
-        visible: !IputBus.available
+        visible: !AppSession.available
         Layout.alignment: Qt.AlignHCenter
         Layout.bottomMargin: Theme.pageBottom
         text: "Reconnect"
-        onClicked: IputBus.activate()
+        onClicked: AppSession.reconnect()
     }
 
     OverlayDialog {

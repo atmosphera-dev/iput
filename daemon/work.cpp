@@ -853,7 +853,8 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
 Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel, const Report &report) {
     const auto previousMount = m_mount;
-    if (out.explicitPrepare) {
+    const bool resume = request.argument == explicitPrepareArgument;
+    if (resume) {
         if (const auto mounted = checkMount(request, true); !mounted.ok())
             return mounted;
     }
@@ -878,7 +879,7 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     if (!attachmentPresent(request.disk, request.live))
         return {u"NotConnected"_s, u"The iPod was unplugged during identity probe"_s};
     QString error;
-    m_mount = out.explicitPrepare ? previousMount : mountDevice(request.disk, request.live, &error);
+    m_mount = resume ? previousMount : mountDevice(request.disk, request.live, &error);
     if (m_mount.isEmpty())
         return failed(error);
     m_mount = QFileInfo(m_mount).canonicalFilePath();
@@ -1965,7 +1966,9 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
                            const Report &report) {
     WorkResult out;
     const auto op = request.operation;
-    out.explicitPrepare = op == Operation::Prepare && request.argument == explicitPrepareArgument;
+    out.explicitPrepare =
+        op == Operation::Prepare &&
+        (request.argument == explicitPrepareArgument || request.argument == fullPrepareArgument);
     if (op == Operation::CheckSession)
         return checkDeviceSession(request.disk, request.live, request.argument == u"graphical"_s);
     if (op == Operation::Eject) {

@@ -10,7 +10,7 @@ RowLayout {
     id: picker
     required property string part
     required property string title
-    required property App.Device device
+    required property App.DeviceHandle device
     required property string defaultName
     required property color defaultColor
     required property color value
@@ -109,13 +109,13 @@ RowLayout {
         modal: true
         property var selection: null
         readonly property bool currentSelection: !!selection && picker.enabled
-            && selection.owner === picker.device?.owner && selection.path === picker.device?.objectPath
+            && selection.generation === App.AppSession.generation && selection.path === picker.device?.objectPath
             && selection.device === picker.device && selection.part === picker.part
 
         function openForDevice() {
             const target = picker.device
             if (target?.settingsReady) {
-                selection = { owner: target.owner, path: target.objectPath, device: target, part: picker.part }
+                selection = { generation: App.AppSession.generation, path: target.objectPath, device: target, part: picker.part }
                 open()
             }
         }

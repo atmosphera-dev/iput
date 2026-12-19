@@ -15,7 +15,9 @@ SettingsWriter::SettingsWriter(ServiceConnection &service, const QString &device
 }
 
 bool SettingsWriter::ready() const {
-    return m_service.ready() && !m_service.settingsRevision(m_device).isEmpty();
+    return !m_service.owner().isEmpty() &&
+           m_service.snapshot().root.value("ApiVersion").toUInt() == 1 &&
+           !m_service.settingsRevision(m_device).isEmpty();
 }
 
 bool SettingsWriter::pending() const {

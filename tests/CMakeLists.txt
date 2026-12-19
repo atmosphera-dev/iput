@@ -58,8 +58,8 @@ if(DBUS_RUN_SESSION)
     set_tests_properties(iput-portal-chooser PROPERTIES TIMEOUT 30)
 endif()
 
-if(DBUS_RUN_SESSION AND IPUT_DBUS_QML_IMPORT_DIR)
-    foreach(state IN ITEMS idle syncing disconnected backup null wizard)
+if(DBUS_RUN_SESSION)
+    foreach(state IN ITEMS idle syncing disconnected backup null wizard failed-import scanning-library)
         add_test(NAME iput-app-cold-load-${state}
             COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- bash
                 "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"
@@ -68,6 +68,9 @@ if(DBUS_RUN_SESSION AND IPUT_DBUS_QML_IMPORT_DIR)
     endforeach()
     set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 endif()
+
+add_test(NAME qml-is-ui-only COMMAND "${CMAKE_COMMAND}"
+    "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake")
 
 add_subdirectory(media)
 add_subdirectory(library)

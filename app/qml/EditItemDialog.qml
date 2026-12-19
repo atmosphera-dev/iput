@@ -12,6 +12,7 @@ OverlayDialog {
     property var initial: null
     property url pickedCover: ""
     property int coverRequest: 0
+    property int coverGeneration: 0
     readonly property string coverPath: LocalFile.path(pickedCover)
     readonly property url currentCover: initial?.image ?? ""
     readonly property bool showSongFields: initial?.showTrackNumber === true
@@ -177,7 +178,10 @@ OverlayDialog {
                     Layout.alignment: Qt.AlignLeft
                     text: editor.initial?.chooseCoverLabel ?? ""
                     enabled: editor.currentSelection && !PortalChooser.busy
-                    onClicked: editor.coverRequest = PortalChooser.chooseImage(text)
+                    onClicked: {
+                        editor.coverGeneration = AppSession.generation
+                        editor.coverRequest = PortalChooser.chooseImage(text)
+                    }
                 }
             }
         }
@@ -196,13 +200,13 @@ OverlayDialog {
             if (requestId !== editor.coverRequest)
                 return
             editor.coverRequest = 0
-            if (editor.visible && editor.currentSelection)
+            if (editor.visible && editor.currentSelection && editor.coverGeneration === AppSession.generation)
                 editor.pickedCover = LocalFile.fromPath(path)
         }
         function onFailed(requestId: int, message: string) {
             if (requestId === editor.coverRequest) {
                 editor.coverRequest = 0
-                IputBus.notify(editor.initial?.chooseCoverLabel ?? "Choose cover image", message)
+                AppSession.notify(editor.initial?.chooseCoverLabel ?? "Choose cover image", message)
             }
         }
         function onCancelled(requestId: int) {

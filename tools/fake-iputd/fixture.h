@@ -85,6 +85,7 @@ private:
     JobObject *m_active = nullptr;
     iput::daemon::Progress m_background;
     bool m_ejectQueued = false;
+    bool m_failedImport = false;
 };
 
 class FakeService : public iput::daemon::ManagedRoot {
@@ -122,6 +123,7 @@ private:
     void updateRoot();
     void seedLibrary();
     void applyFolderSettings();
+    QDBusObjectPath scanLibrary(const QString &pendingFolder);
     Rows libraryView(const QString &view, const QVariantMap &query, bool browse);
 
     QList<QDBusObjectPath> m_devices, m_jobs;
@@ -131,5 +133,7 @@ private:
     QMap<QString, QVariantMap> m_previews;
     QJsonObject m_settings;
     uint m_revision = 1, m_nextJob = 0;
+    QString m_pendingFolder;
+    bool m_libraryBusy = false;
     int m_retentionMs;
 };

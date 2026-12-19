@@ -9,8 +9,8 @@ set(qml_files
     qml/Main.qml qml/Sidebar.qml qml/DeviceView.qml qml/IpodDrawing.qml
     qml/ItemList.qml qml/ListFooterBar.qml qml/ItemRow.qml qml/LibraryView.qml qml/SettingsView.qml
     qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml
-    qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/IputBus.qml qml/DevicePicker.qml
-    qml/Device.qml qml/ItemView.qml qml/IputSession.qml qml/Job.qml qml/OperationNotices.qml
+    qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/DevicePicker.qml
+    qml/ItemView.qml qml/OperationNotices.qml qml/DeviceProblems.qml
     qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml qml/NoticeStrip.qml
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
     qml/BackgroundProgressStrip.qml qml/NullStateView.qml qml/DeviceWizard.qml
@@ -19,38 +19,31 @@ set(qml_files
     qml/ChoiceBox.qml qml/ChoicePopup.qml qml/ChoiceDelegate.qml qml/AppToolTip.qml qml/AppTextField.qml
     qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml
     qml/FormRow.qml qml/DevicePreviewColumn.qml)
-# dbus/ is configured first; read the same definitions as its C++ header.
-foreach(variable IN ITEMS IPUT_ROOT_PATH IPUT_DEVICES_PATH IPUT_JOBS_PATH
-                          IPUT_DEVICE_INTERFACE IPUT_JOB_INTERFACE)
-    get_directory_property(${variable} DIRECTORY "${PROJECT_SOURCE_DIR}/dbus" DEFINITION ${variable})
-    if(NOT ${variable})
-        message(FATAL_ERROR "Missing D-Bus contract variable ${variable}")
-    endif()
-endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/eoe-colors.json)
 file(READ data/eoe-colors.json iput_palette_json)
-configure_file(qml/BusNames.qml.in BusNames.qml @ONLY)
 configure_file(qml/Palette.qml.in Palette.qml @ONLY)
-list(APPEND qml_files "${CMAKE_CURRENT_BINARY_DIR}/BusNames.qml" "${CMAKE_CURRENT_BINARY_DIR}/Palette.qml")
+list(APPEND qml_files "${CMAKE_CURRENT_BINARY_DIR}/Palette.qml")
 foreach(file IN LISTS qml_files)
     get_filename_component(name "${file}" NAME)
     set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${name}")
 endforeach()
-set_source_files_properties(qml/Theme.qml qml/IputBus.qml "${CMAKE_CURRENT_BINARY_DIR}/BusNames.qml"
+set_source_files_properties(qml/Theme.qml
     "${CMAKE_CURRENT_BINARY_DIR}/Palette.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/IPut/App"
     IMPORT_PATH "${CMAKE_BINARY_DIR}"
     QML_FILES ${qml_files}
     SOURCES app-icon.h app-icon.cpp local-file.h portal-chooser.h portal-chooser.cpp
+            bridge/app-session.h bridge/app-session.cpp bridge/device-handle.h bridge/device-handle.cpp
+            bridge/browse-relay.h bridge/browse-relay.cpp
             preview/media-preview-player.h preview/media-preview-player.cpp
             preview/video-surface.h preview/video-surface.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork} assets/header-ipod-1x.png assets/header-ipod-2x.png
     assets/null-state-ipod-1x.png assets/null-state-ipod-2x.png data/eoe-colors.json)
-target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(iput-app PRIVATE iput-dbus-contract iput-preview Qt6::DBus Qt6::Quick Qt6::QuickControls2)
+target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/bridge" "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(iput-app PRIVATE iput-client iput-dbus-contract iput-preview Qt6::DBus Qt6::Quick Qt6::QuickControls2)
 
 set(icon_dir "${PROJECT_SOURCE_DIR}/data/icons")
 foreach(size IN ITEMS 16 32 48 64 128 256 512)

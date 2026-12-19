@@ -8,16 +8,16 @@ RowLayout {
     id: control
     required property ItemView folders
     property int requestId: 0
-    property string owner: ""
+    property int chooserGeneration: 0
     property string requestedKind: ""
-    readonly property bool canChoose: visible && folders.ready && IputBus.owner !== ""
-    readonly property bool currentSession: canChoose && owner === IputBus.owner
+    readonly property bool canChoose: visible && folders.ready && AppSession.available
+    readonly property bool currentSession: canChoose && chooserGeneration === AppSession.generation
     spacing: Theme.gap
 
     function chooseFolder() {
         if (!canChoose || requestId !== 0 || PortalChooser.busy)
             return
-        owner = IputBus.owner
+        chooserGeneration = AppSession.generation
         requestedKind = kind.videoKind(kind.currentIndex)
         requestId = PortalChooser.chooseFolder("Add folder...")
     }
@@ -57,7 +57,7 @@ RowLayout {
         function onFailed(requestId: int, message: string) {
             if (requestId === control.requestId) {
                 control.requestId = 0
-                IputBus.notify("Add library folder", message)
+                AppSession.notify("Add library folder", message)
             }
         }
         function onCancelled(requestId: int) {

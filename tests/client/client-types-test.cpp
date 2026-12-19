@@ -14,6 +14,7 @@ private slots:
     void unpackWireTypes();
     void mergePartialProperties();
     void decodeBattery();
+    void restoreHintUsesGuid();
     void decodeItemRows();
     void decodeCleanupRows();
     void typePaginationArguments();
@@ -77,6 +78,17 @@ void ClientTypesTest::decodeBattery() {
     QVERIFY(detached.text.isEmpty());
     QVERIFY(detached.detail.isEmpty());
     QVERIFY(detached.icon.isEmpty());
+}
+
+void ClientTypesTest::restoreHintUsesGuid() {
+    QVariantMap device{
+        {"Guid", "000A270021397D25"}, {"Name", "000A270021397D26"}, {"RecoveryAction", "restore"}};
+    QCOMPARE(restoreHint(device),
+             QStringLiteral("Restore from a backup with: iput backups 000A270021397D25, then "
+                            "iput restore 000A270021397D25 <backup>"));
+    device["RecoveryAction"] = "retry-prepare";
+    QVERIFY(restoreHint(device).isEmpty());
+    QVERIFY(restoreHint({}).isEmpty());
 }
 
 void ClientTypesTest::decodeItemRows() {

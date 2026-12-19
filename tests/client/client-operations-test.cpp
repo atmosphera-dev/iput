@@ -4,6 +4,7 @@
 #include "service-connection.h"
 #include "settings-writer.h"
 
+#include <QDBusArgument>
 #include <QDBusError>
 #include <QDBusVirtualObject>
 #include <QtTest>
@@ -54,7 +55,7 @@ public:
         if (method == "BrowseLibrary" || method == "BrowseStaging") {
             browseEndpoint = path;
             browseView = request.arguments().first().toString();
-            browseQuery = unpack(request.arguments().last()).toMap();
+            browseQuery = qdbus_cast<QVariantMap>(request.arguments().last());
             const QVariantMap song{{"id", "same"},
                                    {"kind", "song"},
                                    {"image", "file:///art.png"},
@@ -131,8 +132,8 @@ private slots:
         QSignalSpy replies(&service, &ServiceConnection::intentFinished);
         service.start();
         QTRY_VERIFY(service.ready());
-        const auto id = service.browse({BrowseTarget::Surface::Library, device}, u"members"_s,
-                                       {u"playlist"_s, 0, 5});
+        const auto id = service.browse({BrowseTarget::Surface::Library, QDBusObjectPath(device)},
+                                       u"members"_s, {u"playlist"_s, 0, 5});
         QTRY_COMPARE(replies.size(), 1);
         const auto reply = replies.takeFirst();
         QCOMPARE(reply[0].toULongLong(), id);
@@ -142,8 +143,10 @@ private slots:
         QCOMPARE(m_stub->browseEndpoint, root);
         QCOMPARE(m_stub->browseView, u"members"_s);
         QCOMPARE(m_stub->browseQuery,
-                 (QVariantMap{
-                     {"device", device}, {"parent", "playlist"}, {"offset", 0u}, {"limit", 5u}}));
+                 (QVariantMap{{"device", QVariant::fromValue(QDBusObjectPath(device))},
+                              {"parent", "playlist"},
+                              {"offset", 0u},
+                              {"limit", 5u}}));
         QCOMPARE(browse.rows.size(), 3);
         QCOMPARE(browse.rows[0].id, u"same"_s);
         QCOMPARE(browse.rows[1].id, u"between"_s);
@@ -162,7 +165,7 @@ private slots:
         QCOMPARE(row.sizeText, u"42 MB"_s);
         QCOMPARE(row.subtitle, u"Artist"_s);
         QCOMPARE(row.editDialogTitle, u"Edit song"_s);
-        service.browse({BrowseTarget::Surface::Staging, device}, u"songs"_s);
+        service.browse({BrowseTarget::Surface::Staging, QDBusObjectPath(device)}, u"songs"_s);
         QTRY_COMPARE(replies.size(), 1);
         QVERIFY(replies.first()[2].toString().isEmpty());
         QCOMPARE(replies.first()[1].value<BrowseResult>().summary, summary);

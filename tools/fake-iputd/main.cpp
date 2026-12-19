@@ -10,10 +10,10 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QCommandLineParser parser;
     parser.addHelpOption();
-    const QCommandLineOption mode(
-        QStringLiteral("state"),
-        QStringLiteral("idle, syncing, backup, disconnected, null, or wizard"),
-        QStringLiteral("state"), QStringLiteral("idle"));
+    const QCommandLineOption mode(QStringLiteral("state"),
+                                  QStringLiteral("idle, syncing, backup, disconnected, null, "
+                                                 "wizard, failed-import, or scanning-library"),
+                                  QStringLiteral("state"), QStringLiteral("idle"));
     parser.addOption(mode);
     const QCommandLineOption audio(QStringLiteral("preview-audio"),
                                    QStringLiteral("Real audio file for the preview fixture"),
@@ -25,7 +25,8 @@ int main(int argc, char **argv) {
     parser.process(app);
     const auto state = parser.value(mode);
     if (state != "idle" && state != "syncing" && state != "backup" && state != "disconnected" &&
-        state != "null" && state != "wizard")
+        state != "null" && state != "wizard" && state != "failed-import" &&
+        state != "scanning-library")
         parser.showHelp(2);
 
     qDBusRegisterMetaType<Rows>();

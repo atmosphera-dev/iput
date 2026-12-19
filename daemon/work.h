@@ -103,6 +103,7 @@ enum class Operation {
     CheckSession
 };
 inline const auto explicitPrepareArgument = QStringLiteral("mounted-only");
+inline const auto fullPrepareArgument = QStringLiteral("retry-full-prepare");
 bool queuesBehindSync(Operation operation);
 Progress initialBackgroundProgress(Operation operation);
 WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool checkGui);

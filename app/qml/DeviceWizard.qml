@@ -7,7 +7,7 @@ import IPut.App
 
 ColumnLayout {
     id: wizard
-    required property Device device
+    required property DeviceHandle device
     required property ItemView folders
     required property color accent
     readonly property int step: device?.setupStep ?? 0
@@ -25,14 +25,17 @@ ColumnLayout {
         if (navigating || next === step || !device?.settingsReady || PortalChooser.busy)
             return
         navigating = true
-        device.setSettings(step === 0 ? { name: name, setupStep: next } : { setupStep: next })
+        if (step === 0)
+            device.setSetupStepWithName(next, name)
+        else
+            device.setSetupStep(next)
     }
 
     function finish() {
         if (!device?.settingsReady || navigating || PortalChooser.busy || !folders.loaded)
             return
         navigating = true
-        device.setSettings({ name: name, plugAction: plugAction, setupCompleted: true })
+        device.finishSetup(name, plugAction)
     }
 
     function colorName(sample: color, isWheel: bool): string {
@@ -78,6 +81,8 @@ ColumnLayout {
         implicitHeight: Theme.ruleWidth
         color: Theme.rule
     }
+
+    DeviceProblems { Layout.fillWidth: true; device: wizard.device }
 
     RowLayout {
         Layout.fillWidth: true
@@ -189,7 +194,7 @@ ColumnLayout {
                             const name = draft.trim()
                             if (name !== "") {
                                 wizard.pendingName = name
-                                wizard.device?.setSetting("name", name)
+                                wizard.device?.rename(name)
                             }
                         }
                         onEditingFinished: edited = false
@@ -206,7 +211,7 @@ ColumnLayout {
                         defaultName: "iPut Sky"
                         defaultColor: Theme.sky
                         value: wizard.bodyColor
-                        onPicked: hex => wizard.device?.setSetting("bodyColor", hex)
+                         onPicked: hex => wizard.device?.setBodyColor(hex)
                     }
                 }
                 FormRow {
@@ -220,7 +225,7 @@ ColumnLayout {
                         defaultName: "iPut White"
                         defaultColor: Theme.wheel
                         value: wizard.wheelColor
-                        onPicked: hex => wizard.device?.setSetting("wheelColor", hex)
+                         onPicked: hex => wizard.device?.setWheelColor(hex)
                     }
                 }
                 FormRow {
@@ -300,7 +305,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     value: wizard.device?.videoFraming ?? ""
                     enabled: wizard.device?.settingsReady ?? false
-                    onPicked: value => wizard.device?.setSetting("videoFraming", value)
+                    onPicked: value => wizard.device?.setVideoFraming(value)
                 }
                 BodyText {
                     Layout.fillWidth: true
@@ -323,7 +328,7 @@ ColumnLayout {
                 detailed: true
                 syncAllowed: wizard.hasFolders
                 enabled: wizard.device?.settingsReady ?? false
-                onPicked: value => wizard.device?.setSetting("plugAction", value)
+                onPicked: value => wizard.device?.setPlugAction(value)
             }
             Rectangle {
                 Layout.preferredWidth: Theme.nameWidth + 2 * Theme.contentInset
@@ -359,7 +364,7 @@ ColumnLayout {
                         model: [
                             { label: "Device color", value: wizard.colorName(wizard.bodyColor, false), sample: wizard.bodyColor },
                             { label: "Click wheel color", value: wizard.colorName(wizard.wheelColor, true), sample: wizard.wheelColor },
-                            { label: "Library folders", value: IputBus.librarySummary },
+                            { label: "Library folders", value: AppSession.librarySummary },
                             { label: "Video framing", value: Theme.videoFramingChoices.find(choice => choice.key === wizard.device?.videoFraming)?.name ?? "" },
                             { label: "When plugged in", value: Theme.plugActions.find(choice => choice.key === wizard.plugAction)?.name ?? "" }
                         ]
@@ -400,7 +405,12 @@ ColumnLayout {
                 BodyText {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: wizard.device?.settingsError ?? ""
+                    text: (wizard.device?.settingsError || (wizard.step === 2 ? wizard.folders.readError : "")) ?? ""
+                }
+                ActionButton {
+                    visible: wizard.step === 2 && wizard.folders.readError !== ""
+                    text: "Retry"
+                    onClicked: wizard.folders.reload()
                 }
             }
         }

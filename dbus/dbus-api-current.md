@@ -126,7 +126,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
 | Method | `Eject` | `-` | `o` | returns eject job immediately; queues at the next safe boundary during Sync |
 | Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
-| Method | `Prepare` | `-` | `o` | Retry preparation on a mounted, identity-verified iPod without starting Sync |
+| Method | `Prepare` | `-` | `o` | Retry preparation without starting Sync; resume on a mounted, identity-verified iPod, or run full preparation on an attached iPod in `problem` without verified mounted identity |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |
 | Method | `Restore` | `s` | `o` | backup ID -> restore job |
 | Method | `GetSettings` | `-` | `ss` | settings JSON, revision |

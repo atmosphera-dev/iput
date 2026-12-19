@@ -7,7 +7,7 @@ import IPut.App
 
 ColumnLayout {
     id: picker
-    required property Device selectedDevice
+    required property DeviceHandle selectedDevice
     required property var devices
     signal picked(string path)
     Layout.maximumWidth: Theme.pickerMaxWidth
@@ -15,7 +15,7 @@ ColumnLayout {
     spacing: Theme.smallGap
 
     readonly property var choices: devices.map(path => {
-        const device = IputBus.deviceAt(path)
+        const device = AppSession.deviceAt(path)
         return { label: device?.name ?? "", enabled: device?.ready ?? false }
     })
 

@@ -6,7 +6,7 @@ import IPut.App
 
 ColumnLayout {
     id: picker
-    required property Device device
+    required property DeviceHandle device
     required property color bodyColor
     required property color wheelColor
     spacing: Theme.gap
@@ -33,7 +33,7 @@ ColumnLayout {
                     }
                     Text { text: option.text; color: Theme.ink; font: option.font }
                 }
-                onClicked: picker.device?.setSetting("accent", modelData.key)
+                onClicked: picker.device?.setAccent(modelData.key)
             }
         }
     }

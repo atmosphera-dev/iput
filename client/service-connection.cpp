@@ -659,7 +659,7 @@ quint64 ServiceConnection::browse(const BrowseTarget &target, const QString &vie
         return invoke<IPutROOTProxy>(
             Root, [&](auto &proxy) { return proxy.BrowseLibrary(view, arguments); });
     return invoke<IPutDEVICEProxy>(
-        target.device, [&](auto &proxy) { return proxy.BrowseStaging(view, arguments); });
+        target.device.path(), [&](auto &proxy) { return proxy.BrowseStaging(view, arguments); });
 }
 
 quint64 ServiceConnection::rescanLibrary() {

@@ -288,6 +288,20 @@ QString deviceStateName(DeviceState state) {
     return {};
 }
 
+PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy) {
+    if (!attached || busy || (state != DeviceState::Ready && state != DeviceState::Problem))
+        return PrepareMode::Unavailable;
+    if (mountedIdentity)
+        return PrepareMode::Resume;
+    return state == DeviceState::Problem ? PrepareMode::Full : PrepareMode::Unavailable;
+}
+
+bool hasUnreadableStagingItems(const QList<QVariantMap> &problems) {
+    return std::any_of(problems.cbegin(), problems.cend(), [](const auto &problem) {
+        return problem.value(u"code"_s).toString() == u"UnreadableStagingItem"_s;
+    });
+}
+
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &facts,
                             bool busy, bool cancellableSync) {
     using S = DeviceState;
@@ -297,11 +311,15 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
         return {false, busy && cancellableSync};
     const bool mounted = !busy && facts.mountedIdentity;
     const bool recoveryState = state == S::Ready || state == S::Problem;
+    const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);
     QString recovery;
-    if (mounted && recoveryState) {
+    if (prepare == PrepareMode::Full) {
+        recovery = u"retry-prepare"_s;
+    } else if (prepare == PrepareMode::Resume) {
         if (!facts.databaseReadable && facts.backupVerified)
             recovery = u"restore"_s;
-        else if (!facts.backupVerified || !facts.importComplete || facts.importsPending)
+        else if (!facts.backupVerified || !facts.importComplete || facts.importsPending ||
+                 facts.stagingUnreadable)
             recovery = u"retry-prepare"_s;
     }
     return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
@@ -309,7 +327,7 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
             !busy,
             mounted,
             mounted,
-            mounted && recoveryState,
+            prepare != PrepareMode::Unavailable,
             recovery};
 }
 

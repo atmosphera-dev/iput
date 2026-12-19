@@ -43,6 +43,7 @@ private slots:
     void deviceActionFlags();
     void independentDeviceReadiness();
     void setupBlocksSyncOnly();
+    void prepareRecoveryModes();
     void managedObjects();
     void mountBinding();
     void activationError();
@@ -589,6 +590,33 @@ void LogicTest::setupBlocksSyncOnly() {
     QVERIFY(after.canSync);
     QVERIFY(before.canEject && before.canBackup && before.canRestore && before.canPrepare);
     QCOMPARE(before.recoveryAction, after.recoveryAction);
+}
+
+void LogicTest::prepareRecoveryModes() {
+    using enum DeviceState;
+    using enum PrepareMode;
+    QCOMPARE(prepareMode(Ready, true, true, false), Resume);
+    QCOMPARE(prepareMode(Problem, true, true, false), Resume);
+    QCOMPARE(prepareMode(Problem, true, false, false), Full);
+    QCOMPARE(prepareMode(Ready, true, false, false), Unavailable);
+    QCOMPARE(prepareMode(Problem, false, false, false), Unavailable);
+    QCOMPARE(prepareMode(Problem, true, false, true), Unavailable);
+    QCOMPARE(prepareMode(FirstConnect, true, true, false), Unavailable);
+    QVERIFY(hasUnreadableStagingItems({{{u"code"_s, u"UnreadableStagingItem"_s}}}));
+    QVERIFY(!hasUnreadableStagingItems({{{u"code"_s, u"ImportSkipped"_s}}}));
+
+    DeviceReadiness staging{true, true, true, true};
+    staging.stagingUnreadable = true;
+    const auto readableDb = deviceActions(Ready, true, staging, false, false);
+    QCOMPARE(readableDb.recoveryAction, u"retry-prepare"_s);
+    QVERIFY(readableDb.canPrepare && readableDb.canSync);
+    staging.databaseReadable = false;
+    QCOMPARE(deviceActions(Problem, true, staging, false, false).recoveryAction, u"restore"_s);
+    const auto early = deviceActions(Problem, true, {}, false, false);
+    QCOMPARE(early.recoveryAction, u"retry-prepare"_s);
+    QVERIFY(early.canPrepare && !early.canSync);
+    QVERIFY(deviceActions(Problem, false, {}, false, false).recoveryAction.isEmpty());
+    QVERIFY(deviceActions(Problem, true, {}, true, false).recoveryAction.isEmpty());
 }
 
 void LogicTest::managedObjects() {

@@ -100,6 +100,8 @@ ColumnLayout {
         title: browser.items.readError
         description: title === "" && browser.items.loaded && !browser.items.hasRows
                      ? "Nothing here yet." : ""
+        action: title !== "" ? retryBrowse : null
+        Component { id: retryBrowse; ActionButton { text: "Retry"; onClicked: browser.items.reload() } }
     }
     ListView {
         id: view

@@ -92,7 +92,11 @@ struct DeviceReadiness {
     bool databaseReadable = false;
     bool importsPending = false;
     bool needsSetup = false;
+    bool stagingUnreadable = false;
 };
+enum class PrepareMode { Unavailable, Resume, Full };
+PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);
+bool hasUnreadableStagingItems(const QList<QVariantMap> &problems);
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &readiness,
                             bool busy, bool cancellableSync);
 

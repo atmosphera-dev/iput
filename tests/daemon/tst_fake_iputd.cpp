@@ -182,6 +182,43 @@ private slots:
         QCOMPARE(stateOfList(), playlist->value(u"state"_s).toString());
     }
 
+    void failedImportRetryClearsProblems() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"failed-import"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QVERIFY(device->property("HasInitialBackup").toBool());
+        QVERIFY(device->property("CapacityBytes").toULongLong() > 0);
+        const auto problems = device->property("Problems").value<Rows>();
+        QCOMPARE(problems.size(), 2);
+        QVERIFY(!problems.first().value(u"title"_s).toString().isEmpty());
+        QVERIFY(!problems.first().value(u"detail"_s).toString().isEmpty());
+        QCOMPARE(device->property("RecoveryAction").toString(), u"retry-prepare"_s);
+        const auto path = device->Prepare();
+        QVERIFY(path != noObject());
+        QCOMPARE(jobProperties(service, path).value(u"State"_s).toString(), u"done"_s);
+        QVERIFY(device->property("Problems").value<Rows>().isEmpty());
+        QVERIFY(device->property("RecoveryAction").toString().isEmpty());
+    }
+
+    void libraryScanPublishesPendingFolderAndRejectsSecondAdd() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"scanning-library"_s));
+        const auto pending = service.ListLibrary(u"folders"_s, {});
+        QCOMPARE(pending.size(), 1);
+        QCOMPARE(pending.first().value(u"reason"_s).toString(), u"Scanning..."_s);
+        QCOMPARE(service.AddLibraryFolder(u"relative"_s, u"music"_s), noObject());
+        QCOMPARE(service.AddLibraryFolder(u"/mock/second"_s, u"music"_s), noObject());
+        const auto jobs = service.property("Jobs").value<QList<QDBusObjectPath>>();
+        QCOMPARE(jobs.size(), 1);
+        QCOMPARE(jobProperties(service, jobs.first()).value(u"State"_s).toString(), u"running"_s);
+        QVERIFY(jobProperties(service, jobs.first()).value(u"Progress"_s).toDouble() > 0);
+        QTRY_COMPARE(jobProperties(service, jobs.first()).value(u"State"_s).toString(), u"done"_s);
+        const auto folders = service.ListLibrary(u"folders"_s, {});
+        QCOMPARE(folders.size(), 1);
+        QVERIFY(folders.first().value(u"available"_s).toBool());
+    }
+
     void disconnectedPlaylistRemovalIsVisibleAndUndoable() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"disconnected"_s));

@@ -2,12 +2,11 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQml.Models
 import IPut.App
 
 AppScrollView {
     id: notices
-    required property ListModel modelSource
+    required property NoticeModel modelSource
     required property real maximumBodyHeight
     visible: modelSource.count > Theme.zero
     implicitHeight: Math.min(contentHeight, maximumBodyHeight)
@@ -23,7 +22,7 @@ AppScrollView {
             model: notices.modelSource
             delegate: ColumnLayout {
                 id: notice
-                required property int index
+                required property var noticeId
                 required property string message
                 Layout.fillWidth: true
                 spacing: Theme.zero
@@ -31,7 +30,7 @@ AppScrollView {
                 NoticeStrip {
                     Layout.fillWidth: true
                     message: notice.message
-                    onDismissed: notices.modelSource.remove(notice.index)
+                    onDismissed: notices.modelSource.dismiss(notice.noticeId)
                 }
             }
         }

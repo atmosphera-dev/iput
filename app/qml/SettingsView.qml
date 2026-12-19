@@ -12,7 +12,7 @@ ColumnLayout {
     required property ItemView folders
     required property AppIcon appIcon
     property string sectionPath: devices[0] ?? ""
-    readonly property Device device: IputBus.deviceAt(sectionPath)
+    readonly property DeviceHandle device: devices.includes(sectionPath) ? AppSession.deviceAt(sectionPath) : null
     readonly property color bodyColor: device && device.bodyColor ? device.bodyColor : Theme.sky
     readonly property color wheelColor: device && device.wheelColor ? device.wheelColor : Theme.wheel
     readonly property color accent: device && device.accentColor ? device.accentColor : bodyColor
@@ -60,12 +60,12 @@ ColumnLayout {
                 required property var modelData
                 text: modelData.label
                 checkable: false
-                checked: IputBus.appIconStyle === modelData.key
-                enabled: IputBus.appSettingsReady
+                checked: AppSession.appIconStyle === modelData.key
+                enabled: AppSession.appSettingsReady
                 leftPadding: Theme.zero
                 rightPadding: Theme.buttonPadding
                 topPadding: Theme.zero
-                onClicked: IputBus.setAppIconStyle(modelData.key)
+                onClicked: AppSession.setAppIconStyle(modelData.key)
                 contentItem: RowLayout {
                     spacing: Theme.zero
                     Item {
@@ -92,7 +92,7 @@ ColumnLayout {
         spacing: Theme.hairGap
         component Section: TabButton {
             id: section
-            property Device sourceDevice: null
+            property DeviceHandle sourceDevice: null
             property bool selected: (sourceDevice?.objectPath ?? "") === (screen.device?.objectPath ?? "")
             checkable: false
             padding: Theme.rowPadding
@@ -140,7 +140,7 @@ ColumnLayout {
             Section {
                 id: tab
                 required property string modelData
-                sourceDevice: IputBus.deviceAt(modelData)
+                sourceDevice: AppSession.deviceAt(modelData)
                 enabled: sourceDevice?.ready ?? false
                 text: sourceDevice?.name ?? ""
             }
@@ -187,8 +187,8 @@ ColumnLayout {
                     label: "Name"
                     controls: AppTextField {
                         id: nameField
-                        readonly property Device device: screen.device
-                        property Device editDevice: null
+                        readonly property DeviceHandle device: screen.device
+                        property DeviceHandle editDevice: null
                         property string draft: ""
                         readonly property string committedName: device?.name ?? ""
                         Layout.preferredWidth: Theme.nameWidth
@@ -209,7 +209,7 @@ ColumnLayout {
                             const target = editDevice === device ? editDevice : null
                             resetEdit()
                             if (target && value !== committedName)
-                                target.setSetting("name", value)
+                                target.rename(value)
                         }
                         Keys.onEscapePressed: resetEdit()
                     }
@@ -222,7 +222,7 @@ ColumnLayout {
                         device: screen.device
                         part: "body"; title: screen.device?.appearanceLabels.body ?? ""; defaultName: "iPut Sky"
                         defaultColor: Theme.sky; value: screen.bodyColor
-                        onPicked: hex => screen.device?.setSetting("bodyColor", hex)
+                         onPicked: hex => screen.device?.setBodyColor(hex)
                     }
                 }
                 FormRow {
@@ -233,7 +233,7 @@ ColumnLayout {
                         device: screen.device
                         part: "wheel"; title: screen.device?.appearanceLabels.wheel ?? ""; defaultName: "iPut White"
                         defaultColor: Theme.wheel; value: screen.wheelColor
-                        onPicked: hex => screen.device?.setSetting("wheelColor", hex)
+                         onPicked: hex => screen.device?.setWheelColor(hex)
                     }
                 }
                 FormRow {
@@ -253,7 +253,7 @@ ColumnLayout {
                     controls: PlugActionPicker {
                         enabled: screen.device?.settingsReady ?? false
                         value: screen.device?.plugAction ?? ""
-                        onPicked: value => screen.device?.setSetting("plugAction", value)
+                         onPicked: value => screen.device?.setPlugAction(value)
                     }
                 }
                 FormRow {
@@ -264,7 +264,7 @@ ColumnLayout {
                         Layout.fillWidth: false
                         enabled: screen.device?.settingsReady ?? false
                         value: screen.device?.videoFraming ?? ""
-                        onPicked: value => screen.device?.setSetting("videoFraming", value)
+                         onPicked: value => screen.device?.setVideoFraming(value)
                     }
                 }
             }

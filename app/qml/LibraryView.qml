@@ -9,10 +9,13 @@ ColumnLayout {
     id: screen
     required property MediaPreviewPlayer preview
     required property var devices
-    required property Device defaultDevice
+    required property DeviceHandle defaultDevice
     required property ItemView folders
     property string targetPath: ""
-    readonly property Device targetDevice: IputBus.deviceAt(targetPath) ?? defaultDevice
+    readonly property DeviceHandle targetDevice: {
+        const paths = AppSession.devices.paths
+        return paths.includes(targetPath) ? AppSession.deviceAt(targetPath) : defaultDevice
+    }
     property string tab: "albums"
     readonly property bool noFolders: folders.loaded && !folders.hasRows
     readonly property bool showBrowser: !noFolders && folders.readError === ""
@@ -103,8 +106,9 @@ ColumnLayout {
         title: screen.noFolders ? "No library folders yet" : screen.folders.readError
         description: screen.noFolders
                      ? "Add a folder with your music or music videos to start adding them to your iPod." : ""
-        action: screen.noFolders ? addFolder : null
+        action: screen.noFolders ? addFolder : screen.folders.readError !== "" ? retryFolders : null
         Component { id: addFolder; AddFolderControl { folders: screen.folders } }
+        Component { id: retryFolders; ActionButton { text: "Retry"; onClicked: screen.folders.reload() } }
     }
     ItemList {
         visible: screen.showBrowser

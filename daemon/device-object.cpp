@@ -141,8 +141,9 @@ DeviceActions DeviceObject::actions() const {
     auto readiness = m_readiness;
     readiness.backupVerified = property("HasInitialBackup").toBool();
     readiness.needsSetup = property("NeedsSetup").toBool();
-    return deviceActions(m_state, m_discoveryAvailable && m_live && !m_ejected, readiness, m_busy,
-                         m_syncRunning && !m_ejectQueued);
+    readiness.stagingUnreadable = hasUnreadableStagingItems(property("Problems").value<Rows>());
+    return deviceActions(m_state, m_discoveryAvailable && m_live && m_live->load() && !m_ejected,
+                         readiness, m_busy, m_syncRunning && !m_ejectQueued);
 }
 
 void DeviceObject::publishActions() {
@@ -836,11 +837,17 @@ QDBusObjectPath DeviceObject::Prepare() {
         sendError(result);
         return noObject();
     }
-    if (!actions().canPrepare || m_disk.mounts.value(m_disk.filesystem).isEmpty()) {
-        sendError({u"NotConnected"_s, u"Prepare requires a mounted, identity-verified iPod"_s});
+    const auto mode = prepareMode(m_state, m_live && m_live->load() && !m_ejected,
+                                  m_readiness.mountedIdentity, m_busy);
+    if (mode == PrepareMode::Unavailable ||
+        (mode == PrepareMode::Resume && m_disk.mounts.value(m_disk.filesystem).isEmpty())) {
+        sendError(
+            {u"NotConnected"_s,
+             u"Prepare requires a mounted, identity-verified iPod or an attached iPod that needs recovery"_s});
         return noObject();
     }
-    return job(Operation::Prepare, {}, explicitPrepareArgument);
+    return job(Operation::Prepare, {},
+               mode == PrepareMode::Resume ? explicitPrepareArgument : fullPrepareArgument);
 }
 
 Rows DeviceObject::ListBackups() {

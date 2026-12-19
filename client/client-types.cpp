@@ -128,14 +128,14 @@ BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summa
 
 QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query) {
     QVariantMap arguments;
-    if (target.surface == BrowseTarget::Surface::Library && !target.device.isEmpty())
-        arguments.insert("device", target.device);
+    if (target.surface == BrowseTarget::Surface::Library && target.device != QDBusObjectPath{})
+        arguments.insert("device", QVariant::fromValue(target.device));
     if (!query.parent.isEmpty())
         arguments.insert("parent", query.parent);
     if (query.offset)
-        arguments.insert("offset", *query.offset);
+        arguments.insert("offset", QVariant::fromValue(*query.offset));
     if (query.limit)
-        arguments.insert("limit", *query.limit);
+        arguments.insert("limit", QVariant::fromValue(*query.limit));
     return arguments;
 }
 
@@ -148,6 +148,15 @@ DeviceBattery decodeDeviceBattery(const QVariantMap &properties) {
             properties.value("BatteryText").toString(),
             properties.value("BatteryDetail").toString(),
             properties.value("BatteryIcon").toString()};
+}
+
+QString restoreHint(const QVariantMap &device) {
+    const auto guid = device.value("Guid").toString();
+    if (guid.isEmpty() || device.value("RecoveryAction").toString() != "restore")
+        return {};
+    return QStringLiteral(
+               "Restore from a backup with: iput backups %1, then iput restore %1 <backup>")
+        .arg(guid);
 }
 
 QStringList sortedDevicePaths(const ObjectProperties &devices) {
