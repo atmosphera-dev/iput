@@ -42,6 +42,7 @@ private slots:
     void deviceActionFlags_data();
     void deviceActionFlags();
     void independentDeviceReadiness();
+    void setupBlocksSyncOnly();
     void managedObjects();
     void mountBinding();
     void activationError();
@@ -576,6 +577,18 @@ void LogicTest::independentDeviceReadiness() {
 
     const auto noMount = deviceActions(DeviceState::Connected, true, {}, false, false);
     QVERIFY(noMount.canEject && !noMount.canBackup && !noMount.canRestore && !noMount.canSync);
+}
+
+void LogicTest::setupBlocksSyncOnly() {
+    const DeviceReadiness ready{true, true, true, true};
+    auto setup = ready;
+    setup.needsSetup = true;
+    const auto before = deviceActions(DeviceState::Ready, true, setup, false, false);
+    const auto after = deviceActions(DeviceState::Ready, true, ready, false, false);
+    QVERIFY(!before.canSync);
+    QVERIFY(after.canSync);
+    QVERIFY(before.canEject && before.canBackup && before.canRestore && before.canPrepare);
+    QCOMPARE(before.recoveryAction, after.recoveryAction);
 }
 
 void LogicTest::managedObjects() {

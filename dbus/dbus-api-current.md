@@ -68,7 +68,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Property | `ModelName` | `s` | - | Model display name |
 | Property | `Serial` | `s` | - | Hardware serial |
 | Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
-| Property | `CanSync` | `b` | - | Daemon permits Sync |
+| Property | `CanSync` | `b` | - | Daemon permits Sync; false until setup is complete |
 | Property | `RecoveryAction` | `s` | - | Empty, `retry-prepare` (call Prepare), or `restore` (choose a backup and call Restore) |
 | Property | `NeedsInfoCount` | `u` | - | Staged media with missing or suspicious information |
 | Property | `FixAllLabel` | `s` | - | `Fix All Metadata` with a parenthesized nonzero device-wide count |
@@ -76,6 +76,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
 | Property | `StatusText` | `s` | - | Display status including active sync, preparation, backup or staging scan progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
+| Property | `UnplugWarning` | `s` | - | Separate unplug warning, empty if not needed or already included in `StatusText` |
 | Property | `BatteryPercent` | `i` | - | Charge from 0 to 100, or -1 when unknown or disconnected |
 | Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging` |
 | Property | `BatteryText` | `s` | - | Compact display text, e.g. `82%`; empty if charge is unknown |

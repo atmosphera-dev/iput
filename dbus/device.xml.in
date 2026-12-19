@@ -20,6 +20,7 @@
     <property name="CanEject" type="b" access="read"/>
     <property name="StatusText" type="s" access="read"/>
     <property name="ShortStatusText" type="s" access="read"/>
+    <property name="UnplugWarning" type="s" access="read"/>
     <property name="BatteryPercent" type="i" access="read"/>
     <property name="BatteryState" type="s" access="read"/>
     <property name="BatteryText" type="s" access="read"/>

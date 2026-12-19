@@ -144,12 +144,15 @@ int waitForJob(ServiceConnection &service, const QString &owner, const QString &
     return exitCode;
 }
 
-void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose) {
+void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool status) {
     const auto &devices = snapshot.devices;
     for (const auto &path : sortedDevicePaths(devices)) {
         const auto row = devices.value(path);
         out << row.value("Guid").toString() << '\t' << row.value("Name").toString() << '\t'
             << row.value("StatusText").toString() << '\n';
+        if (const auto warning = row.value("UnplugWarning").toString();
+            status && !warning.isEmpty())
+            out << "  " << warning << '\n';
         if (!verbose)
             continue;
         out << "  " << row.value("ModelName").toString() << " ("
@@ -198,7 +201,7 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
         const auto discovery = snapshot.root.value("DiscoveryText").toString();
         if (!discovery.isEmpty())
             out << discovery << '\n';
-        printDevices(out, snapshot, args.verbose);
+        printDevices(out, snapshot, args.verbose, args.command == Command::Status);
         if (args.verbose) {
             out << "API version: " << snapshot.root.value("ApiVersion").toUInt() << '\n';
             for (const auto &job : snapshot.root.value("Jobs").toStringList())

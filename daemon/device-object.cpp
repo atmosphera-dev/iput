@@ -94,8 +94,6 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
     m_batteryTimer.setInterval(std::chrono::seconds(60));
     connect(&m_batteryTimer, &QTimer::timeout, this, &DeviceObject::refreshBattery);
     applySettings();
-    publishActions();
-    publishDisplay();
 }
 
 DeviceObject::~DeviceObject() {
@@ -128,6 +126,7 @@ void DeviceObject::applySettings() {
     publish({{u"AccentColor"_s, accent},
              {u"LightAccentText"_s, useLightAccentText(accent)},
              {u"AddText"_s, addText(property("Name").toString())}});
+    publishActions();
     publishDisplay();
 }
 
@@ -141,6 +140,7 @@ void DeviceObject::changeState(DeviceEvent event) {
 DeviceActions DeviceObject::actions() const {
     auto readiness = m_readiness;
     readiness.backupVerified = property("HasInitialBackup").toBool();
+    readiness.needsSetup = property("NeedsSetup").toBool();
     return deviceActions(m_state, m_discoveryAvailable && m_live && !m_ejected, readiness, m_busy,
                          m_syncRunning && !m_ejectQueued);
 }
@@ -173,10 +173,14 @@ void DeviceObject::publishDisplay() {
             --updates;
     }
     const auto background = m_job && m_jobAttachment == m_live ? m_progress : Progress{};
+    const auto runningKind = m_job && m_job->property("State").toString() == u"running"_s
+                                 ? m_job->property("Kind").toString()
+                                 : QString();
     publish({{u"StatusText"_s,
               deviceStatus(state, done, total, false, formatBackgroundProgress(background))},
              {u"ShortStatusText"_s,
               deviceStatus(state, done, total, true, formatBackgroundProgress(background, true))},
+             {u"UnplugWarning"_s, unplugWarning(runningKind, background)},
              {u"PlanSummary"_s,
               m_state == DeviceState::Syncing
                   ? deviceStatus(state, done, total, true)
@@ -342,9 +346,7 @@ void DeviceObject::apply(WorkResult &out) {
     if (out.stagingChanged)
         m_summaryRemovals = out.summaryRemovals;
     publish(out.properties);
-    publishActions();
     applySettings();
-    publishDisplay();
     if (out.stagingChanged) {
         m_stagingStamp = std::move(out.stagingStamp);
         m_tracks = std::move(out.tracks);
@@ -534,6 +536,8 @@ void DeviceObject::startJob(QueuedJob queued) {
         const auto initial = initialBackgroundProgress(op);
         object->update(initial);
         updateProgress(initial);
+    } else {
+        publishDisplay();
     }
     submit(req, object, [this, live = req.live, op, object, automatic, title](WorkResult out) {
         if (op == Operation::Unstage && out.result.ok()) {

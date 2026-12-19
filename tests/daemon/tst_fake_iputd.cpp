@@ -104,12 +104,33 @@ private slots:
         QCOMPARE(initial.value(u"Progress"_s).toDouble(), 4.2 / 14.6);
         QCOMPARE(device->property("StatusText").toString(),
                  u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QCOMPARE(device->property("UnplugWarning"), QVariant(QString()));
         QTRY_VERIFY(jobProperties(service, active).value(u"BytesDone"_s).toULongLong() >
                     4200000000ULL);
         const auto updated = jobProperties(service, active);
         QCOMPARE(device->property("StatusText").toString(),
                  updated.value(u"ProgressText"_s).toString());
         QVERIFY(updated.value(u"ItemsDone"_s).toUInt() > initial.value(u"ItemsDone"_s).toUInt());
+    }
+
+    void syncAndSetupFacts() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QVERIFY(device->property("CanSync").toBool());
+        QCOMPARE(device->property("UnplugWarning"), QVariant(QString()));
+        QString revision;
+        device->GetSettings(revision);
+        revision = device->UpdateSettings(revision, uR"({"setupCompleted":false})"_s);
+        QVERIFY(!revision.isEmpty());
+        QVERIFY(device->property("NeedsSetup").toBool());
+        QVERIFY(!device->property("CanSync").toBool());
+        QVERIFY(device->property("CanEject").toBool());
+        QVERIFY(!device->UpdateSettings(revision, uR"({"setupCompleted":true})"_s).isEmpty());
+        QVERIFY(device->property("CanSync").toBool());
+        QVERIFY(device->Sync() != noObject());
+        QCOMPARE(device->property("UnplugWarning"), QVariant(u"Do not unplug"_s));
     }
 
     void mixedPlaylistDrillDown() {

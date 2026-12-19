@@ -23,6 +23,7 @@ Item {
     readonly property string guid: values?.Guid ?? ""
     readonly property string connectionState: values?.State ?? "disconnected"
     readonly property string statusText: values?.StatusText ?? ""
+    readonly property string unplugWarning: values?.UnplugWarning ?? ""
     readonly property string shortStatus: values?.ShortStatusText ?? ""
     readonly property int batteryPercent: values?.BatteryPercent ?? -1
     readonly property string batteryState: values?.BatteryState ?? "unknown"

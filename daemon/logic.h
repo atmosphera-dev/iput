@@ -91,6 +91,7 @@ struct DeviceReadiness {
     bool importComplete = false;
     bool databaseReadable = false;
     bool importsPending = false;
+    bool needsSetup = false;
 };
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &readiness,
                             bool busy, bool cancellableSync);

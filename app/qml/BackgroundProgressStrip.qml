@@ -47,11 +47,7 @@ Rectangle {
                 animated: true
             }
             LabelText {
-                readonly property bool warn: strip.running && !!strip.device
-                    && ["backup", "prepare", "sync", "restore"].includes(strip.job?.kind ?? "")
-                    && !strip.status().toLowerCase().includes("unplug")
-                    && !strip.status().toLowerCase().includes("keep it plugged")
-                text: warn ? "Do not unplug" : ""
+                text: strip.device?.unplugWarning ?? ""
                 visible: text !== ""
                 color: Theme.muted
             }

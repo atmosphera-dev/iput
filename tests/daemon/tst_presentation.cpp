@@ -324,6 +324,24 @@ private slots:
         QVERIFY(formatBackgroundProgress({}).isEmpty());
     }
 
+    void separateUnplugWarning() {
+        using enum BackgroundPhase;
+        Progress progress;
+        for (const auto phase : {ReadBackupSource, CopyBackup}) {
+            progress.phase = phase;
+            QVERIFY(formatBackgroundProgress(progress).endsWith(u" -- do not unplug"_s));
+            QVERIFY(unplugWarning(u"backup"_s, progress).isEmpty());
+        }
+        progress.phase = VerifyBackup;
+        QCOMPARE(unplugWarning(u"backup"_s, progress), u"Do not unplug"_s);
+        progress.phase = Mount;
+        QCOMPARE(unplugWarning(u"prepare"_s, progress), u"Do not unplug"_s);
+        QCOMPARE(unplugWarning(u"sync"_s, {}), u"Do not unplug"_s);
+        QCOMPARE(unplugWarning(u"restore"_s, {}), u"Do not unplug"_s);
+        QVERIFY(unplugWarning(u"scan"_s, {}).isEmpty());
+        QVERIFY(unplugWarning({}, {}).isEmpty());
+    }
+
     void undo() {
         QCOMPARE(undoText(u"Song"_s, u"Blue iPod"_s),
                  u"\"Song\" moved to Trash. It comes off Blue iPod at the next sync."_s);

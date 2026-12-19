@@ -222,7 +222,7 @@ ColumnLayout {
                             foreground: screen.accent === Theme.sky ? Theme.skyInk
                                 : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
                             edge: Theme.accentLine
-                            enabled: !screen.onboarding && (screen.device?.canSync ?? false)
+                            enabled: screen.device?.canSync ?? false
                             onClicked: stagingItems.sync()
                         }
                         ActionButton {

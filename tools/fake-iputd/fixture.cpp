@@ -259,9 +259,14 @@ void FakeDevice::updateDisplay() {
     const uint done = m_active ? m_active->property("ItemsDone").toUInt() : 0;
     const uint total = m_active ? m_active->property("ItemsTotal").toUInt() : 0;
     const auto onDisk = mounted(m_state);
-    const auto actions = deviceActions(
-        m_state, onDisk, {onDisk, property("HasInitialBackup").toBool(), onDisk, onDisk, false},
-        m_active != nullptr, m_state == DeviceState::Syncing && !m_ejectQueued);
+    const auto actions =
+        deviceActions(m_state, onDisk,
+                      {onDisk, property("HasInitialBackup").toBool(), onDisk, onDisk, false,
+                       property("NeedsSetup").toBool()},
+                      m_active != nullptr, m_state == DeviceState::Syncing && !m_ejectQueued);
+    const auto runningKind = m_active && m_active->property("State").toString() == u"running"_s
+                                 ? m_active->property("Kind").toString()
+                                 : QString();
     const auto adds = rowIds(m_tracks, u"will-be-added"_s).size();
     const auto updates = rowIds(m_tracks, u"will-be-updated"_s).size();
     const auto removes = rowIds(m_tracks, u"will-be-removed"_s).size();
@@ -288,6 +293,7 @@ void FakeDevice::updateDisplay() {
               deviceStatus(state, done, total, false, formatBackgroundProgress(m_background))},
              {u"ShortStatusText"_s,
               deviceStatus(state, done, total, true, formatBackgroundProgress(m_background, true))},
+             {u"UnplugWarning"_s, unplugWarning(runningKind, m_background)},
              {u"PendingAdds"_s, uint(adds)},
              {u"PendingUpdates"_s, uint(updates)},
              {u"PendingRemoves"_s, uint(removes)},

@@ -305,7 +305,7 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
             recovery = u"retry-prepare"_s;
     }
     return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
-                recoveryState,
+                recoveryState && !facts.needsSetup,
             !busy,
             mounted,
             mounted,

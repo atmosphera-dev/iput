@@ -233,6 +233,16 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     return {};
 }
 
+QString unplugWarning(const QString &runningJobKind, const Progress &progress) {
+    using enum BackgroundPhase;
+    if (progress.phase == ReadBackupSource || progress.phase == CopyBackup)
+        return {};
+    if (runningJobKind == u"backup"_s || runningJobKind == u"prepare"_s ||
+        runningJobKind == u"sync"_s || runningJobKind == u"restore"_s)
+        return u"Do not unplug"_s;
+    return {};
+}
+
 QString deviceStatus(const QString &state, uint done, uint total, bool shortForm,
                      const QString &background) {
     if (!background.isEmpty())
