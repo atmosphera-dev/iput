@@ -46,10 +46,11 @@ the daemon's settings.
 matched case-insensitively after removing transport characters. The default
 is an empty object. Successful edits can remember a new alias in this object.
 
-Library folder settings use `path` and `kind`. `music` indexes MP3s, `music-videos`
-indexes music videos, and `all` indexes both. All three retain local playlists.
+Library folder settings use `path` and `kind`. `music` indexes MP3 and supported
+AAC-LC M4A audio, `music-videos` indexes music videos, and `all` indexes both.
+All three retain local playlists.
 Old `videoKind` settings retain their original meaning: `music-videos` maps to
-`all`, and `movies` still indexes MP3s and classifies video as movies. Add returns
+`all`, and `movies` still indexes music and classifies video as movies. Add returns
 after saving the folder and invalidating folder views; it need not wait for
 indexed media. The folder can show `Scanning...` while its job is running.
 

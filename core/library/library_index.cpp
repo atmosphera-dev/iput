@@ -3,6 +3,7 @@
 #include "library/local_scan.h"
 #include "library/sqlite_store.h"
 #include "media/conversion_cache.h"
+#include "media/compatibility.h"
 #include "media/primary_stream.h"
 #include "media/probe_cache.h"
 
@@ -88,10 +89,11 @@ TrackTags decodeTags(const QByteArray &bytes, LibraryKind kind) {
 }
 
 bool mediaCandidate(const QFileInfo &info) {
-    static const QStringList extensions{u"mp3"_s, u"mp4"_s, u"m4v"_s,  u"mkv"_s, u"webm"_s,
-                                        u"mov"_s, u"avi"_s, u"mpeg"_s, u"mpg"_s, u"wmv"_s,
-                                        u"ts"_s,  u"mts"_s, u"flv"_s,  u"3gp"_s, u"ogv"_s};
-    return extensions.contains(info.suffix().toLower());
+    static const QStringList extensions{u"mp4"_s, u"m4v"_s,  u"mkv"_s, u"webm"_s, u"mov"_s,
+                                        u"avi"_s, u"mpeg"_s, u"mpg"_s, u"wmv"_s,  u"ts"_s,
+                                        u"mts"_s, u"flv"_s,  u"3gp"_s, u"ogv"_s};
+    return musicAudioFormatForSuffix(info.suffix()).has_value() ||
+           extensions.contains(info.suffix().toLower());
 }
 
 std::optional<LibraryItem> inspectItem(const QString &path, FolderKind folderKind,
@@ -215,7 +217,7 @@ QString folderKindLabel(FolderKind kind) {
 }
 
 std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind) {
-    if (probe.container == Container::Mp3 && selectPrimaryStream(probe, StreamType::Audio))
+    if (musicAudioFormat(probe).format)
         return kind == FolderKind::MusicVideos ? std::nullopt : std::optional{LibraryKind::Music};
     if (kind != FolderKind::Music && selectPrimaryStream(probe, StreamType::Video))
         return kind == FolderKind::Movies ? LibraryKind::Movie : LibraryKind::MusicVideo;
@@ -267,8 +269,8 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     for (const auto &file : *files) {
         QFileInfo info(file);
         if (detail::isPlaylist(info) ||
-            (mediaCandidate(info) && (kind != FolderKind::Music ||
-                                      info.suffix().compare(u"mp3", Qt::CaseInsensitive) == 0)))
+            (mediaCandidate(info) &&
+             (kind != FolderKind::Music || musicAudioFormatForSuffix(info.suffix()))))
             candidates.append(std::move(info));
     }
     uint done = 0;

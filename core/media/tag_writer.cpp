@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/tag_writer.h"
+#include "media/compatibility.h"
 #include "media/music_video.h"
 
 #include <QFile>
@@ -243,7 +244,8 @@ bool writeMp4(const QByteArray &nativePath, const TrackTags &tags, const QByteAr
     else
         tag->removeItem("disk");
     tag->setItem("cpil", MP::Item(tags.compilation));
-    tag->setItem("stik", MP::Item(static_cast<unsigned char>(6)));
+    tag->setItem("stik",
+                 MP::Item(static_cast<unsigned char>(tags.kind == MediaKind::Music ? 1 : 6)));
     tag->setGenre(toTag(tags.genre));
     if (!cover.isEmpty()) {
         MP::CoverArtList images;
@@ -296,10 +298,10 @@ std::optional<ReadTagsResult> readTags(const QString &path, Container container)
     const auto nativePath = QFile::encodeName(info.absoluteFilePath());
     if (container == Container::Unknown) {
         const auto ext = info.suffix().toLower();
-        if (ext == QStringLiteral("mp3"))
-            container = Container::Mp3;
+        if (const auto format = musicAudioFormatForSuffix(ext))
+            container = *format == MusicAudioFormat::Mp3 ? Container::Mp3 : Container::Mp4;
         else if (ext == QStringLiteral("mp4") || ext == QStringLiteral("m4v") ||
-                 ext == QStringLiteral("m4a") || ext == QStringLiteral("mov"))
+                 ext == QStringLiteral("mov"))
             container = Container::Mp4;
     }
     if (container == Container::Mp3)
@@ -317,8 +319,13 @@ static bool writeStagingTags(const QString &path, const TrackTags &tags, const Q
         return false;
     const auto nativePath = QFile::encodeName(info.absoluteFilePath());
     const auto ext = info.suffix().toLower();
-    if (tags.kind == MediaKind::Music && ext == QStringLiteral("mp3"))
-        return writeMp3(nativePath, tags, cover, replaceCover);
+    if (tags.kind == MediaKind::Music) {
+        const auto format = musicAudioFormatForSuffix(ext);
+        if (format == MusicAudioFormat::Mp3)
+            return writeMp3(nativePath, tags, cover, replaceCover);
+        if (format == MusicAudioFormat::AacM4a)
+            return writeMp4(nativePath, tags, cover, replaceCover);
+    }
     if (tags.kind == MediaKind::MusicVideo &&
         (ext == QStringLiteral("m4v") || ext == QStringLiteral("mp4")))
         return writeMp4(nativePath, applyMusicVideoRules(tags), cover, replaceCover);

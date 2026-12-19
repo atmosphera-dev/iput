@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/gpod_database.h"
+#include "media/compatibility.h"
 #include "device/device_identity.h"
 #include "device/verify_device.h"
 #include "media/music_video.h"
@@ -136,7 +137,12 @@ void applyFields(Itdb_Track &track, const TrackInput &input) {
     setText(track.album, tags.album);
     setText(track.albumartist, tags.albumArtist);
     setText(track.genre, tags.genre);
-    setText(track.filetype, video ? u"MPEG-4 video file"_s : u"MPEG audio file"_s);
+    if (!input.mediaFile.isEmpty()) {
+        const auto audio = musicAudioFormatForSuffix(QFileInfo(input.mediaFile).suffix());
+        setText(track.filetype, video                               ? u"MPEG-4 video file"_s
+                                : audio == MusicAudioFormat::AacM4a ? u"AAC audio file"_s
+                                                                    : u"MPEG audio file"_s);
+    }
     setText(track.sort_artist, tags.sortArtist);
     setText(track.sort_title, tags.sortTitle);
     setText(track.sort_album, tags.sortAlbum);
@@ -163,7 +169,7 @@ QString validateInput(const TrackInput &input) {
     const QFileInfo source(input.mediaFile);
     const auto suffix = source.suffix().toLower();
     if (!source.isAbsolute() || !source.isFile() || source.size() <= 0 || source.size() > limit ||
-        (input.tags.kind == MediaKind::Music && suffix != u"mp3"_s) ||
+        (input.tags.kind == MediaKind::Music && !musicAudioFormatForSuffix(suffix)) ||
         (input.tags.kind == MediaKind::MusicVideo && suffix != u"m4v"_s && suffix != u"mp4"_s))
         return u"Invalid iPod-ready media file: %1"_s.arg(input.mediaFile);
     return {};

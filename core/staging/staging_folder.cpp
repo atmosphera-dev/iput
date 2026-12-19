@@ -100,10 +100,10 @@ QString devicePath(const QString &root) {
 }
 
 QString mediaProblem(const ProbeResult &probe, MediaKind kind) {
-    if ((kind == MediaKind::Music && probe.container != Container::Mp3) ||
-        (kind == MediaKind::MusicVideo && probe.container != Container::Mp4))
-        return kind == MediaKind::Music ? u"Music requires MP3 audio"_s
-                                        : u"Music Videos require Classic-compatible MP4"_s;
+    if (kind == MediaKind::Music)
+        return musicAudioFormat(probe).compatibility.reason;
+    if (probe.container != Container::Mp4)
+        return u"Music Videos require Classic-compatible MP4"_s;
     const auto compatibility = ipodCompatibility(probe);
     if (compatibility.status != CompatibilityStatus::Ready)
         return compatibility.reason;
@@ -128,9 +128,9 @@ TrackTags normalizedTags(TrackTags tags, const QString &path, MediaKind kind) {
 }
 
 std::optional<QString> targetFor(const QString &root, const TrackTags &tags, bool library,
-                                 QString *error, const QString &reuseSource = {},
-                                 bool *reused = nullptr, const QString &current = {},
-                                 const LastSyncRecord &previous = {}) {
+                                 QString *error, const ProbeResult &probe,
+                                 const QString &reuseSource = {}, bool *reused = nullptr,
+                                 const QString &current = {}, const LastSyncRecord &previous = {}) {
     const auto files = detail::listLocalFiles(root);
     if (!files) {
         fail(error, u"Cannot list destination folder"_s);
@@ -139,7 +139,8 @@ std::optional<QString> targetFor(const QString &root, const TrackTags &tags, boo
     TrackTags naming = tags;
     if (library)
         naming.albumArtist = naming.artist;
-    const auto typed = stagingPathFor(naming, tags.kind);
+    const auto audioFormat = musicAudioFormat(probe).format.value_or(MusicAudioFormat::Mp3);
+    const auto typed = stagingPathFor(naming, tags.kind, {}, audioFormat);
     if (typed.isEmpty()) {
         fail(error, u"Unsupported staging media kind"_s);
         return std::nullopt;
@@ -179,7 +180,7 @@ std::optional<QString> targetFor(const QString &root, const TrackTags &tags, boo
             }
         }
     }
-    const auto candidate = stagingPathFor(naming, tags.kind, occupied);
+    const auto candidate = stagingPathFor(naming, tags.kind, occupied, audioFormat);
     const auto relative = library ? candidate.mid(prefix.size()) : candidate;
     if (!safeDirectory(root, parentPart(relative), true)) {
         fail(error, u"Cannot create a safe destination directory"_s);
@@ -273,7 +274,9 @@ bool writeAndVerify(const QString &path, const TrackTags &tags, const QByteArray
     if (requireReady && !problem.isEmpty())
         return fail(error, problem);
     const auto read = media.readers.tags(path, verified.container);
+    const auto format = musicAudioFormatForSuffix(QFileInfo(path).suffix());
     return (read && tagsMatch(read->tags, tags) && read->cover == cover &&
+            (format != MusicAudioFormat::AacM4a || read->mp4MediaType == 1) &&
             (tags.kind != MediaKind::MusicVideo || read->mp4MediaType == 6)) ||
            fail(error, u"Staging tags or artwork did not survive read-back"_s);
 }
@@ -762,7 +765,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
     }
     const auto tags =
         DeterministicCleanup().propose({originals, source, options.artistAliases, cover}).tags;
-    const auto relative = targetFor(m_root, tags, false, error);
+    const auto relative = targetFor(m_root, tags, false, error, probe);
     if (!relative)
         return std::nullopt;
     const auto destination = QDir(m_root).filePath(*relative);
@@ -771,7 +774,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         fail(error, work.errorString());
         return std::nullopt;
     }
-    const auto path = work.filePath(kind == MediaKind::Music ? u"media.mp3"_s : u"media.m4v"_s);
+    const auto path = work.filePath(u"media."_s + QFileInfo(destination).suffix());
     if (action == StageAction::Copy) {
         if (reflinkOrCopy(source, path) == CopyResult::Failed || sha256File(path) != hash) {
             fail(error, u"Cannot copy the verified source"_s);
@@ -823,7 +826,7 @@ std::optional<StagedItemChange> StagingFolder::rewriteStagedItem(const QString &
     const auto kind = *mediaKindForStagingPath(relativePath);
     auto read = m_media.readers.tags(source, probe.container);
     if (fingerprint.isEmpty() || !read ||
-        (kind == MediaKind::Music ? probe.container != Container::Mp3
+        (kind == MediaKind::Music ? !musicAudioFormat(probe).format
                                   : probe.container != Container::Mp4)) {
         fail(error, u"Cannot read staging media tags"_s);
         return std::nullopt;
@@ -862,11 +865,10 @@ std::optional<StagedItemChange> StagingFolder::rewriteStagedItem(const QString &
         cover = chooseCover(probe, kind, work.path(), proposal.cover, normalizer);
     }
     const auto relative =
-        targetFor(m_root, tags, false, error, {}, nullptr, relativePath, *previous);
+        targetFor(m_root, tags, false, error, probe, {}, nullptr, relativePath, *previous);
     if (!relative)
         return std::nullopt;
-    const auto workingCopy =
-        work.filePath(kind == MediaKind::Music ? u"media.mp3"_s : u"media.m4v"_s);
+    const auto workingCopy = work.filePath(u"media."_s + QFileInfo(*relative).suffix());
     if (reflinkOrCopy(source, workingCopy) == CopyResult::Failed ||
         sha256File(workingCopy) != fingerprint) {
         fail(error, u"Cannot copy the verified staging media"_s);
@@ -968,8 +970,8 @@ std::optional<SavedLibraryTrack> StagingFolder::saveToLibrary(const QString &rel
         return std::nullopt;
     }
     bool reused = false;
-    const auto relative =
-        targetFor(root, normalizedTags(read->tags, source, kind), true, error, source, &reused);
+    const auto relative = targetFor(root, normalizedTags(read->tags, source, kind), true, error,
+                                    probe, source, &reused);
     if (!relative)
         return std::nullopt;
     const auto path = QDir(root).filePath(*relative);
@@ -988,13 +990,18 @@ std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePat
     const auto source = absolute(sourcePath);
     auto probe = m_media.readers.probe(source);
     probe.inputPath = source;
+    const auto audio = musicAudioFormat(probe);
+    if (tags.kind == MediaKind::Music && !audio.format) {
+        fail(error, audio.compatibility.reason);
+        return std::nullopt;
+    }
     if (probe.durationMs <= 0 || probe.sizeBytes <= 0 ||
-        (tags.kind == MediaKind::Music && probe.container != Container::Mp3) ||
         (tags.kind == MediaKind::MusicVideo && probe.container != Container::Mp4)) {
         fail(error, u"Device media does not match the supported kind or is unreadable"_s);
         return std::nullopt;
     }
-    const auto relative = targetFor(m_root, normalizedTags(tags, source, tags.kind), false, error);
+    const auto relative =
+        targetFor(m_root, normalizedTags(tags, source, tags.kind), false, error, probe);
     if (!relative)
         return std::nullopt;
     const auto destination = QDir(m_root).filePath(*relative);

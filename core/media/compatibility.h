@@ -12,6 +12,18 @@ struct CompatibilityResult {
     QString reason;
 };
 
+enum class MusicAudioFormat { Mp3, AacM4a };
+
+struct MusicAudioDecision {
+    std::optional<MusicAudioFormat> format;
+    CompatibilityResult compatibility;
+};
+
+// MP3 remains recognizable even when it is not ready for the player. MP4 is
+// recognized as Music only with a supported audio stream and no moving video.
+MusicAudioDecision musicAudioFormat(const ProbeResult &probe);
+std::optional<MusicAudioFormat> musicAudioFormatForSuffix(const QString &suffix);
+QString musicAudioSuffix(MusicAudioFormat format);
 CompatibilityResult ipodCompatibility(const ProbeResult &probe);
 bool isIpodReady(const ProbeResult &probe);
 

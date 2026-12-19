@@ -47,7 +47,8 @@ QString collisionKey(const QString &path) {
 
 } // namespace
 
-QString stagingPathFor(const TrackTags &tags, MediaKind kind, const QSet<QString> &occupiedPaths) {
+QString stagingPathFor(const TrackTags &tags, MediaKind kind, const QSet<QString> &occupiedPaths,
+                       MusicAudioFormat audioFormat) {
     constexpr qsizetype componentLimit = 255;
     QString directory;
     QString stem;
@@ -61,7 +62,7 @@ QString stagingPathFor(const TrackTags &tags, MediaKind kind, const QSet<QString
                              safeComponent(tags.album, componentLimit));
         const QString number = QStringLiteral("%1").arg(qMax(0, tags.trackNumber), 2, 10, u'0');
         stem = number + u' ' + safeComponent(tags.title, componentLimit);
-        extension = QStringLiteral(".mp3");
+        extension = u'.' + musicAudioSuffix(audioFormat);
         break;
     }
     case MediaKind::MusicVideo:

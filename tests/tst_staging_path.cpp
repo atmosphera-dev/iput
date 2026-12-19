@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "staging/staging_path.h"
+#include "staging/media_kind.h"
 
 #include <QStringList>
 #include <QtTest/QtTest>
@@ -10,6 +11,17 @@ class StagingPathTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void preservesNativeAudioSuffix() {
+        const auto mp3 = stagingPathFor({}, MediaKind::Music);
+        const auto aac = stagingPathFor({}, MediaKind::Music, {mp3}, MusicAudioFormat::AacM4a);
+        QCOMPARE(aac, QStringLiteral("Music/_/_/00 _.m4a"));
+        QCOMPARE(mediaKindForStagingPath(aac), std::optional{MediaKind::Music});
+        QCOMPARE(mediaKindForStagingPath(mp3), std::optional{MediaKind::Music});
+        QCOMPARE(musicAudioFormatForSuffix(QStringLiteral("M4A")),
+                 std::optional{MusicAudioFormat::AacM4a});
+        QVERIFY(!musicAudioFormatForSuffix(QStringLiteral("m4p")));
+    }
+
     void usesKindSpecificLayouts() {
         TrackTags tags;
         tags.artist = QStringLiteral("Алиса");
