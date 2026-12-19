@@ -8,9 +8,9 @@ import IPut.App
 AppScrollView {
     id: notices
     required property ListModel modelSource
-    property bool active: true
-    visible: active && modelSource.count > Theme.zero
-    implicitHeight: Math.min(contentHeight, Theme.diagramHeight)
+    required property real maximumBodyHeight
+    visible: modelSource.count > Theme.zero
+    implicitHeight: Math.min(contentHeight, maximumBodyHeight)
     contentWidth: availableWidth
     contentHeight: messages.implicitHeight
     clip: true

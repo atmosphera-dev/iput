@@ -181,11 +181,6 @@ OverlayDialog {
                 }
             }
         }
-        OperationNotices {
-            Layout.columnSpan: 2
-            Layout.fillWidth: true
-            modelSource: IputBus.notices
-        }
     }
 
     footer: DialogActions {

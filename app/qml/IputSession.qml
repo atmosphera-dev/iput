@@ -145,7 +145,7 @@ Item {
                 if (session.unavailableReply(reply.error.name))
                     session.unknown(operation)
                 else
-                    session.operationNotice(label, "Could not make that change. Try again.")
+                    session.operationNotice(label, reply.error.message || "Could not make that change. Try again.")
                 session.refresh(target)
             } else if (!returnsJob) {
                 session.refresh(target)

@@ -47,12 +47,24 @@ ApplicationWindow {
     readonly property var devices: IputBus.devices
     readonly property Device selectedDevice: IputBus.deviceAt(IputBus.devicePath(selectedGuid))
     readonly property bool showNullState: IputBus.ready && devices.length === 0
+    readonly property Device pageDevice: page === 1 ? libraryScreen.targetDevice
+        : page === 2 ? settingsScreen.device : selectedDevice
+    readonly property Device progressDevice: IputBus.backgroundDevice(pageDevice, false)
+    readonly property Job libraryScan: IputBus.libraryScanJob
+    readonly property Device retryDevice: IputBus.backgroundDevice(pageDevice, true)
     readonly property bool appLoaded: IputBus.ready && folderItems.loaded
                                        && (showNullState ? emptyDevice.visible
                                             : selectedDevice !== null && deviceScreen.loaded)
     onClosing: mediaPreview.stop()
 
     MediaPreviewPlayer { id: mediaPreview }
+
+    footer: BackgroundProgressStrip {
+        device: window.progressDevice ?? (window.libraryScan ? null : window.retryDevice)
+        libraryJob: window.progressDevice ? null : window.libraryScan
+        includeDeviceName: device !== window.pageDevice
+        backupHint: device?.needsSetup ? "Safe to finish setup while this runs" : ""
+    }
 
     function showDevice(guid: string) {
         if (PortalChooser.busy) {
@@ -112,6 +124,11 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: Theme.zero
+            OperationNotices {
+                Layout.fillWidth: true
+                maximumBodyHeight: window.height / 4
+                modelSource: IputBus.notices
+            }
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -132,6 +149,7 @@ ApplicationWindow {
                     }
                 }
                 LibraryView {
+                    id: libraryScreen
                     devices: window.devices
                     defaultDevice: window.selectedDevice
                     folders: folderItems
@@ -139,16 +157,12 @@ ApplicationWindow {
                     onCloseRequested: window.close()
                 }
                 SettingsView {
+                    id: settingsScreen
                     devices: window.devices
                     folders: folderItems
                     appIcon: icons
                     onCloseRequested: window.close()
                 }
-            }
-            OperationNotices {
-                active: window.page === 2 || (window.page === 0 && window.selectedDevice === null)
-                Layout.fillWidth: true
-                modelSource: IputBus.notices
             }
         }
     }

@@ -4,32 +4,21 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import IPut.App
 
-Rectangle {
+RowLayout {
     id: bar
     required property MediaPreviewPlayer player
     property url artwork
-    implicitHeight: body.implicitHeight
-    color: Theme.previewBand
-
-    ColumnLayout {
-        id: body
-        anchors.fill: parent
-        spacing: Theme.zero
-        Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: Theme.contentInset
-            Layout.rightMargin: Theme.contentInset
-            Layout.topMargin: Theme.mediumGap
-            Layout.bottomMargin: Theme.mediumGap
-            spacing: Theme.largeGap
+    spacing: Theme.gap
             ArtworkTile {
                 Layout.preferredWidth: Theme.previewCoverSize
                 Layout.preferredHeight: Theme.previewCoverSize
                 source: bar.artwork
             }
             ColumnLayout {
+                Layout.fillWidth: true
                 Layout.preferredWidth: Theme.previewMetaWidth
+                Layout.maximumWidth: Theme.previewMetaWidth
+                Layout.minimumWidth: Theme.measureWidth
                 spacing: Theme.hairGap
                 Text {
                     Layout.fillWidth: true
@@ -61,6 +50,4 @@ Rectangle {
                 quiet: true
                 onClicked: bar.player.stop()
             }
-        }
-    }
 }

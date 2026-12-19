@@ -8,10 +8,13 @@ Rectangle {
     id: footer
     property string summary: ""
     property string summaryRight: ""
+    property Component leadingContent: null
+    property color surface: Theme.page
     property alias actions: actionRow.data
 
-    color: Theme.page
-    implicitHeight: content.implicitHeight
+    color: surface
+    visible: leadingContent !== null || summary !== "" || summaryRight !== "" || actionRow.implicitWidth > 0
+    implicitHeight: visible ? content.implicitHeight : 0
 
     ColumnLayout {
         id: content
@@ -33,6 +36,7 @@ Rectangle {
             spacing: Theme.largeGap
 
             RowLayout {
+                visible: footer.leadingContent === null
                 Layout.fillWidth: true
                 spacing: Theme.largeGap
                 component Summary: Text {
@@ -46,6 +50,12 @@ Rectangle {
                 Summary { visible: text !== ""; text: footer.summary }
                 Summary { visible: text !== ""; text: footer.summaryRight }
                 Item { Layout.fillWidth: true }
+            }
+            Loader {
+                Layout.fillWidth: true
+                visible: footer.leadingContent !== null
+                active: visible
+                sourceComponent: footer.leadingContent
             }
             RowLayout {
                 id: actionRow

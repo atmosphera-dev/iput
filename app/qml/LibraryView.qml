@@ -124,9 +124,4 @@ ColumnLayout {
                       ? "Sorted by artist" : ""
     }
     Item { visible: !screen.showBrowser; Layout.fillHeight: true }
-    OperationNotices {
-        Layout.fillWidth: true
-        active: !screen.showBrowser
-        modelSource: IputBus.notices
-    }
 }

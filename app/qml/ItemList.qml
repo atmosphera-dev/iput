@@ -10,10 +10,9 @@ ColumnLayout {
     required property ItemView items
     required property MediaPreviewPlayer preview
     property color accent: Theme.sky
-    property string summaryRight: items.plan
+    property string summaryRight: items.device?.connectionState === "syncing" ? "" : items.plan
     property alias footerActions: footer.actions
     property alias notices: noticeStack.data
-    property alias beforeFooter: footerStack.data
     signal saveRequested(string itemId)
     signal editRequested(string itemId)
     spacing: Theme.zero
@@ -178,27 +177,20 @@ ColumnLayout {
         Layout.rightMargin: Theme.contentInset
         spacing: Theme.gap
     }
-    OperationNotices {
-        Layout.fillWidth: true
-        modelSource: IputBus.notices
-    }
-    AudioPreviewBar {
-        Layout.fillWidth: true
-        visible: browser.showPreview && !browser.preview.isVideo
-        player: browser.preview
-        artwork: browser.previewEntry?.image ?? ""
-    }
-    ColumnLayout {
-        id: footerStack
-        Layout.fillWidth: true
-        Layout.fillHeight: false
-        spacing: Theme.zero
+    Component {
+        id: audioPreview
+        AudioPreviewBar {
+            player: browser.preview
+            artwork: browser.previewEntry?.image ?? ""
+        }
     }
     ListFooterBar {
         id: footer
         Layout.fillWidth: true
         summary: browser.items.summary
         summaryRight: browser.summaryRight
+        leadingContent: browser.showPreview && !browser.preview.isVideo ? audioPreview : null
+        surface: leadingContent ? Theme.previewBand : Theme.page
     }
     VideoPreviewDialog {
         active: browser.showPreview && browser.preview.isVideo

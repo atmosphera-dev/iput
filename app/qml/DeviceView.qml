@@ -127,7 +127,8 @@ ColumnLayout {
                         Item { Layout.fillWidth: true; Layout.preferredWidth: Theme.zero }
                     }
                     Text {
-                        visible: !screen.hasStorage && !backgroundProgress.visible && text !== ""
+                        visible: !screen.hasStorage && !(screen.device?.showBackgroundProgress ?? false)
+                            && !(screen.device?.canRetryInitialBackup ?? false) && text !== ""
                         Layout.fillWidth: true
                         text: screen.device === null ? "No iPods yet." : screen.device.shortStatus
                         textFormat: Text.PlainText
@@ -260,12 +261,6 @@ ColumnLayout {
         items: stagingItems
         preview: screen.preview
         accent: screen.accent
-        beforeFooter: BackgroundProgressStrip {
-            id: backgroundProgress
-            Layout.fillWidth: true
-            device: screen.device
-            accent: screen.accent
-        }
         footerActions: [
             ActionButton {
                 text: stagingItems.categoryCleanUpLabel

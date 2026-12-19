@@ -405,27 +405,10 @@ ColumnLayout {
         }
     }
 
-    BackgroundProgressStrip {
+    ListFooterBar {
         Layout.fillWidth: true
-        device: wizard.device
-        accent: wizard.accent
-        backupHint: "Safe to finish setup while this runs"
-    }
-    Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: navigation.implicitHeight
-        color: Theme.page
-        ColumnLayout {
-            id: navigation
-            anchors.fill: parent
-            spacing: Theme.zero
-            Rule {}
+        leadingContent: Component {
             RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: Theme.contentInset
-                Layout.rightMargin: Theme.contentInset
-                Layout.topMargin: Theme.buttonPadding
-                Layout.bottomMargin: Theme.buttonPadding
                 spacing: Theme.largeGap
                 ActionButton {
                     text: "Back"
@@ -436,15 +419,17 @@ ColumnLayout {
                 BodyText {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: wizard.device?.settingsError || (wizard.device?.runningJob?.kind === "backup"
-                        ? "Keep your iPod plugged in until the backup finishes." : "")
+                    text: wizard.device?.settingsError ?? ""
                 }
+            }
+        }
+        actions: [
                 ActionButton {
                     text: "Skip for now"
                     visible: wizard.step === 1
                     enabled: !wizard.navigating && !PortalChooser.busy && (wizard.device?.settingsReady ?? false)
                     onClicked: wizard.goTo(2)
-                }
+                },
                 ActionButton {
                     Layout.minimumWidth: Theme.folderTitleWidth
                     Layout.maximumWidth: Theme.nameWidth
@@ -462,7 +447,6 @@ ColumnLayout {
                             wizard.goTo(wizard.step + 1)
                     }
                 }
-            }
-        }
+        ]
     }
 }
