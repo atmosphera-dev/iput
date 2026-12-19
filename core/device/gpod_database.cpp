@@ -189,9 +189,7 @@ QString stageArtwork(Itdb_Device *device, Itdb_Track *track, const QString &path
     const auto data = file.readAll();
     if (data.isEmpty() || file.error() != QFileDevice::NoError)
         return u"Cannot stage cover art: %1"_s.arg(path);
-    if (!detail::attachDecodableArtwork(device, track, data))
-        return u"Cannot decode cover art: %1"_s.arg(path);
-    return {};
+    return detail::attachDecodableArtwork(device, track, path, data);
 }
 
 QString partialMediaPath(const QString &final, const QString &id) {

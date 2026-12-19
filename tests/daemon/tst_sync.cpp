@@ -359,11 +359,11 @@ void SyncTest::rejectedCandidates() {
     }
     auto snapshot = staging.scan(&error);
     QVERIFY2(snapshot, qPrintable(error));
-    const auto artReason = u"Cannot decode cover art: %1"_s;
-    const auto addReason = preflight ? artReason : u"Invalid iPod-ready media file: %1"_s;
-    const QMap<QString, QString> reasons{{old, artReason.arg(root.filePath(old))},
-                                         {repair, artReason.arg(root.filePath(repair))},
-                                         {addedBad, addReason.arg(root.filePath(addedBad))}};
+    const auto artReason = u"Cover art could not be read"_s;
+    const auto addReason =
+        preflight ? artReason : u"Invalid iPod-ready media file: %1"_s.arg(root.filePath(addedBad));
+    const QMap<QString, QString> reasons{
+        {old, artReason}, {repair, artReason}, {addedBad, addReason}};
     for (auto it = reasons.cbegin(); it != reasons.cend(); ++it) {
         QVERIFY(snapshot->contains(it.key()));
         QCOMPARE(snapshot->value(it.key()).conversionReason, preflight ? QString() : it.value());

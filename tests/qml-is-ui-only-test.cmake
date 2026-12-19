@@ -27,3 +27,14 @@ expect_result(child FALSE "Item { Device {} }" "retired proxy type")
 expect_result(qualified FALSE "Item { property App.Job activeJob }" "retired proxy type")
 expect_result(bus FALSE "Item { onClicked: callMethod() }" "D-Bus client code")
 expect_result(correlation FALSE "Item { property int generation }" "correlate requests")
+expect_result(template-bus FALSE [=[Item { property string label: `${callMethod()}` }]=]
+    "D-Bus client code")
+expect_result(template-correlation FALSE [=[Item { property string label: `${pendingRequest}` }]=]
+    "correlate requests")
+expect_result(template-text TRUE [=[Item { property string label: `callMethod() pendingRequest` }]=] "")
+expect_result(template-escaped TRUE [=[Item {
+    property string label: `\`${({text: "pendingRequest}"}).text} \${callMethod()}`
+}]=] "")
+expect_result(template-nested FALSE [=[Item {
+    property string label: `${({text: `label`}).text + callMethod()}`
+}]=] "D-Bus client code")

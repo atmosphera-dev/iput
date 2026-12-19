@@ -238,8 +238,8 @@ private slots:
         const auto renamed = dir.filePath(u"candidate.mpga"_s);
         QVERIFY(deviceAdmission(song, probe, MediaKind::Music).isEmpty());
         QVERIFY(deviceAdmission(renamed, probe, MediaKind::Music).contains(renamed));
-        QVERIFY(deviceAdmission(song, probe, MediaKind::Music, "not decodable")
-                    .contains(u"decode cover art"_s));
+        QCOMPARE(deviceAdmission(song, probe, MediaKind::Music, "not decodable"),
+                 u"Cover art could not be read"_s);
         const auto video = dir.filePath(u"candidate.m4v"_s);
         probe.sizeBytes = std::numeric_limits<qint32>::max();
         QVERIFY(deviceAdmission(video, probe, MediaKind::MusicVideo).isEmpty());
