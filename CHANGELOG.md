@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.3] - 2026-12-18
+
+### Feature
+
+Added client-side in-app audio pre-listen and music-video preview with zero new Arch package dependencies. Playable local Library and Staging rows now show a thumbnail play/pause overlay badge; songs play in a slim docked `AudioPreviewBar` above the bottom bar, and videos open in a centered 640x360 `VideoPreviewDialog` showing the title or filename, resolution, duration, file size, diagnostic badge, playback controls, and quick `Edit...` or `Add to <iPod>` actions. Playback decodes local files directly inside `iput-app` using `ffmpeg`'s `libav*` libraries and SDL2 audio (with a graceful silent wall-clock fallback in headless environments), keeping `iputd` headless and leaving mounted USB iPod storage untouched.
+
+- Expose `previewPath`, `canPreview`, and `videoResolution` on playable local Library and Staging rows (`bb63b2c`)
+- Add `libav*`-based embedded audio and video preview engine with unit and real-decode tests (`48756f4`)
+- Add Direction A audio preview strip, centered video preview overlay, and Tabler playback icons (`378df67`)
+
+### Fix
+
+Resolved edge cases caught during PR #1 review when restarting ended previews without a known duration or retrying failed previews.
+
+- Restart ended or failed media previews cleanly (`3400eca`)
+
 ## [0.1.2] - 2026-12-18
 
 ### Feature
