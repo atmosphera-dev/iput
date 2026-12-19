@@ -118,8 +118,9 @@ private:
     QQueue<QueuedJob> m_queue;
     JobObject *m_job = nullptr;
     quint64 m_actedSequence = 0, m_openedSequence = 0;
-    bool m_busy = false, m_ready = false, m_waitForSeat = false, m_waitForGui = false;
-    bool m_mountedIdentity = false;
+    bool m_busy = false, m_waitForSeat = false, m_waitForGui = false;
+    DeviceReadiness m_readiness;
+    DeviceState m_beforeEject = DeviceState::Disconnected;
     bool m_autoSyncOnAttachment = false;
     bool m_checkingSession = false, m_seatReady = false, m_ejected = false;
     Progress m_progress;

@@ -258,9 +258,10 @@ void FakeDevice::updateDisplay() {
     const auto active = m_active ? m_active->path() : noObject();
     const uint done = m_active ? m_active->property("ItemsDone").toUInt() : 0;
     const uint total = m_active ? m_active->property("ItemsTotal").toUInt() : 0;
-    const auto actions = deviceActions(m_state, mounted(m_state), mounted(m_state),
-                                       property("HasInitialBackup").toBool(), m_active != nullptr,
-                                       m_state == DeviceState::Syncing && !m_ejectQueued);
+    const auto onDisk = mounted(m_state);
+    const auto actions = deviceActions(
+        m_state, onDisk, {onDisk, property("HasInitialBackup").toBool(), onDisk, onDisk, false},
+        m_active != nullptr, m_state == DeviceState::Syncing && !m_ejectQueued);
     const auto adds = rowIds(m_tracks, u"will-be-added"_s).size();
     const auto updates = rowIds(m_tracks, u"will-be-updated"_s).size();
     const auto removes = rowIds(m_tracks, u"will-be-removed"_s).size();
@@ -278,6 +279,7 @@ void FakeDevice::updateDisplay() {
     publish({{u"State"_s, state},
              {u"ActiveJob"_s, QVariant::fromValue(active)},
              {u"CanSync"_s, actions.canSync},
+             {u"RecoveryAction"_s, actions.recoveryAction},
              {u"NeedsInfoCount"_s, uint(needsInfo)},
              {u"FixAllLabel"_s, fixAllLabel(uint(needsInfo))},
              {u"CanCleanUp"_s, std::any_of(m_tracks.cbegin(), m_tracks.cend(), stagedMedia)},

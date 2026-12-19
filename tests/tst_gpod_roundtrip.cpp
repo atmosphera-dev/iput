@@ -122,6 +122,8 @@ class GpodRoundtripTest : public QObject {
 
 private slots:
     void roundtrip();
+    void artworkExpectations_data();
+    void artworkExpectations();
     void playlistRoundtrip();
     void refusesWritesWithoutMatchingExtendedGuid();
     void refusesWritesWithoutNativeArtwork();
@@ -292,6 +294,68 @@ void GpodRoundtripTest::roundtrip() {
     QVERIFY(hasIssue(damaged, DeviceIssueKind::MissingMedia));
     QVERIFY(hasIssue(damaged, DeviceIssueKind::ArtworkCache));
     QVERIFY(hasIssue(damaged, DeviceIssueKind::Hash58));
+}
+
+void GpodRoundtripTest::artworkExpectations_data() {
+    QTest::addColumn<QString>("scenario");
+    QTest::newRow("no covers after write") << u"coverless"_s;
+    QTest::newRow("last cover removed") << u"remove"_s;
+    QTest::newRow("referenced cache empty") << u"truncated"_s;
+}
+
+void GpodRoundtripTest::artworkExpectations() {
+    QFETCH(QString, scenario);
+    QTemporaryDir fake, sources;
+    QVERIFY(fake.isValid() && sources.isValid());
+    const QDir root(fake.path()), input(sources.path());
+    QCOMPARE(seedFakeIPod(root, QFINDTESTDATA("fixtures/SysInfoExtended")), QString{});
+    auto plain = trackInput(input, u"No cover"_s, u"plain.mp3"_s, {}, MediaKind::Music);
+    plain.artworkFile.clear();
+    QVERIFY(putFile(plain.mediaFile, QByteArray(137, 'p')));
+    GpodDatabase db;
+    QCOMPARE(db.open(root.path(), DatabaseMode::CreateNew, guid), QString{});
+    QCOMPARE(db.addTrack(plain).error, QString{});
+    quint64 coveredId = 0;
+    if (scenario != u"coverless"_s) {
+        const auto covered =
+            trackInput(input, u"Covered"_s, u"covered.mp3"_s, u"cover.png"_s, MediaKind::Music);
+        QVERIFY(putFile(covered.mediaFile, QByteArray(173, 'c')));
+        QVERIFY(makeCover(covered.artworkFile, 50));
+        const auto added = db.addTrack(covered);
+        QCOMPARE(added.error, QString{});
+        coveredId = added.dbid;
+        QVERIFY(coveredId != 0);
+    }
+    QCOMPARE(db.write(), QString{});
+    db.close();
+    const auto art = root.filePath(u"iPod_Control/Artwork"_s);
+    QCOMPARE(db.open(root.path()), QString{});
+    QCOMPARE(artworkExpected(db.tracks()), coveredId != 0);
+    db.close();
+    QVERIFY(verifyDevice(root.path(), coveredId ? 2 : 1).ok());
+    if (scenario == u"remove"_s) {
+        QCOMPARE(db.open(root.path(), DatabaseMode::ReadWrite, guid), QString{});
+        QCOMPARE(db.removeTrack(coveredId).error, QString{});
+        QCOMPARE(db.write(), QString{});
+        db.close();
+    }
+    if (scenario == u"truncated"_s) {
+        const auto cache = QDir(art).filePath(u"F1069_1.ithmb"_s);
+        QVERIFY(QFileInfo(cache).size() > 0);
+        QVERIFY(putFile(cache, {}));
+        const auto report = verifyDevice(root.path(), 2);
+        QVERIFY(!report.ok());
+        QVERIFY(std::ranges::any_of(report.issues, [coveredId](const auto &issue) {
+            return issue.kind == DeviceIssueKind::ArtworkLink && issue.dbid == coveredId;
+        }));
+        return;
+    }
+    QVERIFY(verifyDevice(root.path(), 1).ok());
+    QVERIFY(QDir(art).removeRecursively());
+    QCOMPARE(db.open(root.path()), QString{});
+    QVERIFY(!artworkExpected(db.tracks()));
+    db.close();
+    QVERIFY(verifyDevice(root.path(), 1).ok());
 }
 
 void GpodRoundtripTest::refusesWritesWithoutMatchingExtendedGuid() {

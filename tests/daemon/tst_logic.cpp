@@ -41,6 +41,7 @@ private slots:
     void deviceTransitions();
     void deviceActionFlags_data();
     void deviceActionFlags();
+    void independentDeviceReadiness();
     void managedObjects();
     void mountBinding();
     void activationError();
@@ -545,9 +546,36 @@ void LogicTest::deviceActionFlags() {
     QFETCH(bool, sync);
     QFETCH(bool, eject);
     const auto actions =
-        deviceActions(DeviceState(state), attached, mounted, verified, busy, cancellableSync);
+        deviceActions(DeviceState(state), attached, {mounted, verified, mounted, mounted, false},
+                      busy, cancellableSync);
     QCOMPARE(actions.canSync, sync);
     QCOMPARE(actions.canEject, eject);
+}
+
+void LogicTest::independentDeviceReadiness() {
+    const auto brokenDb =
+        deviceActions(DeviceState::Problem, true, {true, true, true, false, false}, false, false);
+    QVERIFY(!brokenDb.canSync);
+    QVERIFY(brokenDb.canRestore && brokenDb.canBackup && brokenDb.canEject);
+    QCOMPARE(brokenDb.recoveryAction, u"restore"_s);
+
+    const auto incomplete =
+        deviceActions(DeviceState::Problem, true, {true, true, false, true, false}, false, false);
+    QVERIFY(!incomplete.canSync && incomplete.canPrepare);
+    QCOMPARE(incomplete.recoveryAction, u"retry-prepare"_s);
+
+    const auto partial =
+        deviceActions(DeviceState::Ready, true, {true, true, true, true, true}, false, false);
+    QVERIFY(partial.canSync && partial.canPrepare);
+    QCOMPARE(partial.recoveryAction, u"retry-prepare"_s);
+
+    const auto ready =
+        deviceActions(DeviceState::Ready, true, {true, true, true, true, false}, false, false);
+    QVERIFY(ready.canSync && ready.canBackup && ready.canRestore);
+    QVERIFY(ready.recoveryAction.isEmpty());
+
+    const auto noMount = deviceActions(DeviceState::Connected, true, {}, false, false);
+    QVERIFY(noMount.canEject && !noMount.canBackup && !noMount.canRestore && !noMount.canSync);
 }
 
 void LogicTest::managedObjects() {

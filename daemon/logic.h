@@ -80,9 +80,20 @@ QString deviceStateName(DeviceState state);
 struct DeviceActions {
     bool canSync;
     bool canEject;
+    bool canBackup = false;
+    bool canRestore = false;
+    bool canPrepare = false;
+    QString recoveryAction;
 };
-DeviceActions deviceActions(DeviceState state, bool attached, bool mountedReady,
-                            bool verifiedBackup, bool busy, bool cancellableSync);
+struct DeviceReadiness {
+    bool mountedIdentity = false;
+    bool backupVerified = false;
+    bool importComplete = false;
+    bool databaseReadable = false;
+    bool importsPending = false;
+};
+DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &readiness,
+                            bool busy, bool cancellableSync);
 
 enum class IdleDecision { Wait, Grace, Confirm, Exit };
 IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,

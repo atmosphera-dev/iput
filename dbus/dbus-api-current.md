@@ -69,6 +69,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Property | `Serial` | `s` | - | Hardware serial |
 | Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
 | Property | `CanSync` | `b` | - | Daemon permits Sync |
+| Property | `RecoveryAction` | `s` | - | Empty, `retry-prepare` (call Prepare), or `restore` (choose a backup and call Restore) |
 | Property | `NeedsInfoCount` | `u` | - | Staged media with missing or suspicious information |
 | Property | `FixAllLabel` | `s` | - | `Fix All Metadata` with a parenthesized nonzero device-wide count |
 | Property | `CanCleanUp` | `b` | - | At least one media item in staging |

@@ -615,6 +615,10 @@ void GpodDatabase::close() {
     m_state.reset();
 }
 
+bool artworkExpected(const QList<DatabaseTrack> &tracks) {
+    return std::ranges::any_of(tracks, &DatabaseTrack::hasArtwork);
+}
+
 DeviceVerification verifyDevice(const QString &mountPoint, qsizetype expectedTrackCount) {
     DeviceVerification report{expectedTrackCount, 0, {}};
     GpodDatabase database;
@@ -635,7 +639,8 @@ DeviceVerification verifyDevice(const QString &mountPoint, qsizetype expectedTra
     if (!verifyHash58(dbPath, parseIdentity(readIdentityBytes(database.m_state->mount))))
         report.issues.append({DeviceIssueKind::Hash58, 0, dbPath});
     const auto artDir = QDir(database.m_state->mount).filePath(u"iPod_Control/Artwork"_s);
-    verifyArtworkFiles(artDir, report);
+    if (artworkExpected(tracks))
+        verifyArtworkFiles(artDir, report);
 
     for (auto *item = db->tracks; item; item = item->next) {
         auto *track = static_cast<Itdb_Track *>(item->data);

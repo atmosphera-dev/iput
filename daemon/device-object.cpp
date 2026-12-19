@@ -139,14 +139,17 @@ void DeviceObject::changeState(DeviceEvent event) {
 }
 
 DeviceActions DeviceObject::actions() const {
-    return deviceActions(m_state, m_discoveryAvailable && m_live && !m_ejected, m_ready,
-                         property("HasInitialBackup").toBool(), m_busy,
+    auto readiness = m_readiness;
+    readiness.backupVerified = property("HasInitialBackup").toBool();
+    return deviceActions(m_state, m_discoveryAvailable && m_live && !m_ejected, readiness, m_busy,
                          m_syncRunning && !m_ejectQueued);
 }
 
 void DeviceObject::publishActions() {
     const auto current = actions();
-    publish({{u"CanSync"_s, current.canSync}, {u"CanEject"_s, current.canEject}});
+    publish({{u"CanSync"_s, current.canSync},
+             {u"CanEject"_s, current.canEject},
+             {u"RecoveryAction"_s, current.recoveryAction}});
 }
 
 void DeviceObject::setBusy(bool busy) {
@@ -210,8 +213,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
             m_live->store(false);
         clearBattery();
         m_live = std::make_shared<std::atomic_bool>(true);
-        m_ready = false;
-        m_mountedIdentity = false;
+        m_readiness = {};
         m_ejected = false;
         m_waitForSeat = true;
         m_seatReady = false;
@@ -228,10 +230,9 @@ void DeviceObject::updateDisk(const Disk &disk) {
         m_batteryTimer.start();
         refreshBattery();
     }
-    if (hadMount && disk.mounts.value(disk.filesystem).isEmpty() && m_ready &&
+    if (hadMount && disk.mounts.value(disk.filesystem).isEmpty() && m_readiness.mountedIdentity &&
         m_state != DeviceState::Ejecting && !m_ejected) {
-        m_ready = false;
-        m_mountedIdentity = false;
+        m_readiness = {};
         m_waitForSeat = true;
         m_seatReady = false;
         changeState(DeviceEvent::Attach);
@@ -249,8 +250,8 @@ void DeviceObject::detach(const QString &objectPath) {
     clearBattery();
     m_stagingStamp
         .clear(); // Offline target state comes from the last-sync record, not the connected plan.
-    m_ready = m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
-    m_mountedIdentity = false;
+    m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
+    m_readiness = {};
     publish({{u"HasInitialBackup"_s, false}});
     changeState(DeviceEvent::Detach);
 }
@@ -467,8 +468,9 @@ Result DeviceObject::available(Operation op) const {
     if ((op == Operation::Sync && !actions().canSync) ||
         (op == Operation::Eject && !actions().canEject))
         return {u"NotConnected"_s, u"The iPod is not ready"_s};
-    if (mountedOperation(op) && !m_ready)
-        return {u"NotConnected"_s, u"The iPod is not mounted and ready"_s};
+    if ((op == Operation::Backup && !actions().canBackup) ||
+        (op == Operation::Restore && !actions().canRestore))
+        return {u"NotConnected"_s, u"The iPod is not mounted and identity-verified"_s};
     return {};
 }
 
@@ -520,8 +522,10 @@ void DeviceObject::startJob(QueuedJob queued) {
         changeState(DeviceEvent::FirstConnect);
     else if (op == Operation::Sync || op == Operation::Restore)
         changeState(DeviceEvent::Sync);
-    else if (op == Operation::Eject)
+    else if (op == Operation::Eject) {
+        m_beforeEject = m_state;
         changeState(DeviceEvent::Eject);
+    }
     auto req = request(op, ids, argument);
     req.edit = edit;
     const auto title = op == Operation::Unstage ? removalTitle(ids) : QString();
@@ -588,9 +592,10 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             out.result = result;
     }
     if (current && !out.result.ok() && out.result.code != u"Cancelled"_s &&
-        (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore) &&
+        (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore ||
+         op == Operation::Eject) &&
         out.result.code != u"ImportSkipped"_s) {
-        auto problems = out.properties.value(u"Problems"_s).value<Rows>();
+        auto problems = property("Problems").value<Rows>();
         const auto code = out.result.code;
         problems.append({{u"code"_s, code},
                          {u"count"_s, 1u},
@@ -602,19 +607,34 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         // PowerOff normally removes objects before its method reply is delivered.
         changeState(DeviceEvent::PoweredOff);
     } else if (current && op == Operation::Prepare) {
-        m_mountedIdentity = out.mountedIdentity;
-        m_ready = out.result.ok() || (out.hasPlan && out.result.code == u"NeedsInitialBackup"_s);
+        m_readiness.mountedIdentity = out.mountedIdentity;
+        m_readiness.databaseReadable = out.databaseReadable.value_or(false);
+        m_readiness.importComplete = out.importComplete;
+        m_readiness.importsPending = out.importPending;
         m_waitForSeat = !out.active && out.result.code != u"Cancelled"_s;
         m_seatReady = out.active;
         changeState(out.result.ok() ? DeviceEvent::Prepared : DeviceEvent::Fail);
     } else if (current && op == Operation::Eject) {
-        m_ready = false;
-        m_mountedIdentity = false;
-        m_ejected = out.result.ok();
-        if (m_ejected)
-            clearBattery();
-        changeState(m_ejected ? DeviceEvent::Safe : DeviceEvent::Fail);
+        if (out.sameMountAfterEject) {
+            m_state = m_beforeEject;
+            publish({{u"State"_s, deviceStateName(m_state)}});
+            publishActions();
+            publishDisplay();
+        } else {
+            m_readiness = {};
+            m_ejected = out.ejectOutcome == EjectOutcome::PoweredOff;
+            if (m_ejected)
+                clearBattery();
+            publish({{u"HasInitialBackup"_s, false}});
+            changeState(m_ejected ? DeviceEvent::Safe : DeviceEvent::Fail);
+        }
     } else if (current && (op == Operation::Sync || op == Operation::Restore)) {
+        if (out.databaseReadable)
+            m_readiness.databaseReadable = *out.databaseReadable;
+        if (out.hasPlan) {
+            m_readiness.importComplete = out.importComplete;
+            m_readiness.importsPending = out.importPending;
+        }
         if (out.result.ok())
             changeState(DeviceEvent::Prepared);
         else
@@ -812,9 +832,7 @@ QDBusObjectPath DeviceObject::Prepare() {
         sendError(result);
         return noObject();
     }
-    if (!m_live || m_ejected || !m_mountedIdentity ||
-        m_disk.mounts.value(m_disk.filesystem).isEmpty() ||
-        (m_state != DeviceState::Ready && m_state != DeviceState::Problem)) {
+    if (!actions().canPrepare || m_disk.mounts.value(m_disk.filesystem).isEmpty()) {
         sendError({u"NotConnected"_s, u"Prepare requires a mounted, identity-verified iPod"_s});
         return noObject();
     }

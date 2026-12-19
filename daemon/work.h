@@ -62,7 +62,11 @@ struct WorkResult {
         librarySkips;
     bool importPending = false;
     bool mountedIdentity = false;
+    std::optional<bool> databaseReadable;
+    bool importComplete = false;
     bool explicitPrepare = false;
+    std::optional<EjectOutcome> ejectOutcome;
+    bool sameMountAfterEject = false;
     qsizetype importedCount = 0, processedCount = 0;
     bool stagingChanged = false;
     bool libraryChanged = false;

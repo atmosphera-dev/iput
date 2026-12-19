@@ -288,15 +288,29 @@ QString deviceStateName(DeviceState state) {
     return {};
 }
 
-DeviceActions deviceActions(DeviceState state, bool attached, bool mountedReady,
-                            bool verifiedBackup, bool busy, bool cancellableSync) {
+DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &facts,
+                            bool busy, bool cancellableSync) {
     using S = DeviceState;
     if (!attached || state == S::Disconnected || state == S::SafeToUnplug || state == S::Ejecting)
         return {false, false};
     if (state == S::Syncing)
         return {false, busy && cancellableSync};
-    return {!busy && mountedReady && verifiedBackup && (state == S::Ready || state == S::Problem),
-            !busy};
+    const bool mounted = !busy && facts.mountedIdentity;
+    const bool recoveryState = state == S::Ready || state == S::Problem;
+    QString recovery;
+    if (mounted && recoveryState) {
+        if (!facts.databaseReadable && facts.backupVerified)
+            recovery = u"restore"_s;
+        else if (!facts.backupVerified || !facts.importComplete || facts.importsPending)
+            recovery = u"retry-prepare"_s;
+    }
+    return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
+                recoveryState,
+            !busy,
+            mounted,
+            mounted,
+            mounted && recoveryState,
+            recovery};
 }
 
 IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,

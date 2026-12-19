@@ -907,14 +907,24 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         state.insert(u"Serial"_s, m_identity.serial);
     if (const auto saved = m_state.save(state); !saved.ok())
         return saved;
+    auto initial = state.value(u"InitialBackup"_s).toString();
+    const auto reportBackup = [&report](const BackupProgress &p) { report(backupJobProgress(p)); };
+    Result verified;
+    if (!initial.isEmpty()) {
+        verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
+                                     m_backupSizes, true, cancel, reportBackup);
+        out.initialBackupChecked = verified.code != u"Cancelled"_s;
+        if (!out.initialBackupChecked)
+            return verified;
+    }
     GpodDatabase db;
+    out.databaseReadable = false;
     if (const auto opened = db.open(m_mount); !opened.isEmpty())
         return failed(opened);
+    out.databaseReadable = true;
     db.close();
     if (cancel.load())
         return cancelled();
-    auto initial = state.value(u"InitialBackup"_s).toString();
-    const auto reportBackup = [&report](const BackupProgress &p) { report(backupJobProgress(p)); };
     out.firstConnect = initial.isEmpty() || !state.value(u"InitialImport"_s).toBool();
     auto source = initial.isEmpty() ? QString() : QDir(m_paths.backups(m_guid)).filePath(initial);
     if (initial.isEmpty() && !state.value(u"InitialImport"_s).toBool()) {
@@ -931,11 +941,13 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         if (const auto saved = m_state.save(state); !saved.ok())
             return saved;
     }
-    const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                            m_backupSizes, true, cancel, reportBackup);
-    out.initialBackupChecked = verified.code != u"Cancelled"_s;
-    if (!out.initialBackupChecked)
-        return verified;
+    if (!out.initialBackupChecked) {
+        verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
+                                     m_backupSizes, true, cancel, reportBackup);
+        out.initialBackupChecked = verified.code != u"Cancelled"_s;
+        if (!out.initialBackupChecked)
+            return verified;
+    }
     if (const auto result = ensureStaging(request); !result.ok())
         return result;
     const auto result = plan(
@@ -961,8 +973,10 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         return result;
     QString error;
     GpodDatabase db;
+    out.databaseReadable = false;
     if (const auto opened = db.open(m_mount); !opened.isEmpty())
         return failed(opened);
+    out.databaseReadable = true;
     auto tracked = db.tracks();
     m_devicePlaylists.clear();
     for (const auto &list : db.playlists())
@@ -1092,8 +1106,8 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
             ++successful;
             ++out.importedCount;
         }
+        out.importPending = !out.imports.isEmpty();
         if (request.operation == Operation::Prepare) {
-            out.importPending = !out.imports.isEmpty();
             state = m_state.value;
             state.insert(u"InitialImport"_s, initialImportAccounted(candidates.size(), successful,
                                                                     out.imports.skipped.size()));
@@ -1816,6 +1830,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     WorkResult fresh;
     const std::atomic_bool refreshCancel{false};
     const auto refreshed = plan(request, fresh, refreshCancel, false);
+    out.databaseReadable = fresh.databaseReadable;
     out.hasPlan = refreshed.ok() && fresh.hasPlan;
     out.stagingChanged = true;
     if (refreshed.ok()) {
@@ -1953,6 +1968,17 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
     out.explicitPrepare = op == Operation::Prepare && request.argument == explicitPrepareArgument;
     if (op == Operation::CheckSession)
         return checkDeviceSession(request.disk, request.live, request.argument == u"graphical"_s);
+    if (op == Operation::Eject) {
+        if (cancel.load()) {
+            out.result = cancelled();
+        } else {
+            const auto ejected = ejectDevice(request.disk, request.live);
+            out.result = ejected.result;
+            out.ejectOutcome = ejected.outcome;
+        }
+        out.sameMountAfterEject = !out.result.ok() && checkMount(request).ok();
+        return out;
+    }
     if (const auto result = m_state.load(); !result.ok()) {
         m_verifiedInitial.clear();
         out.properties.insert(u"HasInitialBackup"_s, false);
@@ -1963,19 +1989,25 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.result = cancelled();
     else if (op == Operation::Prepare)
         out.result = prepare(request, out, cancel, report);
-    else if (op == Operation::Eject)
-        out.result = ejectDevice(request.disk, request.live);
     else if (op == Operation::Backup)
         out.result = backup(request, cancel, false, nullptr,
                             [&report](const BackupProgress &p) { report(backupJobProgress(p)); });
     else if (op == Operation::Restore) {
         out.result = restore(request, cancel);
         out.undoExpired = m_undo.isEmpty();
-        if (out.result.ok() && m_staging) {
-            const std::atomic_bool refreshCancel{false};
-            const auto refreshed = plan(request, out, refreshCancel, true);
-            if (!refreshed.ok())
-                qWarning().noquote() << refreshed.message;
+        if (out.result.ok()) {
+            const auto staging = ensureStaging(request);
+            if (!staging.ok()) {
+                out.result = staging;
+            } else {
+                const std::atomic_bool refreshCancel{false};
+                const auto refreshed = plan(request, out, refreshCancel, true);
+                if (!refreshed.ok())
+                    qWarning().noquote() << refreshed.message;
+            }
+        } else if (checkMount(request).ok()) {
+            GpodDatabase verify;
+            out.databaseReadable = verify.open(m_mount).isEmpty();
         }
     } else if (op == Operation::Sync)
         out.result = sync(request, out, cancel, report);
@@ -1988,6 +2020,7 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
     out.properties.insert(u"LastSync"_s,
                           m_state.value.value(u"LastSync"_s).toString().toLongLong());
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
+    out.importComplete = m_state.value.value(u"InitialImport"_s).toBool();
     if (op == Operation::Prepare || op == Operation::Sync) {
         out.properties.insert(u"HasInitialBackup"_s,
                               hasVerifiedInitialBackup(initial, m_verifiedInitial));

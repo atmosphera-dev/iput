@@ -13,6 +13,7 @@
     <property name="Serial" type="s" access="read"/>
     <property name="State" type="s" access="read"/>
     <property name="CanSync" type="b" access="read"/>
+    <property name="RecoveryAction" type="s" access="read"/>
     <property name="NeedsInfoCount" type="u" access="read"/>
     <property name="FixAllLabel" type="s" access="read"/>
     <property name="CanCleanUp" type="b" access="read"/>
