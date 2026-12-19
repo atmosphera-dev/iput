@@ -2056,42 +2056,21 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     QTemporaryDir work(QDir(m_paths.cache).filePath(u"sync-XXXXXX"_s));
     if (!work.isValid())
         return failed(work.errorString());
-    const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
-    Inputs inputs;
-    auto paths = m_plan.adds;
-    paths.append(m_plan.updates.keys());
-    for (const auto &relative : paths) {
-        if (cancel.load())
-            return cancelled();
-        const auto source = staging.filePath(relative);
-        const auto file =
-            work.filePath(QString::number(inputs.size()) + u'.' + QFileInfo(source).suffix());
-        // Copy off-device first: the DB and last-sync record must describe exactly this snapshot.
-        if (reflinkOrCopy(source, file) == CopyResult::Failed ||
-            sha256File(file) != m_snapshot.value(relative).fingerprint)
-            return failed(u"Staging changed during sync preparation: "_s + relative);
-        const auto tags = readTags(file);
-        const auto kind = mediaKindForStagingPath(relative);
-        if (!tags || !kind)
-            return failed(u"Cannot read staged track metadata: "_s + relative);
-        auto input = TrackInput{tags->tags, m_snapshot.value(relative).durationMs, file, {}};
-        input.tags.kind = *kind;
-        if (!tags->cover.isEmpty()) {
-            const auto format = coverFormat(tags->cover);
-            QFile cover(work.filePath(QString::number(inputs.size()) +
-                                      (format == CoverFormat::Png ? u".png"_s : u".jpg"_s)));
-            if (!cover.open(QIODevice::WriteOnly) ||
-                cover.write(tags->cover) != tags->cover.size() || !cover.flush())
-                return failed(u"Cannot prepare embedded artwork"_s);
-            input.artworkFile = cover.fileName();
-        }
-        inputs.insert(relative, input);
-    }
+    auto snapshot = m_snapshot;
+    auto planToExecute = m_plan;
+    PreparedSync prepared;
+    if (const auto result =
+            prepareSyncInputs(m_state.value.value(u"StagingPath"_s).toString(), work.path(),
+                              planToExecute, snapshot, m_previous, m_tracks, cancel, prepared);
+        !result.ok())
+        return result;
+    const auto &inputs = prepared.inputs;
     GpodDatabase db;
     SyncOperations ops;
     ops.playlists = m_playlists;
     ops.previousPlaylists = playlistIds(m_state.value);
     ops.uncertainPlaylists = m_uncertainPlaylists;
+    ops.rejectedUpdates = prepared.rejectedUpdates;
     ops.journalPlaylists = [&](const PlaylistIds &ids) {
         const auto next = savePlaylistIds(m_state.value, ids);
         return m_state.value == next ? Result{} : m_state.save(next);
@@ -2102,8 +2081,9 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         for (auto it = m_playlists.cbegin(); it != m_playlists.cend(); ++it) {
             if (m_uncertainPlaylists.contains(it.key()))
                 continue;
-            published.insert(
-                it.key(), orderedTrackIds(playlistTrackIds(it->members, m_previous, m_snapshot)));
+            published.insert(it.key(),
+                             orderedTrackIds(playlistTrackIds(it->members, m_previous, snapshot,
+                                                              prepared.rejectedUpdates)));
         }
         const auto previous = m_state.value.value(u"SyncedPlaylists"_s).toObject();
         for (const auto &path : m_uncertainPlaylists) {
@@ -2260,7 +2240,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         return m_state.save(state);
     };
     Progress progress;
-    progress.total = uint(paths.size());
+    progress.total = uint(inputs.size());
     QMap<QString, QVariantMap> progressRows;
     for (const auto &row : std::as_const(out.tracks))
         progressRows.insert(row.value(u"id"_s).toString(), row);
@@ -2283,7 +2263,8 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         }
         report(row);
     };
-    const auto result = executeSync(db, bound, m_guid, m_plan, m_snapshot, m_previous, inputs, ops);
+    const auto result =
+        executeSync(db, bound, m_guid, planToExecute, snapshot, m_previous, inputs, ops);
     if (!result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
         if (const auto rolledBack = recoverPublication(request, out.publicationNotice);
             !rolledBack.ok())
@@ -2315,6 +2296,9 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
             {u"PendingAdds"_s, 0u}, {u"PendingUpdates"_s, 0u}, {u"PendingRemoves"_s, 0u}};
         qWarning().noquote() << refreshed.message;
     }
+    if (result.ok() && refreshed.ok() && !prepared.skips.isEmpty())
+        return outcomeResult(prepared.skips, u"DeviceAdmissionSkipped"_s, 1,
+                             OutcomeDetailDestination::Message);
     return result.ok() ? refreshed : result;
 }
 

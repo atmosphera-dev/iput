@@ -38,7 +38,7 @@ struct StageOptions {
 
 struct StagingMedia {
     LibraryReaders readers;
-    std::function<bool(const QString &, const TrackTags &, const QByteArray &)> write;
+    std::function<bool(const QString &, const TrackTags &, const ArtworkIntent &)> write;
 };
 
 struct ScanProgress {

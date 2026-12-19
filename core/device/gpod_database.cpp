@@ -5,6 +5,7 @@
 #include "device/verify_device.h"
 #include "files/rename.h"
 #include "media/conversion_cache.h"
+#include "media/device_admission.h"
 #include "media/music_video.h"
 
 #include <gpod/itdb.h>
@@ -172,20 +173,10 @@ void applyFields(Itdb_Track &track, const TrackInput &input) {
 }
 
 QString validateInput(const TrackInput &input) {
-    constexpr qint64 limit = std::numeric_limits<gint32>::max();
-    if (input.durationMs <= 0 || input.durationMs > limit)
-        return u"Track duration is missing or out of range"_s;
-    if (input.tags.kind != MediaKind::Music && input.tags.kind != MediaKind::MusicVideo)
-        return u"Unsupported media kind"_s;
-    if (input.mediaFile.isEmpty())
-        return {};
-    const QFileInfo source(input.mediaFile);
-    const auto suffix = source.suffix().toLower();
-    if (!source.isAbsolute() || !source.isFile() || source.size() <= 0 || source.size() > limit ||
-        (input.tags.kind == MediaKind::Music && !musicAudioFormatForSuffix(suffix)) ||
-        (input.tags.kind == MediaKind::MusicVideo && suffix != u"m4v"_s && suffix != u"mp4"_s))
-        return u"Invalid iPod-ready media file: %1"_s.arg(input.mediaFile);
-    return {};
+    ProbeResult probe;
+    probe.durationMs = input.durationMs;
+    probe.sizeBytes = QFileInfo(input.mediaFile).size();
+    return deviceAdmission(input.mediaFile, probe, input.tags.kind);
 }
 
 QString stageArtwork(Itdb_Device *device, Itdb_Track *track, const QString &path) {
@@ -196,14 +187,10 @@ QString stageArtwork(Itdb_Device *device, Itdb_Track *track, const QString &path
         !file.open(QIODevice::ReadOnly))
         return u"Cannot open cover art: %1"_s.arg(path);
     const auto data = file.readAll();
-    if (data.isEmpty() || file.error() != QFileDevice::NoError ||
-        !itdb_track_set_thumbnails_from_data(
-            track, reinterpret_cast<const guchar *>(data.constData()), data.size()))
+    if (data.isEmpty() || file.error() != QFileDevice::NoError)
         return u"Cannot stage cover art: %1"_s.arg(path);
-    auto *image = itdb_thumb_to_pixbuf_at_size(device, track->artwork->thumbnail, -1, -1);
-    if (!image)
+    if (!detail::attachDecodableArtwork(device, track, data))
         return u"Cannot decode cover art: %1"_s.arg(path);
-    g_object_unref(image);
     return {};
 }
 

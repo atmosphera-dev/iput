@@ -397,8 +397,9 @@ private slots:
             return result;
         };
         const auto write = [&sidecar](const QString &path, const TrackTags &tags,
-                                      const QByteArray &cover) {
-            return tagsMatch(tags, songTags()) && cover == sidecar && writeFile(path, "retagged");
+                                      const ArtworkIntent &artwork) {
+            return tagsMatch(tags, songTags()) && artwork.mode == ArtworkIntent::Replace &&
+                   artwork.bytes == sidecar && writeFile(path, "retagged");
         };
         const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, read});
         QVERIFY(index.scanFolder(library, FolderKind::All));
@@ -486,6 +487,18 @@ private slots:
             playlist,
             "\xef\xbb\xbf#EXTM3U\r\n#KEEP\r\n#EXTINF:12,Hint\r\n../../Music/Loose.mp3\r\n../../"
             "Music/./Loose.mp3\r\nhttps://example.test/unchanged\r\n"));
+        const auto oldHash = sha256File(root.filePath(old));
+        bool attemptedNormalization = false;
+        const auto rejectCover = [&](const QByteArray &bytes, int, const QString &) {
+            attemptedNormalization = bytes == png;
+            return QByteArray();
+        };
+        QVERIFY(!staging.cleanUpStagedItem(old, options.artistAliases, rejectCover, &error));
+        QCOMPARE(error, u"Cannot normalize cover art"_s);
+        QVERIFY(attemptedNormalization);
+        QCOMPARE(sha256File(root.filePath(old)), oldHash);
+        QCOMPARE(staging.readLastSync()->value(old).dbid, 17);
+        error.clear();
         const auto result =
             staging.cleanUpStagedItem(old, options.artistAliases, normalizeCoverArt, &error);
         QVERIFY2(result, qPrintable(error));

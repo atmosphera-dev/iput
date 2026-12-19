@@ -17,6 +17,7 @@ add_library(iput-core STATIC
     media/compatibility.cpp
     media/conversion_cache.cpp
     media/converter.cpp
+    media/device_admission.cpp
     media/encode_recipe.cpp
     media/frame_art.cpp
     media/framing.cpp

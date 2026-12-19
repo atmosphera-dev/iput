@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "model/probe_result.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QMap>
@@ -16,6 +18,8 @@ struct StagingItem {
     bool filePresent = true;
     QString conversionReason; // Nonempty when the file is not ready to sync.
     bool uncertain = false;   // Observed but not readable; not evidence of removal.
+    QString admissionReason;
+    Container container = Container::Unknown;
 };
 
 struct LastSyncEntry {
