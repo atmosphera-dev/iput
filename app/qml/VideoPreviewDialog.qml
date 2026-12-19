@@ -6,12 +6,13 @@ import IPut.App
 
 OverlayDialog {
     id: dialog
-    required property MediaPreviewPlayer player
+    required property PreviewPlayer player
     property bool active: false
     property string actionText: ""
     property url actionGlyph
     property string badgeDetails: ""
     signal contextRequested()
+    signal dismissed()
     title: player.title
     modal: true
     focus: true
@@ -32,10 +33,7 @@ OverlayDialog {
         else
             close()
     }
-    onClosed: {
-        if (active)
-            player.stop()
-    }
+    onClosed: dismissed()
 
     Shortcut {
         sequence: "Space"

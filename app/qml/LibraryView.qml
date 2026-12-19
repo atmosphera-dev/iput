@@ -7,7 +7,7 @@ import IPut.App
 
 ColumnLayout {
     id: screen
-    required property MediaPreviewPlayer preview
+    required property PreviewPlayer preview
     required property DeviceHandle defaultDevice
     required property BrowserModel folders
     readonly property DeviceHandle targetDevice: libraryItems.device
@@ -16,6 +16,8 @@ ColumnLayout {
 
     BrowserModel {
         id: libraryItems
+        preview: screen.preview
+        previewVisible: libraryList.visible
         defaultDevice: screen.defaultDevice
         library: true
         Component.onCompleted: selectView("albums")
@@ -112,6 +114,7 @@ ColumnLayout {
         Component { id: retryFolders; ActionButton { text: "Retry"; onClicked: screen.folders.reload() } }
     }
     ItemList {
+        id: libraryList
         visible: screen.folders.showLibraryBrowser
         Layout.fillWidth: true
         Layout.fillHeight: true

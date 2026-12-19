@@ -57,7 +57,7 @@ ApplicationWindow {
     Binding { target: AppSession.status; property: "pageDevice"; value: window.pageDevice }
     onClosing: mediaPreview.stop()
 
-    MediaPreviewPlayer { id: mediaPreview }
+    PreviewPlayer { id: mediaPreview }
 
     footer: BackgroundProgressStrip { status: AppSession.status }
 

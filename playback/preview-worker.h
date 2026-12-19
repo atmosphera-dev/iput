@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <QImage>
+#include <QByteArray>
+#include <QSize>
+#include <QString>
 
 #include <atomic>
 #include <condition_variable>
@@ -10,6 +12,14 @@
 #include <thread>
 
 namespace iput::preview {
+
+// Native-endian RGB32 pixels, with display rotation left to the renderer.
+struct PreviewFrame {
+    QByteArray pixels;
+    QSize size;
+    int rotation = 0;
+    bool isNull() const { return pixels.isEmpty(); }
+};
 
 struct PlaybackRequest {
     quint64 media = 0;
@@ -31,7 +41,7 @@ struct PlaybackSnapshot {
     quint64 audioFrames = 0;
     bool ready = false;
     bool ended = false;
-    QImage image;
+    PreviewFrame frame;
 };
 
 class PreviewWorker {

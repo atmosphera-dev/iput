@@ -8,7 +8,7 @@ import IPut.App
 
 ColumnLayout {
     id: screen
-    required property MediaPreviewPlayer preview
+    required property PreviewPlayer preview
     required property DeviceHandle device
     required property BrowserModel folders
     readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
@@ -20,6 +20,8 @@ ColumnLayout {
 
     BrowserModel {
         id: stagingItems
+        preview: screen.preview
+        previewVisible: stagingList.visible
         defaultDevice: screen.device
         destinations: screen.folders
     }
@@ -251,6 +253,7 @@ ColumnLayout {
         onPicked: key => stagingItems.selectView(key)
     }
     ItemList {
+        id: stagingList
         visible: screen.device !== null && !screen.onboarding
         Layout.fillWidth: true
         Layout.fillHeight: true

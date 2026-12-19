@@ -3,10 +3,12 @@
 
 #include "device-handle.h"
 #include "draft-bridge.h"
+#include "preview-player.h"
 #include "row-actions.h"
 
 #include <QAbstractListModel>
 #include <QPointer>
+#include <QUuid>
 
 class BrowserRow {
     Q_GADGET
@@ -111,7 +113,14 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
     Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
     Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
-    Q_PROPERTY(QVariantList previewRows READ previewRows NOTIFY rowsReplaced)
+    Q_PROPERTY(PreviewPlayer *preview READ preview WRITE setPreview NOTIFY previewPlayerChanged)
+    Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY
+                   previewVisibilityChanged)
+    Q_PROPERTY(int previewIndex READ previewIndex NOTIFY previewChanged)
+    Q_PROPERTY(bool audioPreviewActive READ audioPreviewActive NOTIFY previewChanged)
+    Q_PROPERTY(bool videoPreviewActive READ videoPreviewActive NOTIFY previewChanged)
+    Q_PROPERTY(QString previewBadgeDetails READ previewBadgeDetails NOTIFY previewChanged)
+    Q_PROPERTY(QString previewActionText READ previewActionText NOTIFY previewChanged)
     Q_PROPERTY(EditDraft *editDraft READ editDraft CONSTANT)
     Q_PROPERTY(SaveDraft *saveDraft READ saveDraft CONSTANT)
 
@@ -130,6 +139,7 @@ public:
     Q_ENUM(Action)
 
     explicit BrowserModel(QObject *parent = nullptr);
+    ~BrowserModel() override;
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -158,7 +168,15 @@ public:
     bool sortedByArtist() const { return m_browser.sortedByArtist(); }
     QString categoryCleanUpLabel() const { return m_browser.categoryCleanUpLabel(); }
     QString undoMessage() const;
-    QVariantList previewRows() const;
+    PreviewPlayer *preview() const { return m_preview; }
+    void setPreview(PreviewPlayer *preview);
+    bool previewVisible() const { return m_previewVisible; }
+    void setPreviewVisible(bool visible);
+    int previewIndex() const;
+    bool audioPreviewActive() const;
+    bool videoPreviewActive() const;
+    QString previewBadgeDetails() const;
+    QString previewActionText() const;
     EditDraft *editDraft() { return &m_edit; }
     SaveDraft *saveDraft() { return &m_save; }
 
@@ -170,7 +188,10 @@ public:
     Q_INVOKABLE void openFolder(int index, const QString &id, BrowserModel *source);
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
     Q_INVOKABLE void act(Action action, int index, const QString &id);
-    Q_INVOKABLE void previewAction(int index, const QString &id);
+    Q_INVOKABLE void requestPreview(int index, const QString &id);
+    Q_INVOKABLE bool toggleAudioPreview();
+    Q_INVOKABLE void closeVideoPreview();
+    Q_INVOKABLE void activatePreviewAction();
     Q_INVOKABLE void undo();
     Q_INVOKABLE void dismissUndo();
     Q_INVOKABLE void cleanUpAll();
@@ -186,12 +207,19 @@ signals:
     void deviceChanged();
     void destinationsChanged();
     void libraryChanged();
-    void rowsReplaced();
+    void previewPlayerChanged();
+    void previewVisibilityChanged();
+    void previewChanged();
+    void revealPreview(int index);
 
 private:
     void pickTarget(const QString &path);
     void syncDevice();
     void updateActions();
+    QString previewContextKey() const;
+    void syncPreviewContext(bool rowsReplaced = false);
+    QList<iput::preview::PreviewEntry> previewEntries() const;
+    const IPut::Client::Item *previewRow() const;
     IPut::Client::RowActions describe(const IPut::Client::Item &row) const;
     AppSession &m_session;
     IPut::Client::Browser m_browser;
@@ -200,7 +228,10 @@ private:
     SaveDraft m_save;
     QPointer<DeviceHandle> m_defaultDevice, m_device;
     QPointer<BrowserModel> m_destinations;
-    mutable std::optional<QVariantList> m_previewRows;
+    QPointer<PreviewPlayer> m_preview;
+    const QUuid m_previewScope = QUuid::createUuid();
+    QString m_previewContext;
+    bool m_previewVisible = false;
     QString m_pickedTarget;
     bool m_library = false;
 };

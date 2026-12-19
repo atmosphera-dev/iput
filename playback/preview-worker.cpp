@@ -6,7 +6,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QTransform>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -45,7 +44,7 @@ int audioFrames(qint64 microseconds) {
 struct VideoFrame {
     qint64 time;
     qint64 end;
-    QImage image;
+    PreviewFrame frame;
 };
 
 struct AudioFrame {
@@ -136,7 +135,7 @@ private:
     bool m_playing = false;
     std::deque<VideoFrame> m_videoFrames;
     std::deque<AudioFrame> m_audioFrames;
-    QImage m_image;
+    PreviewFrame m_picture;
     QString m_resolution;
 };
 
@@ -300,23 +299,20 @@ bool Session::decodeVideo() {
     const auto scale = std::min({1.0, 1280.0 / displayWidth, 720.0 / height});
     const QSize size(std::max(1, int(std::lround(displayWidth * scale))),
                      std::max(1, int(std::lround(height * scale))));
-    QImage image(size, QImage::Format_RGB32);
-    if (image.isNull())
-        return false;
     m_scale = sws_getCachedContext(m_scale, width, height, AVPixelFormat(m_frame->format),
                                    size.width(), size.height(), AV_PIX_FMT_RGB32, SWS_BILINEAR,
                                    nullptr, nullptr, nullptr);
     if (!m_scale)
         return false;
-    uint8_t *output[4] = {image.bits()};
-    int stride[4] = {int(image.bytesPerLine())};
+    int stride[4] = {size.width() * 4};
+    PreviewFrame picture{QByteArray(stride[0] * size.height(), Qt::Uninitialized), size,
+                         m_rotation};
+    uint8_t *output[4] = {reinterpret_cast<uint8_t *>(picture.pixels.data())};
     if (sws_scale(m_scale, m_frame->data, m_frame->linesize, 0, height, output, stride) <= 0)
         return false;
-    if (m_rotation)
-        image = image.transformed(QTransform().rotate(m_rotation));
     m_videoSeen = true;
     m_videoEnd = std::max(m_videoEnd, end);
-    m_videoFrames.push_back({std::max(time, m_start), end, std::move(image)});
+    m_videoFrames.push_back({std::max(time, m_start), end, std::move(picture)});
     return true;
 }
 
@@ -486,7 +482,7 @@ PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
             while (!m_videoFrames.empty() &&
                    (previewFrameDelay(m_videoFrames.front().time, m_position) <= renderAheadUs ||
                     !m_ready)) {
-                m_image = std::move(m_videoFrames.front().image);
+                m_picture = std::move(m_videoFrames.front().frame);
                 m_videoFrames.pop_front();
                 m_stillReady = true;
                 if (!m_ready)
@@ -526,7 +522,7 @@ PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
             m_audioFrameCount,
             m_ready && !m_error,
             m_ended,
-            m_image};
+            m_picture};
 }
 
 } // namespace

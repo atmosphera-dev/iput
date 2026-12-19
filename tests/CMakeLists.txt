@@ -30,18 +30,24 @@ target_compile_definitions(tst_app_icon PRIVATE IPUT_TEST_DESKTOP_ENTRY="${PROJE
 target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::Test)
 add_test(NAME iput-app-icon COMMAND tst_app_icon)
 
-add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/media-preview-player.cpp
-    ../app/preview/video-surface.cpp)
+find_program(DBUS_RUN_SESSION dbus-run-session)
+set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
+
+add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/video-surface.cpp)
 set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
-target_link_libraries(tst_preview_player PRIVATE iput-preview Qt6::Quick Qt6::Test)
+target_include_directories(tst_preview_player PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
+target_link_libraries(tst_preview_player PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
 foreach(backend IN ITEMS dummy no-audio-device)
-    add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player)
+    if(DBUS_RUN_SESSION)
+        add_test(NAME iput-preview-player-${backend} COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args}
+            "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf" --
+            ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1 $<TARGET_FILE:tst_preview_player>)
+    else()
+        add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player)
+    endif()
     set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
 endforeach()
-
-find_program(DBUS_RUN_SESSION dbus-run-session)
-set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 
 set(app_dir "${PROJECT_SOURCE_DIR}/app")
 set(app_bridge "${app_dir}/bridge")
@@ -52,10 +58,11 @@ add_library(iput-app-test-bridge STATIC
     "${app_bridge}/draft-bridge.cpp" "${app_bridge}/draft-bridge.h"
     "${app_bridge}/chooser-bridge.cpp" "${app_bridge}/chooser-bridge.h"
     "${app_bridge}/settings-bridge.cpp" "${app_bridge}/settings-bridge.h"
+    "${app_bridge}/preview-player.h" "${app_bridge}/preview-player.cpp"
     "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
 set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
 target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
-target_link_libraries(iput-app-test-bridge PUBLIC iput-client Qt6::Quick)
+target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick)
 
 if(DBUS_RUN_SESSION)
     add_executable(tst_portal_chooser tst_portal_chooser.cpp)

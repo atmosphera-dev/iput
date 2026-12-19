@@ -2,6 +2,9 @@
 #include "video-surface.h"
 
 #include <QPainter>
+#include <QTransform>
+
+#include <utility>
 
 namespace iput::preview {
 
@@ -10,14 +13,17 @@ VideoSurface::VideoSurface(QQuickItem *parent) : QQuickPaintedItem(parent) {
     setOpaquePainting(true);
 }
 
-void VideoSurface::setPlayer(MediaPreviewPlayer *player) {
+void VideoSurface::setPlayer(PreviewPlayer *player) {
     if (m_player == player)
         return;
-    if (m_player)
+    if (m_player) {
         disconnect(m_player, nullptr, this, nullptr);
+        disconnect(&m_player->session(), nullptr, this, nullptr);
+    }
     m_player = player;
     if (player) {
-        connect(player, &MediaPreviewPlayer::frameChanged, this, &VideoSurface::refreshFrame);
+        connect(&player->session(), &PreviewSession::frameChanged, this,
+                &VideoSurface::refreshFrame);
         connect(player, &QObject::destroyed, this, [this] {
             refreshFrame();
             emit playerChanged();
@@ -28,7 +34,20 @@ void VideoSurface::setPlayer(MediaPreviewPlayer *player) {
 }
 
 void VideoSurface::refreshFrame() {
-    m_image = m_player ? m_player->frame() : QImage();
+    if (!m_player || m_player->session().frame().isNull()) {
+        m_image = {};
+    } else {
+        const auto &frame = m_player->session().frame();
+        // Retain the decoded pixels without copying them into the UI. QImage releases the
+        // shared QByteArray when the renderer drops its last reference.
+        auto *pixels = new QByteArray(frame.pixels);
+        QImage image(
+            reinterpret_cast<const uchar *>(pixels->constData()), frame.size.width(),
+            frame.size.height(), frame.size.width() * 4, QImage::Format_RGB32,
+            [](void *data) { delete static_cast<QByteArray *>(data); }, pixels);
+        m_image = frame.rotation ? image.transformed(QTransform().rotate(frame.rotation))
+                                 : std::move(image);
+    }
     update();
 }
 

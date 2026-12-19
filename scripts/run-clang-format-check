@@ -6,7 +6,7 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
 shopt -s nullglob globstar
-files=(./*.{cpp,cc,cxx,h,hh,hpp,hxx} {app,cli,client,core,daemon,dbus,tests}/**/*.{cpp,cc,cxx,h,hh,hpp,hxx})
+files=(./*.{cpp,cc,cxx,h,hh,hpp,hxx} {app,cli,client,core,daemon,dbus,playback,tests}/**/*.{cpp,cc,cxx,h,hh,hpp,hxx})
 for file in "${files[@]}"; do
     if [[ ! -f "$file" || ! "$file" =~ \.(cpp|cc|cxx|h|hh|hpp|hxx)$ ]]; then
         printf 'ERROR: unexpected C++ source path: %s\n' "$file" >&2

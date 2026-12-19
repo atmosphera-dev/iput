@@ -6,13 +6,12 @@ import IPut.App
 
 RowLayout {
     id: bar
-    required property MediaPreviewPlayer player
-    property url artwork
+    required property PreviewPlayer player
     spacing: Theme.gap
             ArtworkTile {
                 Layout.preferredWidth: Theme.previewCoverSize
                 Layout.preferredHeight: Theme.previewCoverSize
-                source: bar.artwork
+                source: bar.player.artUrl
             }
             ColumnLayout {
                 Layout.fillWidth: true
