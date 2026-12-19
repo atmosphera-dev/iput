@@ -14,17 +14,18 @@ ComboBox {
     rightPadding: height
     font.family: Theme.fontFamily
     font.pixelSize: Theme.labelSize
-    model: ["Music videos", "Movies"]
-    Accessible.name: "Video kind"
+    readonly property list<string> kindKeys: ["music", "music-videos", "all"]
+    model: ["Music", "Music videos", "Music & Videos"]
+    Accessible.name: "Folder kind"
 
     TextMetrics {
         id: caption
         font: picker.font
-        text: "Music videos"
+        text: "Music & Videos"
     }
 
     function videoKind(index: int): string {
-        return index === 1 ? "movies" : "music-videos"
+        return picker.kindKeys[index] ?? ""
     }
 
     background: InputFrame {

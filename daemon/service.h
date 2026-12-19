@@ -18,7 +18,7 @@ public:
 
     QString GetSettings(QString &revision);
     QString UpdateSettings(const QString &expected, const QString &patch);
-    QDBusObjectPath AddLibraryFolder(const QString &path, const QString &videoKind);
+    QDBusObjectPath AddLibraryFolder(const QString &path, const QString &kindKey);
     void RemoveLibraryFolder(const QString &path);
     Rows ListLibrary(const QString &view, const QVariantMap &query);
     Rows BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary);
@@ -41,6 +41,7 @@ private:
     JobObject *addJob(const QString &kind, const QDBusObjectPath &device);
     void finishJob(JobObject *job, const Result &result);
     void applyLibrary(WorkResult &out);
+    bool reconcileConfiguredFolders();
     void refreshLibraryViews();
     bool libraryNeedsRefresh() const;
     void finishLibraryRefresh(Result result);

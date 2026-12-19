@@ -9,14 +9,17 @@ RowLayout {
     required property ItemView folders
     property int requestId: 0
     property string owner: ""
-    readonly property bool canChoose: visible && folders.ready
-    readonly property bool currentSession: canChoose && owner !== "" && owner === IputBus.owner
+    property string requestedKind: ""
+    readonly property bool canChoose: visible && folders.ready && IputBus.owner !== ""
+    readonly property bool currentSession: canChoose && owner === IputBus.owner
     spacing: Theme.gap
 
     function chooseFolder() {
+        if (!canChoose || requestId !== 0 || PortalChooser.busy)
+            return
         owner = IputBus.owner
-        if (currentSession)
-            requestId = PortalChooser.chooseFolder("Add folder...")
+        requestedKind = kind.videoKind(kind.currentIndex)
+        requestId = PortalChooser.chooseFolder("Add folder...")
     }
 
     onCurrentSessionChanged: {
@@ -39,7 +42,7 @@ RowLayout {
     }
     FolderKindPicker {
         id: kind
-        Accessible.name: "Video kind for the new folder"
+        Accessible.name: "Content kind for the new folder"
         enabled: control.canChoose && control.requestId === 0
     }
     Connections {
@@ -49,7 +52,7 @@ RowLayout {
                 return
             control.requestId = 0
             if (control.currentSession)
-                control.folders.addFolder(path, kind.videoKind(kind.currentIndex))
+                control.folders.addFolder(path, control.requestedKind)
         }
         function onFailed(requestId: int, message: string) {
             if (requestId === control.requestId) {

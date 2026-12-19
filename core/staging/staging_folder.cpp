@@ -943,10 +943,10 @@ std::optional<SavedLibraryTrack> StagingFolder::saveToLibrary(const QString &rel
     const auto folders = index.folders(error);
     if (!folders)
         return std::nullopt;
-    bool available = false;
-    for (const auto &entry : *folders)
-        available |= entry.available && entry.path == root;
-    if (!available || !safeDirectory(root, {}, false)) {
+    const auto target = std::find_if(folders->cbegin(), folders->cend(), [&](const auto &entry) {
+        return entry.available && entry.path == root;
+    });
+    if (target == folders->cend() || !safeDirectory(root, {}, false)) {
         fail(error, u"Choose a connected and indexed library folder"_s);
         return std::nullopt;
     }
@@ -956,6 +956,10 @@ std::optional<SavedLibraryTrack> StagingFolder::saveToLibrary(const QString &rel
     const auto problem = mediaProblem(probe, kind);
     if (!problem.isEmpty()) {
         fail(error, problem);
+        return std::nullopt;
+    }
+    if (!libraryKindFor(probe, target->kind)) {
+        fail(error, u"This library folder does not accept this media kind"_s);
         return std::nullopt;
     }
     const auto read = m_media.readers.tags(source, probe.container);

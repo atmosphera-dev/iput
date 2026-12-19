@@ -197,7 +197,7 @@ Item {
     }
     function changeVideoKind(path, kind) {
         if (rows.some(row => row.id === path))
-            IputBus.send(null, "AddLibraryFolder", [path, kind], "Change video kind", true)
+            IputBus.send(null, "AddLibraryFolder", [path, kind], "Change folder kind", true)
     }
 
     onReadyChanged: reset()

@@ -338,18 +338,23 @@ void setPreviewMedia(QVariantMap &row, const QString &path, const QString &devic
         row.insert(u"videoResolution"_s, u"%1x%2"_s.arg(stream->width).arg(stream->height));
 }
 
+QVariantMap libraryFolderRow(const LibraryFolder &folder, uint count) {
+    return {{u"id"_s, folder.path},
+            {u"kind"_s, u"folder"_s},
+            {u"title"_s, folder.path},
+            {u"available"_s, folder.available},
+            {u"folderKind"_s, folderKindKey(folder.kind)},
+            {u"count"_s, count},
+            {u"reason"_s, folder.available ? QString() : u"Library folder is offline"_s}};
+}
+
 Rows libraryFolderRows(const LibrarySnapshot &snapshot) {
     QMap<QString, uint> counts;
     for (const auto &item : snapshot.items)
         ++counts[item.folder];
     Rows rows;
     for (const auto &folder : snapshot.folders) {
-        rows.append({{u"id"_s, folder.path},
-                     {u"kind"_s, u"folder"_s},
-                     {u"title"_s, folder.path},
-                     {u"available"_s, folder.available},
-                     {u"count"_s, counts.value(folder.path)},
-                     {u"reason"_s, folder.available ? QString() : u"Library folder is offline"_s}});
+        rows.append(libraryFolderRow(folder, counts.value(folder.path)));
     }
     return rows;
 }
@@ -631,7 +636,6 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                 break;
             }
         }
-        uint done = 0;
         for (const auto &value : configured) {
             if (!out.result.ok())
                 break;
@@ -643,13 +647,21 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
             const auto path = folder.value(u"path"_s).toString();
             if (!onlyFolder.isEmpty() && onlyFolder != path)
                 continue;
-            const auto kind = folder.value(u"videoKind"_s).toString() == u"movies"_s
-                                  ? LibraryKind::Movie
-                                  : LibraryKind::MusicVideo;
-            report({path, done, onlyFolder.isEmpty() ? uint(configured.size()) : 1u});
-            if (!index.scanFolder(path, kind, &error))
-                out.result = failed(error);
-            ++done;
+            const auto kind = configuredFolderKind(folder).value_or(FolderKind::All);
+            auto name = QFileInfo(path).fileName();
+            if (name.isEmpty())
+                name = path;
+            const auto reportScan = [&](const LibraryScanProgress &update) {
+                if (cancel.load())
+                    return false;
+                Progress progress{update.currentItem, update.itemsDone, update.itemsTotal};
+                progress.phase = BackgroundPhase::ScanLibrary;
+                progress.folderName = name;
+                report(progress);
+                return true;
+            };
+            if (!reportScan({}) || !index.scanFolder(path, kind, &error, reportScan))
+                out.result = cancel.load() ? cancelled() : failed(error);
         }
     }
     const auto snapshot = index.snapshot(&error);

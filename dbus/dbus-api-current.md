@@ -26,7 +26,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Property | `Jobs` | `ao` | - | Queued and running jobs only |
 | Method | `GetSettings` | `-` | `ss` | settings JSON, revision |
 | Method | `UpdateSettings` | `ss` | `s` | expected revision, RFC 7386 object merge patch JSON -> new revision |
-| Method | `AddLibraryFolder` | `ss` | `o` | absolute path, `music-videos` or `movies` -> scan job |
+| Method | `AddLibraryFolder` | `ss` | `o` | absolute path, `music`, `music-videos` or `all` (`movies` accepted for legacy use) -> scan job |
 | Method | `RemoveLibraryFolder` | `s` | `-` | absolute path; removes index entries, not source files |
 | Method | `ListLibrary` | `sa{sv}` | `aa{sv}` | view, query -> rows |
 | Method | `BrowseLibrary` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
@@ -45,6 +45,13 @@ the daemon's settings.
 `artistAliases` is a JSON object mapping raw artist names to canonical names,
 matched case-insensitively after removing transport characters. The default
 is an empty object. Successful edits can remember a new alias in this object.
+
+Library folder settings use `path` and `kind`. `music` indexes MP3s, `music-videos`
+indexes music videos, and `all` indexes both. All three retain local playlists.
+Old `videoKind` settings retain their original meaning: `music-videos` maps to
+`all`, and `movies` still indexes MP3s and classifies video as movies. Add returns
+after saving the folder and invalidating folder views; it need not wait for
+indexed media. The folder can show `Scanning...` while its job is running.
 
 ## org.iput.IPut1.Device1
 
@@ -166,6 +173,8 @@ object disappears before the terminal result is observed, the result is unknown.
 Device preparation is a `backup` job; staging refreshes are device `scan`
 jobs. During preparation and backup, progress counts describe the current
 phase (mount, read source, copy, verify or scan), and can reset between phases.
+Library scans are root-level `scan` jobs (`Device` is `/`). Their item counters
+refer to candidates in the current folder and can reset at the next folder.
 
 ## org.freedesktop.DBus.ObjectManager
 
@@ -206,7 +215,7 @@ album IDs encode album artist and album as a compact JSON array.
 | artists | `artist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) and when available `stageIds` (as) in library; `memberIds` (as) in staging |
 | albums | `album` | Same as artists, plus `albumArtist` (s) |
 | playlists | `playlist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) in library; `memberIds` (as), `pendingAdds`, `skippedCount` (u) in staging |
-| folders | `folder` | `title`, `path`, `displayPath`, `openLabel`, `videoKind`, `reason`, `detail` (s), `available` (b), `count` (u) |
+| folders | `folder` | `title`, `path`, `displayPath`, `openLabel`, `folderKind`, `kindLabel`, `videoKind` (legacy video classification), `reason`, `detail` (s), `available` (b), `count` (u) |
 
 Rows also publish `state`, `marker`, `markerIcon`, `durationText`, `countText`,
 `sizeText`, `subtitle`, `image` (s); `progress` (d, -1 when unknown);

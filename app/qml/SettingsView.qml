@@ -362,7 +362,7 @@ ColumnLayout {
                     actions: [
                         FolderKindPicker {
                             id: kind
-                            readonly property int committedIndex: folder.modelData.videoKind === "movies" ? 1 : 0
+                            readonly property int committedIndex: kindKeys.indexOf(folder.modelData.folderKind)
                             currentIndex: committedIndex
                             onActivated: index => {
                                 currentIndex = Qt.binding(() => kind.committedIndex)

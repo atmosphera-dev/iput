@@ -56,10 +56,10 @@ private slots:
         const QByteArray hash(32, 'a');
         QVERIFY(libraryItemId(hash, u"/a.mp3"_s) != libraryItemId(hash, u"/b.mp3"_s));
         QVERIFY(libraryItemId(hash, u"a.mp3"_s).isEmpty());
-        QVERIFY(!libraryKindFor({}, LibraryKind::MusicVideo));
-        QCOMPARE(libraryKindFor(fakeProbe(u"a.mp3"_s), LibraryKind::Movie).value(),
+        QVERIFY(!libraryKindFor({}, FolderKind::All));
+        QCOMPARE(libraryKindFor(fakeProbe(u"a.mp3"_s), FolderKind::Movies).value(),
                  LibraryKind::Music);
-        QCOMPARE(libraryKindFor(fakeProbe(u"a.webm"_s), LibraryKind::Movie).value(),
+        QCOMPARE(libraryKindFor(fakeProbe(u"a.webm"_s), FolderKind::Movies).value(),
                  LibraryKind::Movie);
     }
 
@@ -80,7 +80,7 @@ private slots:
         QVERIFY(writeFile(dir.filePath(u"media/cover.jpg"_s), "ignore"));
         const LibraryIndex index(db, {fakeProbe, fakeTags});
         QString error;
-        QVERIFY2(index.scanFolder(folder, LibraryKind::Movie, &error), qPrintable(error));
+        QVERIFY2(index.scanFolder(folder, FolderKind::Movies, &error), qPrintable(error));
         const LibraryIndex reopened(db, {fakeProbe, fakeTags});
         const auto items = reopened.items(&error);
         QVERIFY2(items, qPrintable(error));
@@ -111,7 +111,7 @@ private slots:
         QVERIFY(!vanished->playlists.first().available);
         QVERIFY(!reopened.items()->first().available);
         QVERIFY(!reopened.playlists()->first().available);
-        QVERIFY(index.scanFolder(folder, LibraryKind::Movie));
+        QVERIFY(index.scanFolder(folder, FolderKind::Movies));
         const auto offlineFolders = index.folders();
         QVERIFY(offlineFolders && offlineFolders->size() == 1);
         QVERIFY(!offlineFolders->first().available);
@@ -127,7 +127,7 @@ private slots:
         QVERIFY(reconnected->items.first().available);
         QVERIFY(reconnected->playlists.first().available);
         QVERIFY(QFile::remove(song));
-        QVERIFY(index.scanFolder(folder, LibraryKind::MusicVideo));
+        QVERIFY(index.scanFolder(folder, FolderKind::All));
         const auto online = index.items();
         QVERIFY(online && online->size() == 1);
         QVERIFY(online->first().available);
@@ -143,7 +143,7 @@ private slots:
         const auto folder = dir.filePath(u"media"_s);
         QVERIFY(QDir().mkpath(folder));
         const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
-        QVERIFY(index.scanFolder(folder, LibraryKind::MusicVideo));
+        QVERIFY(index.scanFolder(folder, FolderKind::All));
         const auto external = dir.filePath(u"external.mp3"_s);
         const auto internal = QDir(folder).filePath(u"internal.mp3"_s);
         QVERIFY(writeFile(external, "source"));
@@ -157,6 +157,51 @@ private slots:
         const auto items = index.items();
         QVERIFY(items && items->size() == 1);
         QCOMPARE(items->first().id, updated->id);
+    }
+
+    void restrictedKindsAndProgress() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto folder = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkpath(folder));
+        const auto audio = dir.filePath(u"media/a.mp3"_s);
+        const auto video = dir.filePath(u"media/b.webm"_s);
+        QVERIFY(writeFile(audio, "audio"));
+        QVERIFY(writeFile(video, "video"));
+        QVERIFY(writeFile(dir.filePath(u"media/list.m3u8"_s), "#EXTM3U\na.mp3\nb.webm\n"));
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        for (const auto kind : {FolderKind::Music, FolderKind::MusicVideos, FolderKind::All}) {
+            QList<LibraryScanProgress> progress;
+            QVERIFY(index.scanFolder(folder, kind, nullptr, [&](const auto &update) {
+                progress.append(update);
+                return true;
+            }));
+            const auto snapshot = index.snapshot();
+            QVERIFY(snapshot);
+            QCOMPARE(snapshot->folders.front().kind, kind);
+            QCOMPARE(snapshot->playlists.size(), 1);
+            QList<LibraryKind> expected;
+            if (kind != FolderKind::MusicVideos)
+                expected.append(LibraryKind::Music);
+            if (kind != FolderKind::Music)
+                expected.append(LibraryKind::MusicVideo);
+            QCOMPARE(snapshot->items.size(), expected.size());
+            for (qsizetype i = 0; i < expected.size(); ++i)
+                QCOMPARE(snapshot->items[i].kind, expected[i]);
+            QCOMPARE(index.indexFile(folder, audio).has_value(), kind != FolderKind::MusicVideos);
+            QCOMPARE(index.indexFile(folder, video).has_value(), kind != FolderKind::Music);
+            const auto total = kind == FolderKind::Music ? 2u : 3u;
+            QCOMPARE(progress.size(), total + 1);
+            for (uint i = 0; i <= total; ++i) {
+                QCOMPARE(progress[i].itemsTotal, total);
+                QCOMPARE(progress[i].itemsDone, i);
+                QCOMPARE(progress[i].currentItem.isEmpty(), i == total);
+            }
+        }
+        QVERIFY(!index.scanFolder(folder, FolderKind::Music, nullptr,
+                                  [](const auto &p) { return p.itemsDone == 0; }));
+        QCOMPARE(index.snapshot()->folders.front().kind, FolderKind::All);
+        QCOMPARE(index.snapshot()->items.size(), 2);
     }
 };
 

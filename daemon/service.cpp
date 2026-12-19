@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QPointer>
 #include <QtAlgorithms>
+#include <algorithm>
 #include <utility>
 
 namespace iput::daemon {
@@ -359,12 +360,39 @@ QString Service::UpdateSettings(const QString &expected, const QString &patch) {
 }
 
 void Service::applyLibrary(WorkResult &out) {
-    if (!out.libraryChanged)
-        return;
-    m_tracks = std::move(out.tracks);
-    m_playlists = std::move(out.playlists);
-    m_folders = std::move(out.folders);
-    emit LibraryChanged();
+    if (out.libraryChanged) {
+        m_tracks = std::move(out.tracks);
+        m_playlists = std::move(out.playlists);
+        m_folders = std::move(out.folders);
+    }
+    const bool reconciled = reconcileConfiguredFolders();
+    if (out.libraryChanged || reconciled)
+        emit LibraryChanged();
+}
+
+bool Service::reconcileConfiguredFolders() {
+    bool changed = false;
+    for (const auto &value : m_settings.value.value(u"libraryFolders"_s).toArray()) {
+        const auto config = value.toObject();
+        const auto path = config.value(u"path"_s).toString();
+        const auto kind = configuredFolderKind(config);
+        if (path.isEmpty() || !kind)
+            continue;
+        auto row = std::find_if(m_folders.begin(), m_folders.end(), [&](const auto &candidate) {
+            return candidate.value(u"id"_s) == path;
+        });
+        if (row == m_folders.end() || row->value(u"reason"_s) == u"Scanning..."_s) {
+            auto unindexed = libraryFolderRow({path, *kind, false});
+            unindexed.insert(u"reason"_s, u"Not yet indexed"_s);
+            unindexed.insert(u"unindexed"_s, true);
+            if (row == m_folders.end())
+                m_folders.append(unindexed);
+            else
+                *row = unindexed;
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 void Service::refreshLibraryViews() {
@@ -394,7 +422,9 @@ void Service::refreshLibraryViews() {
 
 bool Service::libraryNeedsRefresh() const {
     const auto folders = core::LibraryIndex(m_paths.library()).folders();
-    return !folders || libraryAvailabilityChanged(m_folders, *folders);
+    auto indexedRows = m_folders;
+    indexedRows.removeIf([](const auto &row) { return row.value(u"unindexed"_s).toBool(); });
+    return !folders || libraryAvailabilityChanged(indexedRows, *folders);
 }
 
 void Service::finishLibraryRefresh(Result result) {
@@ -436,11 +466,11 @@ QDBusObjectPath Service::scanLibrary(const QString &path) {
     return job->path();
 }
 
-QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &videoKind) {
+QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &kindKey) {
     activity();
-    if (!absolutePath(path) || (videoKind != u"music-videos"_s && videoKind != u"movies"_s)) {
-        sendError(
-            {u"InvalidArgument"_s, u"Expected an absolute path and music-videos or movies"_s});
+    const auto kind = core::parseFolderKind(kindKey);
+    if (!absolutePath(path) || !kind) {
+        sendError({u"InvalidArgument"_s, u"Expected an absolute path and a library folder kind"_s});
         return noObject();
     }
     if (m_libraryBusy) {
@@ -454,15 +484,28 @@ QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &vi
     auto next = m_settings.value;
     const auto clean = QDir::cleanPath(path);
     auto folders = withoutFolder(next.value(u"libraryFolders"_s).toArray(), clean);
-    folders.append(QJsonObject{{u"path"_s, clean}, {u"videoKind"_s, videoKind}});
+    folders.append(QJsonObject{{u"path"_s, clean}, {u"kind"_s, kindKey}});
     next.insert(u"libraryFolders"_s, folders);
     if (const auto saved = m_settings.save(next); !saved.ok()) {
         sendError(saved);
         return noObject();
     }
     publishSummary();
+    auto pending = libraryFolderRow({clean, *kind, false});
+    pending.insert(u"reason"_s, u"Scanning..."_s);
+    pending.insert(u"unindexed"_s, true);
+    const auto current = std::find_if(m_folders.begin(), m_folders.end(),
+                                      [&](const auto &row) { return row.value(u"id"_s) == clean; });
+    if (current == m_folders.end())
+        m_folders.append(pending);
+    else
+        *current = pending;
     emit SettingsChanged(m_settings.revision);
-    return scanLibrary(clean);
+    emit LibraryChanged();
+    const auto job = scanLibrary(clean);
+    if (job == noObject() && reconcileConfiguredFolders())
+        emit LibraryChanged();
+    return job;
 }
 
 void Service::RemoveLibraryFolder(const QString &path) {
@@ -524,7 +567,9 @@ Rows Service::browseLibrary(const QString &view, const QVariantMap &query, QStri
         sendError({u"NotFound"_s, u"The selected iPod is not known"_s});
         return {};
     }
-    const auto needsRefresh = libraryNeedsRefresh();
+    // A pending folder is already published, but cannot match the SQLite
+    // snapshot until the scan commits. Never hold its folder list behind it.
+    const auto needsRefresh = !(m_libraryBusy && view == u"folders"_s) && libraryNeedsRefresh();
     if (calledFromDBus() && (needsRefresh || (device && view != u"folders"_s))) {
         const auto call = deferReply();
         pendingCalls(1);

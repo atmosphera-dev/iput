@@ -9,8 +9,10 @@ Item {
     required property string objectPath
     property var outcome: null
     readonly property string kind: remote["kind"] ?? ""
+    readonly property string devicePath: String(remote["device"] ?? "")
     readonly property bool running: remote["state"] === "running" && outcome === null
     readonly property real progress: remote["progress"] ?? -1
+    readonly property string progressText: remote["progressText"] ?? ""
 
     function finish(state, message) {
         if (outcome === null && ["done", "failed", "cancelled", "unknown"].includes(state))

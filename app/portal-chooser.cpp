@@ -115,7 +115,7 @@ QString parsePortalResponseUris(const QVariantMap &results) {
         return {};
     const auto path = uri.toLocalFile();
     return QDir::isAbsolutePath(path) && !path.startsWith(u"//") && !path.contains(QChar::Null)
-               ? path
+               ? QDir::cleanPath(path)
                : QString();
 }
 

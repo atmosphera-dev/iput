@@ -202,6 +202,18 @@ Result rememberArtistAlias(Settings &settings, const QString &oldArtist, const Q
     return setArtistAlias(next, oldArtist, artist) ? settings.save(next) : Result{};
 }
 
+std::optional<core::FolderKind> configuredFolderKind(const QJsonObject &folder) {
+    using core::FolderKind;
+    if (folder.contains(u"kind"_s))
+        return core::parseFolderKind(folder.value(u"kind"_s).toString());
+    const auto legacy = folder.value(u"videoKind"_s).toString();
+    if (legacy == u"music-videos"_s)
+        return FolderKind::All; // Older settings classified video without filtering audio.
+    if (legacy == u"movies"_s)
+        return FolderKind::Movies;
+    return std::nullopt;
+}
+
 bool validAppSettings(const QJsonObject &object) {
     const auto aliases = object.value(u"artistAliases"_s);
     if (!aliases.isUndefined()) {
@@ -230,9 +242,8 @@ bool validAppSettings(const QJsonObject &object) {
     for (const auto &value : object.value(u"libraryFolders"_s).toArray()) {
         const auto folder = value.toObject();
         const auto path = folder.value(u"path"_s).toString();
-        const auto kind = folder.value(u"videoKind"_s).toString();
         if (!absolutePath(path) || QDir::cleanPath(path) != path || seen.contains(path) ||
-            (kind != u"music-videos"_s && kind != u"movies"_s))
+            !configuredFolderKind(folder))
             return false;
         seen.insert(path);
     }

@@ -15,7 +15,15 @@
 
 namespace iput::daemon {
 
-enum class BackgroundPhase { None, Mount, ReadBackupSource, CopyBackup, VerifyBackup, ScanStaging };
+enum class BackgroundPhase {
+    None,
+    Mount,
+    ReadBackupSource,
+    CopyBackup,
+    VerifyBackup,
+    ScanStaging,
+    ScanLibrary
+};
 
 struct Progress {
     QString current;
@@ -28,6 +36,7 @@ struct Progress {
     CopyEvent copyEvent = CopyEvent::Copying;
     QVariantMap copyRow;
     BackgroundPhase phase = BackgroundPhase::None;
+    QString folderName;
 };
 Progress backupJobProgress(const core::BackupProgress &backup);
 Progress stagingJobProgress(const core::ScanProgress &scan);
@@ -37,6 +46,7 @@ QVariantMap trackRow(const QString &id, const core::TrackTags &tags, quint64 byt
 QVariantMap libraryTrackRow(const core::LibraryItem &item, const QString &artwork = {});
 void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount = {});
 Rows libraryFolderRows(const core::LibrarySnapshot &snapshot);
+QVariantMap libraryFolderRow(const core::LibraryFolder &folder, uint count = 0);
 Progress conversionProgress(Progress progress, QVariantMap item, double fraction);
 Rows withConvertingTrack(Rows tracks, const QVariantMap &item);
 Rows playlistRows(const QList<core::LibraryPlaylist> &lists,
