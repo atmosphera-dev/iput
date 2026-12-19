@@ -1,8 +1,78 @@
 # Changelog
 
-## Unreleased
+## [0.1.4] - 2026-12-19
 
-- iPut's own iPod folders no longer appear in the Library.
+iPut adds AAC-LC M4A support, a linked Sync + Eject button, broader CLI controls, and Retry for iPod preparation. Sync explains why tracks were skipped, protects tracks in unreadable parts of a scan, rolls back interrupted writes, and refuses unsafe restores. Browsing and previews stay responsive, the Library honors folder kinds, and Save shows only available, compatible destinations. Arch installs no longer need `qt6-dbusqml`.
+
+### Fix
+
+Unreadable files no longer look like removals, and independent tracks can continue when an item fails. Sync and restore protect the iPod database and iPut's records, while recovery stays available even when Sync is blocked. Previews stay responsive when reads stall and report when audio output is unavailable.
+
+- Wait for the startup refresh job to finish before testing Save during a Library scan (`fb79d6d`)
+- Add upgrade tests for settings, device state, and Library data from 0.1.0 through 0.1.3 (`0dd56ad`)
+- Report missing preview audio output and let videos continue silently (`d1faa51`)
+- Create the desktop data directory before moving tracks to Trash, including on accounts without `~/.local/share` (`d7b4813`)
+- Preroll audio for video previews whose first frame arrives late (`2ff97c9`)
+- Keep stalled preview reads from blocking track changes, Stop, or app exit (`1e29dc4`)
+- Release daemon holds when a device probe completes or the device is forgotten (`59e3fe5`)
+- Preserve legacy folder kinds in settings and the CLI, and filter cached Library tracks by the current folder kind (PR #2, `6ba2e04`)
+- Bound cover image decoding and check QML template substitutions (`69910e4`)
+- Preserve job results across daemon restarts and chooser path semantics (`1135ca6`)
+- Isolate staging folder failures and release failed filename reservations (`30b21be`)
+- Check restore space and tighten typed-folder handling (`90e63a9`)
+- Keep uncertain Library items and playlists without overwriting newer entries (`6da3b2b`)
+- Preserve artwork on tag edits and apply consistent iPod compatibility checks (`60fc8fe`)
+- Invalidate stale media cache entries and repair damaged ones (`4cd3968`)
+- Reconcile the Library on startup and exclude iPut's own iPod folders (`e016d0a`)
+- Recover damaged settings and device state from last-good copies (`49ba4d8`)
+- Restore iPut's sync records with the device database (`e361da6`)
+- Check FAT32 file limits and allow space for database rewrites (`e4be953`)
+- Refuse restores that would leave broken track references or partial state (`4cd926f`)
+- Record sync writes so interrupted syncs can roll back (`42a0d14`)
+- Protect tracks and playlists in unreadable staging areas (`e774c1e`)
+- Show a separate reason on each track's problem row (`65e8863`)
+- Keep preparation, sync, and import problems visible across unrelated jobs (`dcae2f2`)
+- Keep recovery available when an iPod cannot sync (`4cf1ab4`)
+- Report skipped items by name and continue independent work (`f5b6d09`)
+
+### Feature
+
+The app handles more music formats and makes progress and recovery easier to find. Welcome opens Library folder settings directly, and Save lists only folders that can accept the selected track. The CLI now covers more of the same everyday tasks as the app.
+
+- Filter Save destinations, open Library folder settings from Welcome, and preserve custom launcher edits when changing icons (`242576e`)
+- Add CLI commands for browsing, staging, removing, undoing, saving, settings, and setup (`1619a2b`)
+- Share a playback queue across preview views (`8205748`)
+- Show device problems and offer Retry for preparation (`9bed145`)
+- Show when it is unsafe to unplug during preparation or sync (`5f2158a`)
+- Browse, tag, and sync supported AAC-LC M4A tracks without converting them (`b040af5`)
+- Align wizard, settings, and list layouts (`6352dd6`)
+- Unify background progress, page footers, and notices (`4b16bf1`)
+- Add volume and autoplay controls and theme the app's selectors (`cbf2135`)
+- Choose music, music videos, or both when adding a Library folder (`8df3311`)
+- Link Sync and Eject into one Sync + Eject action; while syncing, Sync becomes Stop and Eject is unavailable; `iput link-eject`, `iput sync --eject` and `iput stop` (`f8a1317`, `020eaa3`, `734ce36`, `55aa66c`)
+
+### Performance
+
+Browsing no longer waits behind background work. Batch imports report progress, and more jobs can stop at safe cancellation points.
+
+- Honor cancellation during staging refresh, trash, and Library updates (`287b49c`)
+- Make media probing, artwork extraction, and encoding cancellable (`470d24f`)
+- Allocate staging destinations once per batch and report import progress (`68c12cf`)
+- Serve browse requests from snapshots off the D-Bus thread (`eedddba`)
+
+### Refactor
+
+Shared client code keeps browsing, settings, and row actions consistent. The same rules can now be reused without depending on the app's layout.
+
+- Share setup, settings, and choices between clients (`9279a90`)
+- Share browser actions and edit and save drafts (`7088dad`)
+- Centralize typed browse results, job notices, and revisioned settings (`6407bcf`)
+
+### Packaging
+
+Arch installs no longer need `qt6-dbusqml`. The desktop portal is optional and only needed for the app's folder and cover-image pickers.
+
+- Drop `qt6-dbusqml` and list file chooser portals as optional (`b071fad`)
 
 ## [0.1.3] - 2026-12-18
 
