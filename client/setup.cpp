@@ -5,6 +5,18 @@
 namespace IPut::Client {
 using namespace Qt::StringLiterals;
 
+namespace {
+const QStringList StepKeys{u"meet"_s, u"library"_s, u"plug-in"_s};
+}
+
+QString setupStepKey(int index) {
+    return StepKeys.value(index);
+}
+
+int setupStepIndex(const QString &key) {
+    return int(StepKeys.indexOf(key));
+}
+
 void SetupProgress::observe(int step) {
     m_step = qBound(0, step, 2);
     m_furthest = qMax(m_furthest, m_step);
@@ -83,47 +95,63 @@ QJsonObject SetupDraft::pickPlugAction(const QString &key) const {
 }
 
 bool SetupDraft::tabEnabled(int index) const {
-    return !m_navigating && m_state.progress.reached(index);
+    return blockedReason(Action::Tab, index).isEmpty();
 }
 
 bool SetupDraft::backEnabled() const {
-    return step() > 0 && !m_navigating && !m_state.chooserBusy;
-}
-
-bool SetupDraft::canNavigate() const {
-    return !m_navigating && !m_state.chooserBusy && m_state.context.valid();
+    return blockedReason(Action::Back).isEmpty();
 }
 
 bool SetupDraft::skipEnabled() const {
-    return step() == 1 && canNavigate();
+    return blockedReason(Action::Skip).isEmpty();
 }
 
 bool SetupDraft::continueEnabled() const {
-    return canNavigate() && (step() != 2 || m_state.foldersLoaded);
+    return blockedReason(Action::Continue).isEmpty();
+}
+
+QString SetupDraft::blockedReason(Action action, int index) const {
+    if (!m_state.context.valid())
+        return u"The iPod is not available."_s;
+    if (m_navigating)
+        return u"A setup change is still being saved."_s;
+    if (m_state.chooserBusy)
+        return u"Finish choosing a folder first."_s;
+    if (action == Action::Back && step() == 0)
+        return u"This is the first step."_s;
+    if (action == Action::Skip && step() != 1)
+        return u"Skip is only available on the Library step."_s;
+    if (action == Action::Tab && !m_state.progress.reached(index))
+        return u"Reach this step with next first."_s;
+    if (action == Action::Tab && index == step())
+        return u"Already on this step."_s;
+    if (action == Action::Next && step() == 2)
+        return u"Use finish on the last step."_s;
+    if (action == Action::Finish && step() != 2)
+        return u"Finish is only available on the Plug-in step."_s;
+    if ((action == Action::Continue || action == Action::Finish) && step() == 2 &&
+        !m_state.foldersLoaded)
+        return m_state.folderError.isEmpty() ? u"Library folders are still loading."_s
+                                             : m_state.folderError;
+    return {};
 }
 
 QJsonObject SetupDraft::navigate(Action action, int index) {
-    if (!canNavigate())
+    if (!blockedReason(action, index).isEmpty())
         return {};
     int next = index;
     switch (action) {
     case Action::Tab:
-        if (!tabEnabled(index) || index == step())
-            return {};
         break;
     case Action::Back:
-        if (!backEnabled())
-            return {};
         next = step() - 1;
         break;
     case Action::Skip:
-        if (!skipEnabled())
-            return {};
         next = 2;
         break;
+    case Action::Next:
+    case Action::Finish:
     case Action::Continue:
-        if (!continueEnabled())
-            return {};
         if (step() == 2) {
             m_navigating = true;
             return {

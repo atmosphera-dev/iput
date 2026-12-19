@@ -1,0 +1,336 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+cli=$1
+fake=$2
+service=org.iput.IPut1
+root=/org/iput/IPut1
+online=000A270021000001
+device_path=$root/devices/$online
+wizard=000A270021397D25
+music=$HOME/Music
+collision="$music/"$'CLI:\tfile\\q.mp3'
+escaped_collision="$music/"'CLI:\tfile\\q.mp3'
+work=$(mktemp -d "${TMPDIR:?}/iput-cli.XXXXXXXX")
+daemon=
+stop_fake() {
+    if [[ -n $daemon ]]; then
+        kill "$daemon" 2>/dev/null || :
+        wait "$daemon" 2>/dev/null || :
+        daemon=
+    fi
+}
+cleanup() {
+    local status=$?
+    if ((status != 0)); then
+        printf 'Last CLI stdout/stderr:\n' >&2
+        cat "$work/out" "$work/err" >&2
+    fi
+    stop_fake
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+start_fake() {
+    stop_fake
+    "$fake" "$@" &
+    daemon=$!
+    for ((i = 0; i < 100; ++i)); do
+        if dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+            /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner \
+            "string:$service" >/dev/null 2>&1; then
+            return
+        fi
+        kill -0 "$daemon" 2>/dev/null || break
+        sleep 0.05
+    done
+    printf 'fake-iputd did not acquire %s\n' "$service" >&2
+    exit 1
+}
+
+run() {
+    local expected=$1 actual=0
+    shift
+    printf '$ iput'; printf ' %q' "$@"; printf '\n'
+    timeout 12 "$cli" "$@" >"$work/out" 2>"$work/err" || actual=$?
+    printf 'exit %s\n' "$actual"
+    if [[ $expected != "$actual" ]]; then
+        cat "$work/out" "$work/err" >&2
+        return 1
+    fi
+}
+
+expect() { grep -F -- "$1" "$work/${2:-out}"; }
+absent() { ! grep -F -- "$1" "$work/${2:-out}"; }
+handle() {
+    title="$1" awk -F '\t' '$2 == ENVIRON["title"] { print $1; exit }' "$work/out"
+}
+property() {
+    dbus-send --session --print-reply --dest="$service" "$1" \
+        org.freedesktop.DBus.Properties.Get "string:$2" "string:$3"
+}
+device_property() { property "$device_path" "$service.Device1" "$1"; }
+job_count() {
+    dbus-send --session --print-reply --dest="$service" "$root" \
+        org.freedesktop.DBus.ObjectManager.GetManagedObjects |
+        awk -v prefix="$root/jobs/" '/dict entry\(/ { key = 1; next }
+             key && /object path/ && index($0, prefix) { count++ }
+             { key = 0 }
+             END { print count+0 }'
+}
+reject_bare() {
+    local operand=${!#}
+    run 1 "$@"
+    grep -Fx "Use <kind>:<id> from iput browse, or an absolute file path: $operand" "$work/err"
+}
+
+reject_escape() {
+    local operand=${!#} before
+    before=$(job_count)
+    run 1 "$@"
+    grep -Fx "iput: Invalid escape in item handle: $operand" "$work/err"
+    [[ $(job_count) == "$before" ]]
+}
+
+run 0 --help
+expect 'TSV fields escape backslash as \\, tab as \t, line feed as \n, and carriage return as \r.'
+start_fake --state idle --cli-fixture
+run 0 library list
+expect $'ID\tKIND\tSTATE\tDETAIL'
+expect "$music"$'\tall\tavailable\t'
+expect $'/mnt/NAS/Video/Music videos\tmusic-videos\tunavailable\tLibrary folder is offline'
+
+run 0 browse library playlists
+expect $'HANDLE\tTITLE\tARTIST\tALBUM\tSTATE'
+playlist=$(handle 'for Athena')
+[[ $playlist == "playlist:$music/for Athena.m3u8" ]]
+run 0 browse library playlists --in "${playlist#*:}"
+mapfile -t members < <(tail -n +2 "$work/out" | cut -f 1)
+[[ ${#members[@]} == 4 && ${members[0]} == song:* && ${members[1]} == song:* &&
+   ${members[0]} == "${members[2]}" && ${members[3]} == music-video:* ]]
+printf 'Library mixed members: %s\n' "${members[*]}"
+
+run 0 browse library artists
+expect "artist:$escaped_collision"$'\t'"$escaped_collision"$'\t'
+artist=$(handle "$escaped_collision")
+[[ $artist == "artist:$escaped_collision" ]]
+before=$(job_count)
+reject_bare stage "$online" "$artist" ./bare.mp3
+[[ $(job_count) == "$before" ]]
+reject_escape stage "$online" "$artist" 'song:bad\q'
+reject_escape stage "$online" "$collision" 'song:trailing\'
+run 0 browse "$online" songs
+absent 'CLI group title'
+run 0 stage "$online" "$artist"
+expect 'done'
+[[ $(job_count) == "$((before + 1))" ]]
+run 0 browse "$online" songs
+expect 'CLI group title'
+absent 'CLI file title'
+run 0 stage "$online" "$collision"
+run 0 browse "$online" songs
+expect 'CLI file title'
+
+run 0 browse library albums
+album=$(handle 'Rausch')
+[[ $album == album:* ]]
+run 0 stage "$online" "$album"
+run 0 browse "$online" songs
+expect 'Rausch - Track 17'
+run 0 browse library music-videos
+video=${members[3]}
+expect "$video"$'\tShadow of the Moon\t'
+run 0 browse library songs
+song=$(handle 'Beyond The Sunset - Track 1')
+[[ $song == song:* ]]
+run 2 stage "$online" "$song" "$video" 'song:stale:with/slash' "$collision"
+expect 'song:stale:with/slash' err
+expect 'Skipped 1' err
+expect 'done'
+run 0 browse "$online" songs
+expect 'Beyond The Sunset - Track 1'
+run 0 browse "$online" music-videos
+expect 'Shadow of the Moon'
+run 1 stage "$online" 'playlist:stale'
+expect 'playlist:stale' err
+expect 'StageSkipped' err
+
+valid_path="$music/Beyond The Sunset - Track 2.mp3"
+stale_path="$music/Unindexed song.mp3"
+run 2 stage "$online" 'playlist:stale' "$valid_path"
+expect 'playlist:stale' err
+expect 'StageSkipped' err
+expect 'done'
+run 0 browse "$online" songs
+expect 'Beyond The Sunset - Track 2'
+
+run 0 browse library songs
+typed=$(handle 'Beyond The Sunset - Track 3')
+both_typed=$(handle 'Beyond The Sunset - Track 4')
+[[ $typed == song:* && $both_typed == song:* ]]
+run 2 stage "$online" "$typed" "$stale_path"
+expect "$stale_path" err
+expect 'StageSkipped' err
+expect 'done'
+run 0 browse "$online" songs
+expect 'Beyond The Sunset - Track 3'
+
+before=$(job_count)
+run 1 stage "$online" 'playlist:stale' "$stale_path"
+expect 'playlist:stale' err
+expect "$stale_path" err
+[[ $(job_count) == "$((before + 2))" ]]
+
+run 0 stage "$online" "$both_typed" "$music/Beyond The Sunset - Track 5.mp3"
+run 0 browse "$online" songs
+expect 'Beyond The Sunset - Track 4'
+expect 'Beyond The Sunset - Track 5'
+
+# Use the second device to distinguish staging a whole playlist from adding leaf media.
+other=000A270021000002
+run 0 browse "$other" playlists
+absent $'\tfor Athena\t'
+run 0 stage "$other" "$playlist"
+run 0 browse "$other" playlists
+staged_playlist=$(handle 'for Athena')
+[[ $staged_playlist == playlist:* ]]
+run 0 browse "$other" playlists --in "${staged_playlist#*:}"
+mapfile -t staged_members < <(tail -n +2 "$work/out" | cut -f 1)
+[[ ${#staged_members[@]} == 4 && ${staged_members[0]} == "${staged_members[2]}" &&
+   ${staged_members[3]} == music-video:* ]]
+before=$(job_count)
+reject_bare remove "$other" "${staged_playlist#*:}"
+reject_bare save "$other" "$music" 'bare'
+run 1 remove "$other" "song:${staged_playlist#*:}"
+expect 'Staging item not found' err
+run 1 save "$other" "$music" "song:${staged_playlist#*:}"
+expect 'Staging item not found' err
+[[ $(job_count) == "$before" ]]
+
+run 0 remove "$other" "$staged_playlist"
+token=$(awk -F '\t' '$1 == "undo-token" { print $2 }' "$work/out")
+[[ -n $token && $token != different-device-token ]]
+property "$root/devices/$other" "$service.Device1" UndoToken | grep 'different-device-token'
+run 0 browse "$other" playlists
+absent $'\tfor Athena\t'
+run 0 browse "$other" songs
+expect 'Renaissance Faire'
+run 0 undo "$other" "$token"
+run 0 browse "$other" playlists
+expect $'\tfor Athena\t'
+run 0 browse "$online" artists
+group=$(handle "$escaped_collision")
+[[ $group == artist:* ]]
+reject_escape remove "$online" "$group" 'artist:stale\q'
+reject_escape remove "$online" "$group" 'artist:trailing\'
+run 0 remove "$online" "$group"
+run 0 browse "$online" songs
+absent 'CLI group title'
+expect 'CLI file title'
+
+run 0 browse "$online" music-videos
+save=$(handle 'Небо славян')
+[[ $save == music-video:* ]]
+reject_escape save "$online" "$music" "$save" 'music-video:bad\q'
+reject_escape save "$online" "$music" "$save" 'music-video:trailing\'
+run 1 save "$online" '/mnt/NAS/Video/Music videos' "$save"
+expect 'Library folder is not available' err
+run 1 save "$online" "$music" "$playlist"
+expect 'Staging item not found' err
+run 0 save "$online" "$music" "$save"
+run 0 browse library music-videos
+expect 'Небо славян'
+run 0 browse "$online" music-videos
+absent $'Небо славян\tАлиса\t\tnot-in-library'
+
+name=$'CLI Test\tPod\\name\nline\rreturn'
+run 0 rename "$online" "$name"
+run 0 devices
+expect "$online"$'\t''CLI Test\tPod\\name\nline\rreturn'$'\t'
+run 0 color "$online" body '#123456'
+device_property BodyColor | grep -F '#123456'
+run 0 color "$online" body default
+device_property BodyColor | grep -F '#26272B'
+run 0 color "$name" wheel '#fedcba'
+device_property WheelColor | grep -Fi '#fedcba'
+run 0 color "$online" wheel default
+device_property WheelColor | grep -F '#141517'
+run 0 accent "$online" wheel
+device_property Accent | grep -F 'string "wheel"'
+run 0 framing "$online" whole
+device_property VideoFraming | grep -F 'string "whole"'
+run 0 app-icon drawing
+property "$root" "$service" AppIconStyle | grep -F 'string "drawing"'
+
+folder="$HOME/CLI folder"$'\t\n\r\\end'
+run 0 library add "$folder"
+run 0 library list
+grep -Fx "$HOME/CLI folder"'\t\n\r\\end'$'\tall\tavailable\t0 items' "$work/out"
+
+start_fake --state disconnected
+run 0 browse "$online" songs
+expect 'Shadow of the Moon'
+run 0 browse "$online" playlists --in 'Playlists/for Athena.m3u8'
+expect 'Renaissance Faire'
+
+start_fake --state wizard
+run 0 setup "$wizard"
+expect $'meet\tnext\tyes\t'
+expect $'meet\tback\tno\tThis is the first step.'
+expect $'meet\tstep meet\tno\tAlready on this step.'
+run 1 setup "$wizard" step plug-in
+expect 'Reach this step with next first.' err
+run 1 setup "$wizard" back
+expect 'This is the first step.' err
+run 1 setup "$wizard" skip
+expect 'Skip is only available on the Library step.' err
+run 1 setup "$wizard" finish
+expect 'Finish is only available on the Plug-in step.' err
+run 0 setup "$wizard" next
+run 0 setup "$wizard"
+expect $'library\tskip\tyes\t'
+run 0 devices
+expect "$wizard"$'\tMy iPod\t'
+run 0 setup "$wizard" back
+run 0 setup "$wizard"
+expect $'meet\tnext\tyes\t'
+run 1 setup "$wizard" step library
+expect 'Reach this step with next first.' err
+run 0 setup "$wizard" next
+run 0 setup "$wizard" skip
+run 0 setup "$wizard"
+expect $'plug-in\tfinish\tyes\t'
+run 1 setup "$wizard" next
+expect 'Use finish on the last step.' err
+run 0 setup "$wizard" step library
+run 0 setup "$wizard"
+expect $'library\tnext\tyes\t'
+run 0 setup "$wizard" next
+run 0 setup "$wizard" finish
+run 0 setup "$wizard"
+expect 'complete'
+run 1 setup "$wizard" step meet
+expect 'Setup is already complete.' err
+property "$root/devices/$wizard" "$service.Device1" NeedsSetup | grep 'boolean false'
+
+start_fake --state wizard --fail-folder-browse
+run 0 setup "$wizard" next
+run 0 setup "$wizard" skip
+run 0 setup "$wizard"
+expect $'plug-in\tfinish\tno\tCould not load this list.'
+run 1 setup "$wizard" finish
+expect 'Could not load this list.' err
+property "$root/devices/$wizard" "$service.Device1" NeedsSetup | grep 'boolean true'
+
+start_fake --state idle --stage-terminal cancelled
+run 1 stage "$online" "$song" "$valid_path"
+expect 'Cancelled' err
+run 0 browse "$online" songs
+absent 'Beyond The Sunset - Track 2'
+start_fake --state idle --stage-terminal unknown
+run 1 stage "$online" "$song" "$music/Beyond The Sunset - Track 2.mp3"
+expect "$root/jobs/1 finished, result unknown; check iput status before retrying" err
+run 0 browse "$online" songs
+absent 'Beyond The Sunset - Track 1'
+absent 'Beyond The Sunset - Track 2'

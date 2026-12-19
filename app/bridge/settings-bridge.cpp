@@ -205,7 +205,8 @@ void SetupWizard::sync() {
                     device ? device->suggestedName() : u"My iPod"_s,
                     device ? device->plugAction() : QString(),
                     device && device->hasPendingSettings(), m_session.chooser()->busy(),
-                    m_folders && m_folders->hasRows(), m_folders && m_folders->loaded()});
+                    m_folders && m_folders->hasRows(), m_folders && m_folders->loaded(),
+                    m_folders ? m_folders->readError() : QString()});
     emit changed();
 }
 

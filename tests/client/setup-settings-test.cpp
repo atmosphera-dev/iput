@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "choices.h"
+#include "browser.h"
 #include "settings.h"
 #include "setup.h"
 
@@ -29,7 +30,7 @@ private slots:
         auto state = initial();
         draft.update(state);
         QCOMPARE(draft.name(), state.suggestedName);
-        QVERIFY(draft.tabEnabled(0));
+        QVERIFY(!draft.tabEnabled(0));
         QVERIFY(!draft.tabEnabled(1));
         QVERIFY(!draft.backEnabled());
         QVERIFY(!draft.skipEnabled());
@@ -64,7 +65,7 @@ private slots:
         state.pending = false;
         draft.update(state);
         QCOMPARE(draft.name(), state.suggestedName);
-        QVERIFY(draft.tabEnabled(1));
+        QVERIFY(!draft.tabEnabled(1));
         QVERIFY(draft.skipEnabled());
         QVERIFY(draft.backEnabled());
         QCOMPARE(draft.navigate(Action::Back), (QJsonObject{{stepKey, 0}}));
@@ -83,6 +84,90 @@ private slots:
         state.pending = false;
         draft.update(state);
         QCOMPARE(draft.navigate(Action::Skip), (QJsonObject{{stepKey, 2}}));
+    }
+
+    void setupKeys() {
+        const QStringList keys{u"meet"_s, u"library"_s, u"plug-in"_s};
+        for (int i = 0; i < keys.size(); ++i) {
+            QCOMPARE(setupStepKey(i), keys[i]);
+            QCOMPARE(setupStepIndex(keys[i]), i);
+        }
+        QVERIFY(setupStepKey(-1).isEmpty());
+        QVERIFY(setupStepKey(3).isEmpty());
+        QCOMPARE(setupStepIndex(u"2"_s), -1);
+        QCOMPARE(setupStepIndex(u"Plug-in"_s), -1);
+    }
+
+    void blockedReasonPrecedenceAndEnabledStates() {
+        SetupDraft draft;
+        auto state = initial();
+        auto check = [&](Action action, const QString &reason, int index = -1) {
+            QCOMPARE(draft.blockedReason(action, index), reason);
+            if (action == Action::Tab)
+                QCOMPARE(draft.tabEnabled(index), reason.isEmpty());
+            if (action == Action::Back)
+                QCOMPARE(draft.backEnabled(), reason.isEmpty());
+            if (action == Action::Skip)
+                QCOMPARE(draft.skipEnabled(), reason.isEmpty());
+            if (action == Action::Continue)
+                QCOMPARE(draft.continueEnabled(), reason.isEmpty());
+            if (!reason.isEmpty())
+                QVERIFY(draft.navigate(action, index).isEmpty());
+        };
+        draft.update(state);
+        check(Action::Back, u"This is the first step."_s);
+        check(Action::Skip, u"Skip is only available on the Library step."_s);
+        check(Action::Tab, u"Reach this step with next first."_s, 2);
+        check(Action::Tab, u"Already on this step."_s, 0);
+        check(Action::Finish, u"Finish is only available on the Plug-in step."_s);
+        check(Action::Next, {});
+        QCOMPARE(draft.navigate(Action::Next),
+                 (QJsonObject{{stepKey, 1}, {nameKey, state.suggestedName}}));
+        state.pending = state.chooserBusy = true;
+        state.context.ready = false;
+        draft.update(state);
+        check(Action::Tab, u"The iPod is not available."_s, 2);
+        check(Action::Back, u"The iPod is not available."_s);
+        check(Action::Continue, u"The iPod is not available."_s);
+        state.context.ready = true;
+        draft.update(state);
+        check(Action::Tab, u"A setup change is still being saved."_s, 0);
+        state.pending = false;
+        draft.update(state);
+        check(Action::Tab, u"Finish choosing a folder first."_s, 0);
+        check(Action::Back, u"Finish choosing a folder first."_s);
+        check(Action::Skip, u"Finish choosing a folder first."_s);
+        check(Action::Continue, u"Finish choosing a folder first."_s);
+        state.chooserBusy = false;
+        state.progress.observe(1);
+        draft.update(state);
+        check(Action::Finish, u"Finish is only available on the Plug-in step."_s);
+        check(Action::Back, {});
+        check(Action::Tab, {}, 0);
+        check(Action::Skip, {});
+        check(Action::Continue, {});
+        QCOMPARE(draft.navigate(Action::Next), (QJsonObject{{stepKey, 2}}));
+        state.pending = true;
+        draft.update(state);
+        state.pending = false;
+        state.progress.observe(2);
+        draft.update(state);
+        check(Action::Next, u"Use finish on the last step."_s);
+        check(Action::Continue, u"Library folders are still loading."_s);
+        check(Action::Finish, u"Library folders are still loading."_s);
+        state.folderError = Browser::readError(Browser::State::Failed);
+        QCOMPARE(state.folderError, u"Could not load this list."_s);
+        draft.update(state);
+        check(Action::Continue, state.folderError);
+        check(Action::Finish, state.folderError);
+        check(Action::Next, u"Use finish on the last step."_s);
+        state.foldersLoaded = true;
+        draft.update(state);
+        check(Action::Continue, {});
+        check(Action::Finish, {});
+        QCOMPARE(draft.navigate(Action::Finish), (QJsonObject{{nameKey, state.suggestedName},
+                                                              {u"plugAction"_s, u"open"_s},
+                                                              {u"setupCompleted"_s, true}}));
     }
 
     void setupFinishAndInvalidContexts() {
@@ -178,6 +263,8 @@ private slots:
         QCOMPARE(draft.commit(first, wheel, hex), (QJsonObject{{u"wheelColor"_s, hex}}));
         QVERIFY(!draft.active());
         QCOMPARE(colorPatch(body, hex), (QJsonObject{{u"bodyColor"_s, hex}}));
+        QCOMPARE(resetColorPatch(body), (QJsonObject{{u"bodyColor"_s, QJsonValue::Null}}));
+        QCOMPARE(resetColorPatch(wheel), (QJsonObject{{u"wheelColor"_s, QJsonValue::Null}}));
         QCOMPARE(accentPatch(u"wheel"_s), (QJsonObject{{u"accent"_s, u"wheel"_s}}));
         QCOMPARE(framingPatch(u"whole"_s), (QJsonObject{{u"videoFraming"_s, u"whole"_s}}));
         QCOMPARE(appIconPatch(u"neon"_s), (QJsonObject{{u"appIconStyle"_s, u"neon"_s}}));

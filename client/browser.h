@@ -48,6 +48,7 @@ public:
     bool hasTarget() const { return ready() && m_device.ready; }
     quint64 context() const { return m_context; }
     State state() const { return m_state; }
+    static QString readError(State state);
     const QString &view() const { return m_view; }
     const QString &groupTitle() const { return m_groupTitle; }
     bool inGroup() const { return !m_parent.isEmpty(); }

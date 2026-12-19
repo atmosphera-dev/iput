@@ -6,6 +6,9 @@
 
 namespace IPut::Client {
 
+QString setupStepKey(int index);
+int setupStepIndex(const QString &key);
+
 class SetupProgress {
 public:
     void observe(int step);
@@ -27,11 +30,12 @@ struct SetupState {
     SetupProgress progress;
     QString suggestedName, plugAction;
     bool pending = false, chooserBusy = false, hasFolders = false, foldersLoaded = false;
+    QString folderError;
 };
 
 class SetupDraft {
 public:
-    enum class Action { Tab, Back, Skip, Continue };
+    enum class Action { Tab, Back, Skip, Continue, Next, Finish };
     void update(SetupState state);
     int step() const { return m_state.progress.step(); }
     QString name() const;
@@ -44,10 +48,10 @@ public:
     bool backEnabled() const;
     bool skipEnabled() const;
     bool continueEnabled() const;
+    QString blockedReason(Action action, int index = -1) const;
     QJsonObject navigate(Action action, int index = -1);
 
 private:
-    bool canNavigate() const;
     SetupState m_state;
     std::optional<QString> m_nameEdit;
     QString m_pendingName;

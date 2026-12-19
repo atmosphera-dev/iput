@@ -63,11 +63,13 @@ struct BrowseResult {
 struct JobResult {
     QString state, errorCode, message;
     uint skippedCount = 0;
+    QString undoToken = {};
 };
 
 struct OperationOutcome {
     QString jobPath, state, errorCode, message;
     uint skippedCount = 0;
+    QString undoToken = {};
 };
 
 struct DeviceBattery {

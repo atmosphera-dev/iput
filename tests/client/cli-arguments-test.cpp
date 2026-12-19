@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cli-arguments.h"
+#include "choices.h"
+#include "item-handles.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,12 +16,16 @@ private slots:
     void parseAllCommands();
     void rejectMalformedCommands();
     void parseLibraryVideoKind();
-    void makeStagePathsAbsolute();
+    void tsvFieldEscaping();
+    void parseItemHandles();
+    void resolveTypedHandles();
+    void parseSetupAndChoices();
     void fixMetadataAndEdit();
     void selectDevice();
     void encodePlugActionPatch();
     void renderJobProgress();
     void renderJobCompletion();
+    void mixedStageResults();
     void renderBackups();
 };
 
@@ -67,24 +73,34 @@ void CliArgumentsTest::parseAllCommands() {
     const struct {
         QStringList args;
         Command command;
-    } cases[] = {{{"--help"}, Command::Help},
-                 {{"-h"}, Command::Help},
-                 {{"status"}, Command::Status},
-                 {{"status", "--verbose"}, Command::Status},
-                 {{"devices"}, Command::Devices},
-                 {{"log"}, Command::Log},
-                 {{"sync", "My iPod"}, Command::Sync},
-                 {{"eject", "AABB"}, Command::Eject},
-                 {{"plug-action", "AABB", "nothing"}, Command::PlugAction},
-                 {{"plug-action", "AABB", "open"}, Command::PlugAction},
-                 {{"plug-action", "AABB", "sync-eject"}, Command::PlugAction},
-                 {{"library", "add", "/music folder"}, Command::AddLibrary},
-                 {{"library", "remove", "/music folder"}, Command::RemoveLibrary},
-                 {{"stage", "AABB", "first.mp3", "/music/second.mp3"}, Command::Stage},
-                 {{"backup", "AABB"}, Command::Backup},
-                 {{"prepare", "AABB"}, Command::Prepare},
-                 {{"backups", "AABB"}, Command::ListBackups},
-                 {{"restore", "AABB", "initial"}, Command::Restore}};
+    } cases[] = {
+        {{"--help"}, Command::Help},
+        {{"-h"}, Command::Help},
+        {{"status"}, Command::Status},
+        {{"status", "--verbose"}, Command::Status},
+        {{"devices"}, Command::Devices},
+        {{"log"}, Command::Log},
+        {{"sync", "My iPod"}, Command::Sync},
+        {{"eject", "AABB"}, Command::Eject},
+        {{"plug-action", "AABB", "nothing"}, Command::PlugAction},
+        {{"plug-action", "AABB", "open"}, Command::PlugAction},
+        {{"plug-action", "AABB", "sync-eject"}, Command::PlugAction},
+        {{"library", "add", "/music folder"}, Command::AddLibrary},
+        {{"library", "remove", "/music folder"}, Command::RemoveLibrary},
+        {{"library", "list"}, Command::ListLibrary},
+        {{"browse", "library", "playlists"}, Command::Browse},
+        {{"browse", "AABB", "albums", "--in", "[\"x\",\"y\"]"}, Command::Browse},
+        {{"stage", "AABB", "song:first", "/music/second.mp3"}, Command::Stage},
+        {{"remove", "AABB", "song:Music/foo.mp3", "playlist:Playlists/p.m3u8"}, Command::Remove},
+        {{"undo", "AABB", "token"}, Command::Undo},
+        {{"save", "AABB", "/music", "song:Music/foo.mp3"}, Command::Save},
+        {{"rename", "AABB", "New Name"}, Command::Rename},
+        {{"color", "AABB", "body", "#1212aa"}, Command::Color},
+        {{"color", "AABB", "wheel", "default"}, Command::Color},
+        {{"backup", "AABB"}, Command::Backup},
+        {{"prepare", "AABB"}, Command::Prepare},
+        {{"backups", "AABB"}, Command::ListBackups},
+        {{"restore", "AABB", "initial"}, Command::Restore}};
     for (const auto &entry : cases)
         QVERIFY2(parseArguments(entry.args).command == entry.command,
                  qPrintable(entry.args.join(' ')));
@@ -93,8 +109,15 @@ void CliArgumentsTest::parseAllCommands() {
     QCOMPARE(parseArguments({"sync", "My iPod"}).device, QStringLiteral("My iPod"));
     QCOMPARE(parseArguments({"library", "add", "/music folder"}).values,
              QStringList{"/music folder"});
-    QCOMPARE(parseArguments({"stage", "AABB", "first.mp3", "/music/second.mp3"}).values,
-             (QStringList{"first.mp3", "/music/second.mp3"}));
+    QCOMPARE(parseArguments({"stage", "AABB", "song:first", "/music/second.mp3"}).values,
+             (QStringList{"song:first", "/music/second.mp3"}));
+    QVERIFY(parseArguments({"browse", "library", "playlists"}).device.isEmpty());
+    QCOMPARE(parseArguments({"browse", "AABB", "albums", "--in", "--artist"}).values,
+             (QStringList{"albums", "--artist"}));
+    // Malformed operands are reported by the command with exit 1, not usage.
+    QCOMPARE(parseArguments({"stage", "AABB", "first.mp3"}).command, Command::Stage);
+    QCOMPARE(parseArguments({"remove", "AABB", "--bare"}).command, Command::Remove);
+    QCOMPARE(parseArguments({"save", "AABB", "/music", "not-a-handle"}).command, Command::Save);
     QCOMPARE(parseArguments({"restore", "AABB", "initial"}).values, QStringList{"initial"});
 }
 
@@ -112,6 +135,29 @@ void CliArgumentsTest::rejectMalformedCommands() {
                                    {"library", "add"},
                                    {"library", "unknown", "folder"},
                                    {"stage", "AABB"},
+                                   {"library", "list", "extra"},
+                                   {"browse", "AABB", "folders"},
+                                   {"browse", "library", "albums", "--in"},
+                                   {"browse", "library", "albums", "--parent", "abc"},
+                                   {"browse", "library", "songs", "--in", ""},
+                                   {"remove", "AABB"},
+                                   {"undo", "AABB"},
+                                   {"undo", "AABB", "token", "extra"},
+                                   {"save", "AABB", "/music"},
+                                   {"rename", "AABB", ""},
+                                   {"color", "AABB", "accent", "#abcdef"},
+                                   {"color", "AABB", "body", "#123"},
+                                   {"color", "AABB", "body", "#abcdeG"},
+                                   {"accent", "AABB", "sky"},
+                                   {"framing", "AABB", "crop"},
+                                   {"app-icon", "AABB", "neon"},
+                                   {"app-icon", "gradient"},
+                                   {"setup"},
+                                   {"setup", "AABB", "2"},
+                                   {"setup", "AABB", "finish", "extra"},
+                                   {"setup", "AABB", "step"},
+                                   {"setup", "AABB", "step", "plugin"},
+                                   {"setup", "AABB", "step", "2"},
                                    {"restore", "AABB"},
                                    {"plug-action", "AABB", "sync"},
                                    {"backup", ""}};
@@ -145,13 +191,79 @@ void CliArgumentsTest::parseLibraryVideoKind() {
         QVERIFY2(parseArguments(args).command == Command::Invalid, qPrintable(args.join(' ')));
 }
 
-void CliArgumentsTest::makeStagePathsAbsolute() {
-    const QDir directory("/library");
-    const QStringList paths{"Some Artist/Track.mp3", "/other/Track.mp3", "first.mp3"};
-    QCOMPARE(
-        absolutePaths(paths, directory),
-        (QStringList{"/library/Some Artist/Track.mp3", "/other/Track.mp3", "/library/first.mp3"}));
-    QVERIFY(absolutePaths({}, directory).isEmpty());
+void CliArgumentsTest::tsvFieldEscaping() {
+    using namespace IPut::Client;
+    const auto raw = QStringLiteral("artist:/Бjörk:音/\t\n\r\\t\\q");
+    const auto escaped = QStringLiteral("artist:/Бjörk:音/\\t\\n\\r\\\\t\\\\q");
+    QCOMPARE(escapeField(raw), escaped);
+    QCOMPARE(unescapeField(escaped), std::optional(raw));
+    QCOMPARE(parseItemHandle(*unescapeField(escaped)), parseItemHandle(raw));
+    QCOMPARE(escapeField(u"album:/Бjörk:音"), QStringLiteral("album:/Бjörk:音"));
+    QCOMPARE(unescapeField(u""), std::optional(QString{}));
+    QVERIFY(!unescapeField(u"artist:wrong\\q"));
+    QVERIFY(!unescapeField(u"artist:wrong\\"));
+}
+
+void CliArgumentsTest::parseItemHandles() {
+    using namespace IPut::Client;
+    for (const auto &kind : {"song", "music-video", "album", "artist", "playlist", "folder"}) {
+        const ItemHandle handle{kind, "/some/path:other:part"};
+        QCOMPARE(parseItemHandle(handle.text()), std::optional(handle));
+    }
+    QVERIFY(!parseItemHandle("/some/path:other:part"));
+    QVERIFY(!parseItemHandle("song:"));
+    QVERIFY(!parseItemHandle("id"));
+    QVERIFY(!parseItemHandle("unknown:id"));
+}
+
+void CliArgumentsTest::resolveTypedHandles() {
+    using namespace IPut::Client;
+    const QString collision("/media/Some:Artist.mp3");
+    const QList<Item> rows{{.id = collision, .kind = "artist"},
+                           {.id = collision, .kind = "playlist"},
+                           {.id = "Library:other", .kind = "song"}};
+    const auto matches = resolveHandles({{"playlist", collision},
+                                         {"artist", collision},
+                                         {"song", "Library:other"},
+                                         {"album", collision},
+                                         {"song", collision},
+                                         {"artist", collision}},
+                                        rows);
+    QCOMPARE(matches,
+             (QList<const Item *>{&rows[1], &rows[0], &rows[2], nullptr, nullptr, &rows[0]}));
+}
+
+void CliArgumentsTest::parseSetupAndChoices() {
+    using namespace IPut::Client;
+    using Action = SetupDraft::Action;
+    const auto show = parseArguments({"setup", "iPod"});
+    QCOMPARE(show.command, Command::Setup);
+    QVERIFY(!show.setupAction);
+    for (const auto &[key, action] : {std::pair{"next", Action::Next},
+                                      {"back", Action::Back},
+                                      {"skip", Action::Skip},
+                                      {"finish", Action::Finish}}) {
+        const auto args = parseArguments({"setup", "iPod", key});
+        QCOMPARE(args.command, Command::Setup);
+        QCOMPARE(args.setupAction, std::optional(action));
+    }
+    for (int index = 0; index < 3; ++index) {
+        const auto args = parseArguments({"setup", "iPod", "step", setupStepKey(index)});
+        QCOMPARE(args.command, Command::Setup);
+        QCOMPARE(args.setupAction, std::optional(Action::Tab));
+        QCOMPARE(args.setupStep, index);
+    }
+    for (const auto &view : choices(ChoiceKind::MediaView)) {
+        QCOMPARE(parseArguments({"browse", "library", view.key}).command, Command::Browse);
+        QCOMPARE(parseArguments({"browse", "iPod", view.key, "--in", "id"}).command,
+                 Command::Browse);
+    }
+    for (const auto &choice : choices(ChoiceKind::Accent))
+        QCOMPARE(parseArguments({"accent", "iPod", choice.key}).command, Command::Accent);
+    for (const auto &choice : choices(ChoiceKind::Framing))
+        QCOMPARE(parseArguments({"framing", "iPod", choice.key}).command, Command::Framing);
+    for (const auto &choice : choices(ChoiceKind::AppIcon))
+        QCOMPARE(parseArguments({"app-icon", choice.key}).command, Command::AppIcon);
 }
 
 void CliArgumentsTest::selectDevice() {
@@ -195,6 +307,32 @@ void CliArgumentsTest::renderJobCompletion() {
     QVERIFY(
         jobErrorLine("/jobs/1", IPut::Client::unknownJobResult()).contains("check iput status"));
     QVERIFY(jobErrorLine("/jobs/1", {"done", {}, "Skipped one", 1u}).contains("Skipped one"));
+}
+
+void CliArgumentsTest::mixedStageResults() {
+    using IPut::Client::JobResult;
+    const JobResult done{"done", {}, {}};
+    const JobResult partial{"done", {}, "Some skipped", 1u};
+    const JobResult allSkipped{"failed", "StageSkipped", "All skipped", 2u};
+    QVERIFY(stageBatchCanContinue(done));
+    QVERIFY(stageBatchCanContinue(partial));
+    QVERIFY(stageBatchCanContinue(allSkipped));
+    QCOMPARE(jobExitCode(allSkipped), 1); // The single-job behavior is unchanged.
+    QCOMPARE(mixedStageExitCode(done, done), 0);
+    QCOMPARE(mixedStageExitCode(partial, done), 2);
+    QCOMPARE(mixedStageExitCode(done, allSkipped), 2);
+    QCOMPARE(mixedStageExitCode(allSkipped, done), 2);
+    QCOMPARE(mixedStageExitCode(allSkipped, allSkipped), 1);
+
+    const JobResult blocking[]{{"failed", "StageSkipped", {}},
+                               {"failed", "NoSpace", {}, 1u},
+                               {"cancelled", "Cancelled", {}},
+                               IPut::Client::unknownJobResult()};
+    for (const auto &result : blocking) {
+        QVERIFY(!stageBatchCanContinue(result));
+        QCOMPARE(mixedStageExitCode(result, done), 1);
+        QCOMPARE(mixedStageExitCode(done, result), 1);
+    }
 }
 
 void CliArgumentsTest::renderBackups() {

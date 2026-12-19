@@ -316,7 +316,9 @@ void FakeDevice::updateDisplay() {
                                 uint(rowIds(m_tracks, u"converting"_s).size()),
                                 uint(m_added.size()), !m_copying.isEmpty(), !mounted(m_state))},
              {u"ConversionProgress"_s, -1.0},
-             {u"UndoToken"_s, m_undoToken},
+             {u"UndoToken"_s, m_service->cliFixture().enabled && !m_undoToken.isEmpty()
+                                  ? u"different-device-token"_s
+                                  : m_undoToken},
              {u"MusicText"_s, formatSize(property("MusicBytes").toULongLong())},
              {u"VideoText"_s, formatSize(property("VideoBytes").toULongLong())},
              {u"FreeText"_s, formatSize(property("FreeBytes").toULongLong())},
@@ -468,8 +470,9 @@ void FakeDevice::drainQueue() {
     }
 }
 
-Result FakeDevice::stageItems(const QStringList &ids) {
-    const auto chosen = resolveStageSelection(m_service->library(), ids, false);
+Result FakeDevice::stageItems(const QStringList &ids, bool paths) {
+    ItemOutcomes skipped;
+    const auto chosen = resolveStageSelection(m_service->library(), ids, paths, &skipped);
     if (!chosen)
         return {u"NotFound"_s, u"Select available, supported files indexed in a library folder"_s};
     QMap<QString, QString> staged;
@@ -510,11 +513,25 @@ Result FakeDevice::stageItems(const QStringList &ids) {
         occupied.insert(id);
     }
     changedStaging();
-    return {};
+    return outcomeResult(skipped, u"StageSkipped"_s,
+                         chosen->items.size() + chosen->playlists.size(),
+                         OutcomeDetailDestination::Message);
 }
 
 QDBusObjectPath FakeDevice::Stage(const QStringList &ids) {
-    return mutation(u"stage"_s, [this, ids](JobObject *) { return stageItems(ids); });
+    const auto terminal = m_service->cliFixture().stageTerminal;
+    if (terminal == u"unknown") {
+        auto *job = m_service->startJob(u"stage"_s, path());
+        if (!job)
+            return noObject();
+        job->start();
+        const auto result = job->path();
+        m_service->loseJob(job);
+        return result;
+    }
+    return mutation(u"stage"_s, [this, ids, terminal](JobObject *) {
+        return terminal == u"cancelled" ? cancelled() : stageItems(ids);
+    });
 }
 
 Result FakeDevice::unstageItems(const QStringList &ids, JobObject *job) {
@@ -755,9 +772,12 @@ QDBusObjectPath FakeDevice::Eject() {
 void FakeDevice::unsupported() {
     sendError(notSimulated);
 }
-QDBusObjectPath FakeDevice::StagePaths(const QStringList &) {
-    unsupported();
-    return noObject();
+QDBusObjectPath FakeDevice::StagePaths(const QStringList &paths) {
+    if (!validStagePaths(paths)) {
+        sendError({u"InvalidArgument"_s, u"Select one or more absolute local paths"_s});
+        return noObject();
+    }
+    return mutation(u"stage"_s, [this, paths](JobObject *) { return stageItems(paths, true); });
 }
 void FakeDevice::rewriteTrack(QVariantMap &row, const TrackTags &tags, const QString &cover) {
     const auto oldId = row.value(u"id"_s).toString();
@@ -1028,6 +1048,20 @@ bool FakeService::start(const QString &state) {
     if (wizard || empty) {
         m_library = {};
         m_settings.insert(u"libraryFolders"_s, QJsonArray{});
+    } else if (m_cli.enabled) {
+        const auto collisionPath = QDir(music).filePath(u"CLI:\tfile\\q.mp3"_s);
+        const auto add = [&](const QString &path, const QString &title, const QString &artist) {
+            TrackTags tags;
+            tags.title = title;
+            tags.artist = tags.albumArtist = artist;
+            tags.album = title + u" album"_s;
+            tags.kind = MediaKind::Music;
+            const auto hash = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256);
+            m_library.items.append({libraryItemId(hash, path), path, hash, LibraryKind::Music, tags,
+                                    30000, 1000, true, music});
+        };
+        add(collisionPath, u"CLI file title"_s, u"CLI file artist"_s);
+        add(QDir(music).filePath(u"CLI group.mp3"_s), u"CLI group title"_s, collisionPath);
     }
     auto *blue = empty ? nullptr : addDevice(true);
     if (!empty && (!blue || (!wizard && !addDevice(false))))
@@ -1076,6 +1110,13 @@ void FakeService::finishJob(JobObject *job, const Result &result) {
     m_jobs.removeOne(job->path());
     updateRoot();
     retireManaged(job, m_retentionMs);
+}
+
+void FakeService::loseJob(JobObject *job) {
+    retireManaged(job, 0, [this, job] {
+        m_jobs.removeOne(job->path());
+        updateRoot();
+    });
 }
 
 QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
@@ -1287,6 +1328,10 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
 }
 
 Rows FakeService::BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary) {
+    if (m_cli.failFolderBrowse && view == u"folders") {
+        sendError({u"Failed"_s, u"Fixture folder read failed"_s});
+        return {};
+    }
     const auto rows = libraryView(view, query, true);
     summary = itemSummary(view, rows);
     return rows;

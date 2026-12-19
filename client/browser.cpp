@@ -23,6 +23,10 @@ bool hasAvailableFolder(const QList<Item> &rows) {
     return std::any_of(rows.cbegin(), rows.cend(), [](const Item &row) { return row.available; });
 }
 
+QString Browser::readError(State state) {
+    return state == State::Failed ? u"Could not load this list."_s : QString();
+}
+
 bool allRowsOffline(const QList<Item> &rows) {
     return !rows.isEmpty() && !hasAvailableFolder(rows);
 }

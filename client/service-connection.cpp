@@ -535,10 +535,13 @@ void ServiceConnection::onJobFinished(const QString &state, const QString &error
         return;
     const auto details = m_snapshot.jobs.value(path);
     const auto pending = m_reads.constFind(path);
-    const auto observed = details.value(
-        "SkippedCount",
-        pending == m_reads.cend() ? QVariant{} : pending->changed.value("SkippedCount"));
-    m_results.insert(path, JobResult{state, errorCode, text, observed.toUInt()});
+    const auto observed = [&](const QString &key) {
+        return details.value(key,
+                             pending == m_reads.cend() ? QVariant{} : pending->changed.value(key));
+    };
+    const auto skipped = observed("SkippedCount");
+    const auto undo = observed("UndoToken");
+    m_results.insert(path, JobResult{state, errorCode, text, skipped.toUInt(), undo.toString()});
     rememberTerminal(path);
     if (auto job = m_snapshot.jobs.find(path); job != m_snapshot.jobs.end()) {
         job->insert("State", state);
@@ -546,8 +549,8 @@ void ServiceConnection::onJobFinished(const QString &state, const QString &error
         job->insert("Message", text);
     }
     // If the job was unknown at Finished time, read its properties so the
-    // outcome includes SkippedCount, which is not a Finished signal argument.
-    if (!observed.isValid())
+    // outcome includes the properties that are not Finished signal arguments.
+    if (!skipped.isValid() || !undo.isValid())
         readProperties(path);
     else
         reportJobOutcome(path, m_results.value(path), m_owner);

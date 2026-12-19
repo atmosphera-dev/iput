@@ -18,7 +18,7 @@ public:
     Rows ListStaging(const QString &view, const QVariantMap &query);
     Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);
     QDBusObjectPath Stage(const QStringList &ids);
-    QDBusObjectPath StagePaths(const QStringList &);
+    QDBusObjectPath StagePaths(const QStringList &paths);
     QDBusObjectPath CleanUp(const QString &scope, const QStringList &ids);
     QDBusObjectPath EditItem(const QString &stagingId, const QVariantMap &fields);
     QDBusObjectPath Unstage(const QStringList &ids);
@@ -61,7 +61,7 @@ private:
     QDBusObjectPath mutation(const QString &kind, std::function<Result(JobObject *)> run,
                              bool eject = false);
     void drainQueue();
-    Result stageItems(const QStringList &ids);
+    Result stageItems(const QStringList &ids, bool paths = false);
     Result unstageItems(const QStringList &ids, JobObject *job);
     Result saveItems(const QStringList &ids, const QString &folder);
     Result cleanUpItems(const QString &scope, const QStringList &ids, JobObject *job);
@@ -91,13 +91,20 @@ private:
 class FakeService : public iput::daemon::ManagedRoot {
     Q_OBJECT
 public:
+    struct CliFixture {
+        bool enabled = false, failFolderBrowse = false;
+        QString stageTerminal;
+    };
     explicit FakeService(const QDBusConnection &bus,
                          int retentionMs = iput::daemon::jobRetentionMs);
     bool setPreviewFiles(const QString &audio, const QString &video);
     void applyPreviewFile(QVariantMap &row, bool useFileTitle) const;
     bool start(const QString &state);
+    void setCliFixture(CliFixture config) { m_cli = std::move(config); }
+    const CliFixture &cliFixture() const { return m_cli; }
     JobObject *startJob(const QString &kind, const QDBusObjectPath &device);
     void finishJob(JobObject *job, const Result &result = {});
+    void loseJob(JobObject *job);
     const iput::core::LibrarySnapshot &library() const { return m_library; }
     QString artwork(const QString &id) const { return m_artwork.value(id); }
     QString saveTrack(const QVariantMap &row, const QString &folder);
@@ -136,4 +143,5 @@ private:
     QString m_pendingFolder;
     bool m_libraryBusy = false;
     int m_retentionMs;
+    CliFixture m_cli;
 };

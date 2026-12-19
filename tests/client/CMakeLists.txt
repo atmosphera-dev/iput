@@ -54,3 +54,9 @@ set_target_properties(iput-cli-arguments-test PROPERTIES AUTOMOC ON)
 target_include_directories(iput-cli-arguments-test PRIVATE "${cli_dir}")
 target_link_libraries(iput-cli-arguments-test PRIVATE iput-client Qt6::Test)
 add_test(NAME iput-cli-arguments COMMAND iput-cli-arguments-test)
+
+if(DBUS_RUN_SESSION)
+    add_test(NAME iput-cli-fake-fixture COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
+        bash "${CMAKE_CURRENT_SOURCE_DIR}/cli-fake-fixture" $<TARGET_FILE:iput> $<TARGET_FILE:fake-iputd>)
+    set_tests_properties(iput-cli-fake-fixture PROPERTIES TIMEOUT 90)
+endif()

@@ -20,6 +20,7 @@ enum class AppearancePart { Body, Wheel };
 std::optional<AppearancePart> appearancePart(const QString &key);
 QJsonObject deviceNamePatch(const QString &name);
 QJsonObject colorPatch(AppearancePart part, const QString &color);
+QJsonObject resetColorPatch(AppearancePart part);
 QJsonObject accentPatch(const QString &key);
 QJsonObject plugActionPatch(const QString &key);
 QJsonObject framingPatch(const QString &key);

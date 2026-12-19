@@ -1,14 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cli-arguments.h"
+#include "choices.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QTextStream>
 #include <algorithm>
 #include <limits>
 
 namespace IPut::Cli {
 namespace {
+Arguments setupArguments(const QString &device, const QStringList &operands) {
+    using Action = Client::SetupDraft::Action;
+    Arguments result{Command::Setup, device, {}};
+    if (operands.isEmpty())
+        return result;
+    if (operands == QStringList{"next"})
+        result.setupAction = Action::Next;
+    else if (operands == QStringList{"back"})
+        result.setupAction = Action::Back;
+    else if (operands == QStringList{"skip"})
+        result.setupAction = Action::Skip;
+    else if (operands == QStringList{"finish"})
+        result.setupAction = Action::Finish;
+    else if (operands.size() == 2 && operands.first() == "step") {
+        result.setupAction = Action::Tab;
+        result.setupStep = Client::setupStepIndex(operands.last());
+        if (result.setupStep < 0)
+            return {};
+    } else {
+        return {};
+    }
+    return result;
+}
+
+bool canonicalChoice(Client::ChoiceKind kind, const QString &key) {
+    return Client::choiceIndex(kind, key) >= 0;
+}
+
 Arguments fixMetadataArguments(const QStringList &values) {
     const auto device = values.first();
     const auto operands = values.mid(1);
@@ -99,7 +129,12 @@ Arguments parseArguments(const QStringList &args) {
 
     if (verb == "status" && values == QStringList{"--verbose"})
         return {Command::Status, {}, {}, true};
+    if (verb == "app-icon" && values.size() == 1 &&
+        canonicalChoice(Client::ChoiceKind::AppIcon, values.first()))
+        return {Command::AppIcon, {}, values};
     if (verb == "library") {
+        if (values == QStringList{"list"})
+            return {Command::ListLibrary, {}, {}};
         if (values.size() < 2 || values[1].startsWith("--"))
             return {};
         const QStringList folder{values[1]};
@@ -115,13 +150,36 @@ Arguments parseArguments(const QStringList &args) {
         }
         return {};
     }
+    if (verb == "browse") {
+        if ((values.size() != 2 && values.size() != 4) || values.first().startsWith("--") ||
+            !canonicalChoice(Client::ChoiceKind::MediaView, values[1]) ||
+            (values.size() == 4 && values[2] != "--in"))
+            return {};
+        return {Command::Browse, values.first() == "library" ? QString() : values.first(),
+                values.size() == 2 ? QStringList{values[1]} : QStringList{values[1], values[3]}};
+    }
+    const auto &device = values.first();
+    const auto operands = values.mid(1);
+    if (!device.startsWith("--")) {
+        if (verb == "stage" && !operands.isEmpty())
+            return {Command::Stage, device, operands};
+        if (verb == "remove" && !operands.isEmpty())
+            return {Command::Remove, device, operands};
+        if (verb == "save" && operands.size() >= 2)
+            return {Command::Save, device, operands};
+    }
     for (const auto &value : values) {
         if (value.startsWith("--"))
             return {};
     }
 
-    const auto &device = values.first();
-    const auto operands = values.mid(1);
+    if (verb == "setup")
+        return setupArguments(device, operands);
+    if (verb == "color" && operands.size() == 2 && Client::appearancePart(operands[0])) {
+        static const QRegularExpression hex(QStringLiteral("\\A#[0-9a-fA-F]{6}\\z"));
+        if (operands[1] == "default" || hex.match(operands[1]).hasMatch())
+            return {Command::Color, device, operands};
+    }
     if (operands.isEmpty()) {
         if (verb == "sync")
             return {Command::Sync, device, {}};
@@ -133,9 +191,15 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::Prepare, device, {}};
         if (verb == "backups")
             return {Command::ListBackups, device, {}};
-    } else if (verb == "stage") {
-        return {Command::Stage, device, operands};
     } else if (operands.size() == 1) {
+        if (verb == "undo")
+            return {Command::Undo, device, operands};
+        if (verb == "rename")
+            return {Command::Rename, device, operands};
+        if (verb == "accent" && canonicalChoice(Client::ChoiceKind::Accent, operands.first()))
+            return {Command::Accent, device, operands};
+        if (verb == "framing" && canonicalChoice(Client::ChoiceKind::Framing, operands.first()))
+            return {Command::Framing, device, operands};
         if (verb == "restore")
             return {Command::Restore, device, operands};
         if (verb == "plug-action" &&
@@ -143,14 +207,6 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::PlugAction, device, operands};
     }
     return {};
-}
-
-QStringList absolutePaths(const QStringList &paths, const QDir &directory) {
-    QStringList result;
-    result.reserve(paths.size());
-    for (const auto &path : paths)
-        result.append(directory.absoluteFilePath(path));
-    return result;
 }
 
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector) {
@@ -188,6 +244,21 @@ QString jobCompletionLine(const QString &path, const Client::JobResult &result) 
 
 int jobExitCode(const Client::JobResult &result) {
     return result.state == QStringLiteral("done") ? (result.skippedCount ? 2 : 0) : 1;
+}
+
+bool stageBatchCanContinue(const Client::JobResult &result) {
+    // The daemon reports a Stage job that only skipped items as failed. A separate
+    // batch of this invocation can still do useful work.
+    return result.state == QStringLiteral("done") ||
+           (result.state == QStringLiteral("failed") &&
+            result.errorCode == QStringLiteral("StageSkipped") && result.skippedCount > 0);
+}
+
+int mixedStageExitCode(const Client::JobResult &items, const Client::JobResult &paths) {
+    if (!stageBatchCanContinue(items) || !stageBatchCanContinue(paths) ||
+        (items.state != QStringLiteral("done") && paths.state != QStringLiteral("done")))
+        return 1;
+    return items.skippedCount || paths.skippedCount ? 2 : 0;
 }
 
 QString jobErrorLine(const QString &path, const Client::JobResult &result) {

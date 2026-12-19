@@ -149,7 +149,7 @@ RowActions BrowserModel::describe(const Item &row) const {
 }
 
 QString BrowserModel::readError() const {
-    return m_browser.state() == Browser::State::Failed ? u"Could not load this list."_s : QString();
+    return Browser::readError(m_browser.state());
 }
 
 QString BrowserModel::undoMessage() const {

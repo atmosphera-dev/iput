@@ -17,8 +17,16 @@ QJsonObject deviceNamePatch(const QString &name) {
     return {{u"name"_s, name}};
 }
 
+static QString colorKey(AppearancePart part) {
+    return part == AppearancePart::Body ? u"bodyColor"_s : u"wheelColor"_s;
+}
+
 QJsonObject colorPatch(AppearancePart part, const QString &color) {
-    return {{part == AppearancePart::Body ? u"bodyColor"_s : u"wheelColor"_s, color}};
+    return {{colorKey(part), color}};
+}
+
+QJsonObject resetColorPatch(AppearancePart part) {
+    return {{colorKey(part), QJsonValue::Null}};
 }
 
 static QJsonObject choicePatch(ChoiceKind kind, const QString &field, const QString &key) {

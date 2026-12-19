@@ -197,7 +197,7 @@ JobResult jobResultFromProperties(const QVariantMap &properties) {
         !properties.contains("Message"))
         return {};
     return {state, properties.value("ErrorCode").toString(), properties.value("Message").toString(),
-            properties.value("SkippedCount").toUInt()};
+            properties.value("SkippedCount").toUInt(), properties.value("UndoToken").toString()};
 }
 
 bool isMissingJobReply(const QString &errorName, bool emptyProperties) {
@@ -214,7 +214,8 @@ JobResult unknownJobResult() {
 }
 
 OperationOutcome jobOutcome(const QString &path, const JobResult &result) {
-    return {path, result.state, result.errorCode, result.message, result.skippedCount};
+    return {path,           result.state,        result.errorCode,
+            result.message, result.skippedCount, result.undoToken};
 }
 
 OperationOutcome intentOutcome(const QString &error, const QString &message, bool sent) {
