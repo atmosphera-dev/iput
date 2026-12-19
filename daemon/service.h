@@ -32,8 +32,11 @@ signals:
     void JobAdded(const QDBusObjectPath &job);
 
 private:
+    friend class DeviceQueueTest;
     DeviceObject *addDevice(const QString &guid);
     void removeDevice(const QString &guid, quint64 sequence);
+    void beginSessionProbe(DeviceObject *device);
+    bool releaseSessionProbe(DeviceObject *device);
     void updateInventory(const QList<Disk> &disks);
     void updateDiscovery(bool available);
     void invalidate(const QString &objectPath);
@@ -66,6 +69,7 @@ private:
     UdisksWatcher m_watcher;
     QDBusServiceWatcher m_appWatcher;
     QMap<QString, DeviceObject *> m_devices;
+    QSet<DeviceObject *> m_sessionProbes;
     QMap<QString, JobObject *> m_jobs;
     QMap<QString, quint64> m_forgotten;
     Rows m_tracks, m_playlists, m_folders;

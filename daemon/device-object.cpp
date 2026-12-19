@@ -289,6 +289,23 @@ void DeviceObject::detach(const QString &objectPath) {
     changeState(DeviceEvent::Detach);
 }
 
+void DeviceObject::retire() {
+    if (m_live)
+        m_live->store(false);
+    m_batteryTimer.stop();
+    m_batteryPending.reset();
+    m_stagingLoadEnabled = false;
+    if (!m_deviceProbeWorker) {
+        deleteLater();
+        return;
+    }
+    // Keep the completion context alive until the probe queue (including battery
+    // reads) has drained. Its callbacks can no longer apply a result.
+    m_deviceProbeWorker->submit(
+        this, [](const auto &, const auto &) { return WorkResult{}; },
+        [this](WorkResult) { deleteLater(); }, std::make_shared<std::atomic_bool>(false));
+}
+
 void DeviceObject::clearBattery() {
     m_batteryTimer.stop();
     m_batteryPending.reset();
@@ -403,18 +420,18 @@ void DeviceObject::checkSession() {
     if (!m_deviceProbeWorker)
         m_deviceProbeWorker = std::make_unique<Worker>();
     const auto live = m_live;
-    m_callbacks.pendingCalls(1);
+    m_callbacks.beginSessionProbe(this);
     m_deviceProbeWorker->submit(
         this,
-        [disk = m_disk, live, checkGui = m_waitForGui](const auto &, const auto &) {
-            return checkDeviceSession(disk, live, checkGui);
-        },
+        [disk = m_disk, live, checkGui = m_waitForGui, probe = m_callbacks.probeSession](
+            const auto &, const auto &) { return probe(disk, live, checkGui); },
         [this, live](WorkResult out) { sessionChecked(live, out); }, live);
 }
 
 void DeviceObject::sessionChecked(const Attachment &live, const WorkResult &out) {
     m_checkingSession = false;
-    m_callbacks.pendingCalls(-1);
+    if (!m_callbacks.releaseSessionProbe(this))
+        return;
     if (live != m_live) {
         reconsider();
         return;

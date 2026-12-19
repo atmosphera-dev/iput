@@ -6,9 +6,13 @@
 
 namespace iput::daemon {
 
+class DeviceObject;
+
 struct DeviceCallbacks {
     std::function<void()> activity, libraryChanged;
     std::function<void(int)> pendingCalls;
+    std::function<void(DeviceObject *)> beginSessionProbe;
+    std::function<bool(DeviceObject *)> releaseSessionProbe;
     std::function<QJsonObject()> appSettings;
     std::function<Result(const QString &, const QString &)> rememberAlias;
     std::function<JobObject *(const QString &, const QDBusObjectPath &)> addJob;
@@ -16,6 +20,8 @@ struct DeviceCallbacks {
     std::function<void(const QString &, quint64)> forgotten;
     IndexSavedFile indexSavedFile;
     std::function<QSet<QString>()> libraryFolders;
+    std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
+        checkDeviceSession;
 };
 
 class DeviceObject : public BusObject {
@@ -26,6 +32,7 @@ public:
     ~DeviceObject() override;
     void updateDisk(const Disk &disk);
     void detach(const QString &objectPath = {});
+    void retire();
     void reconsider();
     void loadStaging();
     void scheduleStagingRefresh();

@@ -16,6 +16,8 @@ ColumnLayout {
     readonly property color accent: device && device.accentColor ? device.accentColor : bodyColor
     spacing: Theme.zero
 
+    function showLibraryFolders() { settings.selectDevice(null) }
+
     SettingsPanel { id: settings }
 
     Rectangle {

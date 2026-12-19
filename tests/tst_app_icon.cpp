@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app-icon.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -18,6 +19,7 @@ private slots:
     void variantName();
     void desktopEntry();
     void atomicDesktopUpdate();
+    void preservesCustomizedDesktopEntry();
 };
 
 void AppIconTest::resourcePath() {
@@ -63,6 +65,7 @@ void AppIconTest::desktopEntry() {
     QVERIFY(installed.open(QIODevice::ReadOnly));
     const auto contents = installed.readAll();
     QVERIFY(contents.contains("\nIcon=org.iput.IPut\n"));
+    QVERIFY(contents.contains("\nX-IPut-Managed=true\n"));
     QCOMPARE(renderDesktopEntry(appId, {}), contents);
     auto expected = contents;
     expected.replace("\nIcon=org.iput.IPut\n", "\nIcon=org.iput.IPut-neon-light\n");
@@ -91,6 +94,30 @@ void AppIconTest::atomicDesktopUpdate() {
     QCOMPARE(QFileInfo(path).lastModified(), timestamp);
     QCOMPARE(updateUserDesktopEntry(data.path(), appId, second), IconFileUpdate::Unchanged);
     QCOMPARE(QFileInfo(path).lastModified(), timestamp);
+}
+
+void AppIconTest::preservesCustomizedDesktopEntry() {
+    QTemporaryDir data;
+    QVERIFY(data.isValid());
+    const auto appId = u"org.iput.IPut"_s;
+    const auto path = userDesktopEntryPath(data.path(), appId);
+    QVERIFY(QDir(data.path()).mkpath(u"applications"_s));
+    const QByteArray original = "# user's launcher\r\n[Desktop Entry]\r\nName=Custom iPut\r\n"
+                                "Name[fr]=Ma musique\r\nIcon=old-icon\r\nNoDisplay=true\r\n"
+                                "Actions=Play;\r\n\r\n[Desktop Action Play]\r\nIcon=action-icon\r\n"
+                                "X-IPut-Managed=true\r\nExec=custom-play";
+    QFile entry(path);
+    QVERIFY(entry.open(QIODevice::WriteOnly));
+    QCOMPARE(entry.write(original), original.size());
+    entry.close();
+    const auto icon = u"org.iput.IPut-neon-dark"_s;
+    QCOMPARE(updateUserDesktopEntry(data.path(), appId, icon), IconFileUpdate::Updated);
+    QVERIFY(entry.open(QIODevice::ReadOnly));
+    auto expected = original;
+    expected.replace("\r\nIcon=old-icon\r\n", "\r\nIcon=org.iput.IPut-neon-dark\r\n");
+    QCOMPARE(entry.readAll(), expected);
+    entry.close();
+    QCOMPARE(updateUserDesktopEntry(data.path(), appId, icon), IconFileUpdate::Unchanged);
 }
 
 QTEST_GUILESS_MAIN(AppIconTest)

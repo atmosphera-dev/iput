@@ -326,28 +326,42 @@ ColumnLayout {
             }
         }
         onClosed: draft.cancel()
-        contentItem: BrowserListView {
-            id: destinations
+        contentItem: ColumnLayout {
             implicitWidth: Theme.nameWidth
-            implicitHeight: Math.min(contentHeight, Theme.diagramHeight)
-            clip: true
-            browserModel: screen.folders
-            keyNavigationEnabled: true
-            ScrollBar.vertical: AppScrollBar { }
-            activeFocusOnTab: true
-            focus: true
-            delegate: ActionButton {
-                id: destination
-                required property browserRow rowInfo
-                required property int index
-                width: destinations.width
-                text: rowInfo.title
-                enabled: rowInfo.available && saveDialog.draft.active
-                keyboardCurrent: ListView.isCurrentItem && destinations.activeFocus
-                onClicked: saveDialog.draft.submit(destination.index, destination.rowInfo.id)
+            Label {
+                visible: destinations.count === 0
+                Layout.fillWidth: true
+                text: saveDialog.draft.noDestinationText
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: Theme.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.bodySize
             }
-            Keys.onReturnPressed: (currentItem as ActionButton)?.click()
-            Keys.onEnterPressed: (currentItem as ActionButton)?.click()
+            ListView {
+                id: destinations
+                visible: count > 0
+                Layout.fillWidth: true
+                implicitHeight: Math.min(contentHeight, Theme.diagramHeight)
+                clip: true
+                model: saveDialog.draft.destinations
+                keyNavigationEnabled: true
+                ScrollBar.vertical: AppScrollBar { }
+                activeFocusOnTab: true
+                focus: visible
+                delegate: ActionButton {
+                    id: destination
+                    required property var modelData
+                    required property int index
+                    width: destinations.width
+                    text: modelData.title
+                    enabled: saveDialog.draft.active
+                    keyboardCurrent: ListView.isCurrentItem && destinations.activeFocus
+                    onClicked: saveDialog.draft.submit(destination.index, destination.modelData.id)
+                }
+                Keys.onReturnPressed: (currentItem as ActionButton)?.click()
+                Keys.onEnterPressed: (currentItem as ActionButton)?.click()
+            }
         }
     }
 

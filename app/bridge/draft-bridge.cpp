@@ -2,6 +2,8 @@
 #include "draft-bridge.h"
 #include "browser-model.h"
 
+using namespace Qt::StringLiterals;
+
 EditDraft::EditDraft(BrowserModel &model) : QObject(&model), m_model(model) {}
 
 void EditDraft::begin(int index, const QString &id) {
@@ -66,14 +68,32 @@ void EditDraft::update(bool wasActive) {
 
 SaveDraft::SaveDraft(BrowserModel &model) : QObject(&model), m_model(model) {}
 
+QVariantList SaveDraft::destinations() const {
+    QVariantList rows;
+    for (const auto &folder : m_draft.destinations(m_model.browser(), m_model.destinationRows()))
+        rows.append(QVariantMap{{u"id"_s, folder.id}, {u"title"_s, folder.title}});
+    return rows;
+}
+
+QString SaveDraft::noDestinationText() const {
+    return m_draft.noDestinationText(m_model.browser());
+}
+
 void SaveDraft::begin(int index, const QString &id) {
     const bool wasActive = active();
-    if (m_draft.begin(m_model.browser(), index, id, m_model.destinationRows()) && !wasActive)
+    if (!m_draft.begin(m_model.browser(), index, id))
+        return;
+    emit changed();
+    if (!wasActive)
         emit activeChanged();
 }
 
 void SaveDraft::revalidate() {
-    if (active() && !m_draft.validate(m_model.browser(), m_model.destinationRows()))
+    if (!active())
+        return;
+    const bool stillActive = m_draft.validate(m_model.browser());
+    emit changed();
+    if (!stillActive)
         emit activeChanged();
 }
 
@@ -83,13 +103,16 @@ void SaveDraft::submit(int index, const QString &id) {
     const auto submission = m_draft.submit(m_model.browser(), m_model.destinationRows(), index, id);
     if (submission && m_model.device())
         m_model.device()->saveToLibrary(submission->id, submission->folder);
-    if (!active())
+    if (!active()) {
+        emit changed();
         emit activeChanged();
+    }
 }
 
 void SaveDraft::cancel() {
     if (active()) {
         m_draft.clear();
+        emit changed();
         emit activeChanged();
     }
 }

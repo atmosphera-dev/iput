@@ -144,8 +144,8 @@ void BrowserModel::updateActions() {
 }
 
 RowActions BrowserModel::describe(const Item &row) const {
-    return describeRow(row, library(), ready(), m_browser.hasTarget(),
-                       hasAvailableFolder(destinationRows()));
+    // The draft can explain why there are no eligible destinations.
+    return describeRow(row, library(), ready(), m_browser.hasTarget(), true);
 }
 
 QString BrowserModel::readError() const {

@@ -95,9 +95,53 @@ QByteArray renderDesktopEntry(const QString &appId, const QString &iconName) {
         .replace("@IPUT_DESKTOP_ICON@", (iconName.isEmpty() ? appId : iconName).toUtf8());
 }
 
+static QByteArray updateDesktopIcon(const QByteArray &current, const QString &appId,
+                                    const QString &iconName) {
+    // Keep line endings, comments, localized keys and other groups as written.
+    auto lines = current.split('\n');
+    bool desktopEntry = false;
+    qsizetype icon = -1;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const auto line = lines.at(i).trimmed();
+        if (line.startsWith('[') && line.endsWith(']')) {
+            if (desktopEntry)
+                break;
+            desktopEntry = line == "[Desktop Entry]";
+        }
+        if (!desktopEntry)
+            continue;
+        const auto equals = line.indexOf('=');
+        if (equals < 0)
+            continue;
+        const auto key = line.first(equals).trimmed();
+        if (key == "X-IPut-Managed" && line.sliced(equals + 1).trimmed() == "true")
+            return renderDesktopEntry(appId, iconName);
+        if (key == "Icon")
+            icon = i;
+    }
+    if (icon < 0)
+        return current;
+    const auto &original = lines.at(icon);
+    auto line = original.first(original.indexOf('=') + 1) +
+                (iconName.isEmpty() ? appId : iconName).toUtf8();
+    if (original.endsWith('\r'))
+        line += '\r';
+    lines[icon] = line;
+    return lines.join('\n');
+}
+
 IconFileUpdate updateUserDesktopEntry(const QString &dataHome, const QString &appId,
                                       const QString &iconName) {
-    return updateFile(renderDesktopEntry(appId, iconName), userDesktopEntryPath(dataHome, appId));
+    const auto path = userDesktopEntryPath(dataHome, appId);
+    if (!QFileInfo::exists(path))
+        return updateFile(renderDesktopEntry(appId, iconName), path);
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return IconFileUpdate::Failed;
+    const auto current = file.readAll();
+    if (file.error() != QFileDevice::NoError)
+        return IconFileUpdate::Failed;
+    return updateFile(updateDesktopIcon(current, appId, iconName), path);
 }
 
 AppIcon::AppIcon(QObject *parent) : QObject(parent) {
