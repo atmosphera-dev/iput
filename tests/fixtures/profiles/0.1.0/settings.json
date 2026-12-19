@@ -1,0 +1,6 @@
+{
+    "libraryFolders": [
+        { "path": "/iput-fixture/Music", "videoKind": "music-videos" },
+        { "path": "/iput-fixture/Movies", "videoKind": "movies" }
+    ]
+}
