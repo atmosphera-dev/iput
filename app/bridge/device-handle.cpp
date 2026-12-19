@@ -84,7 +84,7 @@ QVariantList DeviceHandle::problems() const {
         const auto title = problem.value("title").toString();
         if (!title.isEmpty())
             items = {title};
-        const auto reason = problem.value("detail").toString();
+        const auto reason = IPut::Client::problemDisplayReason(problem);
         rows.append(QVariantMap{{u"items"_s, items.join(u", "_s)}, {u"reason"_s, reason}});
     }
     return rows;

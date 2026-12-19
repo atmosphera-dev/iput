@@ -192,6 +192,10 @@ private slots:
         const auto problems = device->property("Problems").value<Rows>();
         QCOMPARE(problems.size(), 2);
         QVERIFY(!problems.first().value(u"title"_s).toString().isEmpty());
+        QCOMPARE(problems.first().value(u"reason"_s).toString(),
+                 u"Cannot read device media for fingerprinting"_s);
+        QCOMPARE(problems.last().value(u"reason"_s).toString(),
+                 u"Device media fingerprint changed"_s);
         QVERIFY(!problems.first().value(u"detail"_s).toString().isEmpty());
         QCOMPARE(device->property("RecoveryAction").toString(), u"retry-prepare"_s);
         const auto path = device->Prepare();

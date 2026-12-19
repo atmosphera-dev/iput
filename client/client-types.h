@@ -87,6 +87,7 @@ BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summa
 QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query);
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties);
 QString restoreHint(const QVariantMap &device);
+QString problemDisplayReason(const QVariantMap &row);
 QVariantMap libraryQuery(QVariantMap query);
 QStringList sortedDevicePaths(const ObjectProperties &devices);
 bool isTerminalJobState(const QString &state);

@@ -76,6 +76,7 @@ void DeviceQueueTest::recoveryMatchesProblemCategories() {
                              {u"items"_s, QStringList{u"42"_s}},
                              {u"title"_s, u"Broken / Artist"_s},
                              {u"path"_s, path},
+                             {u"reason"_s, u"Cannot read"_s},
                              {u"detail"_s, u"Broken / Artist: Cannot read"_s}};
     const QVariantMap unreadable{{u"code"_s, u"UnreadableStagingItem"_s}};
     const QVariantMap playlist{{u"code"_s, u"PlaylistEntrySkipped"_s}};

@@ -26,6 +26,7 @@ Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code) {
                      {u"items"_s, QStringList{item.id.isEmpty() ? item.path : item.id}},
                      {u"title"_s, name},
                      {u"path"_s, item.path},
+                     {u"reason"_s, item.reason},
                      {u"detail"_s, name.isEmpty() ? item.reason : name + u": "_s + item.reason}});
     }
     return rows;

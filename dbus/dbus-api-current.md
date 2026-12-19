@@ -301,7 +301,8 @@ and Restore failures last until that operation runs again.
 `UnreadableStagingItem` and `PlaylistEntrySkipped` last until the next staging
 scan. `ImportSkipped` rows are updated by Prepare, survive daemon restart, and
 clear as the corresponding tracks are imported. These codes and the library's
-`LibraryScanSkipped` report one item per row and include `title` and `path` (s).
+`LibraryScanSkipped` report one item per row and include `title`, `path`, and
+`reason` (s). `reason` is the bare reason; `detail` includes the title when present.
 `items` identifies the affected item (device DBID, item ID, or path).
 Independent work can succeed despite skips. Skipped imports do not authorize
 removals. Unreadable staging media and playlists retain their existing device

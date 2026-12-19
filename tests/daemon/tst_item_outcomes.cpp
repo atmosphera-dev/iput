@@ -99,8 +99,11 @@ private slots:
         items.skip(u"123"_s, u"/music/Bad.mp3"_s, u"Bad title"_s, u"Cannot read"_s, u"Author"_s);
         const auto code = u"ImportSkipped"_s;
         constexpr auto problems = OutcomeDetailDestination::Problems;
-        QCOMPARE(outcomeRows(items, code).first().value(u"items"_s).toStringList(),
-                 QStringList{u"123"_s});
+        const auto row = outcomeRows(items, code).first();
+        QCOMPARE(row.value(u"items"_s).toStringList(), QStringList{u"123"_s});
+        QCOMPARE(row.value(u"title"_s).toString(), u"Bad title / Author"_s);
+        QCOMPARE(row.value(u"reason"_s).toString(), items.skipped.first().reason);
+        QCOMPARE(row.value(u"detail"_s).toString(), u"Bad title / Author: Cannot read"_s);
         QCOMPARE(outcomeResult(items, code, 1, problems).message,
                  u"Skipped 1: Bad title / Author: Cannot read (/music/Bad.mp3)"_s);
         QVERIFY(outcomeResult(items, code, 1, problems).ok());

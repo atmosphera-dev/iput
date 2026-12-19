@@ -15,6 +15,7 @@ private slots:
     void mergePartialProperties();
     void decodeBattery();
     void restoreHintUsesGuid();
+    void displayProblemReason();
     void decodeItemRows();
     void decodeCleanupRows();
     void typePaginationArguments();
@@ -89,6 +90,14 @@ void ClientTypesTest::restoreHintUsesGuid() {
     device["RecoveryAction"] = "retry-prepare";
     QVERIFY(restoreHint(device).isEmpty());
     QVERIFY(restoreHint({}).isEmpty());
+}
+
+void ClientTypesTest::displayProblemReason() {
+    const auto detail = QStringLiteral("Track: Cannot read");
+    const auto reason = QStringLiteral("Cannot read");
+    QCOMPARE(problemDisplayReason({{"detail", detail}, {"reason", reason}}), reason);
+    QCOMPARE(problemDisplayReason({{"detail", detail}}), detail);
+    QCOMPARE(problemDisplayReason({{"detail", detail}, {"reason", QString()}}), QString());
 }
 
 void ClientTypesTest::decodeItemRows() {

@@ -134,7 +134,7 @@ def run(executable, root):
         name = f"{title} / {artist}"
         stored = dict(id=track_id, path=path, title=title, artist=artist, reason=REASON)
         row = dict(code="ImportSkipped", count=1, items=[track_id], title=name,
-                   path=path, detail=f"{name}: {REASON}")
+                   path=path, reason=REASON, detail=f"{name}: {REASON}")
         return media, stored, row
 
     repair_media, repair_skip, repair_row = import_row("Repair Me")
@@ -155,7 +155,8 @@ def run(executable, root):
         denied.chmod(0)
         denied_reason = "Cannot read staging media for fingerprinting"
         unreadable = dict(code="UnreadableStagingItem", count=1, items=["Music/New unreadable.mp3"],
-                          path=str(denied), title="New unreadable", detail=f"New unreadable: {denied_reason}")
+                          path=str(denied), title="New unreadable", reason=denied_reason,
+                          detail=f"New unreadable: {denied_reason}")
         try:
             refresh()
             check("staging refresh", [unreadable, *skipped], "retry-prepare")

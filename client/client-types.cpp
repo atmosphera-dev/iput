@@ -159,6 +159,10 @@ QString restoreHint(const QVariantMap &device) {
         .arg(guid);
 }
 
+QString problemDisplayReason(const QVariantMap &row) {
+    return row.value("reason", row.value("detail")).toString();
+}
+
 QStringList sortedDevicePaths(const ObjectProperties &devices) {
     auto paths = devices.keys();
     std::sort(paths.begin(), paths.end(), [&devices](const QString &left, const QString &right) {
