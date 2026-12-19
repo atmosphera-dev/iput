@@ -5,6 +5,7 @@
 #include <QMap>
 #include <QString>
 #include <functional>
+#include <optional>
 
 namespace iput::core {
 
@@ -27,7 +28,12 @@ QString createSmallBackup(const QString &mountPoint, const QString &dest,
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended = {},
                             const BackupGuard &guard = {}, const ReportBackup &progress = {});
-QString verifyBackup(const QString &dest, const BackupGuard &guard = {});
+enum class BackupScope { Full, Database };
+std::optional<BackupScope> backupScope(const QString &directory);
+QString backupScopeName(BackupScope scope);
+QString verifyBackup(const QString &dest, const BackupGuard &guard = {},
+                     BackupScope *verifiedScope = nullptr);
+bool restoreSpaceSufficient(quint64 needed, quint64 available, quint64 replaced);
 using BackupSizes = QMap<QString, qint64>; // -1 denotes a directory.
 QString verifyInitialBackup(const QString &dest, const BackupGuard &guard = {},
                             BackupSizes *sizes = nullptr, const ReportBackup &progress = {});
@@ -40,6 +46,7 @@ QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
 // Device-file identity stays in place; a backup with different identity bytes is rejected.
 QString restoreBackup(const QString &backup, const QString &mountPoint,
                       const BackupGuard &guard = {}, const BackupGuard &beginCommit = {},
-                      const BackupGuard &preflight = {}, bool preserveIdentity = false);
+                      const BackupGuard &preflight = {}, bool preserveIdentity = false,
+                      std::optional<BackupScope> requiredScope = std::nullopt);
 
 } // namespace iput::core

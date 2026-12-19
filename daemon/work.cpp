@@ -55,7 +55,8 @@ Rows listBackups(const QString &root) {
     for (const auto &info : QDir(root).entryInfoList(
              QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name | QDir::Reversed)) {
         const auto id = info.fileName();
-        if (!validBackupId(id) || !QFileInfo::exists(info.filePath() + u"/manifest.json"_s))
+        const auto scope = backupScope(info.filePath());
+        if (!validBackupId(id) || !scope)
             continue;
         const auto created = info.lastModified().toSecsSinceEpoch();
         const auto initial = id.endsWith(u"-initial"_s);
@@ -63,6 +64,7 @@ Rows listBackups(const QString &root) {
         result.append({{u"id"_s, id},
                        {u"created"_s, created},
                        {u"initial"_s, initial},
+                       {u"scope"_s, backupScopeName(*scope)},
                        {u"bytes"_s, bytes},
                        {u"text"_s, backupText(id, created, initial, bytes)}});
     }
@@ -1752,9 +1754,11 @@ Result DeviceWork::cleanCreatedMedia(const DeviceRequest &request, const MountHa
 }
 
 Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &notice) {
-    const auto restore = m_state.value.value(u"PendingRestore"_s).toString();
-    if (!restore.isEmpty())
-        return failed(u"The last restore did not finish: %1"_s.arg(restore));
+    if (m_state.value.contains(u"PendingRestore"_s)) {
+        const auto restore = m_state.value.value(u"PendingRestore"_s).toObject();
+        return failed(
+            u"The last restore did not finish: %1"_s.arg(restore.value(u"backup"_s).toString()));
+    }
     if (!m_state.value.contains(u"PendingPublication"_s))
         return {};
     const auto id =
@@ -1772,9 +1776,9 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &not
     if (mount.path().isEmpty())
         return failure(u"Cannot bind rollback to the iPod mount"_s);
     const auto guard = [&] { return checkMount(request).message; };
-    const auto error =
-        restoreBackup(QDir(m_paths.backups(m_guid)).filePath(id), mount.path(), guard, guard, guard,
-                      request.disk.identitySource == IdentitySource::DeviceFiles);
+    const auto error = restoreBackup(
+        QDir(m_paths.backups(m_guid)).filePath(id), mount.path(), guard, guard, guard,
+        request.disk.identitySource == IdentitySource::DeviceFiles, BackupScope::Database);
     if (!error.isEmpty())
         return failure(error);
     if (const auto cleaned = cleanCreatedMedia(request, mount, notice); !cleaned.ok())
@@ -2073,7 +2077,8 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     return result.ok() ? refreshed : result;
 }
 
-Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel) {
+Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel,
+                                BackupScope scope) {
     if (cancel.load())
         return cancelled();
     if (const auto result = checkMount(request, true); !result.ok())
@@ -2090,11 +2095,9 @@ Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_
     state.remove(u"LastSync"_s);
     state.remove(u"PlaylistIds"_s);
     state.remove(u"SyncedPlaylists"_s);
-    if (state.contains(u"PendingPublication"_s)) {
-        state.insert(u"PendingRestore"_s, request.argument);
-        return m_state.saveDurable(state);
-    }
-    return m_state.save(state);
+    state.insert(u"PendingRestore"_s, QJsonObject{{u"backup"_s, request.argument},
+                                                  {u"scope"_s, backupScopeName(scope)}});
+    return m_state.saveDurable(state);
 }
 
 Result DeviceWork::completeRestoreJournal(const DeviceRequest &request, const MountHandle &mount,
@@ -2121,15 +2124,25 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
     if (!QFileInfo(path).isDir() || QFileInfo(path).isSymLink())
         return {u"NotFound"_s, u"Backup not found"_s};
     const auto checkCancellation = [&] { return cancel.load() ? cancelled().message : QString(); };
-    if (const auto verified = verifyBackup(path, checkCancellation); !verified.isEmpty())
+    BackupScope scope;
+    if (const auto verified = verifyBackup(path, checkCancellation, &scope); !verified.isEmpty())
         return cancel.load() ? cancelled() : Result{u"VerifyFailed"_s, verified};
-    if (const auto secured = backup(request, cancel, false); !secured.ok())
-        return secured;
+    if (m_state.value.contains(u"PendingRestore"_s) && scope == BackupScope::Database &&
+        m_state.value.value(u"PendingRestore"_s).toObject().value(u"scope"_s).toString() !=
+            u"database"_s)
+        return failed(u"A full restore did not finish. Restore a full backup to finish it."_s);
     if (const auto result = checkMount(request, true); !result.ok())
         return result;
     const MountHandle mount(m_mount, m_mountId);
     if (mount.path().isEmpty())
         return {u"NotConnected"_s, u"Cannot bind restore to the iPod mount"_s};
+    if (scope == BackupScope::Database) {
+        if (const auto dependencies = databaseBackupMediaError(path, mount.path());
+            !dependencies.isEmpty())
+            return failed(dependencies);
+    }
+    if (const auto secured = backup(request, cancel, false); !secured.ok())
+        return secured;
     const bool fromFiles = request.disk.identitySource == IdentitySource::DeviceFiles;
     if (fromFiles) {
         const auto capture = readDeviceFileIdentity(mount.path(), m_guid);
@@ -2144,14 +2157,14 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
     const auto error = restoreBackup(
         path, mount.path(), guard,
         [&] {
-            checked = beginRestore(request, cancel);
+            checked = beginRestore(request, cancel, scope);
             return checked.message;
         },
         [&] {
             checked = cancel.load() ? cancelled() : checkMount(request);
             return checked.message;
         },
-        fromFiles);
+        fromFiles, scope);
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())

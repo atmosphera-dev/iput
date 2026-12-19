@@ -102,6 +102,11 @@ QString musicFile(Itdb_Track *track, const QString &music) {
     return path.isEmpty() ? QString{} : existingMusicPath(music, QFileInfo(path));
 }
 
+bool backupMediaMatches(Itdb_Track *track, const QString &music) {
+    const auto path = musicFile(track, music);
+    return !path.isEmpty() && track->size > 0 && QFileInfo(path).size() == track->size;
+}
+
 Itdb_Track *findTrack(Itdb_iTunesDB *db, quint64 dbid) {
     if (dbid != 0) {
         for (auto *item = db->tracks; item; item = item->next) {
@@ -538,6 +543,36 @@ QList<DatabaseTrack> GpodDatabase::tracks() const {
         result.append(row);
     }
     return result;
+}
+
+QString databaseBackupMediaError(const QString &backup, const QString &mount) {
+    GError *error = nullptr;
+    const DbPtr db(itdb_parse(QFile::encodeName(backup).constData(), &error), itdb_free);
+    if (!db || error)
+        return takeError(error, u"Cannot parse the database backup"_s);
+    const auto target = QFile::encodeName(mount);
+    const auto music = pathOf(itdb_get_music_dir(target.constData()));
+    itdb_set_mountpoint(db.get(), target.constData());
+    QStringList missing;
+    qsizetype total = 0;
+    for (auto *item = db->tracks; item; item = item->next) {
+        auto *track = static_cast<Itdb_Track *>(item->data);
+        if (backupMediaMatches(track, music))
+            continue;
+        ++total;
+        if (missing.size() < 10) {
+            auto path = QString::fromUtf8(track->ipod_path);
+            path.replace(u':', u'/');
+            missing.append(u"%1 / %2 (%3)"_s.arg(QString::fromUtf8(track->title),
+                                                 QString::fromUtf8(track->artist), path));
+        }
+    }
+    if (!total)
+        return {};
+    if (total > missing.size())
+        missing.append(u"%1 more"_s.arg(total - missing.size()));
+    return u"Cannot restore database backup; media is missing or has the wrong size:\n%1"_s.arg(
+        missing.join(u'\n'));
 }
 
 QList<DatabasePlaylist> GpodDatabase::playlists() const {

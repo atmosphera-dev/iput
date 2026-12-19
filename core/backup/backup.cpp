@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QSaveFile>
+#include <QStorageInfo>
 #include <QSet>
 
 #include <filesystem>
@@ -456,10 +457,33 @@ QString createInitialBackup(const QString &mountPoint, const QString &dest,
     return createBackup(mountPoint, dest, Scope::Initial, rawSysInfoExtended, guard, progress);
 }
 
-QString verifyBackup(const QString &dest, const BackupGuard &guard) {
+std::optional<BackupScope> backupScope(const QString &directory) {
+    const QFileInfo manifest(QDir(directory).filePath(manifestName));
+    QFile file(manifest.filePath());
+    if (!manifest.isFile() || manifest.isSymLink() || !file.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const auto doc = QJsonDocument::fromJson(file.readAll()).object();
+    if (doc.value(u"version"_s).toInt() != 1)
+        return std::nullopt;
+    const auto scope = doc.value(u"scope"_s).toString();
+    if (scope == u"initial"_s)
+        return BackupScope::Full;
+    if (scope == u"small"_s)
+        return BackupScope::Database;
+    return std::nullopt;
+}
+
+QString backupScopeName(BackupScope scope) {
+    return scope == BackupScope::Full ? u"full"_s : u"database"_s;
+}
+
+QString verifyBackup(const QString &dest, const BackupGuard &guard, BackupScope *verifiedScope) {
     Scope scope;
     Manifest manifest;
-    return loadVerified(dest, scope, manifest, guard);
+    const auto error = loadVerified(dest, scope, manifest, guard);
+    if (error.isEmpty() && verifiedScope)
+        *verifiedScope = scope == Scope::Initial ? BackupScope::Full : BackupScope::Database;
+    return error;
 }
 
 QString verifyInitialBackup(const QString &dest, const BackupGuard &guard, BackupSizes *sizes,
@@ -496,9 +520,13 @@ QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
     }
     return check(guard);
 }
+bool restoreSpaceSufficient(quint64 needed, quint64 available, quint64 replaced) {
+    return needed <= available || needed - available <= replaced;
+}
+
 QString restoreBackup(const QString &backup, const QString &mountPoint, const BackupGuard &guard,
                       const BackupGuard &beginCommit, const BackupGuard &preflight,
-                      bool preserveIdentity) {
+                      bool preserveIdentity, std::optional<BackupScope> requiredScope) {
     if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0'))
         return u"Restore requires an absolute mount path"_s;
     const auto mount = QFileInfo(mountPoint).canonicalFilePath();
@@ -509,6 +537,9 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
     Manifest expected;
     if (const auto error = loadVerified(backup, scope, expected, preflight); !error.isEmpty())
         return error;
+    if (requiredScope &&
+        *requiredScope != (scope == Scope::Initial ? BackupScope::Full : BackupScope::Database))
+        return u"Backup scope changed before restore"_s;
     expected.remove(captureName);
 
     Inventory present;
@@ -521,6 +552,26 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
         (expected.value(preserved).isEmpty() || present.value(preserved, true) ||
          hashFile(QDir(mountPoint).filePath(preserved)) != expected.value(preserved)))
         return u"Cannot restore a backup with different on-device SysInfoExtended bytes"_s;
+    if (scope == Scope::Initial) {
+        const QStorageInfo storage(mount);
+        if (!storage.isReady() || storage.bytesAvailable() < 0)
+            return u"Cannot determine free space for iPod restore"_s;
+        quint64 needed = 0, replaced = 0;
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+            if (it.value().isEmpty() || it.key() == preserved)
+                continue;
+            needed += quint64(QFileInfo(QDir(source).filePath(it.key())).size());
+            if (present.contains(it.key()) && !present.value(it.key()))
+                replaced += quint64(QFileInfo(QDir(mountPoint).filePath(it.key())).size());
+        }
+        const auto available = quint64(storage.bytesAvailable());
+        if (!restoreSpaceSufficient(needed, available, replaced))
+            return u"Not enough space to restore: need %1 bytes; %2 bytes available (%3 free + %4 replaced)"_s
+                .arg(needed)
+                .arg(available + replaced)
+                .arg(available)
+                .arg(replaced);
+    }
     if (const auto error = check(beginCommit); !error.isEmpty())
         return error;
     if (const auto error = copyManifest(source, mountPoint, expected, guard, preserved);

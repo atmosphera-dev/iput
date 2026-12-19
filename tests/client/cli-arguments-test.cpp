@@ -338,6 +338,9 @@ void CliArgumentsTest::mixedStageResults() {
 void CliArgumentsTest::renderBackups() {
     const QVariantMap row{{"text", "daemon backup text"}, {"initial", true}, {"bytes", 20ULL}};
     QCOMPARE(backupLines({row}), QStringList{QStringLiteral("daemon backup text")});
+    auto scoped = row;
+    scoped.insert("scope", "full");
+    QCOMPARE(backupLines({scoped}), QStringList{QStringLiteral("daemon backup text [full]")});
 }
 
 QTEST_APPLESS_MAIN(CliArgumentsTest)

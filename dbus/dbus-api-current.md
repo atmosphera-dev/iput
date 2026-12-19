@@ -287,7 +287,7 @@ wins; otherwise the base group/playlist state is used.
 ## Backup rows, problems and errors
 
 Backup keys: `id` (s), `created` (x, Unix seconds), `initial` (b), `bytes` (t),
-`text` (s, formatted for display). Initial IDs end with `-initial`. Full hashes
+`text` (s, formatted for display), `scope` (s, `full` or `database`). Initial IDs end with `-initial`. Full hashes
 are verified at connection preparation. Each Sync checks presence and size
 of all entries from that verified manifest; same-size content damage is only
 detected by full hash verification. Failure blocks Sync with `NeedsInitialBackup`.

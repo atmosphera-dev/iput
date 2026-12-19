@@ -274,8 +274,12 @@ QString jobErrorLine(const QString &path, const Client::JobResult &result) {
 
 QStringList backupLines(const QVariantList &rows) {
     QStringList lines;
-    for (const auto &row : rows)
-        lines.append(row.toMap().value("text").toString());
+    for (const auto &row : rows) {
+        const auto values = row.toMap();
+        const auto text = values.value("text").toString();
+        const auto scope = values.value("scope").toString();
+        lines.append(scope.isEmpty() ? text : text + QStringLiteral(" [%1]").arg(scope));
+    }
     return lines;
 }
 

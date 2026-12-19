@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/device_identity.h"
+#include "backup/backup.h"
 #include "device/gpod_database.h"
 #include "device/verify_device.h"
 #include "media/conversion_cache.h"
@@ -131,8 +132,39 @@ private slots:
     void refusesWritesWithoutNativeArtwork();
     void refusesUnsafeArtworkPath();
     void journalsCopiesBeforeAnyMediaWrite();
+    void databaseBackupRequiresItsMedia();
     void descriptorPathSurvivesMountNameReplacement();
 };
+
+void GpodRoundtripTest::databaseBackupRequiresItsMedia() {
+    const QTemporaryDir mount, work;
+    QVERIFY(mount.isValid() && work.isValid());
+    QCOMPARE(seedFakeIPod(QDir(mount.path()), QFINDTESTDATA("fixtures/SysInfoExtended")),
+             QString());
+    const auto input =
+        trackInput(QDir(work.path()), u"Song"_s, u"song.mp3"_s, u"art.png"_s, MediaKind::Music);
+    QVERIFY(putFile(input.mediaFile, "test track"));
+    QVERIFY(makeCover(input.artworkFile, 72));
+    GpodDatabase db;
+    QCOMPARE(db.open(mount.path(), DatabaseMode::CreateNew, guid), QString());
+    QCOMPARE(db.addTrack(input).error, QString());
+    QCOMPARE(db.write(), QString());
+    const auto media = db.tracks().first().mediaPath;
+    QVERIFY(!media.isEmpty());
+    db.close();
+    const auto backup = work.filePath(u"backup"_s);
+    QCOMPARE(createSmallBackup(mount.path(), backup), QString());
+    QVERIFY(backupScope(backup) == BackupScope::Database);
+    QCOMPARE(databaseBackupMediaError(backup, mount.path()), QString());
+    QVERIFY(putFile(media, "short"));
+    const auto wrongSize = databaseBackupMediaError(backup, mount.path());
+    QVERIFY(wrongSize.contains(u"Song / Test Performer"_s));
+    QVERIFY(wrongSize.contains(QFileInfo(media).fileName()));
+    QVERIFY(QFile::remove(media));
+    QCOMPARE(databaseBackupMediaError(backup, mount.path()), wrongSize);
+    QVERIFY(!restoreSpaceSufficient(1000, 900, 99));
+    QVERIFY(restoreSpaceSufficient(1000, 900, 100));
+}
 
 void GpodRoundtripTest::journalsCopiesBeforeAnyMediaWrite() {
     const QTemporaryDir mount;

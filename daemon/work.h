@@ -165,7 +165,8 @@ private:
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
                   QString *dest = nullptr, const core::ReportBackup &report = {});
     Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
-    Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel);
+    Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel,
+                        core::BackupScope scope);
     Result recoverPublication(const DeviceRequest &request, QString &notice);
     Result cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
                              QString &notice);
