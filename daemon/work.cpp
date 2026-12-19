@@ -8,6 +8,8 @@
 #include "device/verify_device.h"
 #include "media/artwork.h"
 #include "media/conversion_cache.h"
+#include "media/primary_stream.h"
+#include "media/probe_cache.h"
 #include "planner/planner.h"
 #include "staging/media_kind.h"
 #include "staging/staging_path.h"
@@ -307,7 +309,33 @@ QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork) {
     row.insert(u"state"_s, item.available ? u"none"_s : u"offline"_s);
     row.insert(u"reason"_s, item.available ? QString() : u"Library folder is offline"_s);
     row.insert(u"folder"_s, item.folder);
+    if (item.available && item.kind != LibraryKind::Movie)
+        setPreviewMedia(row, item.path);
     return row;
+}
+
+void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount) {
+    const auto kind = row.value(u"kind"_s).toString();
+    if ((kind != u"song"_s && kind != u"music-video"_s) || !QDir::isAbsolutePath(path))
+        return;
+    const QFileInfo file(path);
+    const auto canonical = file.canonicalFilePath();
+    if (canonical.isEmpty() || !file.isFile() || !file.isReadable())
+        return;
+    // Reject both known device mounts and an iPod volume independently indexed as a library.
+    const auto volume = QStorageInfo(canonical).rootPath();
+    if ((!deviceMount.isEmpty() && canonical.startsWith(deviceMount + u'/')) ||
+        (!volume.isEmpty() && QDir(volume).exists(u"iPod_Control"_s)))
+        return;
+
+    const bool video = kind == u"music-video"_s;
+    const auto probe = probeWithDefaultCache(canonical);
+    const auto stream = selectPrimaryStream(probe, video ? StreamType::Video : StreamType::Audio);
+    if (!stream || stream->codec.isEmpty() || stream->codec == u"unknown"_s)
+        return;
+    row.insert(u"previewPath"_s, canonical);
+    if (video && stream->width > 0 && stream->height > 0)
+        row.insert(u"videoResolution"_s, u"%1x%2"_s.arg(stream->width).arg(stream->height));
 }
 
 Rows libraryFolderRows(const LibrarySnapshot &snapshot) {
@@ -984,6 +1012,8 @@ Result DeviceWork::readStaging(WorkResult &out) {
         auto row =
             trackRow(it.key(), tags, it->sizeBytes, quint64(std::max<qint64>(0, it->durationMs)),
                      trackThumbnail(m_paths, absolute, tags.kind, read.cover));
+        if (it->filePresent)
+            setPreviewMedia(row, absolute, m_mount);
         const bool eligible = playableStagingTrack(*it);
         row.insert(u"needsInfo"_s, assessment.needsInfo);
         row.insert(u"needsInfoReason"_s, assessment.needsInfoReason);

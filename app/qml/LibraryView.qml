@@ -6,6 +6,7 @@ import IPut.App
 
 ColumnLayout {
     id: screen
+    required property MediaPreviewPlayer preview
     required property var devices
     required property Device defaultDevice
     required property ItemView folders
@@ -117,6 +118,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         items: libraryItems
+        preview: screen.preview
         accent: screen.accent
         summaryRight: screen.tab === "albums" && libraryItems.hasRows && !libraryItems.groupTitle
                       ? "Sorted by artist" : ""

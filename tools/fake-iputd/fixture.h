@@ -91,6 +91,8 @@ class FakeService : public iput::daemon::ManagedRoot {
 public:
     explicit FakeService(const QDBusConnection &bus,
                          int retentionMs = iput::daemon::jobRetentionMs);
+    bool setPreviewFiles(const QString &audio, const QString &video);
+    void applyPreviewFile(QVariantMap &row, bool useFileTitle) const;
     bool start(const QString &state);
     JobObject *startJob(const QString &kind, const QDBusObjectPath &device);
     void finishJob(JobObject *job, const Result &result = {});
@@ -125,6 +127,7 @@ private:
     QMap<QString, FakeDevice *> m_byGuid;
     iput::core::LibrarySnapshot m_library;
     QMap<QString, QString> m_artwork;
+    QMap<QString, QVariantMap> m_previews;
     QJsonObject m_settings;
     uint m_revision = 1, m_nextJob = 0;
     int m_retentionMs;

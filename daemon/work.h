@@ -35,6 +35,7 @@ Progress stagingJobProgress(const core::ScanProgress &scan);
 QVariantMap trackRow(const QString &id, const core::TrackTags &tags, quint64 bytes,
                      quint64 duration, const QString &artwork = {});
 QVariantMap libraryTrackRow(const core::LibraryItem &item, const QString &artwork = {});
+void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount = {});
 Rows libraryFolderRows(const core::LibrarySnapshot &snapshot);
 Progress conversionProgress(Progress progress, QVariantMap item, double fraction);
 Rows withConvertingTrack(Rows tracks, const QVariantMap &item);

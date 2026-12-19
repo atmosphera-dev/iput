@@ -22,7 +22,10 @@ ApplicationWindow {
     readonly property bool showNullState: IputBus.ready && devices.length === 0
     readonly property bool appLoaded: IputBus.ready && folderItems.loaded
                                        && (showNullState ? emptyDevice.visible
-                                           : selectedDevice !== null && deviceScreen.loaded)
+                                            : selectedDevice !== null && deviceScreen.loaded)
+    onClosing: mediaPreview.stop()
+
+    MediaPreviewPlayer { id: mediaPreview }
 
     function showDevice(guid: string) {
         if (PortalChooser.busy) {
@@ -92,6 +95,7 @@ ApplicationWindow {
                         id: deviceScreen
                         device: window.selectedDevice
                         folders: folderItems
+                        preview: mediaPreview
                         onCloseRequested: window.close()
                     }
                     NullStateView {
@@ -104,6 +108,7 @@ ApplicationWindow {
                     devices: window.devices
                     defaultDevice: window.selectedDevice
                     folders: folderItems
+                    preview: mediaPreview
                     onCloseRequested: window.close()
                 }
                 SettingsView {

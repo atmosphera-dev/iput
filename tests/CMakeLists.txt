@@ -36,6 +36,16 @@ target_include_directories(tst_local_file PRIVATE "${PROJECT_SOURCE_DIR}/app")
 target_link_libraries(tst_local_file PRIVATE Qt6::Qml Qt6::Test)
 add_test(NAME iput-local-file COMMAND tst_local_file)
 
+add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/media-preview-player.cpp
+    ../app/preview/video-surface.cpp)
+set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
+target_link_libraries(tst_preview_player PRIVATE iput-preview Qt6::Quick Qt6::Test)
+foreach(backend IN ITEMS dummy no-audio-device)
+    add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player)
+    set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
+endforeach()
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 

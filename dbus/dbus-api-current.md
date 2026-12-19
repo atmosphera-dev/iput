@@ -213,7 +213,12 @@ Rows also publish `state`, `marker`, `markerIcon`, `durationText`, `countText`,
 `video`, `add`, `save`, `remove`, `showSize` (b). `showSize` is true when a
 size is available and the row is in Library or has no state marker.
 `image` is a file URL or empty; `artwork`
-is a filesystem path or empty. Folder `state` is empty. Targeted library rows
+is a filesystem path or empty. `canPreview` (b) is true for available local
+songs and music videos with a `previewPath` (s), an absolute file path, not a
+URL. The path is empty for non-media, offline, missing and pending-removal
+rows, and is never a path on a mounted iPod. `videoResolution` (s) contains the
+known coded video dimensions (e.g. `1920x1080`), or is empty.
+Folder `state` is empty. Targeted library rows
 can carry `deviceName` (s); their on-device marker reads `On iPod`. Folder
 `displayPath` uses `~` for the home directory; use `path` for filesystem actions.
 Addable leaf library rows carry `stageIds` (as).
@@ -284,4 +289,6 @@ errors are independent of iPut errors.
 
 The build-tree fake uses this same wire surface. Except for retrying the backup
 preview, its unsimulated StagePaths, Backup, ListBackups, Restore and Forget calls return `Error.Failed` with
-message `not simulated`. It operates only on in-memory fixtures.
+message `not simulated`. It operates on in-memory fixtures. Optional
+`--preview-audio` and `--preview-video` arguments expose real files for preview;
+the fake does not edit or delete these files.

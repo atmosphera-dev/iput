@@ -61,8 +61,77 @@ private slots:
     void staleLibraryAvailability();
     void cleanupRequestsAndGroups();
     void stagingCleanupAndEditJobs();
+    void localMediaPreview();
     void offlineRemovalSummary();
 };
+
+void LogicTest::localMediaPreview() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const QDir library(scratch.filePath(u"library"_s));
+    const QDir staging(scratch.filePath(u"staging"_s));
+    QVERIFY(library.mkpath(u"."_s));
+    QVERIFY(staging.mkpath(u"Music Videos"_s));
+    const auto songPath = library.filePath(u"preview.mp3"_s);
+    const auto videoPath = staging.filePath(u"Music Videos/preview.mp4"_s);
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.3"_s, songPath}, error),
+        error.constData());
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"color=s=160x90:d=0.3"_s, u"-c:v"_s,
+                                 u"libx264"_s, videoPath},
+                                error),
+             error.constData());
+
+    const Paths paths{scratch.filePath(u"config"_s), scratch.filePath(u"data"_s),
+                      scratch.filePath(u"cache"_s), staging.path()};
+    const std::atomic_bool cancel{false};
+    const auto ignore = [](const Progress &) {};
+    const QJsonObject settings{
+        {u"libraryFolders"_s, QJsonArray{QJsonObject{{u"path"_s, library.path()},
+                                                     {u"videoKind"_s, u"music-videos"_s}}}}};
+    auto indexed = refreshLibrary(paths, settings, true, cancel, ignore);
+    QVERIFY2(indexed.result.ok(), qPrintable(indexed.result.message));
+    QCOMPARE(indexed.tracks.size(), 1);
+    const auto libraryRow = presentRow(indexed.tracks.first(), RowSurface::Library);
+    QCOMPARE(libraryRow.value(u"previewPath"_s).toString(), songPath);
+    QCOMPARE(libraryRow.value(u"canPreview"_s), QVariant(true));
+    QVERIFY(libraryRow.value(u"videoResolution"_s).toString().isEmpty());
+
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(StagingFolder(staging.path()).initialize({guid, {}, {}}));
+    Settings state(paths.deviceState(guid));
+    QVERIFY(state.save({{u"StagingPath"_s, staging.path()}}).ok());
+    DeviceWork worker(paths, guid);
+    auto staged = worker.run({Operation::Refresh}, cancel, ignore);
+    QVERIFY2(staged.result.ok(), qPrintable(staged.result.message));
+    QCOMPARE(staged.tracks.size(), 1);
+    const auto video = presentRow(staged.tracks.first(), RowSurface::Staging);
+    QCOMPARE(video.value(u"previewPath"_s).toString(), videoPath);
+    QCOMPARE(video.value(u"canPreview"_s), QVariant(true));
+    QCOMPARE(video.value(u"videoResolution"_s).toString(), u"160x90"_s);
+
+    auto blocked = trackRow(u"device"_s, TrackTags{.kind = MediaKind::MusicVideo}, 1, 1);
+    setPreviewMedia(blocked, videoPath, staging.path());
+    QVERIFY(!blocked.contains(u"previewPath"_s));
+    for (const auto &status : {u"offline"_s, u"will-be-removed"_s}) {
+        auto hidden = video;
+        hidden[u"state"_s] = status;
+        const auto row = presentRow(hidden, RowSurface::Staging);
+        QVERIFY(!row.value(u"canPreview"_s).toBool());
+        QVERIFY(row.value(u"previewPath"_s).toString().isEmpty());
+    }
+    for (const auto &kind : {u"album"_s, u"artist"_s, u"playlist"_s, u"folder"_s}) {
+        const auto row =
+            presentRow({{u"kind"_s, kind}, {u"previewPath"_s, songPath}}, RowSurface::Library);
+        QVERIFY(!row.value(u"canPreview"_s).toBool());
+        QVERIFY(row.value(u"previewPath"_s).toString().isEmpty());
+    }
+    QVERIFY(QFile::remove(songPath));
+    const auto missing = presentRow(indexed.tracks.first(), RowSurface::Library);
+    QCOMPARE(missing.value(u"canPreview"_s), QVariant(false));
+    QVERIFY(missing.value(u"previewPath"_s).toString().isEmpty());
+}
 
 void LogicTest::immediateOpenDecision() {
     QVERIFY(shouldOpenAppImmediately(PlugAction::OpenIPut, true, false));

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "preview-audio.h"
+
+#include <SDL.h>
+
+#include <algorithm>
+
+namespace iput::preview {
+
+PreviewAudio::~PreviewAudio() {
+    if (m_device)
+        SDL_CloseAudioDevice(m_device);
+    if (m_initialized)
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
+
+bool PreviewAudio::open() {
+    // SDL is an audio backend, not the owner of the application's event loop.
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    m_initialized = SDL_InitSubSystem(SDL_INIT_AUDIO) == 0;
+    if (!m_initialized)
+        return false;
+    SDL_AudioSpec wanted{};
+    wanted.freq = rate;
+    wanted.format = AUDIO_F32SYS;
+    wanted.channels = channels;
+    wanted.samples = 512;
+    wanted.callback = callback;
+    wanted.userdata = this;
+    SDL_AudioSpec obtained{};
+    m_device = SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
+    m_period = obtained.samples;
+    return valid();
+}
+
+void PreviewAudio::play(bool enabled) {
+    if (valid() && m_playing != enabled) {
+        SDL_PauseAudioDevice(m_device, enabled ? 0 : 1);
+        m_playing = enabled;
+    }
+}
+
+void PreviewAudio::clear() {
+    if (!valid())
+        return;
+    SDL_LockAudioDevice(m_device);
+    m_read = 0;
+    m_queued.store(0, std::memory_order_relaxed);
+    SDL_UnlockAudioDevice(m_device);
+}
+
+int PreviewAudio::queue(std::span<const float> pcm, int silentFrames) {
+    SDL_LockAudioDevice(m_device);
+    const auto queuedFrames = queued();
+    const int count =
+        std::min(capacity - queuedFrames, silentFrames ? silentFrames : int(pcm.size() / channels));
+    int write = (m_read + queuedFrames) % capacity;
+    for (int i = 0; i < count; ++i) {
+        for (int channel = 0; channel < channels; ++channel)
+            m_ring[write * channels + channel] = silentFrames ? 0 : pcm[i * channels + channel];
+        write = (write + 1) % capacity;
+    }
+    m_queued.store(queuedFrames + count, std::memory_order_relaxed);
+    SDL_UnlockAudioDevice(m_device);
+    return count;
+}
+
+void PreviewAudio::callback(void *userdata, Uint8 *bytes, int count) {
+    auto &self = *static_cast<PreviewAudio *>(userdata);
+    auto *samples = reinterpret_cast<float *>(bytes);
+    const int requested = count / (int(sizeof(float)) * channels);
+    const int queuedFrames = self.queued();
+    const int available = std::min(requested, queuedFrames);
+    const float gain = self.m_gain.load(std::memory_order_relaxed);
+    for (int i = 0; i < available; ++i) {
+        for (int channel = 0; channel < channels; ++channel)
+            samples[i * channels + channel] = self.m_ring[self.m_read * channels + channel] * gain;
+        self.m_read = (self.m_read + 1) % capacity;
+    }
+    std::fill(samples + available * channels, samples + requested * channels, 0.0f);
+    self.m_queued.store(queuedFrames - available, std::memory_order_relaxed);
+}
+
+} // namespace iput::preview
