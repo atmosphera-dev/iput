@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQml.Models
 import IPut.App
 
-ScrollView {
+AppScrollView {
     id: notices
     required property ListModel modelSource
     property bool active: true

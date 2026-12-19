@@ -32,9 +32,10 @@ ColumnLayout {
                 Accessible.role: Accessible.Graphic
                 Accessible.name: bar.heading
                 HoverHandler { id: headingHover }
-                ToolTip.visible: headingHover.hovered
-                ToolTip.text: bar.heading
-                ToolTip.delay: 350
+                AppToolTip {
+                    visible: headingHover.hovered
+                    text: bar.heading
+                }
             }
             Rectangle {
                 implicitWidth: Theme.ruleWidth

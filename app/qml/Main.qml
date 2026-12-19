@@ -13,6 +13,33 @@ ApplicationWindow {
     minimumHeight: Theme.minimumHeight
     color: Theme.page
     visible: true
+    palette.window: Theme.page
+    palette.windowText: Theme.ink
+    palette.base: Theme.field
+    palette.alternateBase: Theme.hover
+    palette.text: Theme.ink
+    palette.button: Theme.field
+    palette.buttonText: Theme.ink
+    palette.mid: Theme.ruleStrong
+    palette.highlight: Theme.sky
+    palette.highlightedText: Theme.skyInk
+    palette.placeholderText: Theme.muted
+    palette.toolTipBase: Theme.field
+    palette.toolTipText: Theme.ink
+    palette.disabled.windowText: Theme.disabledInk
+    palette.disabled.base: Theme.disabledSurface
+    palette.disabled.text: Theme.disabledInk
+    palette.disabled.button: Theme.disabledSurface
+    palette.disabled.buttonText: Theme.disabledInk
+    palette.disabled.placeholderText: Theme.disabledInk
+    palette.inactive.windowText: Theme.ink
+    palette.inactive.base: Theme.field
+    palette.inactive.text: Theme.ink
+    palette.inactive.button: Theme.field
+    palette.inactive.buttonText: Theme.ink
+    palette.inactive.highlight: Theme.sky
+    palette.inactive.highlightedText: Theme.skyInk
+    palette.inactive.placeholderText: Theme.muted
 
     property int page: 0
     property string selectedGuid: ""

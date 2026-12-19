@@ -199,8 +199,8 @@ ColumnLayout {
         contentHeight: form.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
         clip: true
-        ScrollBar.horizontal: ScrollBar {}
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.horizontal: AppScrollBar {}
+        ScrollBar.vertical: AppScrollBar {}
         RowLayout {
             id: form
             width: deviceScroll.contentWidth
@@ -221,23 +221,16 @@ ColumnLayout {
                 FormRow {
                     Layout.fillWidth: true
                     label: "Name"
-                    controls: TextField {
+                    controls: AppTextField {
                         id: nameField
                         readonly property Device device: screen.device
                         property Device editDevice: null
                         property string draft: ""
                         readonly property string committedName: device?.name ?? ""
                         Layout.preferredWidth: Theme.nameWidth
-                        implicitHeight: Theme.buttonHeight
-                        leftPadding: Theme.rowPadding
-                        rightPadding: leftPadding
                         enabled: device?.settingsReady ?? false
                         text: editDevice ? draft : committedName
-                        color: Theme.ink
-                        selectByMouse: true
                         Accessible.name: "Name"
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.bodySize
                         function resetEdit() {
                             editDevice = null
                             draft = ""
@@ -255,7 +248,6 @@ ColumnLayout {
                                 target.setSetting("name", value)
                         }
                         Keys.onEscapePressed: resetEdit()
-                        background: InputFrame { focused: nameField.activeFocus }
                     }
                 }
                 FormRow {
@@ -332,7 +324,7 @@ ColumnLayout {
         }
     }
 
-    ScrollView {
+    AppScrollView {
         id: folderScroll
         visible: screen.device === null
         Layout.fillWidth: true
@@ -362,12 +354,8 @@ ColumnLayout {
                     actions: [
                         FolderKindPicker {
                             id: kind
-                            readonly property int committedIndex: kindKeys.indexOf(folder.modelData.folderKind)
-                            currentIndex: committedIndex
-                            onActivated: index => {
-                                currentIndex = Qt.binding(() => kind.committedIndex)
-                                screen.folders.changeVideoKind(folder.modelData.id, kind.videoKind(index))
-                            }
+                            committedKind: folder.modelData.folderKind
+                            onActivated: index => screen.folders.changeVideoKind(folder.modelData.id, kind.videoKind(index))
                         },
                         ActionButton { text: "Remove"; quiet: true; onClicked: screen.folders.removeFolder(folder.modelData.id) }
                     ]

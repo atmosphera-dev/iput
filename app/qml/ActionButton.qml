@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
@@ -15,6 +14,7 @@ T.Button {
     property color surface: quiet ? Theme.clear : Theme.field
     property color foreground: Theme.ink
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
+    property string tooltip: display === T.AbstractButton.IconOnly ? text : ""
     readonly property color displayInk: enabled ? foreground : Theme.disabledInk
 
     implicitWidth: display === T.AbstractButton.IconOnly ? implicitHeight
@@ -77,12 +77,9 @@ T.Button {
         }
     }
 
-    Basic.ToolTip {
-        visible: control.hovered && control.display === T.AbstractButton.IconOnly && control.text !== ""
-        text: control.text
-        palette.toolTipBase: Theme.field
-        palette.toolTipText: Theme.ink
-        padding: Theme.gap
+    AppToolTip {
+        visible: control.visible && (control.hovered || control.visualFocus) && text !== ""
+        text: control.tooltip
     }
 
     Keys.onReturnPressed: control.click()

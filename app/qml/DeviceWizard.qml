@@ -138,7 +138,7 @@ ColumnLayout {
     }
     Rule {}
 
-    ScrollView {
+    AppScrollView {
         id: scroll
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -191,21 +191,14 @@ ColumnLayout {
                 FieldRow {
                     Layout.fillWidth: true
                     title: "Friendly name"
-                    controls: TextField {
+                    controls: AppTextField {
                         id: nameField
                         property bool edited: false
                         property string draft: ""
                         Layout.preferredWidth: Theme.nameWidth
-                        implicitHeight: Theme.buttonHeight
-                        leftPadding: Theme.rowPadding
-                        rightPadding: leftPadding
                         text: edited ? draft : wizard.name
                         enabled: wizard.device?.settingsReady ?? false
-                        color: Theme.ink
-                        selectByMouse: true
                         Accessible.name: "Friendly name"
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.bodySize
                         onTextEdited: {
                             draft = text
                             edited = true
@@ -216,7 +209,6 @@ ColumnLayout {
                             }
                         }
                         onEditingFinished: edited = false
-                        background: InputFrame { focused: nameField.activeFocus }
                     }
                 }
                 FieldRow {

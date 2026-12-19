@@ -105,7 +105,7 @@ RowLayout {
     App.OverlayDialog {
         id: more
         title: picker.title
-        standardButtons: Dialog.Cancel
+        footer: App.DialogActions { onRejected: more.reject() }
         modal: true
         property var selection: null
         readonly property bool currentSelection: !!selection && picker.enabled
@@ -134,7 +134,7 @@ RowLayout {
             keyNavigationEnabled: true
             activeFocusOnTab: true
             focus: true
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: App.AppScrollBar {}
             delegate: App.ActionButton {
                 id: choice
                 required property var modelData

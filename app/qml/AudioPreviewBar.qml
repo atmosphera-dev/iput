@@ -54,9 +54,10 @@ Rectangle {
             }
             PreviewControls { Layout.fillWidth: true; player: bar.player }
             ActionButton {
-                text: "Close"
+                text: "Stop"
                 display: AbstractButton.IconOnly
-                glyph: Theme.assets + "i-close.svg"
+                glyph: Theme.assets + "i-player-stop.svg"
+                Accessible.name: "Stop preview"
                 quiet: true
                 onClicked: bar.player.stop()
             }

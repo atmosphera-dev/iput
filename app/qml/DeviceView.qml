@@ -59,9 +59,10 @@ ColumnLayout {
                     Accessible.description: statusText
                     Accessible.ignored: statusText === ""
                     HoverHandler { id: artworkHover; enabled: artwork.statusText !== "" }
-                    ToolTip.visible: statusText !== "" && (artworkHover.hovered || activeFocus)
-                    ToolTip.text: statusText
-                    ToolTip.delay: 350
+                    AppToolTip {
+                        visible: artwork.visible && text !== "" && (artworkHover.hovered || artwork.activeFocus)
+                        text: artwork.statusText
+                    }
 
                     Rectangle {
                         anchors.fill: parent
@@ -101,9 +102,10 @@ ColumnLayout {
                             Accessible.name: screen.device?.batteryDetail ?? ""
                             Accessible.ignored: !visible
                             HoverHandler { id: batteryHover }
-                            ToolTip.visible: batteryBadge.visible && batteryHover.hovered
-                            ToolTip.text: screen.device?.batteryDetail ?? ""
-                            ToolTip.delay: 350
+                            AppToolTip {
+                                visible: batteryBadge.visible && batteryHover.hovered
+                                text: screen.device?.batteryDetail ?? ""
+                            }
 
                             Impl.IconImage {
                                 Layout.preferredWidth: Theme.tabIcon
@@ -328,7 +330,7 @@ ColumnLayout {
         title: "Save to library..."
         readonly property bool currentSelection: stagingItems.canSaveSelection
         modal: true
-        standardButtons: Dialog.Cancel
+        footer: DialogActions { onRejected: saveDialog.reject() }
         onCurrentSelectionChanged: {
             if (!currentSelection && visible)
                 close()
@@ -341,6 +343,7 @@ ColumnLayout {
             clip: true
             model: screen.folders.rows
             keyNavigationEnabled: true
+            ScrollBar.vertical: AppScrollBar { }
             activeFocusOnTab: true
             focus: true
             delegate: ActionButton {

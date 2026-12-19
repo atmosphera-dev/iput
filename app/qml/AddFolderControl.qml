@@ -42,7 +42,7 @@ RowLayout {
     }
     FolderKindPicker {
         id: kind
-        Accessible.name: "Content kind for the new folder"
+        onActivated: index => committedKind = videoKind(index)
         enabled: control.canChoose && control.requestId === 0
     }
     Connections {

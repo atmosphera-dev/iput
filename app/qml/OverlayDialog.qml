@@ -9,15 +9,6 @@ Dialog {
     parent: Overlay.overlay
     anchors.centerIn: parent
     padding: Theme.headerPadding
-    palette.window: Theme.page
-    palette.windowText: Theme.ink
-    palette.base: Theme.field
-    palette.text: Theme.ink
-    palette.button: Theme.field
-    palette.buttonText: Theme.ink
-    palette.mid: Theme.ruleStrong
-    palette.highlight: Theme.sky
-    palette.highlightedText: Theme.skyInk
     font.family: Theme.fontFamily
     font.pixelSize: Theme.bodySize
     background: Rectangle {

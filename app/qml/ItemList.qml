@@ -56,6 +56,17 @@ ColumnLayout {
             if (browser.previewSelection?.path !== browser.preview.source)
                 browser.previewSelection = null
         }
+        function onPlaybackEnded() {
+            if (!browser.preview.autoplay || !browser.showPreview || !browser.items.ready)
+                return
+            const rows = browser.items.rows
+            const next = browser.preview.nextPlayableIndex(
+                rows.map(row => row.canPreview === true && row.available !== false), browser.previewIndex)
+            if (next >= 0) {
+                browser.requestPreview(next, rows[next].id)
+                view.positionViewAtIndex(next, ListView.Contain)
+            }
+        }
     }
 
     RowLayout {
@@ -101,7 +112,7 @@ ColumnLayout {
         model: browser.items.rows
         activeFocusOnTab: count > 0
         keyNavigationEnabled: true
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: AppScrollBar {}
         delegate: ListEntry {}
         component ListEntry: ColumnLayout {
             id: listRow

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -23,7 +24,7 @@ RowLayout {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.smallSize
     }
-    Slider {
+    SeekSlider {
         id: scrub
         readonly property string previewTime: {
             const seconds = Math.floor(value / 1000)
@@ -34,7 +35,6 @@ RowLayout {
         }
         Layout.fillWidth: true
         Layout.minimumWidth: Theme.measureWidth
-        implicitHeight: Theme.buttonHeight
         from: Theme.zero
         to: Math.max(1, controls.player.durationMs)
         stepSize: 1000
@@ -55,30 +55,6 @@ RowLayout {
             value: controls.player.positionMs
             restoreMode: Binding.RestoreNone
         }
-        background: Rectangle {
-            anchors.verticalCenter: parent.verticalCenter
-            x: scrub.leftPadding
-            width: scrub.availableWidth
-            height: Theme.progressHeight
-            radius: height / 2
-            color: Theme.ruleStrong
-            Rectangle {
-                width: scrub.visualPosition * parent.width
-                height: parent.height
-                radius: parent.radius
-                color: Theme.orange
-            }
-        }
-        handle: Rectangle {
-            anchors.verticalCenter: parent.verticalCenter
-            x: scrub.leftPadding + scrub.visualPosition * (scrub.availableWidth - width)
-            implicitWidth: Theme.previewThumbSize
-            implicitHeight: implicitWidth
-            radius: width / 2
-            color: scrub.enabled ? Theme.orange : Theme.ruleStrong
-            border.width: scrub.visualFocus ? Theme.outlineWidth : Theme.zero
-            border.color: Theme.ink
-        }
     }
     Text {
         text: controls.player.durationText
@@ -87,12 +63,76 @@ RowLayout {
         font.pixelSize: Theme.smallSize
     }
     ActionButton {
-        text: controls.player.muted ? "Unmute" : "Mute"
+        readonly property bool silent: controls.player.muted || controls.player.volume === 0
+        text: silent ? "Unmute" : "Mute"
+        tooltip: silent ? "Unmute" : "Volume " + Math.round(controls.player.volume * 100) + "%"
         display: AbstractButton.IconOnly
-        glyph: Theme.assets + (controls.player.muted ? "i-volume-off.svg" : "i-volume.svg")
-        checkable: true
-        checked: controls.player.muted
+        glyph: Theme.assets + (silent ? "i-volume-off.svg"
+            : controls.player.volume < 0.5 ? "i-volume-low.svg" : "i-volume.svg")
         quiet: true
-        onClicked: controls.player.setMuted(checked)
+        onClicked: {
+            if (silent && controls.player.volume === 0)
+                controls.player.volume = 0.5
+            controls.player.setMuted(!silent)
+        }
+    }
+    SeekSlider {
+        Layout.preferredWidth: Theme.previewVolumeWidth
+        fill: Theme.muted
+        from: 0
+        to: 1
+        stepSize: 0.05
+        snapMode: Slider.SnapAlways
+        value: controls.player.volume
+        Accessible.name: "Volume"
+        onMoved: {
+            controls.player.volume = value
+            if (value > 0)
+                controls.player.setMuted(false)
+        }
+    }
+    ActionButton {
+        id: autoplay
+        text: "Autoplay"
+        tooltip: checked ? "Autoplay: On" : "Autoplay: Off"
+        Accessible.name: text
+        checkable: true
+        checked: controls.player.autoplay
+        quiet: true
+        onClicked: controls.player.autoplay = checked
+        contentItem: RowLayout {
+            spacing: Theme.smallGap
+            Text {
+                text: autoplay.text
+                font: autoplay.font
+                color: autoplay.displayInk
+                textFormat: Text.PlainText
+            }
+            Rectangle {
+                Layout.preferredHeight: Theme.icon
+                Layout.preferredWidth: 2 * Theme.icon
+                radius: height / 2
+                color: autoplay.checked ? Theme.sky : Theme.free
+                border.color: autoplay.checked ? Theme.accentLine : Theme.ruleStrong
+                border.width: Theme.ruleWidth
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: autoplay.checked ? undefined : parent.left
+                    anchors.right: autoplay.checked ? parent.right : undefined
+                    anchors.margins: Theme.hairGap
+                    height: parent.height - 2 * Theme.hairGap
+                    width: height
+                    radius: height / 2
+                    color: autoplay.checked ? Theme.skyInk : Theme.muted
+                    Impl.IconImage {
+                        anchors.centerIn: parent
+                        width: parent.width - 2 * Theme.hairGap
+                        height: width
+                        source: Theme.assets + "i-player-play.svg"
+                        color: autoplay.checked ? Theme.sky : Theme.field
+                    }
+                }
+            }
+        }
     }
 }

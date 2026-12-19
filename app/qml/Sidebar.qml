@@ -43,13 +43,9 @@ Rectangle {
                 Keys.onEnterPressed: brand.click()
             }
             HoverHandler { id: brandHover }
-            ToolTip {
+            AppToolTip {
                 visible: brandHover.hovered || brand.visualFocus
                 text: "iPut"
-                delay: 350
-                palette.toolTipBase: Theme.field
-                palette.toolTipText: Theme.ink
-                padding: Theme.gap
             }
         }
         ListView {
@@ -61,6 +57,7 @@ Rectangle {
             clip: true
             model: rail.devices
             keyNavigationEnabled: true
+            ScrollBar.vertical: AppScrollBar { }
             delegate: SourceButton {
                 id: source
                 required property string modelData
