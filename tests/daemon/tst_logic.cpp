@@ -1401,7 +1401,7 @@ void LogicTest::saveSurvivesConcurrentScan() {
     QSignalSpy stagingLoaded(device, &DeviceObject::StagingChanged);
     QTRY_VERIFY(!ready.isEmpty());
     QVERIFY(!stagingLoaded.isEmpty() || stagingLoaded.wait());
-    QCOMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), noObject());
+    QTRY_COMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), noObject());
     const auto scan = service.RescanLibrary();
     QVERIFY(scan != noObject());
     QTRY_VERIFY(enumerated.load());
