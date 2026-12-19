@@ -10,53 +10,17 @@ ColumnLayout {
     required property DeviceHandle device
     required property BrowserModel folders
     required property color accent
-    readonly property int step: device?.setupStep ?? 0
-    readonly property string name: pendingName || (device?.suggestedName ?? "My iPod")
+    readonly property int step: setup.step
+    readonly property string name: setup.name
     readonly property color bodyColor: device?.bodyColor || Theme.sky
     readonly property color wheelColor: device?.wheelColor || Theme.wheel
     readonly property bool hasFolders: folders.hasRows
-    readonly property string plugAction: !hasFolders && device?.plugAction === "sync-eject"
-        ? "open" : device?.plugAction ?? "open"
-    property bool navigating: false
-    property string pendingName: ""
     spacing: Theme.zero
 
-    function goTo(next: int) {
-        if (navigating || next === step || !device?.settingsReady || PortalChooser.busy)
-            return
-        navigating = true
-        if (step === 0)
-            device.setSetupStepWithName(next, name)
-        else
-            device.setSetupStep(next)
-    }
-
-    function finish() {
-        if (!device?.settingsReady || navigating || PortalChooser.busy || !folders.loaded)
-            return
-        navigating = true
-        device.finishSetup(name, plugAction)
-    }
-
-    function colorName(sample: color, isWheel: bool): string {
-        if (isWheel ? sample === Theme.wheel : sample === Theme.sky)
-            return isWheel ? "iPut White" : "iPut Sky"
-        const colors = isWheel ? Palette.colors.wheel : Palette.colors.body
-        return colors.find(color => color.hex.toLowerCase() === sample.toString().toLowerCase())?.label ?? sample.toString()
-    }
-
-    onDeviceChanged: {
-        navigating = false
-        pendingName = ""
-    }
-    Connections {
-        target: wizard.device
-        function onHasPendingSettingsChanged() {
-            if (!wizard.device?.hasPendingSettings) {
-                wizard.navigating = false
-                wizard.pendingName = ""
-            }
-        }
+    SetupWizard {
+        id: setup
+        device: wizard.device
+        folders: wizard.folders
     }
 
     component BodyText: Text {
@@ -96,7 +60,7 @@ ColumnLayout {
                 required property string modelData
                 required property int index
                 readonly property bool selected: index === wizard.step
-                enabled: !wizard.navigating && index <= (wizard.device?.furthestSetupStep ?? 0)
+                enabled: setup.reachableTabs[index]
                 checkable: false
                 checked: selected
                 text: modelData
@@ -117,7 +81,7 @@ ColumnLayout {
                         visible: tab.selected
                     }
                 }
-                onClicked: wizard.goTo(index)
+                onClicked: setup.selectTab(index)
                 Keys.onReturnPressed: tab.click()
                 Keys.onEnterPressed: tab.click()
             }
@@ -182,22 +146,12 @@ ColumnLayout {
                     label: "Friendly name"
                     controls: AppTextField {
                         id: nameField
-                        property bool edited: false
-                        property string draft: ""
                         Layout.preferredWidth: Theme.nameWidth
-                        text: edited ? draft : wizard.name
+                        text: setup.nameText
                         enabled: wizard.device?.settingsReady ?? false
                         Accessible.name: "Friendly name"
-                        onTextEdited: {
-                            draft = text
-                            edited = true
-                            const name = draft.trim()
-                            if (name !== "") {
-                                wizard.pendingName = name
-                                wizard.device?.rename(name)
-                            }
-                        }
-                        onEditingFinished: edited = false
+                        onTextEdited: setup.editName(text)
+                        onEditingFinished: setup.finishNameEditing()
                     }
                 }
                 FormRow {
@@ -211,7 +165,6 @@ ColumnLayout {
                         defaultName: "iPut Sky"
                         defaultColor: Theme.sky
                         value: wizard.bodyColor
-                         onPicked: hex => wizard.device?.setBodyColor(hex)
                     }
                 }
                 FormRow {
@@ -225,7 +178,6 @@ ColumnLayout {
                         defaultName: "iPut White"
                         defaultColor: Theme.wheel
                         value: wizard.wheelColor
-                         onPicked: hex => wizard.device?.setWheelColor(hex)
                     }
                 }
                 FormRow {
@@ -324,11 +276,12 @@ ColumnLayout {
             PlugActionPicker {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
-                value: wizard.plugAction
+                value: setup.plugAction
                 detailed: true
-                syncAllowed: wizard.hasFolders
+                disabledIndex: setup.blockedPlugChoice
+                disabledDetail: "Sync and eject needs a Library folder."
                 enabled: wizard.device?.settingsReady ?? false
-                onPicked: value => wizard.device?.setPlugAction(value)
+                onPicked: value => setup.pickPlugAction(value)
             }
             Rectangle {
                 Layout.preferredWidth: Theme.nameWidth + 2 * Theme.contentInset
@@ -362,11 +315,11 @@ ColumnLayout {
                     Rule {}
                     Repeater {
                         model: [
-                            { label: "Device color", value: wizard.colorName(wizard.bodyColor, false), sample: wizard.bodyColor },
-                            { label: "Click wheel color", value: wizard.colorName(wizard.wheelColor, true), sample: wizard.wheelColor },
+                            { label: "Device color", value: setup.colorName("body", wizard.bodyColor, Theme.sky, Palette.colors.body), sample: wizard.bodyColor },
+                            { label: "Click wheel color", value: setup.colorName("wheel", wizard.wheelColor, Theme.wheel, Palette.colors.wheel), sample: wizard.wheelColor },
                             { label: "Library folders", value: AppSession.librarySummary },
-                            { label: "Video framing", value: Theme.videoFramingChoices.find(choice => choice.key === wizard.device?.videoFraming)?.name ?? "" },
-                            { label: "When plugged in", value: Theme.plugActions.find(choice => choice.key === wizard.plugAction)?.name ?? "" }
+                            { label: "Video framing", value: setup.framingLabel },
+                            { label: "When plugged in", value: setup.plugActionLabel }
                         ]
                         delegate: RowLayout {
                             id: entry
@@ -399,8 +352,8 @@ ColumnLayout {
                 ActionButton {
                     text: "Back"
                     visible: wizard.step > 0
-                    enabled: !wizard.navigating && !PortalChooser.busy
-                    onClicked: wizard.goTo(wizard.step - 1)
+                    enabled: setup.backEnabled
+                    onClicked: setup.back()
                 }
                 BodyText {
                     Layout.fillWidth: true
@@ -418,8 +371,8 @@ ColumnLayout {
                 ActionButton {
                     text: "Skip for now"
                     visible: wizard.step === 1
-                    enabled: !wizard.navigating && !PortalChooser.busy && (wizard.device?.settingsReady ?? false)
-                    onClicked: wizard.goTo(2)
+                    enabled: setup.skipEnabled
+                    onClicked: setup.skip()
                 },
                 ActionButton {
                     Layout.minimumWidth: Theme.folderTitleWidth
@@ -429,14 +382,8 @@ ColumnLayout {
                     foreground: Theme.skyInk
                     edge: Theme.accentLine
                     font.bold: true
-                    enabled: !wizard.navigating && !PortalChooser.busy && (wizard.device?.settingsReady ?? false)
-                        && (wizard.step !== 2 || wizard.folders.loaded)
-                    onClicked: {
-                        if (wizard.step === 2)
-                            wizard.finish()
-                        else
-                            wizard.goTo(wizard.step + 1)
-                    }
+                    enabled: setup.continueEnabled
+                    onClicked: setup.advance()
                 }
         ]
     }

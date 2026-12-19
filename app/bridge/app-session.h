@@ -2,6 +2,7 @@
 #pragma once
 
 #include "device-handle.h"
+#include "choices.h"
 #include "notice-center.h"
 #include "service-connection.h"
 
@@ -11,6 +12,7 @@
 
 class QQmlEngine;
 class QJSEngine;
+class ChooserBridge;
 
 class NoticeModel final : public QAbstractListModel {
     Q_OBJECT
@@ -38,22 +40,28 @@ class DeviceListModel final : public QAbstractListModel {
     QML_ELEMENT
     QML_UNCREATABLE("Use AppSession.devices")
     Q_PROPERTY(QStringList paths READ paths NOTIFY changed)
+    Q_PROPERTY(QVariantList choices READ choices NOTIFY choicesChanged)
 public:
     explicit DeviceListModel(AppSession &session);
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     QStringList paths() const;
+    QVariantList choices() const;
+    Q_INVOKABLE int choiceIndex(const QString &path) const;
+    Q_INVOKABLE QString choicePath(int index) const;
     DeviceHandle *deviceAt(const QString &path) const;
     DeviceHandle *selected(const QString &guid) const;
     DeviceHandle *firstProgressDevice() const;
     void update(const IPut::Client::Snapshot &snapshot, bool reset);
 signals:
     void changed();
+    void choicesChanged();
 
 private:
     AppSession &m_session;
     QList<DeviceHandle *> m_handles;
+    QList<IPut::Client::DeviceChoice> m_choices;
     quint64 m_nextIncarnation = 0;
 };
 
@@ -93,7 +101,8 @@ class AppSession final : public QObject {
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
-    Q_PROPERTY(int generation READ generation NOTIFY generationChanged)
+    Q_PROPERTY(ChooserBridge *chooser READ chooser CONSTANT)
+    Q_MOC_INCLUDE("chooser-bridge.h")
     Q_PROPERTY(DeviceListModel *devices READ devices CONSTANT)
     Q_PROPERTY(NoticeModel *notices READ notices CONSTANT)
     Q_PROPERTY(StatusModel *status READ status CONSTANT)
@@ -105,9 +114,11 @@ class AppSession final : public QObject {
     Q_PROPERTY(bool nullPageVisible MEMBER m_nullPageVisible NOTIFY startupInputsChanged)
     Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
 public:
-    explicit AppSession(IPut::Client::ServiceConnection &service);
+    explicit AppSession(IPut::Client::ServiceConnection &service,
+                        QDBusConnection portalBus = QDBusConnection::sessionBus());
     ~AppSession() override;
     static AppSession *create(QQmlEngine *, QJSEngine *);
+    static AppSession &current();
     IPut::Client::ServiceConnection &connection() const { return m_service; }
     bool ready() const;
     bool available() const;
@@ -121,12 +132,13 @@ public:
     DeviceListModel *devices() { return &m_devices; }
     NoticeModel *notices() { return &m_notices; }
     StatusModel *status() { return &m_status; }
+    ChooserBridge *chooser() { return m_chooser.get(); }
 
     Q_INVOKABLE DeviceHandle *deviceAt(const QString &path) const;
     Q_INVOKABLE DeviceHandle *selectedDevice(const QString &guid) const;
     Q_INVOKABLE void reconnect();
     Q_INVOKABLE void setAppIconStyle(const QString &style);
-    Q_INVOKABLE void notify(const QString &label, const QString &message);
+    void notify(const QString &label, const QString &message);
     void addFolder(const QString &path, const QString &kind);
     void removeFolder(const QString &path);
     void changeFolderKind(const QString &path, const QString &kind);
@@ -153,6 +165,7 @@ private:
     DeviceListModel m_devices;
     NoticeModel m_notices;
     StatusModel m_status;
+    std::unique_ptr<ChooserBridge> m_chooser;
     QHash<quint64, Intent> m_intents;
     QString m_owner, m_settingsRevision;
     int m_generation = 0;

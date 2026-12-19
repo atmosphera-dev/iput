@@ -43,11 +43,24 @@ endforeach()
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 
+set(app_dir "${PROJECT_SOURCE_DIR}/app")
+set(app_bridge "${app_dir}/bridge")
+add_library(iput-app-test-bridge STATIC
+    "${app_bridge}/app-session.cpp" "${app_bridge}/app-session.h"
+    "${app_bridge}/device-handle.cpp" "${app_bridge}/device-handle.h"
+    "${app_bridge}/browser-model.cpp" "${app_bridge}/browser-model.h"
+    "${app_bridge}/draft-bridge.cpp" "${app_bridge}/draft-bridge.h"
+    "${app_bridge}/chooser-bridge.cpp" "${app_bridge}/chooser-bridge.h"
+    "${app_bridge}/settings-bridge.cpp" "${app_bridge}/settings-bridge.h"
+    "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
+set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
+target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
+target_link_libraries(iput-app-test-bridge PUBLIC iput-client Qt6::Quick)
+
 if(DBUS_RUN_SESSION)
-    add_executable(tst_portal_chooser tst_portal_chooser.cpp ../app/portal-chooser.h ../app/portal-chooser.cpp)
+    add_executable(tst_portal_chooser tst_portal_chooser.cpp)
     set_target_properties(tst_portal_chooser PROPERTIES AUTOMOC ON)
-    target_include_directories(tst_portal_chooser PRIVATE "${PROJECT_SOURCE_DIR}/app")
-    target_link_libraries(tst_portal_chooser PRIVATE Qt6::DBus Qt6::Qml Qt6::Test)
+    target_link_libraries(tst_portal_chooser PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
     add_test(NAME iput-portal-chooser COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- $<TARGET_FILE:tst_portal_chooser>)
     set_tests_properties(iput-portal-chooser PROPERTIES TIMEOUT 30)
 endif()

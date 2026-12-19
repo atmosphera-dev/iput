@@ -7,13 +7,7 @@ using namespace Qt::StringLiterals;
 DeviceHandle::DeviceHandle(AppSession &session, const QString &path, quint64 incarnation)
     : QObject(&session), m_session(session), m_path(path), m_incarnation(incarnation),
       m_settings(session.connection(), path) {
-    connect(&m_settings, &IPut::Client::SettingsWriter::changed, this, [this] {
-        if (m_pendingSettings != m_settings.pending()) {
-            m_pendingSettings = m_settings.pending();
-            emit hasPendingSettingsChanged();
-        }
-        emit changed();
-    });
+    connect(&m_settings, &IPut::Client::SettingsWriter::changed, this, &DeviceHandle::changed);
     connect(&m_settings, &IPut::Client::SettingsWriter::notice, this,
             [this](const QString &message) { m_session.notify(u"Settings"_s, message); });
 }
@@ -24,7 +18,7 @@ void DeviceHandle::update(const QVariantMap &device, const QVariantMap &job) {
     m_device = device;
     m_job = job;
     m_battery = IPut::Client::decodeDeviceBattery(device);
-    m_furthestSetupStep = qMax(m_furthestSetupStep, setupStep());
+    m_setupProgress.observe(m_device.value("SetupStep").toInt());
     emit changed();
 }
 
@@ -167,31 +161,20 @@ void DeviceHandle::saveToLibrary(const QString &id, const QString &folder) {
                               u"Save to library"_s, m_path);
 }
 
-void DeviceHandle::rename(const QString &value) {
-    m_settings.enqueue({{u"name"_s, value}});
+IPut::Client::SettingsContext DeviceHandle::settingsContext() const {
+    return {m_session.generation(), m_incarnation, m_path, settingsReady()};
 }
-void DeviceHandle::setBodyColor(const QString &value) {
-    m_settings.enqueue({{u"bodyColor"_s, value}});
-}
-void DeviceHandle::setWheelColor(const QString &value) {
-    m_settings.enqueue({{u"wheelColor"_s, value}});
+
+void DeviceHandle::writeSettings(const QJsonObject &patch) {
+    if (settingsReady() && !patch.isEmpty())
+        m_settings.enqueue(patch);
 }
 void DeviceHandle::setAccent(const QString &value) {
-    m_settings.enqueue({{u"accent"_s, value}});
+    writeSettings(IPut::Client::accentPatch(value));
 }
 void DeviceHandle::setPlugAction(const QString &value) {
-    m_settings.enqueue({{u"plugAction"_s, value}});
+    writeSettings(IPut::Client::plugActionPatch(value));
 }
 void DeviceHandle::setVideoFraming(const QString &value) {
-    m_settings.enqueue({{u"videoFraming"_s, value}});
-}
-void DeviceHandle::setSetupStep(int step) {
-    m_settings.enqueue({{u"setupStep"_s, step}});
-}
-void DeviceHandle::setSetupStepWithName(int step, const QString &name) {
-    m_settings.enqueue({{u"setupStep"_s, step}, {u"name"_s, name}});
-}
-void DeviceHandle::finishSetup(const QString &name, const QString &plugAction) {
-    m_settings.enqueue(
-        {{u"name"_s, name}, {u"plugAction"_s, plugAction}, {u"setupCompleted"_s, true}});
+    writeSettings(IPut::Client::framingPatch(value));
 }

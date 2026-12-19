@@ -5,7 +5,6 @@
 #include <QDBusMessage>
 #include <QObject>
 #include <QVariantMap>
-#include <QtQmlIntegration>
 #include <memory>
 
 namespace iput::app {
@@ -16,9 +15,6 @@ QString parsePortalResponseUris(const QVariantMap &results);
 
 class PortalChooser : public QObject {
     Q_OBJECT
-    QML_ELEMENT
-    QML_SINGLETON
-    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
 
 public:
     explicit PortalChooser(QObject *parent = nullptr);
@@ -26,9 +22,9 @@ public:
     ~PortalChooser() override;
 
     bool busy() const { return bool(m_request); }
-    Q_INVOKABLE int chooseFolder(const QString &title);
-    Q_INVOKABLE int chooseImage(const QString &title);
-    Q_INVOKABLE void cancel(int requestId);
+    int chooseFolder(const QString &title);
+    int chooseImage(const QString &title);
+    void cancel(int requestId);
 
 signals:
     void busyChanged();

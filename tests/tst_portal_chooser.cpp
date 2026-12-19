@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "portal-chooser.h"
+#include "chooser-bridge.h"
+#include "fixture.h"
+#include "iput-dbus-contract.h"
+#include "settings-bridge.h"
 
 #include <QDBusContext>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QtTest>
 
 using namespace iput::app;
@@ -16,6 +22,10 @@ const auto legacyPath = desktop + u"/request/legacy/one"_s;
 
 QVariantMap result(const QStringList &uris) {
     return {{u"uris"_s, uris}};
+}
+
+QVariantMap localResult(const QString &path) {
+    return result({QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)});
 }
 } // namespace
 
@@ -37,6 +47,7 @@ public:
     QVariantMap options;
     QString parentWindow;
     QString title;
+    bool available = true;
 
     QString predictedPath() const {
         auto sender = call.service().mid(1);
@@ -61,6 +72,10 @@ public slots:
     QDBusObjectPath OpenFile(const QString &parent, const QString &caption,
                              const QVariantMap &args) {
         setDelayedReply(true);
+        if (!available) {
+            sendErrorReply(QDBusError::UnknownMethod, u"Fixture has no file chooser"_s);
+            return {};
+        }
         call = message();
         options = args;
         parentWindow = parent;
@@ -68,6 +83,54 @@ public slots:
         return {};
     }
 };
+
+namespace {
+class AppFixture {
+public:
+    AppFixture() {
+        qDBusRegisterMetaType<Rows>();
+        qDBusRegisterMetaType<QList<QDBusObjectPath>>();
+    }
+    ~AppFixture() {
+        server.unregisterService(iput::dbus::Service);
+        server.unregisterService(service);
+        server.unregisterObject(desktop, QDBusConnection::UnregisterTree);
+        QDBusConnection::disconnectFromBus(serverName);
+    }
+    bool start(const QString &state) {
+        if (!server.registerObject(desktop, &portal, QDBusConnection::ExportAllSlots) ||
+            !server.registerService(service) || !daemon.start(state) ||
+            !server.registerService(iput::dbus::Service))
+            return false;
+        connection.start();
+        return true;
+    }
+    QJsonArray folders() {
+        QString revision;
+        return QJsonDocument::fromJson(daemon.GetSettings(revision).toUtf8())
+            .object()
+            .value(u"libraryFolders"_s)
+            .toArray();
+    }
+    QJsonObject configuredFolder(const QString &path) {
+        for (const auto &value : folders())
+            if (value.toObject().value(u"path"_s).toString() == path)
+                return value.toObject();
+        return {};
+    }
+    const QString serverName = u"chooser-bridge-fixture"_s;
+    QDBusConnection server = QDBusConnection::connectToBus(QDBusConnection::SessionBus, serverName);
+    FakeService daemon{server};
+    MockPortal portal;
+    IPut::Client::ServiceConnection connection;
+    AppSession app{connection};
+};
+
+void folderModel(BrowserModel &model) {
+    model.setLibrary(true);
+    model.selectView(u"folders"_s);
+}
+} // namespace
 
 class PortalChooserTest : public QObject {
     Q_OBJECT
@@ -80,6 +143,11 @@ private slots:
     void cancellation_data();
     void cancellation();
     void unavailable();
+    void folderHandoffBeforeDeviceSwitch();
+    void folderContextLoss_data();
+    void folderContextLoss();
+    void coverContextAndNotices();
+    void settingsWriterReadback();
 };
 
 void PortalChooserTest::options() {
@@ -243,13 +311,264 @@ void PortalChooserTest::cancellation() {
 }
 
 void PortalChooserTest::unavailable() {
-    PortalChooser chooser;
+    // Exercise a real OpenFile error without activating the guest desktop portal.
+    auto server = QDBusConnection::sessionBus();
+    const auto client =
+        QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"chooser-client"_s);
+    MockPortal mock;
+    mock.available = false;
+    QVERIFY(server.registerObject(desktop, &mock, QDBusConnection::ExportAllSlots));
+    QVERIFY(server.registerService(service));
+    const auto cleanup = qScopeGuard([&] {
+        server.unregisterService(service);
+        server.unregisterObject(desktop);
+    });
+    PortalChooser chooser(client);
     QSignalSpy errors(&chooser, &PortalChooser::failed);
     const auto id = chooser.chooseFolder(u"Pick folder"_s);
     QTRY_COMPARE(errors.size(), 1);
     QCOMPARE(errors.at(0).at(0).toInt(), id);
     QVERIFY(errors.at(0).at(1).toString().contains(u"unavailable"_s));
     QVERIFY(!chooser.busy());
+}
+
+void PortalChooserTest::folderHandoffBeforeDeviceSwitch() {
+    AppFixture test;
+    QVERIFY(test.start(u"null"_s));
+    BrowserModel folders;
+    folderModel(folders);
+    QTRY_VERIFY(folders.loaded());
+    ChooserControl control, other;
+    control.setFolders(&folders);
+    other.setFolders(&folders);
+    other.setShown(true);
+    QVERIFY(!control.canChoose());
+    control.choose();
+    QVERIFY(!test.app.chooser()->busy());
+    control.setShown(true);
+    QCOMPARE(control.folderKind(), u"music"_s);
+    control.pickFolderKind(u"movies"_s);
+    QCOMPARE(control.folderKind(), u"music"_s);
+    control.pickFolderKind(u"music-videos"_s);
+    control.choose();
+    QVERIFY(control.pending());
+    QVERIFY(!other.canChoose());
+    other.choose();
+    other.cancel();
+    QVERIFY(control.pending());
+    control.pickFolderKind(u"all"_s);
+    QCOMPARE(control.folderKind(), u"music-videos"_s);
+    QTRY_COMPARE(test.portal.title, u"Add folder..."_s);
+
+    auto *chooser = test.app.chooser();
+    QSignalSpy switches(chooser, &ChooserBridge::deviceRequested);
+    // This is what the app's device switch does when it leaves the folder page.
+    connect(chooser, &ChooserBridge::deviceRequested, &control, [&] { control.setShown(false); });
+    chooser->requestDevice(u"first"_s);
+    chooser->requestDevice(u"last"_s);
+    QVERIFY(switches.isEmpty());
+    const auto chosen = u"/home/tester/iput/Fixture music videos"_s;
+    const auto path = test.portal.predictedPath();
+    QVERIFY(test.portal.reply(test.server, path));
+    QVERIFY(test.portal.respond(test.server, path, 0, localResult(chosen)));
+    QTRY_COMPARE(switches.size(), 1);
+    QCOMPARE(switches.first().first().toString(), u"last"_s);
+    QTRY_COMPARE(test.configuredFolder(chosen).value(u"kind"_s).toString(), u"music-videos"_s);
+    QVERIFY(!chooser->busy());
+    QVERIFY(!control.pending());
+}
+
+void PortalChooserTest::folderContextLoss_data() {
+    QTest::addColumn<QString>("loss");
+    for (const auto *event : {"hidden", "destroyed", "owner", "reconnect", "view", "cancel"})
+        QTest::newRow(event) << QString::fromLatin1(event);
+}
+
+void PortalChooserTest::folderContextLoss() {
+    QFETCH(QString, loss);
+    AppFixture test;
+    QVERIFY(test.start(u"null"_s));
+    BrowserModel folders;
+    folderModel(folders);
+    QTRY_VERIFY(folders.loaded());
+    auto control = std::make_unique<ChooserControl>();
+    control->setFolders(&folders);
+    control->setShown(true);
+    control->choose();
+    QTRY_VERIFY(!test.portal.title.isEmpty());
+    const auto request = test.portal.predictedPath();
+    MockRequest closing;
+    QVERIFY(test.server.registerObject(request, &closing, QDBusConnection::ExportAllSlots));
+    if (loss == u"hidden"_s)
+        control->setShown(false);
+    else if (loss == u"destroyed"_s)
+        control.reset();
+    else if (loss == u"owner"_s)
+        QVERIFY(test.server.unregisterService(iput::dbus::Service));
+    else if (loss == u"reconnect"_s)
+        test.app.reconnect();
+    else if (loss == u"view"_s)
+        folders.selectView(u"albums"_s);
+    else if (loss == u"cancel"_s) {
+        QVERIFY(test.portal.reply(test.server, request));
+        QVERIFY(test.portal.respond(test.server, request, 1));
+    }
+    QTRY_VERIFY(!test.app.chooser()->busy());
+    if (loss != u"cancel"_s)
+        QTRY_COMPARE(closing.closes, 1);
+    const auto stale = u"file:///home/tester/iput/stale-selection"_s;
+    if (loss != u"cancel"_s) {
+        QVERIFY(test.portal.reply(test.server, request));
+        QTRY_COMPARE(closing.closes, 2);
+    }
+    QCOMPARE(test.app.notices()->count(), 0);
+    if (loss == u"owner"_s) {
+        QVERIFY(!test.app.available());
+        QVERIFY(!control->canChoose());
+        QVERIFY(test.portal.respond(test.server, request, 0, result({stale})));
+        QVERIFY(test.folders().isEmpty());
+        return;
+    }
+
+    // A stale response while a different request is pending must not complete it.
+    folderModel(folders);
+    ChooserControl newer;
+    newer.setFolders(&folders);
+    newer.setShown(true);
+    QTRY_VERIFY(newer.canChoose());
+    const auto oldToken = test.portal.options.value(u"handle_token"_s);
+    newer.choose();
+    QTRY_VERIFY(test.portal.options.value(u"handle_token"_s) != oldToken);
+    QVERIFY(test.portal.respond(test.server, request, 0, result({stale})));
+    QVERIFY(test.portal.reply(test.server, test.portal.predictedPath()));
+    const auto chosen = u"/home/tester/iput/Fresh selection"_s;
+    QVERIFY(test.portal.respond(test.server, test.portal.predictedPath(), 0, localResult(chosen)));
+    QTRY_COMPARE(test.folders().size(), 1);
+    QCOMPARE(test.configuredFolder(chosen).value(u"kind"_s).toString(), u"music"_s);
+    QVERIFY(!test.app.chooser()->busy());
+    QCOMPARE(test.app.notices()->count(), 0);
+}
+
+void PortalChooserTest::coverContextAndNotices() {
+    AppFixture test;
+    QVERIFY(test.start(u"idle"_s));
+    QTRY_VERIFY(test.app.ready());
+    QTRY_VERIFY(test.app.selectedDevice({}));
+    BrowserModel staging;
+    staging.setDefaultDevice(test.app.selectedDevice({}));
+    staging.selectView(u"songs"_s);
+    QTRY_VERIFY(staging.loaded());
+    const auto &rows = staging.browser().rows();
+    const auto index =
+        std::find_if(rows.cbegin(), rows.cend(), [](const auto &row) { return row.canEdit; }) -
+        rows.cbegin();
+    QVERIFY(index < rows.size());
+    const auto id = rows.at(index).id;
+    auto *draft = staging.editDraft();
+    ChooserControl cover;
+    cover.setDraft(draft);
+    cover.setShown(true);
+    QVERIFY(!cover.canChoose());
+    staging.act(BrowserModel::Edit, int(index), id);
+    QVERIFY(draft->active());
+    QVERIFY(cover.canChoose());
+    cover.choose();
+    QTRY_COMPARE(test.portal.title, draft->chooseCoverLabel());
+    QCOMPARE(test.portal.options.value(u"directory"_s), QVariant(false));
+    const auto path = test.portal.predictedPath();
+    QVERIFY(test.portal.reply(test.server, path));
+    const auto local = u"/home/tester/iput/Test cover.png"_s;
+    QVERIFY(test.portal.respond(test.server, path, 0, localResult(local)));
+    QTRY_COMPARE(draft->cover(), QUrl::fromLocalFile(local));
+    QVERIFY(draft->dirty());
+
+    test.portal.title.clear();
+    cover.choose();
+    QTRY_VERIFY(!test.portal.title.isEmpty());
+    auto current = test.portal.predictedPath();
+    QVERIFY(test.portal.reply(test.server, current));
+    QVERIFY(test.portal.respond(test.server, current, 2));
+    QTRY_COMPARE(test.app.notices()->count(), 1);
+    const auto notices = test.app.notices();
+    QVERIFY(notices->data(notices->index(0), notices->roleNames().key("message"))
+                .toString()
+                .startsWith(draft->chooseCoverLabel()));
+    QCOMPARE(draft->cover(), QUrl::fromLocalFile(local));
+
+    test.portal.title.clear();
+    cover.choose();
+    QTRY_VERIFY(!test.portal.title.isEmpty());
+    current = test.portal.predictedPath();
+    MockRequest closing;
+    QVERIFY(test.server.registerObject(current, &closing, QDBusConnection::ExportAllSlots));
+    draft->cancel();
+    QTRY_COMPARE(closing.closes, 1);
+    QVERIFY(!cover.pending());
+    QVERIFY(test.portal.reply(test.server, current));
+    QVERIFY(test.portal.respond(test.server, current, 0, localResult(local)));
+    QTRY_COMPARE(closing.closes, 2);
+    QVERIFY(!draft->active());
+    QCOMPARE(test.app.notices()->count(), 1);
+}
+
+void PortalChooserTest::settingsWriterReadback() {
+    AppFixture test;
+    QVERIFY(test.start(u"wizard"_s));
+    auto *device = test.app.selectedDevice({});
+    QTRY_VERIFY((device = test.app.selectedDevice({})) && device->settingsReady());
+    BrowserModel folders;
+    folderModel(folders);
+    QTRY_VERIFY(folders.loaded());
+    SetupWizard setup;
+    setup.setDevice(device);
+    setup.setFolders(&folders);
+    SettingsPanel settings;
+    QCOMPARE(settings.device(), device);
+    setup.editName(u"  Setup name  "_s);
+    setup.advance();
+    QTRY_COMPARE(setup.step(), 1);
+    QTRY_VERIFY(!device->hasPendingSettings());
+    QCOMPARE(device->name(), u"Setup name"_s);
+    setup.skip();
+    QTRY_COMPARE(setup.step(), 2);
+    QTRY_VERIFY(setup.continueEnabled());
+    device->setPlugAction(u"sync-eject"_s);
+    QTRY_COMPARE(device->plugAction(), u"sync-eject"_s);
+    QCOMPARE(setup.plugAction(), u"open"_s);
+    QCOMPARE(setup.blockedPlugChoice(), ChoiceCatalog().plugActions().size() - 1);
+    setup.advance();
+    QTRY_VERIFY(!device->needsSetup());
+    QCOMPARE(device->plugAction(), u"open"_s);
+    QTRY_VERIFY(!device->hasPendingSettings());
+
+    settings.editName(u"Discarded"_s);
+    settings.selectDevice(nullptr);
+    settings.selectDevice(device);
+    settings.commitName();
+    QCOMPARE(settings.nameText(), u"Setup name"_s);
+    settings.editName(u" New name "_s);
+    settings.commitName();
+    ColorSelection color;
+    color.setDevice(device);
+    color.setEnabled(true);
+    color.setPart(u"wheel"_s);
+    QVERIFY(color.begin());
+    test.app.reconnect();
+    QVERIFY(!color.active());
+    color.apply(u"#eeeeee"_s);
+    QTRY_COMPARE(device->name(), u" New name "_s);
+    QVERIFY(device->wheelColor() != u"#eeeeee"_s);
+    color.setPart(u"body"_s);
+    QVERIFY(color.begin());
+    color.apply(u"#123456"_s);
+    device->setAccent(u"wheel"_s);
+    device->setVideoFraming(u"whole"_s);
+    test.app.setAppIconStyle(u"drawing"_s);
+    QTRY_COMPARE(device->bodyColor(), u"#123456"_s);
+    QTRY_COMPARE(device->accent(), u"wheel"_s);
+    QTRY_COMPARE(device->videoFraming(), u"whole"_s);
+    QTRY_COMPARE(test.app.appIconStyle(), u"drawing"_s);
+    QCOMPARE(test.app.notices()->count(), 0);
 }
 
 QTEST_GUILESS_MAIN(PortalChooserTest)

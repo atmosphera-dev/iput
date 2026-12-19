@@ -9,13 +9,14 @@ set_target_properties(iput-browser-policy-test PROPERTIES AUTOMOC ON)
 target_link_libraries(iput-browser-policy-test PRIVATE iput-client Qt6::Test)
 add_test(NAME iput-browser-policy COMMAND iput-browser-policy-test)
 
-set(app_bridge "${PROJECT_SOURCE_DIR}/app/bridge")
-add_executable(iput-app-status-test app-status-test.cpp
-    "${app_bridge}/app-session.cpp" "${app_bridge}/app-session.h"
-    "${app_bridge}/device-handle.cpp" "${app_bridge}/device-handle.h")
+add_executable(iput-setup-settings-test setup-settings-test.cpp)
+set_target_properties(iput-setup-settings-test PROPERTIES AUTOMOC ON)
+target_link_libraries(iput-setup-settings-test PRIVATE iput-client iput-daemon Qt6::Test)
+add_test(NAME iput-setup-settings COMMAND iput-setup-settings-test)
+
+add_executable(iput-app-status-test app-status-test.cpp)
 set_target_properties(iput-app-status-test PROPERTIES AUTOMOC ON)
-target_include_directories(iput-app-status-test PRIVATE "${app_bridge}")
-target_link_libraries(iput-app-status-test PRIVATE iput-client Qt6::Qml Qt6::Test)
+target_link_libraries(iput-app-status-test PRIVATE iput-app-test-bridge Qt6::Test)
 add_test(NAME iput-app-status COMMAND iput-app-status-test)
 
 add_executable(iput-client-jobs-test client-jobs-test.cpp)

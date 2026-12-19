@@ -9,8 +9,6 @@ import IPut.App
 OverlayDialog {
     id: editor
     required property EditDraft draft
-    property int coverRequest: 0
-    property int coverGeneration: 0
 
     title: draft.dialogTitle
     modal: true
@@ -28,10 +26,12 @@ OverlayDialog {
             }
         }
     }
-    onAboutToHide: {
-        if (coverRequest !== 0)
-            PortalChooser.cancel(coverRequest)
+    ChooserControl {
+        id: chooser
+        draft: editor.draft
+        shown: editor.visible
     }
+    onAboutToHide: chooser.cancel()
     onClosed: draft.cancel()
 
     component FieldLabel: Label {
@@ -161,11 +161,8 @@ OverlayDialog {
                 ActionButton {
                     Layout.alignment: Qt.AlignLeft
                     text: editor.draft.chooseCoverLabel
-                    enabled: editor.draft.active && !PortalChooser.busy
-                    onClicked: {
-                        editor.coverGeneration = AppSession.generation
-                        editor.coverRequest = PortalChooser.chooseImage(text)
-                    }
+                    enabled: chooser.canChoose
+                    onClicked: chooser.choose()
                 }
             }
         }
@@ -178,24 +175,4 @@ OverlayDialog {
         onAccepted: editor.draft.submit()
     }
 
-    Connections {
-        target: PortalChooser
-        function onImageChosen(requestId: int, path: string) {
-            if (requestId !== editor.coverRequest)
-                return
-            editor.coverRequest = 0
-            if (editor.visible && editor.draft.active && editor.coverGeneration === AppSession.generation)
-                editor.draft.chooseCover(path)
-        }
-        function onFailed(requestId: int, message: string) {
-            if (requestId === editor.coverRequest) {
-                editor.coverRequest = 0
-                AppSession.notify(editor.draft.chooseCoverLabel || "Choose cover image", message)
-            }
-        }
-        function onCancelled(requestId: int) {
-            if (requestId === editor.coverRequest)
-                editor.coverRequest = 0
-        }
-    }
 }

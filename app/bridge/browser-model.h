@@ -143,6 +143,7 @@ public:
     void setDestinations(BrowserModel *destinations);
     void setLibrary(bool library);
     bool library() const { return m_library; }
+    bool isFolderSource() const;
     QString view() const { return m_browser.view(); }
     bool ready() const { return m_browser.ready(); }
     bool loaded() const { return m_browser.state() == IPut::Client::Browser::State::Ready; }
@@ -161,7 +162,7 @@ public:
     EditDraft *editDraft() { return &m_edit; }
     SaveDraft *saveDraft() { return &m_save; }
 
-    Q_INVOKABLE void pickTarget(const QString &path);
+    Q_INVOKABLE void pickTargetChoice(int index);
     Q_INVOKABLE void selectView(const QString &view);
     Q_INVOKABLE void reload();
     Q_INVOKABLE void back();
@@ -174,7 +175,7 @@ public:
     Q_INVOKABLE void dismissUndo();
     Q_INVOKABLE void cleanUpAll();
     Q_INVOKABLE void cleanUpCategory();
-    Q_INVOKABLE void addFolder(const QString &path, const QString &kind);
+    void addFolder(const QString &path, const QString &kind);
     Q_INVOKABLE void removeFolder(const QString &path);
     Q_INVOKABLE void changeVideoKind(const QString &path, const QString &kind);
 
@@ -188,6 +189,7 @@ signals:
     void rowsReplaced();
 
 private:
+    void pickTarget(const QString &path);
     void syncDevice();
     void updateActions();
     IPut::Client::RowActions describe(const IPut::Client::Item &row) const;

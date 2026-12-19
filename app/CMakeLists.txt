@@ -36,6 +36,7 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     SOURCES app-icon.h app-icon.cpp portal-chooser.h portal-chooser.cpp
             bridge/app-session.h bridge/app-session.cpp bridge/device-handle.h bridge/device-handle.cpp
             bridge/browser-model.h bridge/browser-model.cpp bridge/draft-bridge.h bridge/draft-bridge.cpp
+            bridge/chooser-bridge.h bridge/chooser-bridge.cpp bridge/settings-bridge.h bridge/settings-bridge.cpp
             preview/media-preview-player.h preview/media-preview-player.cpp
             preview/video-surface.h preview/video-surface.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")

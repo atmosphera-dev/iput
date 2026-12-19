@@ -3,6 +3,7 @@
 
 #include "client-types.h"
 #include "settings-writer.h"
+#include "setup.h"
 
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -50,8 +51,6 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(QString, fixAllLabel)
     IPUT_DEVICE_ROLE(int, needsInfoCount)
     IPUT_DEVICE_ROLE(bool, needsSetup)
-    IPUT_DEVICE_ROLE(int, setupStep)
-    IPUT_DEVICE_ROLE(int, furthestSetupStep)
     IPUT_DEVICE_ROLE(QString, bodyColor)
     IPUT_DEVICE_ROLE(QString, wheelColor)
     IPUT_DEVICE_ROLE(QString, accentColor)
@@ -68,7 +67,6 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(bool, settingsReady)
     IPUT_DEVICE_ROLE(QString, settingsError)
 #undef IPUT_DEVICE_ROLE
-    Q_PROPERTY(bool hasPendingSettings READ hasPendingSettings NOTIFY hasPendingSettingsChanged)
 
 public:
     DeviceHandle(AppSession &session, const QString &path, quint64 incarnation);
@@ -93,7 +91,8 @@ public:
     bool settingsReady() const { return ready() && m_settings.ready(); }
     bool hasPendingSettings() const { return m_settings.pending(); }
     QString settingsError() const { return m_settings.error(); }
-    int furthestSetupStep() const { return m_furthestSetupStep; }
+    const IPut::Client::SetupProgress &setupProgress() const { return m_setupProgress; }
+    IPut::Client::SettingsContext settingsContext() const;
     QVariantMap appearanceLabels() const { return m_device.value("AppearanceLabels").toMap(); }
     QString suggestedName() const { return string("SuggestedName", name()); }
     QString connectionState() const { return string("State", QStringLiteral("disconnected")); }
@@ -134,7 +133,6 @@ public:
     double conversionProgress() const {
         return m_device.value("ConversionProgress", -1.0).toDouble();
     }
-    int setupStep() const { return m_device.value("SetupStep").toInt(); }
     int needsInfoCount() const { return m_device.value("NeedsInfoCount").toInt(); }
     bool needsSetup() const { return m_device.value("NeedsSetup").toBool(); }
     bool canSync() const { return m_device.value("CanSync").toBool(); }
@@ -155,19 +153,13 @@ public:
     void editItem(const QString &id, const QVariantMap &changes, const QString &label);
     void saveToLibrary(const QString &id, const QString &folder);
 
-    Q_INVOKABLE void rename(const QString &value);
-    Q_INVOKABLE void setBodyColor(const QString &value);
-    Q_INVOKABLE void setWheelColor(const QString &value);
+    void writeSettings(const QJsonObject &patch);
     Q_INVOKABLE void setAccent(const QString &value);
     Q_INVOKABLE void setPlugAction(const QString &value);
     Q_INVOKABLE void setVideoFraming(const QString &value);
-    Q_INVOKABLE void setSetupStep(int step);
-    Q_INVOKABLE void setSetupStepWithName(int step, const QString &name);
-    Q_INVOKABLE void finishSetup(const QString &name, const QString &plugAction);
 
 signals:
     void changed();
-    void hasPendingSettingsChanged();
 
 private:
     QString string(const QString &key, const QString &fallback = {}) const;
@@ -177,6 +169,6 @@ private:
     IPut::Client::SettingsWriter m_settings;
     QVariantMap m_device, m_job;
     IPut::Client::DeviceBattery m_battery;
-    int m_furthestSetupStep = 0;
-    bool m_current = true, m_pendingSettings = false;
+    IPut::Client::SetupProgress m_setupProgress;
+    bool m_current = true;
 };

@@ -10,4 +10,9 @@ foreach(path IN LISTS qml_files)
     if(contents MATCHES "(property[ \t]+|:[ \t]*)(App\\.)?(Device|Job)([ \t:{\r\n]|$)")
         message(FATAL_ERROR "${path}: QML must not use a retired proxy type (${CMAKE_MATCH_0})")
     endif()
+    # Async context belongs in the bridge: generation, pendingRequest,
+    # requestToken, and owner === / owner !== comparisons.
+    if(contents MATCHES "[Gg]eneration|pendingRequest|requestToken|owner[ \t\r\n]*(!==|===)")
+        message(FATAL_ERROR "${path}: QML must not correlate requests or sessions (${CMAKE_MATCH_0})")
+    endif()
 endforeach()

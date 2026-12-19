@@ -10,7 +10,7 @@ enum RowRole { RowInfo = Qt::UserRole + 1, Actions };
 }
 
 BrowserModel::BrowserModel(QObject *parent)
-    : QAbstractListModel(parent), m_session(*AppSession::create(nullptr, nullptr)),
+    : QAbstractListModel(parent), m_session(AppSession::current()),
       m_browser(m_session.connection()), m_edit(*this), m_save(*this) {
     connect(&m_session, &AppSession::changed, this, &BrowserModel::syncDevice);
     connect(&m_session, &AppSession::generationChanged, this, &BrowserModel::syncDevice);
@@ -91,6 +91,11 @@ void BrowserModel::setLibrary(bool library) {
 void BrowserModel::pickTarget(const QString &path) {
     m_pickedTarget = path;
     syncDevice();
+}
+
+void BrowserModel::pickTargetChoice(int index) {
+    if (const auto path = m_session.devices()->choicePath(index); !path.isEmpty())
+        pickTarget(path);
 }
 
 void BrowserModel::syncDevice() {
@@ -257,8 +262,13 @@ void BrowserModel::cleanUpCategory() {
         m_device->cleanUp(intent->scope, intent->ids, intent->label);
 }
 
+bool BrowserModel::isFolderSource() const {
+    return library() && view() == u"folders"_s;
+}
+
 void BrowserModel::addFolder(const QString &path, const QString &kind) {
-    m_session.addFolder(path, kind);
+    if (isFolderSource() && ready() && choiceIndex(ChoiceKind::Folder, kind) >= 0)
+        m_session.addFolder(path, kind);
 }
 
 void BrowserModel::removeFolder(const QString &path) {
@@ -267,6 +277,6 @@ void BrowserModel::removeFolder(const QString &path) {
 }
 
 void BrowserModel::changeVideoKind(const QString &path, const QString &kind) {
-    if (containsFolder(m_browser.rows(), path))
+    if (choiceIndex(ChoiceKind::Folder, kind) >= 0 && containsFolder(m_browser.rows(), path))
         m_session.changeFolderKind(path, kind);
 }

@@ -46,7 +46,7 @@ public:
     Q_INVOKABLE void setArtist(const QString &artist);
     Q_INVOKABLE void setAlbum(const QString &album);
     Q_INVOKABLE void setTrackNumber(int number);
-    Q_INVOKABLE void chooseCover(const QString &path);
+    void chooseCover(const QString &path);
     Q_INVOKABLE void submit();
     Q_INVOKABLE void cancel();
 

@@ -12,7 +12,7 @@ RowLayout {
     uniformCellSizes: true
 
     Repeater {
-        model: Theme.videoFramingChoices
+        model: ChoiceCatalog.framing
         delegate: ActionButton {
             id: frame
             required property var modelData

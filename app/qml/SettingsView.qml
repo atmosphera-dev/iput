@@ -8,15 +8,15 @@ import IPut.App
 
 ColumnLayout {
     id: screen
-    required property var devices
     required property BrowserModel folders
     required property AppIcon appIcon
-    property string sectionPath: devices[0] ?? ""
-    readonly property DeviceHandle device: devices.includes(sectionPath) ? AppSession.deviceAt(sectionPath) : null
+    readonly property DeviceHandle device: settings.device
     readonly property color bodyColor: device && device.bodyColor ? device.bodyColor : Theme.sky
     readonly property color wheelColor: device && device.wheelColor ? device.wheelColor : Theme.wheel
     readonly property color accent: device && device.accentColor ? device.accentColor : bodyColor
     spacing: Theme.zero
+
+    SettingsPanel { id: settings }
 
     Rectangle {
         Layout.fillWidth: true
@@ -53,12 +53,11 @@ ColumnLayout {
         spacing: Theme.gap
         Text { text: "App icon"; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize; font.bold: true }
         Repeater {
-            model: [{ key: "plastic", label: "Plastic" }, { key: "neon", label: "Neon" },
-                    { key: "drawing", label: "Drawing" }]
+            model: ChoiceCatalog.appIcons
             delegate: ActionButton {
                 id: choice
                 required property var modelData
-                text: modelData.label
+                text: modelData.name
                 checkable: false
                 checked: AppSession.appIconStyle === modelData.key
                 enabled: AppSession.appSettingsReady
@@ -93,7 +92,7 @@ ColumnLayout {
         component Section: TabButton {
             id: section
             property DeviceHandle sourceDevice: null
-            property bool selected: (sourceDevice?.objectPath ?? "") === (screen.device?.objectPath ?? "")
+            property bool selected: sourceDevice === screen.device
             checkable: false
             padding: Theme.rowPadding
             topPadding: Theme.headerPadding
@@ -130,17 +129,17 @@ ColumnLayout {
                     visible: section.selected
                 }
             }
-            onClicked: screen.sectionPath = sourceDevice?.objectPath ?? ""
+            onClicked: settings.selectDevice(sourceDevice)
             Keys.onReturnPressed: section.click()
             Keys.onEnterPressed: section.click()
         }
         Section { text: "Library folders" }
         Repeater {
-            model: screen.devices
+            model: AppSession.devices
             Section {
                 id: tab
-                required property string modelData
-                sourceDevice: AppSession.deviceAt(modelData)
+                required property DeviceHandle handle
+                sourceDevice: handle
                 enabled: sourceDevice?.ready ?? false
                 text: sourceDevice?.name ?? ""
             }
@@ -187,31 +186,13 @@ ColumnLayout {
                     label: "Name"
                     controls: AppTextField {
                         id: nameField
-                        readonly property DeviceHandle device: screen.device
-                        property DeviceHandle editDevice: null
-                        property string draft: ""
-                        readonly property string committedName: device?.name ?? ""
                         Layout.preferredWidth: Theme.nameWidth
-                        enabled: device?.settingsReady ?? false
-                        text: editDevice ? draft : committedName
+                        enabled: screen.device?.settingsReady ?? false
+                        text: settings.nameText
                         Accessible.name: "Name"
-                        function resetEdit() {
-                            editDevice = null
-                            draft = ""
-                        }
-                        onDeviceChanged: resetEdit()
-                        onTextEdited: {
-                            draft = text
-                            editDevice = device
-                        }
-                        onEditingFinished: {
-                            const value = text
-                            const target = editDevice === device ? editDevice : null
-                            resetEdit()
-                            if (target && value !== committedName)
-                                target.rename(value)
-                        }
-                        Keys.onEscapePressed: resetEdit()
+                        onTextEdited: settings.editName(text)
+                        onEditingFinished: settings.commitName()
+                        Keys.onEscapePressed: settings.discardName()
                     }
                 }
                 FormRow {
@@ -222,7 +203,6 @@ ColumnLayout {
                         device: screen.device
                         part: "body"; title: screen.device?.appearanceLabels.body ?? ""; defaultName: "iPut Sky"
                         defaultColor: Theme.sky; value: screen.bodyColor
-                         onPicked: hex => screen.device?.setBodyColor(hex)
                     }
                 }
                 FormRow {
@@ -233,7 +213,6 @@ ColumnLayout {
                         device: screen.device
                         part: "wheel"; title: screen.device?.appearanceLabels.wheel ?? ""; defaultName: "iPut White"
                         defaultColor: Theme.wheel; value: screen.wheelColor
-                         onPicked: hex => screen.device?.setWheelColor(hex)
                     }
                 }
                 FormRow {
@@ -308,9 +287,8 @@ ColumnLayout {
                     showKindBadge: false
                     actions: [
                         FolderKindPicker {
-                            id: kind
                             committedKind: folder.entry.folderKind
-                            onActivated: index => screen.folders.changeVideoKind(folder.entry.id, kind.videoKind(index))
+                            onPicked: value => screen.folders.changeVideoKind(folder.entry.id, value)
                         },
                         ActionButton { text: "Remove"; quiet: true; onClicked: screen.folders.removeFolder(folder.entry.id) }
                     ]

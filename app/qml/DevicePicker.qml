@@ -8,16 +8,11 @@ import IPut.App
 ColumnLayout {
     id: picker
     required property DeviceHandle selectedDevice
-    required property var devices
-    signal picked(string path)
+    required property DeviceListModel devices
+    signal picked(int index)
     Layout.maximumWidth: Theme.pickerMaxWidth
     Layout.preferredWidth: Math.min(implicitWidth, Theme.pickerMaxWidth)
     spacing: Theme.smallGap
-
-    readonly property var choices: devices.map(path => {
-        const device = AppSession.deviceAt(path)
-        return { label: device?.name ?? "", enabled: device?.ready ?? false }
-    })
 
     Text {
         Layout.alignment: Qt.AlignLeft
@@ -27,7 +22,7 @@ ColumnLayout {
         font.pixelSize: Theme.labelSize
     }
     ActionButton {
-        id: trigger
+        id: pickButton
         Layout.fillWidth: true
         large: true
         rightPadding: Theme.zero
@@ -46,11 +41,11 @@ ColumnLayout {
             Text {
                 Layout.fillWidth: true
                 Layout.minimumWidth: Theme.zero
-                text: trigger.text
+                text: pickButton.text
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: Theme.ink
-                font: trigger.font
+                font: pickButton.font
             }
             Item {
                 Layout.minimumWidth: height
@@ -71,9 +66,9 @@ ColumnLayout {
     }
     ChoicePopup {
         id: choicesPopup
-        trigger: trigger
-        options: picker.choices
-        currentIndex: picker.devices.indexOf(picker.selectedDevice?.objectPath ?? "")
-        onActivated: index => picker.picked(picker.devices[index])
+        trigger: pickButton
+        options: picker.devices.choices
+        currentIndex: options.length ? picker.devices.choiceIndex(picker.selectedDevice?.objectPath ?? "") : -1
+        onActivated: index => picker.picked(index)
     }
 }

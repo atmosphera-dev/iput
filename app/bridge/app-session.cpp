@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app-session.h"
+#include "chooser-bridge.h"
 
 #include <QQmlEngine>
 #include <QTimer>
@@ -113,6 +114,21 @@ QStringList DeviceListModel::paths() const {
     return paths;
 }
 
+QVariantList DeviceListModel::choices() const {
+    QVariantList options;
+    for (const auto &device : m_choices)
+        options.append(QVariantMap{{u"label"_s, device.label}, {u"enabled"_s, device.enabled}});
+    return options;
+}
+
+int DeviceListModel::choiceIndex(const QString &path) const {
+    return deviceChoiceIndex(m_choices, path);
+}
+
+QString DeviceListModel::choicePath(int index) const {
+    return deviceChoicePath(m_choices, index);
+}
+
 DeviceHandle *DeviceListModel::deviceAt(const QString &path) const {
     for (auto *device : m_handles)
         if (device->objectPath() == path)
@@ -135,6 +151,7 @@ DeviceHandle *DeviceListModel::firstProgressDevice() const {
 }
 
 void DeviceListModel::update(const Snapshot &snapshot, bool reset) {
+    const auto order = stableDeviceOrder(reset ? QStringList() : paths(), snapshot.devices.keys());
     bool pathsChanged = false;
     for (int row = rowCount() - 1; row >= 0; --row) {
         auto *device = m_handles.at(row);
@@ -147,13 +164,14 @@ void DeviceListModel::update(const Snapshot &snapshot, bool reset) {
         endRemoveRows();
         pathsChanged = true;
     }
-    for (auto it = snapshot.devices.cbegin(); it != snapshot.devices.cend(); ++it) {
-        const auto job = snapshot.jobs.value(it->value("ActiveJob").toString());
-        if (auto *device = deviceAt(it.key())) {
-            device->update(it.value(), job);
+    for (const auto &path : order) {
+        const auto &values = snapshot.devices[path];
+        const auto job = snapshot.jobs.value(values.value("ActiveJob").toString());
+        if (auto *device = deviceAt(path)) {
+            device->update(values, job);
         } else {
-            device = new DeviceHandle(m_session, it.key(), ++m_nextIncarnation);
-            device->update(it.value(), job);
+            device = new DeviceHandle(m_session, path, ++m_nextIncarnation);
+            device->update(values, job);
             const auto row = rowCount();
             beginInsertRows({}, row, row);
             m_handles.append(device);
@@ -163,6 +181,13 @@ void DeviceListModel::update(const Snapshot &snapshot, bool reset) {
     }
     if (pathsChanged)
         emit changed();
+    QList<DeviceChoice> options;
+    for (const auto *device : m_handles)
+        options.append({device->objectPath(), device->name(), device->ready()});
+    if (m_choices != options) {
+        m_choices = std::move(options);
+        emit choicesChanged();
+    }
 }
 
 StatusModel::StatusModel(AppSession &session) : m_session(session) {
@@ -216,8 +241,9 @@ QString StatusModel::backupHint() const {
                                               : QString();
 }
 
-AppSession::AppSession(ServiceConnection &service)
-    : m_service(service), m_rootSettings(service), m_devices(*this), m_status(*this) {
+AppSession::AppSession(ServiceConnection &service, QDBusConnection portalBus)
+    : m_service(service), m_rootSettings(service), m_devices(*this), m_status(*this),
+      m_chooser(std::make_unique<ChooserBridge>(*this, std::move(portalBus))) {
     Q_ASSERT(!instance);
     instance = this;
     connect(&service, &ServiceConnection::changed, this, &AppSession::update);
@@ -239,6 +265,11 @@ AppSession *AppSession::create(QQmlEngine *, QJSEngine *) {
     Q_ASSERT(instance);
     QQmlEngine::setObjectOwnership(instance, QQmlEngine::CppOwnership);
     return instance;
+}
+
+AppSession &AppSession::current() {
+    Q_ASSERT(instance);
+    return *instance;
 }
 
 bool AppSession::ready() const {
@@ -303,8 +334,8 @@ void AppSession::reconnect() {
 }
 
 void AppSession::setAppIconStyle(const QString &style) {
-    if (appSettingsReady())
-        m_rootSettings.enqueue({{u"appIconStyle"_s, style}});
+    if (const auto patch = appIconPatch(style); appSettingsReady() && !patch.isEmpty())
+        m_rootSettings.enqueue(patch);
 }
 
 void AppSession::notify(const QString &label, const QString &message) {

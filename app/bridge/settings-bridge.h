@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "app-session.h"
+#include "browser-model.h"
+
+#include <QColor>
+
+class ChoiceCatalog : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(QStringList folderLabels READ folderLabels CONSTANT)
+    Q_PROPERTY(QVariantList accents READ accents CONSTANT)
+    Q_PROPERTY(QVariantList appIcons READ appIcons CONSTANT)
+    Q_PROPERTY(QVariantList plugActions READ plugActions CONSTANT)
+    Q_PROPERTY(QVariantList framing READ framing CONSTANT)
+    Q_PROPERTY(QVariantList mediaTabs READ mediaTabs CONSTANT)
+
+public:
+    using QObject::QObject;
+    QStringList folderLabels() const;
+    QVariantList accents() const;
+    QVariantList appIcons() const;
+    QVariantList plugActions() const;
+    QVariantList framing() const;
+    QVariantList mediaTabs() const;
+    Q_INVOKABLE int folderIndex(const QString &key) const;
+    Q_INVOKABLE QString folderKey(int index) const;
+};
+
+class SettingsPanel : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(DeviceHandle *device READ device NOTIFY deviceChanged)
+    Q_PROPERTY(QString nameText READ nameText NOTIFY changed)
+
+public:
+    explicit SettingsPanel(QObject *parent = nullptr);
+    DeviceHandle *device() const { return m_device; }
+    QString nameText() const;
+    Q_INVOKABLE void selectDevice(DeviceHandle *device);
+    Q_INVOKABLE void editName(const QString &text);
+    Q_INVOKABLE void commitName();
+    Q_INVOKABLE void discardName();
+
+signals:
+    void changed();
+    void deviceChanged();
+
+private:
+    void syncTarget();
+    void syncDraft();
+    AppSession &m_session;
+    QPointer<DeviceHandle> m_device;
+    IPut::Client::RenameDraft m_rename;
+    QString m_selection;
+    bool m_explicitSelection = false;
+};
+
+class ColorSelection : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(DeviceHandle *device READ device WRITE setDevice NOTIFY changed)
+    Q_PROPERTY(QString part READ part WRITE setPart NOTIFY changed)
+    Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
+    Q_PROPERTY(bool active READ active NOTIFY changed)
+
+public:
+    explicit ColorSelection(QObject *parent = nullptr);
+    DeviceHandle *device() const { return m_device; }
+    QString part() const { return m_part; }
+    bool enabled() const { return m_enabled; }
+    bool active() const { return m_draft.active(); }
+    void setDevice(DeviceHandle *device);
+    void setPart(const QString &part);
+    void setEnabled(bool enabled);
+    Q_INVOKABLE bool begin();
+    Q_INVOKABLE void pick(const QString &hex);
+    Q_INVOKABLE void apply(const QString &hex);
+    Q_INVOKABLE void discard();
+
+signals:
+    void changed();
+
+private:
+    IPut::Client::SettingsContext context() const;
+    void revalidate();
+    QPointer<DeviceHandle> m_device;
+    QString m_part;
+    IPut::Client::ColorDraft m_draft;
+    bool m_enabled = false;
+};
+
+class SetupWizard : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(DeviceHandle *device READ device WRITE setDevice NOTIFY changed)
+    Q_PROPERTY(BrowserModel *folders READ folders WRITE setFolders NOTIFY changed)
+    Q_PROPERTY(int step READ step NOTIFY changed)
+    Q_PROPERTY(QString name READ name NOTIFY changed)
+    Q_PROPERTY(QString nameText READ nameText NOTIFY changed)
+    Q_PROPERTY(QString plugAction READ plugAction NOTIFY changed)
+    Q_PROPERTY(QString plugActionLabel READ plugActionLabel NOTIFY changed)
+    Q_PROPERTY(QString framingLabel READ framingLabel NOTIFY changed)
+    Q_PROPERTY(int blockedPlugChoice READ blockedPlugChoice NOTIFY changed)
+    Q_PROPERTY(QVariantList reachableTabs READ reachableTabs NOTIFY changed)
+    Q_PROPERTY(bool backEnabled READ backEnabled NOTIFY changed)
+    Q_PROPERTY(bool skipEnabled READ skipEnabled NOTIFY changed)
+    Q_PROPERTY(bool continueEnabled READ continueEnabled NOTIFY changed)
+
+public:
+    explicit SetupWizard(QObject *parent = nullptr);
+    DeviceHandle *device() const { return m_device; }
+    BrowserModel *folders() const { return m_folders; }
+    void setDevice(DeviceHandle *device);
+    void setFolders(BrowserModel *folders);
+    int step() const { return m_setup.step(); }
+    QString name() const { return m_setup.name(); }
+    QString nameText() const { return m_setup.nameText(); }
+    QString plugAction() const { return m_setup.plugAction(); }
+    QString plugActionLabel() const;
+    QString framingLabel() const;
+    int blockedPlugChoice() const;
+    QVariantList reachableTabs() const;
+    bool backEnabled() const { return m_setup.backEnabled(); }
+    bool skipEnabled() const { return m_setup.skipEnabled(); }
+    bool continueEnabled() const { return m_setup.continueEnabled(); }
+    Q_INVOKABLE QString colorName(const QString &part, const QColor &color,
+                                  const QColor &defaultColor, const QVariantList &palette) const;
+    Q_INVOKABLE void editName(const QString &text);
+    Q_INVOKABLE void finishNameEditing();
+    Q_INVOKABLE void pickPlugAction(const QString &key);
+    Q_INVOKABLE void selectTab(int index);
+    Q_INVOKABLE void back();
+    Q_INVOKABLE void skip();
+    Q_INVOKABLE void advance();
+
+signals:
+    void changed();
+
+private:
+    void sync();
+    void apply(const QJsonObject &patch);
+    AppSession &m_session;
+    QPointer<DeviceHandle> m_device;
+    QPointer<BrowserModel> m_folders;
+    IPut::Client::SetupDraft m_setup;
+};

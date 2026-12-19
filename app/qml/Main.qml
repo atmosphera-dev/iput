@@ -43,7 +43,6 @@ ApplicationWindow {
 
     property int page: 0
     property string selectedGuid: ""
-    property string pendingDeviceGuid: ""
     readonly property var devices: AppSession.devices.paths
     readonly property DeviceHandle selectedDevice: {
         const paths = AppSession.devices.paths
@@ -63,26 +62,14 @@ ApplicationWindow {
     footer: BackgroundProgressStrip { status: AppSession.status }
 
     function showDevice(guid: string) {
-        if (PortalChooser.busy) {
-            pendingDeviceGuid = guid
-            return
-        }
-        pendingDeviceGuid = ""
-        selectedGuid = guid
-        page = 0
-    }
-
-    function resumeDeviceRequest() {
-        if (pendingDeviceGuid !== "" && !PortalChooser.busy)
-            showDevice(pendingDeviceGuid)
+        AppSession.chooser.requestDevice(guid)
     }
 
     Connections {
-        target: PortalChooser
-        function onBusyChanged() {
-            // The chooser signals busy=false just before it delivers the folder.
-            if (!PortalChooser.busy)
-                Qt.callLater(window.resumeDeviceRequest)
+        target: AppSession.chooser
+        function onDeviceRequested(guid: string) {
+            window.selectedGuid = guid
+            window.page = 0
         }
     }
 
@@ -145,15 +132,13 @@ ApplicationWindow {
                 }
                 LibraryView {
                     id: libraryScreen
-                    devices: window.devices
                     defaultDevice: window.selectedDevice
                     folders: folderItems
                     preview: mediaPreview
                 }
-                SettingsView {
-                    id: settingsScreen
-                    devices: window.devices
-                    folders: folderItems
+                    SettingsView {
+                        id: settingsScreen
+                        folders: folderItems
                     appIcon: icons
                 }
             }

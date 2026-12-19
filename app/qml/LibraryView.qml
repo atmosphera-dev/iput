@@ -8,7 +8,6 @@ import IPut.App
 ColumnLayout {
     id: screen
     required property MediaPreviewPlayer preview
-    required property var devices
     required property DeviceHandle defaultDevice
     required property BrowserModel folders
     readonly property DeviceHandle targetDevice: libraryItems.device
@@ -55,8 +54,8 @@ ColumnLayout {
                     visible: screen.targetDevice !== null
                     Layout.alignment: Qt.AlignVCenter
                     selectedDevice: screen.targetDevice
-                    devices: screen.devices
-                    onPicked: path => libraryItems.pickTarget(path)
+                    devices: AppSession.devices
+                    onPicked: index => libraryItems.pickTargetChoice(index)
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
