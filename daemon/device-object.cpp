@@ -211,6 +211,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
         clearBattery();
         m_live = std::make_shared<std::atomic_bool>(true);
         m_ready = false;
+        m_mountedIdentity = false;
         m_ejected = false;
         m_waitForSeat = true;
         m_seatReady = false;
@@ -230,6 +231,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
     if (hadMount && disk.mounts.value(disk.filesystem).isEmpty() && m_ready &&
         m_state != DeviceState::Ejecting && !m_ejected) {
         m_ready = false;
+        m_mountedIdentity = false;
         m_waitForSeat = true;
         m_seatReady = false;
         changeState(DeviceEvent::Attach);
@@ -248,6 +250,7 @@ void DeviceObject::detach(const QString &objectPath) {
     m_stagingStamp
         .clear(); // Offline target state comes from the last-sync record, not the connected plan.
     m_ready = m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
+    m_mountedIdentity = false;
     publish({{u"HasInitialBackup"_s, false}});
     changeState(DeviceEvent::Detach);
 }
@@ -313,6 +316,8 @@ void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
 
 void DeviceObject::updateProgress(const Progress &progress) {
     m_progress = progress;
+    if (!progress.observedProperties.isEmpty())
+        publish(progress.observedProperties);
     const bool conversionChanged = m_converting != progress.converting;
     m_converting = progress.converting;
     m_conversionProgress = progress.conversion;
@@ -583,7 +588,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             out.result = result;
     }
     if (current && !out.result.ok() && out.result.code != u"Cancelled"_s &&
-        (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore)) {
+        (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore) &&
+        out.result.code != u"ImportSkipped"_s) {
         auto problems = out.properties.value(u"Problems"_s).value<Rows>();
         const auto code = out.result.code;
         problems.append({{u"code"_s, code},
@@ -596,12 +602,14 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         // PowerOff normally removes objects before its method reply is delivered.
         changeState(DeviceEvent::PoweredOff);
     } else if (current && op == Operation::Prepare) {
+        m_mountedIdentity = out.mountedIdentity;
         m_ready = out.result.ok() || (out.hasPlan && out.result.code == u"NeedsInitialBackup"_s);
         m_waitForSeat = !out.active && out.result.code != u"Cancelled"_s;
         m_seatReady = out.active;
         changeState(out.result.ok() ? DeviceEvent::Prepared : DeviceEvent::Fail);
     } else if (current && op == Operation::Eject) {
         m_ready = false;
+        m_mountedIdentity = false;
         m_ejected = out.result.ok();
         if (m_ejected)
             clearBattery();
@@ -614,7 +622,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
                                                           : DeviceEvent::Fail);
     }
     m_callbacks.finishJob(object, out.result);
-    if (current && out.result.ok() && op == Operation::Prepare)
+    if (current && out.result.ok() && op == Operation::Prepare && !out.explicitPrepare)
         syncAndEjectAfterPrepare(out);
     else if (current && out.result.ok() && automaticEject && !m_ejectQueued)
         job(Operation::Eject);
@@ -718,10 +726,8 @@ QDBusObjectPath DeviceObject::Stage(const QStringList &ids) {
 
 QDBusObjectPath DeviceObject::StagePaths(const QStringList &paths) {
     m_callbacks.activity();
-    if (m_callbacks.refreshLibrary)
-        m_callbacks.refreshLibrary();
-    if (!m_callbacks.indexedPaths(paths)) {
-        sendError({u"InvalidArgument"_s, u"Paths must be indexed in a library folder"_s});
+    if (!validStagePaths(paths)) {
+        sendError({u"InvalidArgument"_s, u"Select one or more absolute local paths"_s});
         return noObject();
     }
     return job(Operation::StagePaths, paths);
@@ -798,6 +804,21 @@ QDBusObjectPath DeviceObject::Backup() {
         !property("HasInitialBackup").toBool())
         return job(Operation::Prepare);
     return job(Operation::Backup);
+}
+
+QDBusObjectPath DeviceObject::Prepare() {
+    m_callbacks.activity();
+    if (const auto result = available(Operation::Prepare); !result.ok()) {
+        sendError(result);
+        return noObject();
+    }
+    if (!m_live || m_ejected || !m_mountedIdentity ||
+        m_disk.mounts.value(m_disk.filesystem).isEmpty() ||
+        (m_state != DeviceState::Ready && m_state != DeviceState::Problem)) {
+        sendError({u"NotConnected"_s, u"Prepare requires a mounted, identity-verified iPod"_s});
+        return noObject();
+    }
+    return job(Operation::Prepare, {}, explicitPrepareArgument);
 }
 
 Rows DeviceObject::ListBackups() {

@@ -55,6 +55,7 @@ public:
     quint64 sync(const QString &device);
     quint64 eject(const QString &device);
     quint64 backup(const QString &device);
+    quint64 prepare(const QString &device);
     quint64 listBackups(const QString &device);
     quint64 restore(const QString &device, const QString &backupId);
     quint64 getDeviceSettings(const QString &device);

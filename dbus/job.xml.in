@@ -8,6 +8,7 @@
     <property name="State" type="s" access="read"/>
     <property name="ErrorCode" type="s" access="read"/>
     <property name="Message" type="s" access="read"/>
+    <property name="SkippedCount" type="u" access="read"/>
     <property name="UndoToken" type="s" access="read"/>
     <property name="Progress" type="d" access="read"/>
     <property name="ProgressText" type="s" access="read"/>

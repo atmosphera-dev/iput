@@ -107,6 +107,7 @@
     <method name="Sync"><arg name="job" type="o" direction="out"/></method>
     <method name="Eject"><arg name="job" type="o" direction="out"/></method>
     <method name="Backup"><arg name="job" type="o" direction="out"/></method>
+    <method name="Prepare"><arg name="job" type="o" direction="out"/></method>
     <method name="ListBackups">
       <arg name="backups" type="aa{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QVariantMap&gt;"/>

@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "presentation.h"
+#include "work.h"
+#include "../media/ffmpeg_fixture.h"
+#include "library/sqlite_store.h"
+#include "planner/planner.h"
+
+#include <QScopeGuard>
+#include <QJsonArray>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <unistd.h>
+
+using namespace iput::core;
+using namespace iput::daemon;
+using namespace Qt::StringLiterals;
+
+namespace {
+const auto guid = u"000A27000000F00D"_s;
+
+bool writeFile(const QString &path, const QByteArray &data) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+}
+
+QByteArray readFile(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+bool song(const QString &path, const QString &title, int hz) {
+    QByteArray error;
+    return iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s,
+                               u"sine=frequency=%1:duration=0.4"_s.arg(hz), u"-c:a"_s,
+                               u"libmp3lame"_s, u"-metadata"_s, u"title="_s + title, path},
+                              error);
+}
+
+Paths pathsFor(const QTemporaryDir &dir) {
+    return {dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+            dir.filePath(u"staging"_s)};
+}
+} // namespace
+
+class ItemOutcomesTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void classifiesPlaylistEvidence() {
+        using enum PlaylistEntryEvidence;
+        QCOMPARE(classifyPlaylistEntry(ReadableMember), PlaylistEntryClass::Member);
+        QCOMPARE(classifyPlaylistEntry(Unsupported), PlaylistEntryClass::Skipped);
+        QCOMPARE(classifyPlaylistEntry(Unreadable), PlaylistEntryClass::Uncertain);
+        QCOMPARE(classifyPlaylistEntry(Unavailable), PlaylistEntryClass::Uncertain);
+        QCOMPARE(classifyPlaylistEntry(playlistIssueEvidence(PlaylistIssueKind::InvalidText)),
+                 PlaylistEntryClass::Uncertain);
+        QCOMPARE(classifyPlaylistEntry(playlistIssueEvidence(PlaylistIssueKind::UnsupportedPath)),
+                 PlaylistEntryClass::Skipped);
+        QVERIFY(validStagePaths({u"/unindexed.mp3"_s}));
+        QVERIFY(!validStagePaths({}));
+        QVERIFY(!validStagePaths({u"relative.mp3"_s}));
+        QVERIFY(!validStagePaths({u"/before\0after"_s}));
+    }
+
+    void opensLibraryDatabaseFrom013() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkdir(dir.filePath(u"Music"_s)));
+        const auto path = dir.filePath(u"library.db"_s);
+        {
+            detail::SqliteStore old(path);
+            QVERIFY(old.exec(R"sql(
+                CREATE TABLE folders (path TEXT PRIMARY KEY, video_kind INTEGER NOT NULL,
+                    available INTEGER NOT NULL, volume_root TEXT NOT NULL);
+                CREATE TABLE items (folder TEXT NOT NULL REFERENCES folders ON DELETE CASCADE,
+                    path TEXT NOT NULL, id TEXT NOT NULL, hash BLOB NOT NULL, kind INTEGER NOT NULL,
+                    tags BLOB NOT NULL, duration INTEGER NOT NULL, size INTEGER NOT NULL,
+                    PRIMARY KEY(folder, path));
+                CREATE TABLE playlists (folder TEXT NOT NULL REFERENCES folders ON DELETE CASCADE,
+                    path TEXT NOT NULL, content BLOB NOT NULL, PRIMARY KEY(folder, path));
+            )sql"));
+            auto insert = old.prepare("INSERT INTO folders VALUES(?, 1, 1, '')");
+            QVERIFY(insert && detail::SqliteStore::bind(insert.get(), 1, dir.filePath(u"Music"_s)));
+            QCOMPARE(sqlite3_step(insert.get()), SQLITE_DONE);
+        }
+        const auto opened = LibraryIndex(path).snapshot();
+        QVERIFY(opened);
+        QCOMPARE(opened->folders.size(), 1);
+        QCOMPARE(opened->folders.first().path, dir.filePath(u"Music"_s));
+        QVERIFY(opened->folders.first().available);
+        QVERIFY(!opened->folders.first().incomplete);
+        QVERIFY(opened->outcomes.isEmpty());
+    }
+
+    void formatsOutcomes() {
+        QCOMPARE(initialImportAccounted(3, 2, 1), true);
+        QCOMPARE(initialImportAccounted(3, 1, 1), false);
+        ItemOutcomes items;
+        items.skip(u"123"_s, u"/music/Bad.mp3"_s, u"Bad title"_s, u"Cannot read"_s, u"Author"_s);
+        const auto code = u"ImportSkipped"_s;
+        QCOMPARE(outcomeRows(items, code).first().value(u"items"_s).toStringList(),
+                 QStringList{u"123"_s});
+        QCOMPARE(outcomeResult(items, code, 1).message,
+                 u"Skipped 1: Bad title / Author: Cannot read (/music/Bad.mp3)"_s);
+        QVERIFY(outcomeResult(items, code, 1).ok());
+        QVERIFY(!outcomeResult(items, code, 0).ok());
+        QVERIFY(!isBlockingProblem(code));
+        QVERIFY(!isBlockingProblem(u"UnreadableStagingItem"_s));
+        QVERIFY(!isBlockingProblem(u"StageSkipped"_s));
+        items.skip(u"234"_s, u"/music/Other.mp3"_s, {}, u"Bad fingerprint"_s);
+        QVERIFY(outcomeResult(items, code, 1).message.contains(u"Skipped 2 items"_s));
+    }
+
+    void scansAroundUnreadableEntries() {
+        if (::geteuid() == 0)
+            QSKIP("Permission-denied fixture requires a non-root test user");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto library = dir.filePath(u"library"_s);
+        const auto folder = library + u"/blocked"_s;
+        const auto second = dir.filePath(u"second"_s);
+        const auto good = library + u"/Good.mp3"_s;
+        const auto hidden = folder + u"/Prior.mp3"_s;
+        const auto playlist = library + u"/Prior.m3u8"_s;
+        const auto flac = library + u"/Unsupported.flac"_s;
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(QDir().mkpath(second));
+        QVERIFY(song(hidden, u"Prior"_s, 600));
+        QVERIFY(song(good, u"Good"_s, 700));
+        QVERIFY(song(second + u"/Other.mp3"_s, u"Other"_s, 800));
+        QVERIFY(writeFile(playlist, "Good.mp3\n"));
+        const auto paths = pathsFor(dir);
+        const LibraryIndex index(paths.library());
+        QVERIFY(index.scanFolder(library, FolderKind::All));
+        QVERIFY(writeFile(flac, "unsupported"));
+        QVERIFY(QFile::setPermissions(folder, QFile::ExeOwner));
+        QVERIFY(QFile::setPermissions(playlist, {}));
+        const auto restore = qScopeGuard([&] {
+            QFile::setPermissions(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            QFile::setPermissions(playlist, QFile::ReadOwner | QFile::WriteOwner);
+        });
+        const auto setting = [](const QString &path) {
+            return QJsonObject{{u"path"_s, path}, {u"kind"_s, u"all"_s}};
+        };
+        const auto outcome = refreshLibrary(
+            paths, {{u"libraryFolders"_s, QJsonArray{setting(library), setting(second)}}}, true, {},
+            [](const auto &) {});
+        QVERIFY(outcome.result.ok());
+        QCOMPARE(outcome.result.skippedCount, 3u);
+        QCOMPARE(outcome.librarySkips.skipped.size(), 3);
+        const auto snapshot = index.snapshot();
+        QVERIFY(snapshot);
+        QCOMPARE(snapshot->folders.size(), 2);
+        QVERIFY(snapshot->folders.first().incomplete);
+        QVERIFY(snapshot->folders.first().available);
+        QCOMPARE(snapshot->folders.first().issueCount, 3u);
+        QVERIFY(snapshot->folders.last().available);
+        QCOMPARE(snapshot->items.size(), 3);
+        QVERIFY(snapshot->items.first().available);
+        QVERIFY(!snapshot->items.at(1).available);
+        QVERIFY(snapshot->items.last().available);
+        QCOMPARE(snapshot->playlists.size(), 1);
+        QVERIFY(!snapshot->playlists.first().available);
+
+        const auto stagePath = dir.filePath(u"stage"_s);
+        StagingFolder stage(stagePath);
+        QVERIFY(stage.initialize({guid, {}, {}}));
+        QVERIFY(QDir(stagePath).mkpath(u"Music"_s));
+        QVERIFY(QDir(stagePath).mkpath(u"Playlists"_s));
+        const auto path = u"Music/Bad.mp3"_s;
+        const auto list = u"Playlists/Bad.m3u8"_s;
+        QVERIFY(QFile::copy(good, QDir(stagePath).filePath(path)));
+        QVERIFY(QFile::copy(good, QDir(stagePath).filePath(u"Music/Good.mp3"_s)));
+        QVERIFY(writeFile(QDir(stagePath).filePath(list), "../Music/Bad.mp3\n"));
+        QVERIFY(QFile::setPermissions(QDir(stagePath).filePath(path), {}));
+        QVERIFY(QFile::setPermissions(QDir(stagePath).filePath(list), {}));
+        ItemOutcomes staging, playlists;
+        const auto scanned = stage.scan(nullptr, {}, &staging);
+        QVERIFY(scanned);
+        QCOMPARE(staging.skipped.size(), 1);
+        QVERIFY(scanned->value(path).uncertain);
+        const auto scannedLists = stage.scanPlaylists(nullptr, &playlists);
+        QVERIFY(scannedLists && scannedLists->isEmpty());
+        QCOMPARE(playlists.skipped.first().id, list);
+        const auto plan = planSync({{path, {1, "old fingerprint"}}}, *scanned,
+                                   {{{1, {u"/music"_s, {}, true}}}, 100000});
+        QVERIFY(plan.removes.isEmpty());
+        QVERIFY(plan.updates.isEmpty());
+        QCOMPARE(plan.adds, QStringList{u"Music/Good.mp3"_s});
+    }
+
+    void stagesIndependentFilesAndPreservesAnExistingPlaylist() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"music"_s);
+        QVERIFY(QDir().mkpath(source));
+        const auto good = source + u"/First.mp3"_s;
+        const auto bad = source + u"/Middle.mp3"_s;
+        const auto last = source + u"/Last.mp3"_s;
+        const auto playlist = source + u"/List.m3u8"_s;
+        QVERIFY(song(good, u"First"_s, 600));
+        QVERIFY(song(bad, u"Middle"_s, 700));
+        QVERIFY(song(last, u"Last"_s, 800));
+        QVERIFY(writeFile(playlist, "First.mp3\nMiddle.mp3\nLast.mp3\n"));
+        const auto original = readFile(bad);
+        const auto paths = pathsFor(dir);
+        const LibraryIndex index(paths.library());
+        QVERIFY(index.scanFolder(source, FolderKind::Music));
+        QVERIFY(writeFile(bad, "stale"));
+
+        DeviceWork work(paths, guid);
+        DeviceRequest request{};
+        request.operation = Operation::Stage;
+        request.ids = {playlist};
+        const auto stage = [&] { return work.run(request, {}, [](const auto &) {}); };
+        const auto first = stage();
+        QVERIFY(first.result.ok());
+        QCOMPARE(first.result.skippedCount, 1u);
+        QVERIFY(first.result.message.contains(u"Middle"_s));
+        QCOMPARE(first.tracks.size(), 2);
+        QCOMPARE(first.playlists.size(), 1);
+        const auto folder = first.properties.value(u"StagingPath"_s).toString();
+        const auto rel = first.playlists.first().value(u"id"_s).toString();
+        QVERIFY(!folder.isEmpty() && !rel.isEmpty());
+        const auto stagedList = QDir(folder).filePath(rel);
+        const auto partial = readFile(stagedList);
+        QVERIFY(partial.contains("First") && partial.contains("Last") &&
+                !partial.contains("Middle"));
+
+        QVERIFY(writeFile(playlist, "Last.mp3\nMiddle.mp3\nFirst.mp3\n"));
+        QVERIFY(writeFile(bad, original));
+        QVERIFY(index.scanFolder(source, FolderKind::Music));
+        QVERIFY(writeFile(bad, "still stale"));
+        const auto again = stage();
+        QVERIFY(again.result.ok());
+        QCOMPARE(again.result.skippedCount, 1u);
+        QCOMPARE(readFile(stagedList), partial);
+        QVERIFY(writeFile(bad, original));
+        const auto fixed = stage();
+        QVERIFY2(fixed.result.ok(), qPrintable(fixed.result.message));
+        const auto full = readFile(stagedList);
+        QVERIFY(full.indexOf("Last") < full.indexOf("Middle"));
+        QVERIFY(full.indexOf("Middle") < full.indexOf("First"));
+
+        const auto savedPath = dir.filePath(u"saved"_s);
+        QVERIFY(QDir().mkdir(savedPath));
+        QVERIFY(index.scanFolder(savedPath, FolderKind::Music));
+        const auto firstId = fixed.tracks.first().value(u"id"_s).toString();
+        const auto lastId = fixed.tracks.last().value(u"id"_s).toString();
+        QVERIFY(!firstId.isEmpty() && !lastId.isEmpty() && firstId != lastId);
+        request.operation = Operation::Save;
+        request.argument = savedPath;
+        request.ids = {firstId, u"Music/Missing middle.mp3"_s, lastId};
+        const auto saved = stage();
+        QVERIFY2(saved.result.ok(), qPrintable(saved.result.message));
+        QCOMPARE(saved.result.skippedCount, 1u);
+        QVERIFY(saved.result.message.contains(u"Missing middle.mp3"_s));
+        const auto indexed = index.items();
+        QVERIFY(indexed);
+        QCOMPARE(std::count_if(
+                     indexed->cbegin(), indexed->cend(),
+                     [&](const auto &row) { return row.folder == savedPath && row.available; }),
+                 2);
+    }
+};
+
+QTEST_GUILESS_MAIN(ItemOutcomesTest)
+#include "tst_item_outcomes.moc"

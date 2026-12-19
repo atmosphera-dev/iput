@@ -2,9 +2,11 @@
 #pragma once
 
 #include "library/m3u8.h"
+#include "model/item_outcome.h"
 #include "media/tag_writer.h"
 
 #include <functional>
+#include <QSet>
 
 namespace iput::core {
 
@@ -20,6 +22,8 @@ struct LibraryFolder {
     QString path;
     FolderKind kind = FolderKind::All;
     bool available = false;
+    bool incomplete = false;
+    uint issueCount = 0;
 };
 
 struct LibraryItem {
@@ -50,10 +54,13 @@ struct LibrarySnapshot {
     QList<LibraryFolder> folders;
     QList<LibraryItem> items;
     QList<LibraryPlaylist> playlists;
+    ItemOutcomes outcomes;
+    QSet<QString> unsupportedPaths;
 };
 
 QString libraryItemId(const QByteArray &contentHash, const QString &absolutePath);
 std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind);
+bool unsupportedLibraryAudioSuffix(const QString &suffix);
 
 struct LibraryScanProgress {
     uint itemsDone = 0, itemsTotal = 0;
@@ -68,7 +75,7 @@ public:
 
     // True also for a successfully recorded offline folder; old items remain visible.
     bool scanFolder(const QString &path, FolderKind kind, QString *error = nullptr,
-                    const LibraryScanReport &report = {}) const;
+                    const LibraryScanReport &report = {}, ItemOutcomes *outcomes = nullptr) const;
     bool removeFolder(const QString &path, QString *error = nullptr) const;
     std::optional<LibraryItem> indexFile(const QString &folder, const QString &path,
                                          QString *error = nullptr) const;

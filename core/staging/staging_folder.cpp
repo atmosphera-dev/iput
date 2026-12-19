@@ -586,7 +586,8 @@ std::optional<QList<StagingScanEntry>> stagingScanEntries(const QDir &dir, QStri
 
 } // namespace
 
-std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportScan &report) const {
+std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportScan &report,
+                                                   ItemOutcomes *outcomes) const {
     const auto device = readDevice(error);
     if (!device)
         return std::nullopt;
@@ -603,8 +604,12 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
         const auto path = file.filePath();
         const auto hash = sha256File(path);
         if (hash.isEmpty()) {
-            fail(error, u"Cannot fingerprint staging file: "_s + relative);
-            return std::nullopt;
+            const auto reason = u"Cannot read staging media for fingerprinting"_s;
+            result.insert(relative, {{}, 0, 0, true, reason, true});
+            if (outcomes)
+                outcomes->skip(relative, path, file.completeBaseName(), reason);
+            ++progress.itemsDone;
+            continue;
         }
         auto probed = m_media.readers.probe(path);
         probed.inputPath = path;
@@ -623,7 +628,9 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     return result;
 }
 
-std::optional<QList<LibraryPlaylist>> StagingFolder::scanPlaylists(QString *error) const {
+std::optional<QList<LibraryPlaylist>> StagingFolder::scanPlaylists(QString *error,
+                                                                   ItemOutcomes *outcomes,
+                                                                   ItemOutcomes *entrySkips) const {
     if (!readDevice(error))
         return std::nullopt;
     const QFileInfo folder(QDir(m_root).filePath(u"Playlists"_s));
@@ -642,16 +649,27 @@ std::optional<QList<LibraryPlaylist>> StagingFolder::scanPlaylists(QString *erro
         if (!isStagingPlaylistPath(QDir(m_root).relativeFilePath(path)))
             continue;
         QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            fail(error, file.errorString());
-            return std::nullopt;
-        }
-        const auto bytes = file.readAll();
-        if (file.error() != QFileDevice::NoError) {
-            fail(error, file.errorString());
-            return std::nullopt;
+        const auto bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        if (!file.isOpen() || file.error() != QFileDevice::NoError) {
+            // A caller that might change playlists must account for uncertainty.
+            if (!outcomes) {
+                fail(error, file.errorString());
+                return std::nullopt;
+            }
+            outcomes->skip(QDir(m_root).relativeFilePath(path), path, info.completeBaseName(),
+                           file.errorString());
+            continue;
         }
         const auto parsed = parseM3u8(bytes, info.absolutePath());
+        for (const auto &issue : parsed.issues) {
+            const auto classification = classifyPlaylistEntry(playlistIssueEvidence(issue.kind));
+            auto *collected =
+                classification == PlaylistEntryClass::Uncertain ? outcomes : entrySkips;
+            if (collected)
+                collected->skip(
+                    QDir(m_root).relativeFilePath(path), path, info.completeBaseName(),
+                    u"Skipped playlist entry on line %1: %2"_s.arg(issue.line).arg(issue.spelling));
+        }
         if (isLocalPlaylist(parsed))
             result.append({path, parsed, true});
     }

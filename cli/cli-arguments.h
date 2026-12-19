@@ -22,6 +22,7 @@ enum class Command {
     FixMetadata,
     Edit,
     Backup,
+    Prepare,
     ListBackups,
     Restore
 };
@@ -49,6 +50,8 @@ ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QStr
 QString plugActionPatch(const QString &action);
 QString jobProgressLine(const QString &path, const QVariantMap &properties);
 QString jobCompletionLine(const QString &path, const Client::JobResult &result);
+int jobExitCode(const Client::JobResult &result);
+QString jobErrorLine(const QString &path, const Client::JobResult &result);
 QStringList backupLines(const QVariantList &rows);
 
 } // namespace IPut::Cli

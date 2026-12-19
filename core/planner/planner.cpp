@@ -34,6 +34,8 @@ SyncPlan planSync(const LastSyncRecord &lastSync, const StagingSnapshot &staging
         const auto record = lastSync.constFind(path);
         const bool recorded = record != lastSync.cend();
         const quint64 dbid = recorded ? record->dbid : 0;
+        if (item->uncertain)
+            continue;
         const auto track = recorded ? device.tracks.constFind(dbid) : device.tracks.cend();
         if (recorded && track == device.tracks.cend())
             plan.problems.append({SyncProblemKind::MissingDeviceTrack, path, dbid, {}});

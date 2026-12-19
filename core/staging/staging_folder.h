@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "model/item_outcome.h"
+
 #include "library/library_index.h"
 #include "media/cleanup.h"
 #include "media/converter.h"
@@ -73,9 +75,11 @@ public:
     std::optional<StagingDevice> readDevice(QString *error = nullptr) const;
     std::optional<LastSyncRecord> readLastSync(QString *error = nullptr) const;
     bool writeLastSync(const LastSyncRecord &record, QString *error = nullptr);
-    std::optional<StagingSnapshot> scan(QString *error = nullptr,
-                                        const ReportScan &progress = {}) const;
-    std::optional<QList<LibraryPlaylist>> scanPlaylists(QString *error = nullptr) const;
+    std::optional<StagingSnapshot> scan(QString *error = nullptr, const ReportScan &progress = {},
+                                        ItemOutcomes *outcomes = nullptr) const;
+    std::optional<QList<LibraryPlaylist>> scanPlaylists(QString *error = nullptr,
+                                                        ItemOutcomes *outcomes = nullptr,
+                                                        ItemOutcomes *entrySkips = nullptr) const;
     std::optional<QString> stagePlaylist(const QString &name, const QStringList &members,
                                          const QString &replace = {},
                                          QString *error = nullptr) const;

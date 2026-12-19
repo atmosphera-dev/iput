@@ -22,7 +22,8 @@ enum class BackgroundPhase {
     CopyBackup,
     VerifyBackup,
     ScanStaging,
-    ScanLibrary
+    ScanLibrary,
+    ImportDevice
 };
 
 struct Progress {
@@ -37,6 +38,7 @@ struct Progress {
     QVariantMap copyRow;
     BackgroundPhase phase = BackgroundPhase::None;
     QString folderName;
+    QVariantMap observedProperties;
 };
 Progress backupJobProgress(const core::BackupProgress &backup);
 Progress stagingJobProgress(const core::ScanProgress &scan);
@@ -56,6 +58,12 @@ struct WorkResult {
     Result result;
     QVariantMap properties;
     Rows tracks, playlists, folders, backups;
+    core::ItemOutcomes imports, stagingProblems, playlistEntrySkips, stageSkips, saveSkips,
+        librarySkips;
+    bool importPending = false;
+    bool mountedIdentity = false;
+    bool explicitPrepare = false;
+    qsizetype importedCount = 0, processedCount = 0;
     bool stagingChanged = false;
     bool libraryChanged = false;
     bool hasPlan = false;
@@ -90,6 +98,7 @@ enum class Operation {
     Backups,
     CheckSession
 };
+inline const auto explicitPrepareArgument = QStringLiteral("mounted-only");
 bool queuesBehindSync(Operation operation);
 Progress initialBackgroundProgress(Operation operation);
 WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool checkGui);
@@ -138,12 +147,13 @@ private:
                    const Report &report);
     Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
-    Result stage(const DeviceRequest &request, const std::atomic_bool &cancel,
+    Result stage(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
     Result rewrite(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
-                bool import, const QString &backup = {}, const core::ReportScan &report = {});
+                bool import, const QString &backup = {}, const core::ReportScan &report = {},
+                const Report &reportImport = {});
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
@@ -176,6 +186,7 @@ private:
     QMap<quint64, core::DatabaseTrack> m_tracks;
     QMap<quint64, core::DatabasePlaylist> m_devicePlaylists;
     StagedPlaylists m_playlists;
+    QSet<QString> m_uncertainPlaylists;
 };
 
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
@@ -185,15 +196,19 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
                                          const std::atomic_bool &cancel, const Report &report);
 std::optional<QList<core::LibraryItem>> resolveStageItems(const QList<core::LibraryItem> &items,
                                                           const QStringList &ids, bool paths);
+bool validStagePaths(const QStringList &paths);
 struct StageSelection {
     QList<core::LibraryItem> items;
     StagedPlaylists playlists; // library playlist path -> name and ordered library item IDs
+    QSet<QString> incompletePlaylists;
 };
 std::optional<StageSelection> resolveStageSelection(const core::LibrarySnapshot &snapshot,
-                                                    const QStringList &ids, bool paths);
+                                                    const QStringList &ids, bool paths,
+                                                    core::ItemOutcomes *outcomes = nullptr);
 QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint);
 bool validBackupId(const QString &id);
 bool hasVerifiedInitialBackup(const QString &id, const QString &verifiedId);
+bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype skipped);
 Result initialBackupGate(const QString &root, const QString &id, QString &verifiedId,
                          core::BackupSizes &sizes, bool reverify, const std::atomic_bool &cancel,
                          const core::ReportBackup &report = {});

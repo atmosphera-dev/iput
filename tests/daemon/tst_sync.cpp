@@ -52,6 +52,8 @@ public:
     }
     TrackChange removeTrack(quint64 id) override {
         calls.append(u"detach-row"_s);
+        for (auto &list : lists)
+            list.trackIds.removeAll(id);
         return {id, rows.take(id).mediaPath, {}};
     }
     QString write() override {
@@ -164,7 +166,61 @@ private slots:
     void rejectsPlaylistReadbackMismatch();
     void mountChangeStopsAtPhaseBoundary();
     void playlistProjectsPlayableConfirmedMembers();
+    void preservesUncertainPlaylistsExceptForPlannedRemovals();
+    void stagesOnlyNewIncompletePlaylists();
 };
+
+void SyncTest::stagesOnlyNewIncompletePlaylists() {
+    QCOMPARE(playlistStageDecision(false, false), PlaylistStageDecision::Write);
+    QCOMPARE(playlistStageDecision(true, false), PlaylistStageDecision::Write);
+    QCOMPARE(playlistStageDecision(false, true), PlaylistStageDecision::WritePartial);
+    QCOMPARE(playlistStageDecision(true, true), PlaylistStageDecision::Preserve);
+}
+
+void SyncTest::preservesUncertainPlaylistsExceptForPlannedRemovals() {
+    Fixture f;
+    const auto unreadable = u"Playlists/Unreadable.m3u8"_s;
+    const auto member = u"Playlists/One unreadable member.m3u8"_s;
+    f.db.rows.insert(4, FakeDatabase::track(4, u"/other"_s));
+    f.db.rows.insert(5, FakeDatabase::track(5, u"/unrelated"_s));
+    f.plan.removes.append(5);
+    f.previous.insert(u"unrelated"_s, {5, "unrelated hash"});
+    f.db.lists = {{91, {91, u"Unreadable"_s, {4, 2, 1, 4}}},
+                  {92, {92, u"One unreadable member"_s, {1, 4, 2, 1}}}};
+    f.ops.previousPlaylists = {{unreadable, 91}, {member, 92}};
+    f.ops.uncertainPlaylists = {unreadable};
+    f.ops.playlists.insert(member, {u"Replacement would shrink this"_s, {u"changed"_s, u"new"_s}});
+    f.staging[u"changed"_s].uncertain = true;
+    f.plan.updates.clear();
+    QCOMPARE(uncertainPlaylistMembers(f.ops.playlists.value(member), f.staging),
+             QStringList{u"changed"_s});
+    PlaylistIds recorded;
+    f.ops.recordPlaylists = [&](const PlaylistIds &ids) {
+        recorded = ids;
+        return Result{};
+    };
+    const auto result = f.run();
+    QVERIFY2(result.ok(), qPrintable(result.message));
+    QCOMPARE(f.db.publishedLists.value(91).trackIds, (QList<quint64>{4, 1, 4}));
+    QCOMPARE(f.db.publishedLists.value(92).trackIds, (QList<quint64>{1, 4, 1}));
+    QCOMPARE(f.db.publishedLists.value(92).name, u"One unreadable member"_s);
+    QCOMPARE(recorded, f.ops.previousPlaylists);
+    QVERIFY(f.db.published.contains(3));
+    QVERIFY(!f.saved.contains(u"removed"_s));
+    QVERIFY(!f.db.published.contains(2));
+    QVERIFY(!f.db.published.contains(5));
+
+    f.ops.uncertainPlaylists.clear();
+    f.staging[u"changed"_s].uncertain = false;
+    f.plan.unchanged = {{u"changed"_s, 1}, {u"new"_s, 3}};
+    f.plan.adds.clear();
+    f.plan.removes.clear();
+    f.previous = f.saved;
+    QVERIFY(f.run().ok());
+    QCOMPARE(f.db.publishedLists.value(92).trackIds, (QList<quint64>{1, 3}));
+    QVERIFY(!f.db.publishedLists.contains(91));
+    QVERIFY(!f.db.published.contains(2));
+}
 
 void SyncTest::exactOrdering() {
     Fixture f;

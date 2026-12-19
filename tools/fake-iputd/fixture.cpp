@@ -852,6 +852,11 @@ QDBusObjectPath FakeDevice::Backup() {
     unsupported();
     return noObject();
 }
+
+QDBusObjectPath FakeDevice::Prepare() {
+    unsupported();
+    return noObject();
+}
 Rows FakeDevice::ListBackups() {
     unsupported();
     return {};
@@ -919,10 +924,9 @@ void FakeService::applyPreviewFile(QVariantMap &row, bool useFileTitle) const {
 }
 
 void FakeService::seedLibrary() {
-    m_settings.insert(
-        u"libraryFolders"_s,
-        QJsonArray{QJsonObject{{u"path"_s, music}, {u"kind"_s, u"all"_s}},
-                   QJsonObject{{u"path"_s, nas}, {u"kind"_s, u"music-videos"_s}}});
+    m_settings.insert(u"libraryFolders"_s,
+                      QJsonArray{QJsonObject{{u"path"_s, music}, {u"kind"_s, u"all"_s}},
+                                 QJsonObject{{u"path"_s, nas}, {u"kind"_s, u"music-videos"_s}}});
     applyFolderSettings();
     const auto add = [this](const QString &title, const QString &artist, const QString &album,
                             const QString &image, uint seconds, quint64 bytes,
@@ -1060,9 +1064,9 @@ QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
     const auto id = libraryItemId(hash, path);
     if (std::none_of(m_library.items.cbegin(), m_library.items.cend(),
                      [&](const auto &item) { return item.id == id; })) {
-        const auto kind = tags.kind == MediaKind::Music ? LibraryKind::Music
-                            : target->kind == FolderKind::Movies ? LibraryKind::Movie
-                                                                 : LibraryKind::MusicVideo;
+        const auto kind = tags.kind == MediaKind::Music        ? LibraryKind::Music
+                          : target->kind == FolderKind::Movies ? LibraryKind::Movie
+                                                               : LibraryKind::MusicVideo;
         m_library.items.append({id, path, hash, kind, tags, row.value(u"durationMs"_s).toLongLong(),
                                 row.value(u"sizeBytes"_s).toLongLong(), true, folder});
         m_artwork.insert(id, row.value(u"artwork"_s).toString());
@@ -1093,8 +1097,8 @@ void FakeService::applyFolderSettings() {
     for (const auto &entry : folders) {
         const auto config = entry.toObject();
         const auto path = config.value(u"path"_s).toString();
-        m_library.folders.append({path, configuredFolderKind(config).value_or(FolderKind::All),
-                                  path != nas});
+        m_library.folders.append(
+            {path, configuredFolderKind(config).value_or(FolderKind::All), path != nas});
     }
     const auto missing = [this](const auto &item) {
         return std::none_of(m_library.folders.cbegin(), m_library.folders.cend(),

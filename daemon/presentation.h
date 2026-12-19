@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "model/item_outcome.h"
+#include "logic.h"
+
 #include <QStringList>
 #include <QVariantMap>
 #include <QJsonArray>
@@ -11,6 +14,10 @@ struct BatteryReading;
 } // namespace iput::core
 
 namespace iput::daemon {
+
+Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code);
+Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qsizetype successful,
+                     const QString &summary = {});
 
 QString lastSyncText(qint64 seconds);
 QString backupText(const QString &id, qint64 created, bool initial, quint64 bytes);

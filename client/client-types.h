@@ -33,6 +33,7 @@ struct Item {
 
 struct JobResult {
     QString state, errorCode, message;
+    uint skippedCount = 0;
 };
 
 struct DeviceBattery {

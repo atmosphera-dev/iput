@@ -20,6 +20,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Property | `DiscoveryState` | `s` | - | `ok`, `udisks-unavailable` |
 | Property | `DiscoveryText` | `s` | - | Daemon display text; empty when discovery is available |
 | Property | `LibrarySummary` | `s` | - | Configured folder count as display text |
+| Property | `LibraryProblems` | `aa{sv}` | - | Latest per-item library scan problems |
 | Property | `SettingsRevision` | `s` | - | Opaque app settings revision |
 | Property | `AppIconStyle` | `s` | - | Effective app icon set (`plastic`, `neon`, `drawing`) |
 | Property | `Devices` | `ao` | - | All known devices, including disconnected devices |
@@ -123,6 +124,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
 | Method | `Eject` | `-` | `o` | returns eject job immediately; queues at the next safe boundary during Sync |
 | Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
+| Method | `Prepare` | `-` | `o` | Retry preparation on a mounted, identity-verified iPod without starting Sync |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |
 | Method | `Restore` | `s` | `o` | backup ID -> restore job |
 | Method | `GetSettings` | `-` | `ss` | settings JSON, revision |
@@ -156,6 +158,7 @@ its last initial import recorded a verified backup. Finish setup with
 | Property | `State` | `s` | - | `queued`, `running`, `done`, `failed`, `cancelled` |
 | Property | `ErrorCode` | `s` | - | Unqualified result code, empty on success |
 | Property | `Message` | `s` | - | Result detail, if any |
+| Property | `SkippedCount` | `u` | - | Number of item skips, set on completion |
 | Property | `UndoToken` | `s` | - | Successful Unstage token; otherwise empty |
 | Property | `Progress` | `d` | - | 0..1; -1 means unknown |
 | Property | `ProgressText` | `s` | - | Readable state and progress, including the current background phase |
@@ -228,7 +231,8 @@ songs and music videos with a `previewPath` (s), an absolute file path, not a
 URL. The path is empty for non-media, offline, missing and pending-removal
 rows, and is never a path on a mounted iPod. `videoResolution` (s) contains the
 known coded video dimensions (e.g. `1920x1080`), or is empty.
-Folder `state` is empty. Targeted library rows
+Folder `state` is `incomplete` after a partial walk or empty otherwise. An
+incomplete folder is reachable and publishes its `issueCount` (`u`). Targeted library rows
 can carry `deviceName` (s); their on-device marker reads `On iPod`. Folder
 `displayPath` uses `~` for the home directory; use `path` for filesystem actions.
 Addable leaf library rows carry `stageIds` (as).
@@ -290,6 +294,13 @@ Problem keys: `code` (s), `count` (u), `items` (as, staging IDs where applicable
 `detail` (s). Planner codes: `MissingStagingFile`, `MissingDeviceTrack`,
 `MissingDeviceFile`, `NeedsConversion`, `NotEnoughDeviceSpace` and
 `DeviceIdentityMissing`. Device job failures may also appear here.
+
+`ImportSkipped`, `UnreadableStagingItem`, `StageSkipped`, `SaveSkipped` and
+`LibraryScanSkipped` report one item per row and include `title` and `path` (s).
+`items` identifies the affected item (device DBID, item ID, or path).
+Independent work can succeed despite skips. Skipped imports do not authorize
+removals. Unreadable staging media and playlists retain their existing device
+associations; unreadable playlist members preserve the existing playlist order.
 
 Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`,
 `NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,

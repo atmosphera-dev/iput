@@ -27,6 +27,7 @@ void printUsage(FILE *stream) {
         << "           [--album ...] [--album-artist ...] [--track N] [--disc N]\n"
         << "           [--cover <path>] [--remember-alias]\n"
         << "       iput backup <dev> | backups <dev> | restore <dev> <backup-id>\n"
+        << "       iput prepare <dev>\n"
         << "<dev> is a GUID or an exact device name.\n";
 }
 
@@ -100,12 +101,11 @@ int waitForJob(ServiceConnection &service, const QString &owner, const QString &
             return;
         finished = true;
         loop.quit();
-        if (const auto line = jobCompletionLine(path, result); !line.isEmpty()) {
-            out << line << Qt::endl;
-            exitCode = 0;
-        } else {
-            failure(result.errorCode.isEmpty() ? result.state : result.errorCode, result.message);
-        }
+        exitCode = jobExitCode(result);
+        if (exitCode == 0)
+            out << jobCompletionLine(path, result) << Qt::endl;
+        else
+            QTextStream(stderr) << jobErrorLine(path, result) << Qt::endl;
     };
     const auto update = [&] {
         if (finished)
@@ -252,6 +252,10 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::Backup:
         returnsJob = true;
         id = service.backup(path);
+        break;
+    case Command::Prepare:
+        returnsJob = true;
+        id = service.prepare(path);
         break;
     case Command::ListBackups: {
         const auto reply = await(service, service.listBackups(path));

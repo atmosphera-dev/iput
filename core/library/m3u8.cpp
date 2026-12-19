@@ -54,6 +54,25 @@ std::optional<PlaylistHint> parseHint(const QString &line) {
 
 } // namespace
 
+PlaylistEntryClass classifyPlaylistEntry(PlaylistEntryEvidence evidence) {
+    switch (evidence) {
+    case PlaylistEntryEvidence::ReadableMember:
+        return PlaylistEntryClass::Member;
+    case PlaylistEntryEvidence::Unsupported:
+        return PlaylistEntryClass::Skipped;
+    case PlaylistEntryEvidence::Unreadable:
+    case PlaylistEntryEvidence::Unavailable:
+        return PlaylistEntryClass::Uncertain;
+    }
+    Q_UNREACHABLE_RETURN(PlaylistEntryClass::Uncertain);
+}
+
+PlaylistEntryEvidence playlistIssueEvidence(PlaylistIssueKind issue) {
+    return issue == PlaylistIssueKind::InvalidText || issue == PlaylistIssueKind::InvalidBase
+               ? PlaylistEntryEvidence::Unreadable
+               : PlaylistEntryEvidence::Unsupported;
+}
+
 PlaylistReadResult parseM3u8(const QByteArray &utf8, const QString &playlistDirectory) {
     PlaylistReadResult result;
     if (!playlistDirectory.startsWith(u'/') || playlistDirectory.contains(u'\0')) {

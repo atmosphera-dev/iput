@@ -82,6 +82,7 @@ void CliArgumentsTest::parseAllCommands() {
                  {{"library", "remove", "/music folder"}, Command::RemoveLibrary},
                  {{"stage", "AABB", "first.mp3", "/music/second.mp3"}, Command::Stage},
                  {{"backup", "AABB"}, Command::Backup},
+                 {{"prepare", "AABB"}, Command::Prepare},
                  {{"backups", "AABB"}, Command::ListBackups},
                  {{"restore", "AABB", "initial"}, Command::Restore}};
     for (const auto &entry : cases)
@@ -104,6 +105,8 @@ void CliArgumentsTest::rejectMalformedCommands() {
                                    {"status", "--wat"},
                                    {"devices", "extra"},
                                    {"sync"},
+                                   {"prepare"},
+                                   {"prepare", "AABB", "extra"},
                                    {"sync", "--verbose"},
                                    {"eject", "AABB", "extra"},
                                    {"library", "add"},
@@ -184,6 +187,14 @@ void CliArgumentsTest::renderJobCompletion() {
              QStringLiteral("/jobs/1 finished, result unknown"));
     QCOMPARE(jobCompletionLine("/jobs/1", {"done", {}, "ok"}), QStringLiteral("/jobs/1 done: ok"));
     QVERIFY(jobCompletionLine("/jobs/1", {"failed", "NoSpace", {}}).isEmpty());
+    QCOMPARE(jobExitCode({"done", {}, "ok"}), 0);
+    QCOMPARE(jobExitCode({"done", {}, "Skipped one", 1u}), 2);
+    QCOMPARE(jobExitCode({"failed", "NoSpace", {}}), 1);
+    QCOMPARE(jobExitCode({"cancelled", "Cancelled", {}}), 1);
+    QCOMPARE(jobExitCode(IPut::Client::unknownJobResult()), 1);
+    QVERIFY(
+        jobErrorLine("/jobs/1", IPut::Client::unknownJobResult()).contains("check iput status"));
+    QVERIFY(jobErrorLine("/jobs/1", {"done", {}, "Skipped one", 1u}).contains("Skipped one"));
 }
 
 void CliArgumentsTest::renderBackups() {

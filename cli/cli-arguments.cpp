@@ -129,6 +129,8 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::Eject, device, {}};
         if (verb == "backup")
             return {Command::Backup, device, {}};
+        if (verb == "prepare")
+            return {Command::Prepare, device, {}};
         if (verb == "backups")
             return {Command::ListBackups, device, {}};
     } else if (verb == "stage") {
@@ -182,6 +184,21 @@ QString jobCompletionLine(const QString &path, const Client::JobResult &result) 
         return {};
     const auto line = path + QStringLiteral(" done");
     return result.message.isEmpty() ? line : line + QStringLiteral(": ") + result.message;
+}
+
+int jobExitCode(const Client::JobResult &result) {
+    return result.state == QStringLiteral("done") ? (result.skippedCount ? 2 : 0) : 1;
+}
+
+QString jobErrorLine(const QString &path, const Client::JobResult &result) {
+    if (result.state == Client::unknownJobResult().state || result.state.isEmpty())
+        return jobCompletionLine(path, Client::unknownJobResult()) +
+               QStringLiteral("; check iput status before retrying");
+    if (result.state == QStringLiteral("done"))
+        return jobCompletionLine(path, result);
+    const auto label = result.errorCode.isEmpty() ? result.state : result.errorCode;
+    return path + QLatin1Char(' ') + label +
+           (result.message.isEmpty() ? QString{} : QStringLiteral(": ") + result.message);
 }
 
 QStringList backupLines(const QVariantList &rows) {

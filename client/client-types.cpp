@@ -136,8 +136,8 @@ JobResult jobResultFromProperties(const QVariantMap &properties) {
     if (!isTerminalJobState(state) || !properties.contains("ErrorCode") ||
         !properties.contains("Message"))
         return {};
-    return {state, properties.value("ErrorCode").toString(),
-            properties.value("Message").toString()};
+    return {state, properties.value("ErrorCode").toString(), properties.value("Message").toString(),
+            properties.value("SkippedCount").toUInt()};
 }
 
 bool isMissingJobReply(const QString &errorName, bool emptyProperties) {

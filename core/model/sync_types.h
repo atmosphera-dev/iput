@@ -15,6 +15,7 @@ struct StagingItem {
     qint64 durationMs = 0;
     bool filePresent = true;
     QString conversionReason; // Nonempty when the file is not ready to sync.
+    bool uncertain = false;   // Observed but not readable; not evidence of removal.
 };
 
 struct LastSyncEntry {

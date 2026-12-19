@@ -23,6 +23,11 @@ struct PlaylistEntry {
 
 enum class PlaylistIssueKind { InvalidBase, InvalidText, UnsupportedPath, Hls };
 
+enum class PlaylistEntryEvidence { ReadableMember, Unsupported, Unreadable, Unavailable };
+enum class PlaylistEntryClass { Member, Skipped, Uncertain };
+PlaylistEntryClass classifyPlaylistEntry(PlaylistEntryEvidence evidence);
+PlaylistEntryEvidence playlistIssueEvidence(PlaylistIssueKind issue);
+
 struct PlaylistIssue {
     PlaylistIssueKind kind;
     qsizetype line; // One-based, or zero for an invalid playlist directory.

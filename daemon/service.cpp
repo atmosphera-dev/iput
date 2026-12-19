@@ -80,7 +80,7 @@ bool Service::start() {
     if (!m_bus.isConnected() || !QDir().mkpath(m_paths.data) || !m_settings.load().ok())
         return false;
     m_appOpen = m_bus.interface()->isServiceRegistered(dbus::App).value();
-    publish({{u"ApiVersion"_s, 1u}});
+    publish({{u"ApiVersion"_s, 1u}, {u"LibraryProblems"_s, QVariant::fromValue(Rows{})}});
     updateDiscovery(false);
     const QDir dir(m_paths.config + u"/devices"_s);
     for (const auto &file : dir.entryInfoList({u"*.json"_s}, QDir::Files | QDir::NoSymLinks)) {
@@ -125,10 +125,6 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.addJob = [this](const auto &kind, const auto &path) { return addJob(kind, path); };
     callbacks.finishJob = [this](auto *job, const auto &result) { finishJob(job, result); };
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };
-    callbacks.indexedPaths = [this](const QStringList &paths) {
-        const auto snapshot = core::LibraryIndex(m_paths.library()).snapshot();
-        return snapshot && resolveStageSelection(*snapshot, paths, true).has_value();
-    };
     auto *device = new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this);
     device->setDiscoveryAvailable(m_watcher.available());
     if (!device->exportObject()) {
@@ -360,6 +356,7 @@ QString Service::UpdateSettings(const QString &expected, const QString &patch) {
 }
 
 void Service::applyLibrary(WorkResult &out) {
+    publish(out.properties);
     if (out.libraryChanged) {
         m_tracks = std::move(out.tracks);
         m_playlists = std::move(out.playlists);

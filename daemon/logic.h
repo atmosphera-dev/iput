@@ -17,6 +17,7 @@ using Rows = QList<QVariantMap>;
 struct Result {
     QString code;
     QString message;
+    uint skippedCount = 0;
     bool ok() const { return code.isEmpty(); }
 };
 

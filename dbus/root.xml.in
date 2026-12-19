@@ -8,6 +8,9 @@
     <property name="DiscoveryState" type="s" access="read"/>
     <property name="DiscoveryText" type="s" access="read"/>
     <property name="LibrarySummary" type="s" access="read"/>
+    <property name="LibraryProblems" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QVariantMap&gt;"/>
+    </property>
     <property name="SettingsRevision" type="s" access="read"/>
     <property name="AppIconStyle" type="s" access="read"/>
     <property name="Devices" type="ao" access="read">

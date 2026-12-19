@@ -5,6 +5,7 @@
 #include "logic.h"
 
 #include <functional>
+#include <QSet>
 
 namespace iput::daemon {
 
@@ -14,6 +15,10 @@ struct StagedPlaylist {
 };
 using StagedPlaylists = QMap<QString, StagedPlaylist>;
 using PlaylistIds = QMap<QString, quint64>;
+enum class PlaylistStageDecision { Write, WritePartial, Preserve };
+PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers);
+QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist,
+                                     const core::StagingSnapshot &staging);
 enum class CopyEvent { Copying, Added };
 
 struct SyncOperations {
@@ -28,6 +33,7 @@ struct SyncOperations {
     std::function<void(const QString &, CopyEvent)> copyProgress;
     StagedPlaylists playlists;
     PlaylistIds previousPlaylists;
+    QSet<QString> uncertainPlaylists;
     // Before publication retain old and new IDs; after verification retain only current ones.
     std::function<Result(const PlaylistIds &)> journalPlaylists;
     std::function<Result(const PlaylistIds &)> recordPlaylists;

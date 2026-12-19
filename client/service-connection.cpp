@@ -475,7 +475,12 @@ void ServiceConnection::onJobFinished(const QString &state, const QString &error
     const auto path = message.path();
     if (!fromOwner(message) || !path.startsWith(Jobs))
         return;
-    m_results.insert(path, JobResult{state, errorCode, text});
+    const auto details = m_snapshot.jobs.value(path);
+    const auto pending = m_reads.constFind(path);
+    const auto observed = details.value(
+        "SkippedCount",
+        pending == m_reads.cend() ? QVariant{} : pending->changed.value("SkippedCount"));
+    m_results.insert(path, JobResult{state, errorCode, text, observed.toUInt()});
     rememberTerminal(path);
     if (auto job = m_snapshot.jobs.find(path); job != m_snapshot.jobs.end()) {
         job->insert("State", state);
@@ -621,6 +626,10 @@ quint64 ServiceConnection::eject(const QString &device) {
 
 quint64 ServiceConnection::backup(const QString &device) {
     return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Backup(); });
+}
+
+quint64 ServiceConnection::prepare(const QString &device) {
+    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Prepare(); });
 }
 
 quint64 ServiceConnection::listBackups(const QString &device) {

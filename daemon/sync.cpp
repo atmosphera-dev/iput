@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sync.h"
+#include "library/m3u8.h"
 
 #include <QSet>
 #include <algorithm>
@@ -7,6 +8,27 @@
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
 using namespace core;
+
+PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers) {
+    if (!failedMembers)
+        return PlaylistStageDecision::Write;
+    return existing ? PlaylistStageDecision::Preserve : PlaylistStageDecision::WritePartial;
+}
+
+QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist,
+                                     const StagingSnapshot &staging) {
+    QStringList uncertain;
+    for (const auto &path : playlist.members) {
+        const auto item = staging.constFind(path);
+        const auto evidence = item == staging.cend() ? PlaylistEntryEvidence::Unsupported
+                              : item->uncertain      ? PlaylistEntryEvidence::Unreadable
+                                                     : PlaylistEntryEvidence::ReadableMember;
+        if (classifyPlaylistEntry(evidence) == PlaylistEntryClass::Uncertain)
+            uncertain.append(path);
+    }
+    uncertain.removeDuplicates();
+    return uncertain;
+}
 
 LastSyncRecord nextRecord(const SyncPlan &plan, const StagingSnapshot &staging,
                           const LastSyncRecord &previous) {
@@ -38,12 +60,24 @@ QList<quint64> playlistTrackIds(const QStringList &members, const LastSyncRecord
 namespace {
 Result applyPlaylists(DeviceDatabase &db, const SyncOperations &ops, const StagingSnapshot &staging,
                       const LastSyncRecord &record, PlaylistIds &current,
-                      QList<DatabasePlaylist> &expected, QSet<quint64> &removed) {
+                      QList<DatabasePlaylist> &expected, QSet<quint64> &removed,
+                      const QSet<QString> &uncertain) {
     QMap<quint64, DatabasePlaylist> device;
     for (const auto &list : db.playlists())
         device.insert(list.id, list);
     auto journal = ops.previousPlaylists;
+    for (const auto &path : uncertain) {
+        const auto id = ops.previousPlaylists.value(path);
+        if (id) {
+            current.insert(path, id);
+            const auto former = device.value(id);
+            if (former.id && !former.master && !former.special)
+                expected.append(former);
+        }
+    }
     for (auto it = ops.playlists.cbegin(); it != ops.playlists.cend(); ++it) {
+        if (uncertain.contains(it.key()))
+            continue;
         const auto former = device.value(ops.previousPlaylists.value(it.key()));
         const auto tracks = playlistTrackIds(it->members, record, staging);
         if (former.master || former.special)
@@ -106,6 +140,11 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         return result;
     if (const auto error = db.open(mount, DatabaseMode::ReadWrite, guid); !error.isEmpty())
         return {u"Failed"_s, error};
+    auto uncertain = ops.uncertainPlaylists;
+    for (auto it = ops.playlists.cbegin(); it != ops.playlists.cend(); ++it) {
+        if (!uncertainPlaylistMembers(it.value(), staging).isEmpty())
+            uncertain.insert(it.key());
+    }
     auto record = nextRecord(plan, staging, previous);
     const auto copy = [&](const QString &path, quint64 dbid) -> Result {
         if (auto result = ops.guard(); !result.ok())
@@ -154,8 +193,8 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
     PlaylistIds playlistIds;
     QList<DatabasePlaylist> expectedLists;
     QSet<quint64> removedLists;
-    if (auto result =
-            applyPlaylists(db, ops, staging, record, playlistIds, expectedLists, removedLists);
+    if (auto result = applyPlaylists(db, ops, staging, record, playlistIds, expectedLists,
+                                     removedLists, uncertain);
         !result.ok())
         return result;
     if (auto result = ops.guard(); !result.ok())
