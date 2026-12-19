@@ -19,7 +19,7 @@ void printUsage(FILE *stream) {
         << "usage: iput status [--verbose] | devices | log\n"
         << "       iput sync <dev> | eject <dev>\n"
         << "       iput plug-action <dev> nothing|open|sync-eject\n"
-        << "       iput library add <folder> [--video-kind music-videos|movies]\n"
+        << "       iput library add <folder> [--kind music|music-videos|all]\n"
         << "       iput library remove <folder>\n"
         << "       iput stage <dev> <paths...>\n"
         << "       iput fix-metadata <dev> [--all | --category <cat> | <staging-ids...>]\n"

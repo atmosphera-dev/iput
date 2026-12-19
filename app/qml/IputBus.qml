@@ -18,6 +18,7 @@ Item {
     readonly property string appIconStyle: ready ? session.appIconStyle : ""
     readonly property bool appSettingsReady: ready && session.settingsRevision !== "" && appIconStyle !== ""
     readonly property var devices: ready ? session.devicePaths : []
+    readonly property App.Job libraryScanJob: ready ? session.libraryScanJob : null
     readonly property ListModel notices: noticesModel
     signal reloadLists()
 
@@ -63,6 +64,13 @@ Item {
 
     function deviceAt(path: string): App.Device {
         return ready ? session.deviceAt(path) : null
+    }
+
+    function backgroundDevice(preferred: App.Device, retry: bool): App.Device {
+        const eligible = device => device && (retry ? device.canRetryInitialBackup : device.showBackgroundProgress)
+        if (eligible(preferred))
+            return preferred
+        return devices.map(path => deviceAt(path)).find(eligible) ?? null
     }
 
     function send(target, method, args, label, returnsJob) {

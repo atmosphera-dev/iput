@@ -100,6 +100,10 @@ void PortalChooserTest::options() {
 void PortalChooserTest::uris() {
     QCOMPARE(parsePortalResponseUris(result({u"file:///home/a%20b%23c%25d"_s})),
              u"/home/a b#c%d"_s);
+    QCOMPARE(parsePortalResponseUris(result({u"file:///home/tester/Music/"_s})),
+             u"/home/tester/Music"_s);
+    QCOMPARE(parsePortalResponseUris(result({u"file:///home/tester/Music"_s})),
+             u"/home/tester/Music"_s);
     for (const auto &uri : {u"https://example.com/a"_s, u"file://server/a"_s, u"file:relative"_s,
                             u"file:///a?query"_s, u"file:///a#fragment"_s, u"file:///a%XX"_s,
                             u"file:///a%00b"_s, u"file:////server/a"_s})
@@ -112,16 +116,19 @@ void PortalChooserTest::roundTrip_data() {
     QTest::addColumn<bool>("image");
     QTest::addColumn<bool>("early");
     QTest::addColumn<uint>("code");
-    QTest::newRow("predicted-folder") << false << false << 0u;
-    QTest::newRow("legacy-image-early-response") << true << true << 0u;
-    QTest::newRow("user-cancelled") << false << false << 1u;
-    QTest::newRow("portal-refused") << true << false << 2u;
+    QTest::addColumn<bool>("trailingSlash");
+    QTest::newRow("predicted-folder") << false << false << 0u << false;
+    QTest::newRow("predicted-folder-trailing-slash") << false << false << 0u << true;
+    QTest::newRow("legacy-image-early-response") << true << true << 0u << false;
+    QTest::newRow("user-cancelled") << false << false << 1u << false;
+    QTest::newRow("portal-refused") << true << false << 2u << false;
 }
 
 void PortalChooserTest::roundTrip() {
     QFETCH(bool, image);
     QFETCH(bool, early);
     QFETCH(uint, code);
+    QFETCH(bool, trailingSlash);
     auto server = QDBusConnection::sessionBus();
     const auto client =
         QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"chooser-client"_s);
@@ -176,7 +183,8 @@ void PortalChooserTest::roundTrip() {
     }
 
     const auto path = early ? legacyPath : mock.predictedPath();
-    const auto selected = result({u"file:///home/One%20file.png"_s});
+    const auto selected =
+        result({u"file:///home/One%20file.png"_s + (trailingSlash ? u"/"_s : QString())});
     if (early) {
         // A response on the predicted path is not authoritative if OpenFile returns a different one.
         QVERIFY(mock.respond(server, mock.predictedPath(), 2));

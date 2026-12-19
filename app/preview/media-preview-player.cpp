@@ -60,6 +60,7 @@ void MediaPreviewPlayer::startPlayback(QString path, bool video) {
     m_error.clear();
     m_loading = true;
     m_ended = false;
+    m_seekedToEnd = false;
     m_audioFrames = 0;
     m_request = {m_request.media + 1, 0, path, 0, video, true, m_muted ? 0.0 : m_volume};
     setPosition(0);
@@ -92,6 +93,7 @@ void MediaPreviewPlayer::seek(qint64 milliseconds) {
         return;
     m_ended = false;
     m_request.seekMs = clampPreviewSeek(milliseconds, m_duration);
+    m_seekedToEnd = m_request.seekMs == m_duration;
     ++m_request.seek;
     m_worker->request(m_request);
     setPosition(m_request.seekMs);
@@ -121,6 +123,18 @@ void MediaPreviewPlayer::updateGain() {
     if (m_worker && !source().isEmpty())
         m_worker->request(m_request);
     emit volumeChanged();
+}
+
+void MediaPreviewPlayer::setAutoplay(bool enabled) {
+    if (m_autoplay == enabled)
+        return;
+    m_autoplay = enabled;
+    emit autoplayChanged();
+}
+
+int MediaPreviewPlayer::nextPlayableIndex(const QVariantList &playableFlags,
+                                          int currentIndex) const {
+    return iput::preview::nextPlayableIndex(playableFlags, currentIndex);
 }
 
 void MediaPreviewPlayer::stop() {
@@ -183,6 +197,8 @@ void MediaPreviewPlayer::applySnapshot() {
     if (announceResolution)
         m_resolution = snapshot->resolution;
     const bool loading = !snapshot->ready && snapshot->error.isEmpty();
+    const bool naturalEnd = snapshot->ended && !m_ended && m_request.play && !m_seekedToEnd &&
+                            snapshot->error.isEmpty();
     const bool announceState =
         loading != m_loading || snapshot->error != m_error || snapshot->ended != m_ended;
     m_loading = loading;
@@ -201,6 +217,8 @@ void MediaPreviewPlayer::applySnapshot() {
         emit metaLineChanged();
     if (announceState)
         emit stateChanged();
+    if (naturalEnd && snapshot->media == m_request.media && snapshot->seek == m_request.seek)
+        emit playbackEnded();
 }
 
 } // namespace iput::preview

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <SDL_audio.h>
-
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -33,9 +31,10 @@ public:
     int period() const { return m_period; }
 
 private:
-    static void callback(void *userdata, Uint8 *bytes, int count);
+    friend struct PreviewAudioTestAccess;
+    static void callback(void *userdata, uint8_t *bytes, int count);
 
-    SDL_AudioDeviceID m_device = 0;
+    uint32_t m_device = 0;
     bool m_initialized = false;
     bool m_playing = false;
     int m_period = 0;

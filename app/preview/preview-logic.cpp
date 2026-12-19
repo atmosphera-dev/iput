@@ -5,6 +5,15 @@
 #include <algorithm>
 
 namespace iput::preview {
+
+int nextPlayableIndex(const QVariantList &playableFlags, int currentIndex) {
+    if (currentIndex < 0 || currentIndex >= playableFlags.size())
+        return -1;
+    for (qsizetype index = qsizetype(currentIndex) + 1; index < playableFlags.size(); ++index)
+        if (playableFlags[index].toBool())
+            return int(index);
+    return -1;
+}
 using namespace Qt::StringLiterals;
 
 QString formatPreviewTime(qint64 milliseconds) {

@@ -198,7 +198,7 @@ private slots:
             return tagsMatch(tags, songTags()) && cover == sidecar && writeFile(path, "retagged");
         };
         const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, read});
-        QVERIFY(index.scanFolder(library, LibraryKind::MusicVideo));
+        QVERIFY(index.scanFolder(library, FolderKind::All));
         const StagingFolder stage(stageRoot, {{fakeProbe, read}, write});
         QVERIFY(stage.initialize(device));
         const auto item = songItem(source);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media-preview-player.h"
+#include "preview-audio.h"
 #include "preview-logic.h"
 #include "video-surface.h"
 #include "media/ffmpeg_fixture.h"
@@ -7,9 +8,21 @@
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <limits>
 
 using namespace Qt::StringLiterals;
 using namespace iput::preview;
+
+namespace iput::preview {
+struct PreviewAudioTestAccess {
+    static std::array<float, 4> render(PreviewAudio &audio) {
+        std::array<float, 4> samples{};
+        PreviewAudio::callback(&audio, reinterpret_cast<uint8_t *>(samples.data()),
+                               sizeof(samples));
+        return samples;
+    }
+};
+} // namespace iput::preview
 
 class PreviewPlayerTest : public QObject {
     Q_OBJECT
@@ -18,6 +31,10 @@ private slots:
     void timeline();
     void metadata();
     void decodeAudio();
+    void volumeClamp();
+    void volumeScalesPcm();
+    void playbackEndedOnlyAtEof();
+    void nextPlayable();
     void replayWithoutDuration();
     void decodeVideo();
     void missingFile();
@@ -74,6 +91,81 @@ void PreviewPlayerTest::decodeAudio() {
     QVERIFY(QFile::remove(path));
     QTRY_VERIFY(player.source().isEmpty());
     QVERIFY(!player.playing());
+}
+
+void PreviewPlayerTest::volumeClamp() {
+    MediaPreviewPlayer player;
+    QSignalSpy changes(&player, &MediaPreviewPlayer::volumeChanged);
+    player.setVolume(-1);
+    QCOMPARE(player.volume(), 0.0);
+    player.setVolume(2);
+    QCOMPARE(player.volume(), 1.0);
+    player.setVolume(0.25);
+    QCOMPARE(player.volume(), 0.25);
+    player.setVolume(std::numeric_limits<double>::quiet_NaN());
+    QCOMPARE(player.volume(), 0.25);
+    QCOMPARE(changes.count(), 3);
+}
+
+void PreviewPlayerTest::volumeScalesPcm() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") == u"no-audio-device"_s)
+        QSKIP("The no-device lane has no PCM output; the dummy lane verifies it.");
+    PreviewAudio audio;
+    QVERIFY(audio.open());
+    const std::array<float, 4> input{0.5f, -1.0f, -0.25f, 0.75f};
+    for (const auto gain : {1.0f, 0.25f, 0.0f}) {
+        // Change the gain after queuing, as the user would during playback.
+        QCOMPARE(audio.queue(input), 2);
+        audio.setGain(gain);
+        const auto result = PreviewAudioTestAccess::render(audio);
+        QCOMPARE(audio.queued(), 0);
+        for (size_t i = 0; i < input.size(); ++i)
+            QCOMPARE(result[i], input[i] * gain);
+    }
+}
+
+void PreviewPlayerTest::playbackEndedOnlyAtEof() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"end.wav"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=1"_s, path}, error),
+             error.constData());
+    MediaPreviewPlayer player;
+    QSignalSpy changed(&player, &MediaPreviewPlayer::autoplayChanged);
+    QSignalSpy ended(&player, &MediaPreviewPlayer::playbackEnded);
+    QVERIFY(!player.autoplay());
+    player.setAutoplay(true);
+    QVERIFY(player.autoplay());
+    player.setAutoplay(true);
+    player.setAutoplay(false);
+    QVERIFY(!player.autoplay());
+    QCOMPARE(changed.count(), 2);
+    const auto open = [&] { player.open(path, {}, {}, {}, 0, {}, {}, false); };
+    open();
+    QTRY_VERIFY(player.playing());
+    player.stop();
+    QCOMPARE(ended.count(), 0);
+    open();
+    QTRY_VERIFY(player.playing());
+    player.seek(player.durationMs());
+    QTRY_VERIFY(!player.playing());
+    QCOMPARE(ended.count(), 0);
+    open();
+    QTRY_COMPARE(ended.count(), 1);
+    QVERIFY(!player.playing());
+    player.stop();
+    QCOMPARE(ended.count(), 1);
+}
+
+void PreviewPlayerTest::nextPlayable() {
+    const QVariantList flags{true, false, false, true, true, false};
+    QCOMPARE(nextPlayableIndex(flags, 0), 3);
+    QCOMPARE(nextPlayableIndex(flags, 3), 4);
+    QCOMPARE(nextPlayableIndex(flags, 4), -1);
+    QCOMPARE(nextPlayableIndex(flags, -1), -1);
+    QCOMPARE(nextPlayableIndex(flags, 12), -1);
+    QCOMPARE(nextPlayableIndex({}, 0), -1);
 }
 
 void PreviewPlayerTest::replayWithoutDuration() {

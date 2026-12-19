@@ -70,15 +70,8 @@ OverlayDialog {
         font.pixelSize: Theme.labelSize
     }
 
-    component EditField: TextField {
-        id: field
+    component EditField: AppTextField {
         Layout.fillWidth: true
-        implicitHeight: Theme.buttonHeight
-        color: Theme.ink
-        leftPadding: Theme.rowPadding
-        rightPadding: leftPadding
-        selectByMouse: true
-        background: InputFrame { focused: field.activeFocus }
     }
 
     component StepIndicator: Item {
@@ -112,6 +105,8 @@ OverlayDialog {
             Layout.fillWidth: true
             implicitHeight: Theme.buttonHeight
             padding: Theme.zero
+            leftPadding: height
+            rightPadding: height
             to: 2147483647
             editable: true
             textFromValue: (value, locale) => value === 0 ? "" : Number(value).toLocaleString(locale, 'f', 0)
@@ -132,11 +127,13 @@ OverlayDialog {
                 symbol: "plus"
                 pressed: trackField.up.pressed
             }
-            contentItem: TextField {
+            contentItem: AppTextField {
                 text: trackField.displayText
                 placeholderText: trackField.value === 0 ? editor.initial?.unsetTrackLabel ?? "" : ""
                 placeholderTextColor: Theme.muted
                 padding: Theme.zero
+                leftPadding: Theme.zero
+                rightPadding: Theme.zero
                 background: null
                 clip: true
                 font: trackField.font
@@ -171,8 +168,10 @@ OverlayDialog {
                     textFormat: Text.PlainText
                     elide: Text.ElideMiddle
                     HoverHandler { id: coverHover }
-                    ToolTip.visible: coverHover.hovered && coverLabel.truncated
-                    ToolTip.text: coverLabel.text
+                    AppToolTip {
+                        visible: coverHover.hovered && coverLabel.truncated
+                        text: coverLabel.text
+                    }
                 }
                 ActionButton {
                     Layout.alignment: Qt.AlignLeft
@@ -182,35 +181,13 @@ OverlayDialog {
                 }
             }
         }
-        OperationNotices {
-            Layout.columnSpan: 2
-            Layout.fillWidth: true
-            modelSource: IputBus.notices
-        }
     }
 
-    footer: RowLayout {
-        spacing: Theme.gap
-        Item { Layout.fillWidth: true }
-        ActionButton {
-            Layout.topMargin: Theme.gap
-            Layout.bottomMargin: editor.bottomPadding
-            text: "Cancel"
-            quiet: true
-            onClicked: editor.reject()
-        }
-        ActionButton {
-            Layout.topMargin: Theme.gap
-            Layout.bottomMargin: editor.bottomPadding
-            Layout.rightMargin: editor.rightPadding
-            text: "Save"
-            surface: Theme.sky
-            foreground: Theme.skyInk
-            edge: Theme.accentLine
-            font.bold: true
-            enabled: editor.currentSelection && editor.hasChanges
-            onClicked: editor.save()
-        }
+    footer: DialogActions {
+        acceptText: "Save"
+        canAccept: editor.currentSelection && editor.hasChanges
+        onRejected: editor.reject()
+        onAccepted: editor.save()
     }
 
     Connections {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Shapes
 import IPut.App
 
@@ -32,9 +31,10 @@ Item {
     Accessible.description: statusText
     Accessible.ignored: statusText === ""
     HoverHandler { id: hover; enabled: drawing.statusText !== "" }
-    ToolTip.visible: statusText !== "" && (hover.hovered || activeFocus)
-    ToolTip.text: statusText
-    ToolTip.delay: 350
+    AppToolTip {
+        visible: drawing.visible && text !== "" && (hover.hovered || drawing.activeFocus)
+        text: drawing.statusText
+    }
 
     Rectangle {
         anchors.fill: parent

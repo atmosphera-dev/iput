@@ -94,11 +94,11 @@ bool mediaCandidate(const QFileInfo &info) {
     return extensions.contains(info.suffix().toLower());
 }
 
-std::optional<LibraryItem> inspectItem(const QString &path, LibraryKind videoKind,
+std::optional<LibraryItem> inspectItem(const QString &path, FolderKind folderKind,
                                        const LibraryReaders &readers) {
     const QFileInfo info(path);
     const ProbeResult probe = readers.probe(path);
-    const auto kind = libraryKindFor(probe, videoKind);
+    const auto kind = libraryKindFor(probe, folderKind);
     if (!kind || probe.durationMs <= 0 || info.size() <= 0)
         return std::nullopt;
     const auto read = readers.tags(path, probe.container);
@@ -138,7 +138,7 @@ bool putFolder(const SqliteStore &db, const LibraryFolder &folder, const QString
                            "SET video_kind=excluded.video_kind, available=excluded.available, "
                            "volume_root=excluded.volume_root");
     return stmt && SqliteStore::bind(stmt.get(), 1, folder.path) &&
-           SqliteStore::bind(stmt.get(), 2, static_cast<qint64>(folder.videoKind)) &&
+           SqliteStore::bind(stmt.get(), 2, static_cast<qint64>(folder.kind)) &&
            SqliteStore::bind(stmt.get(), 3, qint64(folder.available)) &&
            SqliteStore::bind(stmt.get(), 4, volume) && sqlite3_step(stmt.get()) == SQLITE_DONE;
 }
@@ -180,12 +180,45 @@ QString libraryItemId(const QByteArray &contentHash, const QString &absolutePath
                : QString();
 }
 
-std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, LibraryKind videoKind) {
+namespace {
+struct FolderKindEntry {
+    FolderKind kind;
+    QStringView key, label;
+};
+constexpr FolderKindEntry folderKinds[]{
+    {FolderKind::Music, u"music", u"Music"},
+    {FolderKind::MusicVideos, u"music-videos", u"Music videos"},
+    {FolderKind::All, u"all", u"Music & Videos"},
+    {FolderKind::Movies, u"movies", u"Movies (legacy)"},
+};
+} // namespace
+
+std::optional<FolderKind> parseFolderKind(const QString &key) {
+    for (const auto &entry : folderKinds)
+        if (entry.key == key)
+            return entry.kind;
+    return std::nullopt;
+}
+
+QString folderKindKey(FolderKind kind) {
+    for (const auto &entry : folderKinds)
+        if (entry.kind == kind)
+            return entry.key.toString();
+    return {};
+}
+
+QString folderKindLabel(FolderKind kind) {
+    for (const auto &entry : folderKinds)
+        if (entry.kind == kind)
+            return entry.label.toString();
+    return {};
+}
+
+std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind) {
     if (probe.container == Container::Mp3 && selectPrimaryStream(probe, StreamType::Audio))
-        return LibraryKind::Music;
-    if (selectPrimaryStream(probe, StreamType::Video) &&
-        (videoKind == LibraryKind::MusicVideo || videoKind == LibraryKind::Movie))
-        return videoKind;
+        return kind == FolderKind::MusicVideos ? std::nullopt : std::optional{LibraryKind::Music};
+    if (kind != FolderKind::Music && selectPrimaryStream(probe, StreamType::Video))
+        return kind == FolderKind::Movies ? LibraryKind::Movie : LibraryKind::MusicVideo;
     return std::nullopt;
 }
 
@@ -198,10 +231,10 @@ LibraryIndex::LibraryIndex(const QString &dbPath, LibraryReaders readers)
         m_readers.tags = readTags;
 }
 
-bool LibraryIndex::scanFolder(const QString &path, LibraryKind videoKind, QString *error) const {
-    if (path.isEmpty() || path.contains(u'\0') ||
-        (videoKind != LibraryKind::MusicVideo && videoKind != LibraryKind::Movie))
-        return fail(error, u"Invalid library folder or video kind"_s);
+bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *error,
+                              const LibraryScanReport &report) const {
+    if (path.isEmpty() || path.contains(u'\0') || folderKindKey(kind).isEmpty())
+        return fail(error, u"Invalid library folder or kind"_s);
     const auto folder = absolute(path);
     if (!QDir().mkpath(QFileInfo(m_dbPath).absolutePath()))
         return fail(error, u"Cannot create library database directory"_s);
@@ -224,14 +257,26 @@ bool LibraryIndex::scanFolder(const QString &path, LibraryKind videoKind, QStrin
     const auto files =
         online(folder, previousVolume) ? detail::listLocalFiles(folder) : std::nullopt;
     if (!files)
-        return putFolder(db, {folder, videoKind, false}, previousVolume) || fail(error, db.error());
+        return putFolder(db, {folder, kind, false}, previousVolume) || fail(error, db.error());
     if (m_requiresFfprobe && QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())
         return fail(error, u"ffprobe is required to scan the library"_s);
 
     QList<LibraryItem> indexed;
     QList<QPair<QString, QByteArray>> playlists;
+    QList<QFileInfo> candidates;
     for (const auto &file : *files) {
-        const QFileInfo info(file);
+        QFileInfo info(file);
+        if (detail::isPlaylist(info) ||
+            (mediaCandidate(info) && (kind != FolderKind::Music ||
+                                      info.suffix().compare(u"mp3", Qt::CaseInsensitive) == 0)))
+            candidates.append(std::move(info));
+    }
+    uint done = 0;
+    const auto total = uint(candidates.size());
+    for (const auto &info : candidates) {
+        if (report && !report({done, total, info.fileName()}))
+            return fail(error, u"Library scan cancelled"_s);
+        const auto file = info.absoluteFilePath();
         if (detail::isPlaylist(info)) {
             QFile playlist(file);
             if (!playlist.open(QIODevice::ReadOnly))
@@ -242,17 +287,19 @@ bool LibraryIndex::scanFolder(const QString &path, LibraryKind videoKind, QStrin
             const auto parsed = parseM3u8(bytes, info.absolutePath());
             if (isLocalPlaylist(parsed))
                 playlists.append({file, bytes});
-        } else if (mediaCandidate(info)) {
-            if (const auto item = inspectItem(file, videoKind, m_readers))
-                indexed.append(*item);
+        } else if (const auto item = inspectItem(file, kind, m_readers)) {
+            indexed.append(*item);
         }
+        ++done;
     }
+    if (report && !report({done, total, {}}))
+        return fail(error, u"Library scan cancelled"_s);
     if (!online(folder, volume.rootPath()))
-        return putFolder(db, {folder, videoKind, false}, previousVolume) || fail(error, db.error());
+        return putFolder(db, {folder, kind, false}, previousVolume) || fail(error, db.error());
 
     if (!db.exec("BEGIN IMMEDIATE"))
         return fail(error, db.error());
-    if (!putFolder(db, {folder, videoKind, true}, volume.rootPath()) ||
+    if (!putFolder(db, {folder, kind, true}, volume.rootPath()) ||
         !deleteRows(db, "DELETE FROM items WHERE folder=?", folder) ||
         !deleteRows(db, "DELETE FROM playlists WHERE folder=?", folder))
         return fail(error, db.error()); // Closing the connection rolls back.
@@ -291,7 +338,7 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
     const SqliteStore db(m_dbPath);
     if (!initialize(db, error))
         return std::nullopt;
-    LibraryKind videoKind;
+    FolderKind kind;
     {
         auto stmt = db.prepare("SELECT video_kind, volume_root FROM folders WHERE path=?");
         if (!stmt || !SqliteStore::bind(stmt.get(), 1, root) ||
@@ -300,9 +347,9 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
             fail(error, u"Library folder is not indexed or is offline"_s);
             return std::nullopt;
         }
-        videoKind = static_cast<LibraryKind>(sqlite3_column_int(stmt.get(), 0));
+        kind = static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 0));
     }
-    auto item = inspectItem(file, videoKind, m_readers);
+    auto item = inspectItem(file, kind, m_readers);
     if (!item) {
         fail(error, u"Cannot read library item"_s);
         return std::nullopt;
@@ -324,7 +371,7 @@ std::optional<QList<LibraryFolder>> readFolders(const SqliteStore &db, QString *
     while (stmt && (rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
         const auto path = SqliteStore::text(stmt.get(), 0);
         const auto volume = SqliteStore::text(stmt.get(), 3);
-        result.append({path, static_cast<LibraryKind>(sqlite3_column_int(stmt.get(), 1)),
+        result.append({path, static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 1)),
                        (!volume.isEmpty() || sqlite3_column_int(stmt.get(), 2) != 0) &&
                            online(path, volume)});
     }

@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQml.Models
 import IPut.App
 
-ScrollView {
+AppScrollView {
     id: notices
     required property ListModel modelSource
-    property bool active: true
-    visible: active && modelSource.count > Theme.zero
-    implicitHeight: Math.min(contentHeight, Theme.diagramHeight)
+    required property real maximumBodyHeight
+    visible: modelSource.count > Theme.zero
+    implicitHeight: Math.min(contentHeight, maximumBodyHeight)
     contentWidth: availableWidth
     contentHeight: messages.implicitHeight
     clip: true

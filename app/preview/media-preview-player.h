@@ -29,6 +29,7 @@ class MediaPreviewPlayer : public QObject {
     Q_PROPERTY(QString durationText READ durationText NOTIFY durationChanged FINAL)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged FINAL)
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged FINAL)
+    Q_PROPERTY(bool autoplay READ autoplay WRITE setAutoplay NOTIFY autoplayChanged FINAL)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged FINAL)
 
 public:
@@ -49,6 +50,7 @@ public:
     QString durationText() const;
     bool muted() const { return m_muted; }
     double volume() const { return m_volume; }
+    bool autoplay() const { return m_autoplay; }
     QString errorText() const { return m_error; }
     const QImage &frame() const { return m_image; }
     quint64 decodedAudioFrames() const { return m_audioFrames; }
@@ -60,6 +62,8 @@ public:
     Q_INVOKABLE void seek(qint64 milliseconds);
     Q_INVOKABLE void setMuted(bool muted);
     void setVolume(double volume);
+    void setAutoplay(bool enabled);
+    Q_INVOKABLE int nextPlayableIndex(const QVariantList &playableFlags, int currentIndex) const;
     Q_INVOKABLE void stop();
 
 signals:
@@ -70,6 +74,8 @@ signals:
     void positionTextChanged();
     void durationChanged();
     void volumeChanged();
+    void autoplayChanged();
+    void playbackEnded();
     void frameChanged();
 
 private:
@@ -91,6 +97,8 @@ private:
     bool m_loading = false;
     bool m_muted = false;
     bool m_ended = false;
+    bool m_autoplay = false;
+    bool m_seekedToEnd = false;
     double m_volume = 1.0;
     QImage m_image;
 };

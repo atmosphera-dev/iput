@@ -119,7 +119,12 @@ void CliArgumentsTest::rejectMalformedCommands() {
 void CliArgumentsTest::parseLibraryVideoKind() {
     const auto implicitKind = parseArguments({"library", "add", "/music"});
     QVERIFY(implicitKind.command == Command::AddLibrary);
-    QCOMPARE(implicitKind.videoKind, QStringLiteral("music-videos"));
+    QCOMPARE(implicitKind.videoKind, QStringLiteral("all"));
+    for (const auto &kind : {"music", "music-videos", "all"}) {
+        const auto explicitKind = parseArguments({"library", "add", "/music", "--kind", kind});
+        QCOMPARE(explicitKind.command, Command::AddLibrary);
+        QCOMPARE(explicitKind.videoKind, kind);
+    }
     for (const auto &kind : QStringList{"music-videos", "movies"}) {
         const auto explicitKind =
             parseArguments({"library", "add", "/music", "--video-kind", kind});

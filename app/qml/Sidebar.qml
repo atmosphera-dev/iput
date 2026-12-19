@@ -16,6 +16,7 @@ Rectangle {
     signal homePicked()
     signal libraryPicked()
     signal settingsPicked()
+    signal closeRequested()
     color: Theme.rail
 
     ColumnLayout {
@@ -43,13 +44,9 @@ Rectangle {
                 Keys.onEnterPressed: brand.click()
             }
             HoverHandler { id: brandHover }
-            ToolTip {
+            AppToolTip {
                 visible: brandHover.hovered || brand.visualFocus
                 text: "iPut"
-                delay: 350
-                palette.toolTipBase: Theme.field
-                palette.toolTipText: Theme.ink
-                padding: Theme.gap
             }
         }
         ListView {
@@ -61,6 +58,7 @@ Rectangle {
             clip: true
             model: rail.devices
             keyNavigationEnabled: true
+            ScrollBar.vertical: AppScrollBar { }
             delegate: SourceButton {
                 id: source
                 required property string modelData
@@ -103,6 +101,20 @@ Rectangle {
             symbol: "gear"
             selected: rail.page === 2
             onClicked: rail.settingsPicked()
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.railDividerInset
+            Layout.rightMargin: Theme.railDividerInset
+            implicitHeight: Theme.ruleWidth
+            color: Theme.railRule
+        }
+        SourceButton {
+            Layout.fillWidth: true
+            text: "Close"
+            symbol: "close"
+            Accessible.name: "Close iPut"
+            onClicked: rail.closeRequested()
         }
     }
     Rectangle {

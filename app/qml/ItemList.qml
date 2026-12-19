@@ -10,10 +10,9 @@ ColumnLayout {
     required property ItemView items
     required property MediaPreviewPlayer preview
     property color accent: Theme.sky
-    property string summaryRight: items.plan
+    property string summaryRight: items.device?.connectionState === "syncing" ? "" : items.plan
     property alias footerActions: footer.actions
     property alias notices: noticeStack.data
-    property alias beforeFooter: footerStack.data
     signal saveRequested(string itemId)
     signal editRequested(string itemId)
     spacing: Theme.zero
@@ -55,6 +54,17 @@ ColumnLayout {
             // Read the source, not the derived binding that also reacts to this signal.
             if (browser.previewSelection?.path !== browser.preview.source)
                 browser.previewSelection = null
+        }
+        function onPlaybackEnded() {
+            if (!browser.preview.autoplay || !browser.showPreview || !browser.items.ready)
+                return
+            const rows = browser.items.rows
+            const next = browser.preview.nextPlayableIndex(
+                rows.map(row => row.canPreview === true && row.available !== false), browser.previewIndex)
+            if (next >= 0) {
+                browser.requestPreview(next, rows[next].id)
+                view.positionViewAtIndex(next, ListView.Contain)
+            }
         }
     }
 
@@ -101,7 +111,7 @@ ColumnLayout {
         model: browser.items.rows
         activeFocusOnTab: count > 0
         keyNavigationEnabled: true
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: AppScrollBar {}
         delegate: ListEntry {}
         component ListEntry: ColumnLayout {
             id: listRow
@@ -125,7 +135,7 @@ ColumnLayout {
                 accent: browser.accent
                 library: browser.items.library
                 addText: browser.items.device?.addText ?? ""
-                highlighted: view.currentIndex === listRow.index && (view.activeFocus || view.selected)
+                highlighted: view.currentIndex === listRow.index && view.activeFocus
                 previewActive: browser.showPreview && browser.previewSelection.id === listRow.modelData.id
                 previewPlaying: previewActive && browser.preview.playing
                 hasTarget: browser.items.ready && (browser.items.device?.ready ?? false)
@@ -133,7 +143,6 @@ ColumnLayout {
                 opensGroup: browser.items.isGroup(listRow.modelData)
                 onPicked: {
                     view.currentIndex = listRow.index
-                    view.selected = true
                     view.forceActiveFocus(Qt.MouseFocusReason)
                     browser.items.openGroup(listRow.index, listRow.modelData.id)
                 }
@@ -143,7 +152,10 @@ ColumnLayout {
                 onCleanUpRequested: browser.items.cleanUpItem(listRow.index, listRow.modelData.id)
                 onEditRequested: itemId => browser.editRequested(itemId)
                 onUndoRequested: browser.items.undoRow(listRow.index, listRow.modelData.id)
-                onPreviewRequested: browser.requestPreview(listRow.index, listRow.modelData.id)
+                onPreviewRequested: {
+                    view.currentIndex = listRow.index
+                    browser.requestPreview(listRow.index, listRow.modelData.id)
+                }
             }
         }
         Keys.onReturnPressed: (currentItem as ListEntry)?.activate()
@@ -156,8 +168,6 @@ ColumnLayout {
                 event.accepted = false
             }
         }
-        property bool selected: false
-        onModelChanged: selected = false
     }
     ColumnLayout {
         id: noticeStack
@@ -167,27 +177,20 @@ ColumnLayout {
         Layout.rightMargin: Theme.contentInset
         spacing: Theme.gap
     }
-    OperationNotices {
-        Layout.fillWidth: true
-        modelSource: IputBus.notices
-    }
-    AudioPreviewBar {
-        Layout.fillWidth: true
-        visible: browser.showPreview && !browser.preview.isVideo
-        player: browser.preview
-        artwork: browser.previewEntry?.image ?? ""
-    }
-    ColumnLayout {
-        id: footerStack
-        Layout.fillWidth: true
-        Layout.fillHeight: false
-        spacing: Theme.zero
+    Component {
+        id: audioPreview
+        AudioPreviewBar {
+            player: browser.preview
+            artwork: browser.previewEntry?.image ?? ""
+        }
     }
     ListFooterBar {
         id: footer
         Layout.fillWidth: true
         summary: browser.items.summary
         summaryRight: browser.summaryRight
+        leadingContent: browser.showPreview && !browser.preview.isVideo ? audioPreview : null
+        surface: leadingContent ? Theme.previewBand : Theme.page
     }
     VideoPreviewDialog {
         active: browser.showPreview && browser.preview.isVideo

@@ -105,9 +105,10 @@ Arguments parseArguments(const QStringList &args) {
         const QStringList folder{values[1]};
         if (values.first() == "add") {
             if (values.size() == 2)
-                return {Command::AddLibrary, {}, folder, false, "music-videos"};
-            if (values.size() == 4 && values[2] == "--video-kind" &&
-                (values[3] == "music-videos" || values[3] == "movies"))
+                return {Command::AddLibrary, {}, folder, false, "all"};
+            if (values.size() == 4 && (values[2] == "--kind" || values[2] == "--video-kind") &&
+                (values[3] == "music" || values[3] == "music-videos" || values[3] == "all" ||
+                 (values[2] == "--video-kind" && values[3] == "movies")))
                 return {Command::AddLibrary, {}, folder, false, values[3]};
         } else if (values.first() == "remove" && values.size() == 2) {
             return {Command::RemoveLibrary, {}, folder};

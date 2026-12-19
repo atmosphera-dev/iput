@@ -187,6 +187,9 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
         return items(u"Verifying backup"_s) + (shortForm ? QString() : u"..."_s);
     case ScanStaging:
         return items(u"Checking staging files"_s) + (shortForm ? QString() : u"..."_s);
+    case ScanLibrary:
+        return items(u"Scanning %1"_s.arg(progress.folderName)) +
+               (shortForm ? QString() : u"..."_s);
     case None:
         return {};
     }
@@ -421,6 +424,7 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
     QList<QVariantMap> result;
     for (const auto &raw : rows) {
         auto row = presentRow(raw, surface);
+        row.remove(u"unindexed"_s);
         if (raw.value(u"kind"_s) == u"folder"_s) {
             const auto id = raw.value(u"id"_s).toString();
             row.insert(u"path"_s, id);
@@ -430,12 +434,17 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
                 row.insert(u"title"_s, QFileInfo(id).fileName());
             const auto available = raw.value(u"available"_s, true).toBool();
             row.insert(u"available"_s, available);
-            row.insert(u"videoKind"_s, u"music-videos"_s);
+            auto kind = core::parseFolderKind(raw.value(u"folderKind"_s).toString())
+                            .value_or(core::FolderKind::All);
             for (const auto &setting : folders) {
                 const auto folder = setting.toObject();
                 if (folder.value(u"path"_s).toString() == id)
-                    row.insert(u"videoKind"_s, folder.value(u"videoKind"_s).toString());
+                    kind = configuredFolderKind(folder).value_or(kind);
             }
+            row.insert(u"folderKind"_s, core::folderKindKey(kind));
+            row.insert(u"kindLabel"_s, core::folderKindLabel(kind));
+            row.insert(u"videoKind"_s,
+                       kind == core::FolderKind::Movies ? u"movies"_s : u"music-videos"_s);
             const auto n = raw.value(u"count"_s).toUInt();
             const auto count = u"%1 %2"_s.arg(QLocale(QLocale::English).toString(n),
                                               n == 1 ? u"item"_s : u"items"_s);

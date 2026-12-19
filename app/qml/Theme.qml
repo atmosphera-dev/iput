@@ -156,6 +156,7 @@ QtObject {
     readonly property color previewButtonSurface: "#D909101B"
     readonly property color previewButtonInk: "#FFFFFF"
     readonly property color previewBand: dark ? field : canvas
+    readonly property int previewVolumeWidth: 80
     readonly property int artRadius: 3 // .thumb, .cover
     readonly property int editorCoverSize: 82
     readonly property int rowSubtitleHeight: 19 // Subtitle lane fits the status badge
@@ -191,6 +192,8 @@ QtObject {
     readonly property int wizardTitleSize: 26
     readonly property int wizardSectionGap: 28
     readonly property int wizardFramingWidth: 440
+    readonly property int wizardLibraryTwoColumnWidth: 1020
+    readonly property int libraryFolderViewport: 164
     readonly property var plugActions: [
         { key: "nothing", name: "Do nothing", description: "Wait for you to open iPut." },
         { key: "open", name: "Open iPut", description: "Show what's on your iPod and let you decide when to sync." },

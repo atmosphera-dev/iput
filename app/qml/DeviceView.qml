@@ -11,7 +11,6 @@ ColumnLayout {
     required property MediaPreviewPlayer preview
     required property Device device
     required property ItemView folders
-    signal closeRequested()
     readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
     readonly property color videoSwatch: Theme.storageVideo(accent)
     readonly property bool disconnected: device !== null && device.connectionState === "disconnected"
@@ -59,9 +58,10 @@ ColumnLayout {
                     Accessible.description: statusText
                     Accessible.ignored: statusText === ""
                     HoverHandler { id: artworkHover; enabled: artwork.statusText !== "" }
-                    ToolTip.visible: statusText !== "" && (artworkHover.hovered || activeFocus)
-                    ToolTip.text: statusText
-                    ToolTip.delay: 350
+                    AppToolTip {
+                        visible: artwork.visible && text !== "" && (artworkHover.hovered || artwork.activeFocus)
+                        text: artwork.statusText
+                    }
 
                     Rectangle {
                         anchors.fill: parent
@@ -101,9 +101,10 @@ ColumnLayout {
                             Accessible.name: screen.device?.batteryDetail ?? ""
                             Accessible.ignored: !visible
                             HoverHandler { id: batteryHover }
-                            ToolTip.visible: batteryBadge.visible && batteryHover.hovered
-                            ToolTip.text: screen.device?.batteryDetail ?? ""
-                            ToolTip.delay: 350
+                            AppToolTip {
+                                visible: batteryBadge.visible && batteryHover.hovered
+                                text: screen.device?.batteryDetail ?? ""
+                            }
 
                             Impl.IconImage {
                                 Layout.preferredWidth: Theme.tabIcon
@@ -125,7 +126,8 @@ ColumnLayout {
                         Item { Layout.fillWidth: true; Layout.preferredWidth: Theme.zero }
                     }
                     Text {
-                        visible: !screen.hasStorage && !backgroundProgress.visible && text !== ""
+                        visible: !screen.hasStorage && !(screen.device?.showBackgroundProgress ?? false)
+                            && !(screen.device?.canRetryInitialBackup ?? false) && text !== ""
                         Layout.fillWidth: true
                         text: screen.device === null ? "No iPods yet." : screen.device.shortStatus
                         textFormat: Text.PlainText
@@ -232,11 +234,6 @@ ColumnLayout {
                             onClicked: stagingItems.eject()
                         }
                     }
-                    WindowCloseButton {
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: Theme.bandTop
-                        onCloseRequested: screen.closeRequested()
-                    }
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
@@ -258,12 +255,6 @@ ColumnLayout {
         items: stagingItems
         preview: screen.preview
         accent: screen.accent
-        beforeFooter: BackgroundProgressStrip {
-            id: backgroundProgress
-            Layout.fillWidth: true
-            device: screen.device
-            accent: screen.accent
-        }
         footerActions: [
             ActionButton {
                 text: stagingItems.categoryCleanUpLabel
@@ -328,7 +319,7 @@ ColumnLayout {
         title: "Save to library..."
         readonly property bool currentSelection: stagingItems.canSaveSelection
         modal: true
-        standardButtons: Dialog.Cancel
+        footer: DialogActions { onRejected: saveDialog.reject() }
         onCurrentSelectionChanged: {
             if (!currentSelection && visible)
                 close()
@@ -341,6 +332,7 @@ ColumnLayout {
             clip: true
             model: screen.folders.rows
             keyNavigationEnabled: true
+            ScrollBar.vertical: AppScrollBar { }
             activeFocusOnTab: true
             focus: true
             delegate: ActionButton {

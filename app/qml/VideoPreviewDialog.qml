@@ -66,7 +66,8 @@ OverlayDialog {
                 spacing: Theme.mediumGap
                 Text {
                     visible: text !== ""
-                    Layout.maximumWidth: Math.max(0, dialog.availableWidth - badge.implicitWidth - Theme.largeGap)
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
                     text: dialog.player.metaLine
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
@@ -75,7 +76,6 @@ OverlayDialog {
                     font.pixelSize: Theme.smallSize
                 }
                 MetadataBadge {
-                    id: badge
                     visible: text !== ""
                     text: dialog.player.badgeText
                     details: dialog.badgeDetails
@@ -98,16 +98,30 @@ OverlayDialog {
         spacing: Theme.zero
         VideoSurface {
             Layout.preferredWidth: Theme.previewVideoWidth
-            Layout.preferredHeight: Theme.previewVideoHeight
+            Layout.preferredHeight: width * Theme.previewVideoHeight / Theme.previewVideoWidth
+            Layout.fillHeight: true
             Layout.fillWidth: true
             player: dialog.player
-            Label {
+            Rectangle {
                 anchors.centerIn: parent
-                text: dialog.player.errorText || (dialog.player.loading ? "Opening file..." : "")
-                visible: text !== ""
-                color: Theme.previewButtonInk
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodySize
+                width: Math.min(parent.width - 2 * Theme.largeGap, message.implicitWidth + 2 * Theme.headerPadding)
+                height: message.height + 2 * Theme.gap
+                visible: message.text !== ""
+                color: Theme.previewButtonSurface
+                radius: Theme.buttonRadius
+                Text {
+                    id: message
+                    anchors.centerIn: parent
+                    width: Math.max(0, parent.width - 2 * Theme.headerPadding)
+                    text: dialog.player.errorText || (dialog.player.loading ? "Opening file..." : "")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
+                    color: Theme.previewButtonInk
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodySize
+                }
             }
         }
         RowLayout {

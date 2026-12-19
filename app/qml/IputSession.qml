@@ -16,6 +16,9 @@ Item {
     readonly property string librarySummary: ready ? rootSnapshot.LibrarySummary ?? "" : ""
     readonly property string appIconStyle: ready ? rootSnapshot.AppIconStyle ?? "" : ""
     readonly property string settingsRevision: ready ? rootSnapshot.SettingsRevision ?? "" : ""
+    readonly property var activeJobPaths: ready ? (rootSnapshot.Jobs ?? []).map(path => String(path)) : []
+    readonly property App.Job libraryScanJob: activeJobPaths.map(path => jobAt(path)).find(job =>
+        job?.running && job.kind === "scan" && job.devicePath === "/") ?? null
     property var rootSnapshot: null
     property var devicePaths: []
     property var deviceInstances: ({})
@@ -60,6 +63,10 @@ Item {
         if (!current)
             return
         const paths = new Set(pendingJobs.keys())
+        for (const path of activeJobPaths) {
+            if (jobPath(path))
+                paths.add(path)
+        }
         for (const device of Object.values(deviceInstances)) {
             if (device.ready && jobPath(device.activeJob))
                 paths.add(device.activeJob)
@@ -138,7 +145,7 @@ Item {
                 if (session.unavailableReply(reply.error.name))
                     session.unknown(operation)
                 else
-                    session.operationNotice(label, "Could not make that change. Try again.")
+                    session.operationNotice(label, reply.error.message || "Could not make that change. Try again.")
                 session.refresh(target)
             } else if (!returnsJob) {
                 session.refresh(target)
@@ -187,6 +194,7 @@ Item {
     }
 
     onReadyChanged: updateDevices()
+    onActiveJobPathsChanged: Qt.callLater(updateJobs)
     Bus.DBusObjectManager {
         id: inventory
         connection: Bus.SessionBus

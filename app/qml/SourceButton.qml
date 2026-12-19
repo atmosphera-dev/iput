@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
@@ -69,13 +68,9 @@ T.Button {
             color: Theme.railInk
         }
     }
-    Basic.ToolTip {
-        visible: control.sourceDescription !== "" && (control.hovered || control.visualFocus || control.keyboardCurrent)
+    AppToolTip {
+        visible: control.visible && text !== "" && (control.hovered || control.visualFocus || control.keyboardCurrent)
         text: control.sourceDescription
-        delay: 350
-        palette.toolTipBase: Theme.field
-        palette.toolTipText: Theme.ink
-        padding: Theme.gap
     }
     Keys.onReturnPressed: control.click()
     Keys.onEnterPressed: control.click()

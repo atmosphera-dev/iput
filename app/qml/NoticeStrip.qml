@@ -35,6 +35,7 @@ Rectangle {
                 color: strip.foreground
             }
             Text {
+                id: caption
                 Layout.fillWidth: true
                 text: strip.message
                 textFormat: Text.PlainText
@@ -42,6 +43,8 @@ Rectangle {
                 color: strip.foreground
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.bodySize
+                HoverHandler { id: captionHover }
+                AppToolTip { text: caption.text; visible: caption.truncated && captionHover.hovered }
             }
             ActionButton {
                 visible: strip.actionText !== ""

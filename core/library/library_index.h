@@ -9,10 +9,16 @@
 namespace iput::core {
 
 enum class LibraryKind { Music = 1, Movie = 2, MusicVideo = 32 };
+// Values 2 and 32 preserve the meaning of the existing SQLite video_kind column.
+enum class FolderKind { Music = 1, Movies = 2, All = 32, MusicVideos = 33 };
+
+std::optional<FolderKind> parseFolderKind(const QString &key);
+QString folderKindKey(FolderKind kind);
+QString folderKindLabel(FolderKind kind);
 
 struct LibraryFolder {
     QString path;
-    LibraryKind videoKind = LibraryKind::MusicVideo;
+    FolderKind kind = FolderKind::All;
     bool available = false;
 };
 
@@ -47,14 +53,22 @@ struct LibrarySnapshot {
 };
 
 QString libraryItemId(const QByteArray &contentHash, const QString &absolutePath);
-std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, LibraryKind videoKind);
+std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind);
+
+struct LibraryScanProgress {
+    uint itemsDone = 0, itemsTotal = 0;
+    QString currentItem;
+};
+// False stops the scan before publishing a partial index.
+using LibraryScanReport = std::function<bool(const LibraryScanProgress &)>;
 
 class LibraryIndex {
 public:
     explicit LibraryIndex(const QString &dbPath, LibraryReaders readers = {});
 
     // True also for a successfully recorded offline folder; old items remain visible.
-    bool scanFolder(const QString &path, LibraryKind videoKind, QString *error = nullptr) const;
+    bool scanFolder(const QString &path, FolderKind kind, QString *error = nullptr,
+                    const LibraryScanReport &report = {}) const;
     bool removeFolder(const QString &path, QString *error = nullptr) const;
     std::optional<LibraryItem> indexFile(const QString &folder, const QString &path,
                                          QString *error = nullptr) const;

@@ -18,11 +18,8 @@ Label {
     background: Rectangle { radius: Theme.markerRadius; color: Theme.free }
     Accessible.description: details
     HoverHandler { id: hover }
-    ToolTip {
+    AppToolTip {
         visible: hover.hovered && text !== ""
         text: badge.details
-        palette.toolTipBase: Theme.field
-        palette.toolTipText: Theme.ink
-        padding: Theme.gap
     }
 }

@@ -46,6 +46,7 @@ private slots:
     void activationError();
     void initialBackupVerification();
     void libraryRemovalCanRetryAfterSettingsCommit();
+    void libraryFolderVisibleBeforeScan();
     void idle();
     void views();
     void libraryGroupStageIds();
@@ -915,7 +916,7 @@ void LogicTest::libraryRemovalCanRetryAfterSettingsCommit() {
     const Paths paths{temp.path(), temp.path(), temp.path(), temp.path()};
     const auto folder = temp.filePath(u"offline-library"_s);
     const LibraryIndex index(paths.library());
-    QVERIFY(index.scanFolder(folder, LibraryKind::MusicVideo));
+    QVERIFY(index.scanFolder(folder, FolderKind::All));
     Settings settings(temp.filePath(u"settings.json"_s));
     QVERIFY(settings
                 .save({{u"libraryFolders"_s,
@@ -938,6 +939,48 @@ void LogicTest::libraryRemovalCanRetryAfterSettingsCommit() {
     QVERIFY(removed.result.ok());
     QVERIFY(removed.folders.isEmpty());
     QVERIFY(reconcileLibraryFolderRemoval(paths, folder, cancel, {}).result.ok());
+}
+
+void LogicTest::libraryFolderVisibleBeforeScan() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto music = temp.filePath(u"Music"_s);
+    QVERIFY(QDir().mkpath(music));
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                 QDir(music).filePath(u"Test song.mp3"_s)},
+                                error),
+             error.constData());
+    const Paths paths{temp.filePath(u"config"_s), temp.filePath(u"data"_s),
+                      temp.filePath(u"cache"_s), temp.filePath(u"staging"_s)};
+    Service service(paths, QDBusConnection::sessionBus());
+    QSignalSpy changes(&service, &Service::LibraryChanged);
+    QSignalSpy settingsChanged(&service, &Service::SettingsChanged);
+    const auto path = service.AddLibraryFolder(music + u'/', u"music"_s);
+    QVERIFY(path != noObject());
+    QCOMPARE(settingsChanged.count(), 1);
+    QCOMPARE(changes.count(), 1);
+    const auto folders = service.ListLibrary(u"folders"_s, {});
+    QCOMPARE(folders.size(), 1);
+    QCOMPARE(folders.front().value(u"path"_s).toString(), music);
+    QCOMPARE(folders.front().value(u"detail"_s).toString(), u"Scanning..."_s);
+    QCOMPARE(folders.front().value(u"kindLabel"_s).toString(), u"Music"_s);
+    Settings stored(paths.config + u"/settings.json"_s);
+    QVERIFY(stored.load().ok());
+    const auto config = stored.value.value(u"libraryFolders"_s).toArray().at(0).toObject();
+    QCOMPARE(config.value(u"path"_s).toString(), music);
+    QCOMPARE(configuredFolderKind(config), std::optional{FolderKind::Music});
+    auto *job =
+        qobject_cast<JobObject *>(QDBusConnection::sessionBus().objectRegisteredAt(path.path()));
+    QVERIFY(job);
+    QSignalSpy finished(job, &JobObject::Finished);
+    QTRY_COMPARE(finished.count(), 1);
+    QCOMPARE(finished.front().front().toString(), u"done"_s);
+    QCOMPARE(job->property("ItemsDone").toUInt(), 1u);
+    QCOMPARE(job->property("ItemsTotal").toUInt(), 1u);
+    QCOMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
+    QCOMPARE(service.ListLibrary(u"folders"_s, {}).front().value(u"detail"_s).toString(),
+             u"1 item"_s);
 }
 
 void LogicTest::idle() {
@@ -1067,7 +1110,7 @@ void LogicTest::stagingStampTracksExternalEdits() {
 
 void LogicTest::staleLibraryAvailability() {
     LibrarySnapshot snapshot;
-    snapshot.folders.append({u"/media/nas"_s, LibraryKind::MusicVideo, true});
+    snapshot.folders.append({u"/media/nas"_s, FolderKind::All, true});
     LibraryItem item;
     item.id = u"track"_s;
     item.folder = snapshot.folders.first().path;

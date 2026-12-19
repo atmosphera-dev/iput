@@ -2,6 +2,7 @@
 #pragma once
 
 #include "logic.h"
+#include "library/library_index.h"
 #include "media/cleanup.h"
 
 #include <QJsonObject>
@@ -41,6 +42,7 @@ QJsonObject normalizedDeviceSetup(QJsonObject object);
 QJsonObject migrateDeviceSetup(QJsonObject object, const QString &guid, bool verifiedBackup);
 QVariantMap deviceSetupProperties(const QJsonObject &object, const QString &guid);
 bool validAppSettings(const QJsonObject &object);
+std::optional<core::FolderKind> configuredFolderKind(const QJsonObject &folder);
 QString appIconStyle(const QJsonObject &object);
 QJsonObject effectiveAppSettings(const QJsonObject &object);
 core::ArtistAliases artistAliases(const QJsonObject &settings);

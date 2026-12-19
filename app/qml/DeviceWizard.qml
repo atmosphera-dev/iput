@@ -78,22 +78,6 @@ ColumnLayout {
         implicitHeight: Theme.ruleWidth
         color: Theme.rule
     }
-    component FieldRow: ColumnLayout {
-        id: field
-        required property string title
-        property alias controls: values.data
-        property bool divider: true
-        spacing: Theme.zero
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: Theme.largeGap
-            Layout.bottomMargin: Theme.largeGap
-            spacing: Theme.rowGap
-            LabelText { Layout.preferredWidth: Theme.folderTitleWidth; text: field.title }
-            RowLayout { id: values; Layout.fillWidth: true }
-        }
-        Rule { visible: field.divider }
-    }
 
     RowLayout {
         Layout.fillWidth: true
@@ -138,7 +122,7 @@ ColumnLayout {
     }
     Rule {}
 
-    ScrollView {
+    AppScrollView {
         id: scroll
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -188,24 +172,17 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.zero
-                FieldRow {
+                FormRow {
                     Layout.fillWidth: true
-                    title: "Friendly name"
-                    controls: TextField {
+                    label: "Friendly name"
+                    controls: AppTextField {
                         id: nameField
                         property bool edited: false
                         property string draft: ""
                         Layout.preferredWidth: Theme.nameWidth
-                        implicitHeight: Theme.buttonHeight
-                        leftPadding: Theme.rowPadding
-                        rightPadding: leftPadding
                         text: edited ? draft : wizard.name
                         enabled: wizard.device?.settingsReady ?? false
-                        color: Theme.ink
-                        selectByMouse: true
                         Accessible.name: "Friendly name"
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.bodySize
                         onTextEdited: {
                             draft = text
                             edited = true
@@ -216,12 +193,12 @@ ColumnLayout {
                             }
                         }
                         onEditingFinished: edited = false
-                        background: InputFrame { focused: nameField.activeFocus }
                     }
                 }
-                FieldRow {
+                FormRow {
                     Layout.fillWidth: true
-                    title: "Device color"
+                    label: "Device color"
+                    verticalPadding: Theme.gap
                     controls: ColorPicker {
                         device: wizard.device
                         part: "body"
@@ -232,9 +209,10 @@ ColumnLayout {
                         onPicked: hex => wizard.device?.setSetting("bodyColor", hex)
                     }
                 }
-                FieldRow {
+                FormRow {
                     Layout.fillWidth: true
-                    title: "Click wheel color"
+                    label: "Click wheel color"
+                    verticalPadding: Theme.gap
                     controls: ColorPicker {
                         device: wizard.device
                         part: "wheel"
@@ -245,9 +223,9 @@ ColumnLayout {
                         onPicked: hex => wizard.device?.setSetting("wheelColor", hex)
                     }
                 }
-                FieldRow {
+                FormRow {
                     Layout.fillWidth: true
-                    title: "Use color from"
+                    label: "Use color from"
                     divider: false
                     controls: AccentPicker {
                         device: wizard.device
@@ -256,26 +234,21 @@ ColumnLayout {
                     }
                 }
             }
-            ColumnLayout {
-                Layout.alignment: Qt.AlignTop
-                Layout.fillWidth: true
-                spacing: Theme.rowPadding
-                IpodDrawing {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredHeight: Theme.previewHeight
-                    bodyColor: wizard.bodyColor
-                    wheelColor: wizard.wheelColor
-                    accentColor: wizard.accent
-                }
-                BodyText { Layout.alignment: Qt.AlignHCenter; text: "Live preview" }
+            DevicePreviewColumn {
+                bodyColor: wizard.bodyColor
+                wheelColor: wizard.wheelColor
+                accentColor: wizard.accent
             }
         }
     }
 
     Component {
         id: library
-        RowLayout {
-            spacing: Theme.settingsGap
+        GridLayout {
+            id: libraryForm
+            columns: width >= Theme.wizardLibraryTwoColumnWidth ? 2 : 1
+            columnSpacing: Theme.settingsGap
+            rowSpacing: Theme.settingsGap
             ColumnLayout {
                 Layout.alignment: Qt.AlignTop
                 Layout.fillWidth: true
@@ -397,7 +370,7 @@ ColumnLayout {
                             spacing: Theme.gap
                             BodyText { Layout.preferredWidth: Theme.folderTitleWidth; text: entry.modelData.label }
                             Rectangle {
-                                visible: entry.modelData.sample !== undefined
+                                opacity: entry.modelData.sample !== undefined ? 1 : 0
                                 implicitWidth: Theme.largeGap
                                 implicitHeight: implicitWidth
                                 radius: implicitWidth
@@ -413,27 +386,10 @@ ColumnLayout {
         }
     }
 
-    BackgroundProgressStrip {
+    ListFooterBar {
         Layout.fillWidth: true
-        device: wizard.device
-        accent: wizard.accent
-        backupHint: "Safe to finish setup while this runs"
-    }
-    Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: navigation.implicitHeight
-        color: Theme.page
-        ColumnLayout {
-            id: navigation
-            anchors.fill: parent
-            spacing: Theme.zero
-            Rule {}
+        leadingContent: Component {
             RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: Theme.contentInset
-                Layout.rightMargin: Theme.contentInset
-                Layout.topMargin: Theme.buttonPadding
-                Layout.bottomMargin: Theme.buttonPadding
                 spacing: Theme.largeGap
                 ActionButton {
                     text: "Back"
@@ -444,15 +400,17 @@ ColumnLayout {
                 BodyText {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: wizard.device?.settingsError || (wizard.device?.runningJob?.kind === "backup"
-                        ? "Keep your iPod plugged in until the backup finishes." : "")
+                    text: wizard.device?.settingsError ?? ""
                 }
+            }
+        }
+        actions: [
                 ActionButton {
                     text: "Skip for now"
                     visible: wizard.step === 1
                     enabled: !wizard.navigating && !PortalChooser.busy && (wizard.device?.settingsReady ?? false)
                     onClicked: wizard.goTo(2)
-                }
+                },
                 ActionButton {
                     Layout.minimumWidth: Theme.folderTitleWidth
                     Layout.maximumWidth: Theme.nameWidth
@@ -470,7 +428,6 @@ ColumnLayout {
                             wizard.goTo(wizard.step + 1)
                     }
                 }
-            }
-        }
+        ]
     }
 }

@@ -10,15 +10,14 @@ ColumnLayout {
     required property Device selectedDevice
     required property var devices
     signal picked(string path)
-    property bool expanded: false
     Layout.maximumWidth: Theme.pickerMaxWidth
     Layout.preferredWidth: Math.min(implicitWidth, Theme.pickerMaxWidth)
     spacing: Theme.smallGap
 
-    function close() {
-        expanded = false
-        trigger.forceActiveFocus(Qt.TabFocusReason)
-    }
+    readonly property var choices: devices.map(path => {
+        const device = IputBus.deviceAt(path)
+        return { label: device?.name ?? "", enabled: device?.ready ?? false }
+    })
 
     Text {
         Layout.alignment: Qt.AlignLeft
@@ -67,29 +66,14 @@ ColumnLayout {
                 }
             }
         }
-        onClicked: picker.expanded = !picker.expanded
-        Keys.onEscapePressed: picker.close()
+        onClicked: choicesPopup.openFor(Theme.pickerMaxWidth)
+        Keys.onDownPressed: choicesPopup.openFor(Theme.pickerMaxWidth)
     }
-    ColumnLayout {
-        Layout.fillWidth: true
-        visible: picker.expanded
-        spacing: Theme.smallGap
-        Repeater {
-            model: picker.devices
-            ActionButton {
-                id: choice
-                required property string modelData
-                Layout.fillWidth: true
-                readonly property Device option: IputBus.deviceAt(modelData)
-                text: option?.name ?? ""
-                enabled: option?.ready ?? false
-                checked: choice.modelData === picker.selectedDevice?.objectPath
-                onClicked: {
-                    picker.picked(choice.modelData)
-                    picker.close()
-                }
-                Keys.onEscapePressed: picker.close()
-            }
-        }
+    ChoicePopup {
+        id: choicesPopup
+        trigger: trigger
+        options: picker.choices
+        currentIndex: picker.devices.indexOf(picker.selectedDevice?.objectPath ?? "")
+        onActivated: index => picker.picked(picker.devices[index])
     }
 }

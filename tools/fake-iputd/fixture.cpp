@@ -921,8 +921,8 @@ void FakeService::applyPreviewFile(QVariantMap &row, bool useFileTitle) const {
 void FakeService::seedLibrary() {
     m_settings.insert(
         u"libraryFolders"_s,
-        QJsonArray{QJsonObject{{u"path"_s, music}, {u"videoKind"_s, u"music-videos"_s}},
-                   QJsonObject{{u"path"_s, nas}, {u"videoKind"_s, u"music-videos"_s}}});
+        QJsonArray{QJsonObject{{u"path"_s, music}, {u"kind"_s, u"all"_s}},
+                   QJsonObject{{u"path"_s, nas}, {u"kind"_s, u"music-videos"_s}}});
     applyFolderSettings();
     const auto add = [this](const QString &title, const QString &artist, const QString &album,
                             const QString &image, uint seconds, quint64 bytes,
@@ -1047,6 +1047,9 @@ QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
     if (target == m_library.folders.cend())
         return {};
     auto tags = tagsFrom(row);
+    if ((tags.kind == MediaKind::Music && target->kind == FolderKind::MusicVideos) ||
+        (tags.kind == MediaKind::MusicVideo && target->kind == FolderKind::Music))
+        return {};
     auto naming = tags;
     naming.albumArtist = tags.artist;
     const auto typed = stagingPathFor(naming, tags.kind);
@@ -1057,7 +1060,9 @@ QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
     const auto id = libraryItemId(hash, path);
     if (std::none_of(m_library.items.cbegin(), m_library.items.cend(),
                      [&](const auto &item) { return item.id == id; })) {
-        const auto kind = tags.kind == MediaKind::Music ? LibraryKind::Music : target->videoKind;
+        const auto kind = tags.kind == MediaKind::Music ? LibraryKind::Music
+                            : target->kind == FolderKind::Movies ? LibraryKind::Movie
+                                                                 : LibraryKind::MusicVideo;
         m_library.items.append({id, path, hash, kind, tags, row.value(u"durationMs"_s).toLongLong(),
                                 row.value(u"sizeBytes"_s).toLongLong(), true, folder});
         m_artwork.insert(id, row.value(u"artwork"_s).toString());
@@ -1088,10 +1093,7 @@ void FakeService::applyFolderSettings() {
     for (const auto &entry : folders) {
         const auto config = entry.toObject();
         const auto path = config.value(u"path"_s).toString();
-        m_library.folders.append({path,
-                                  config.value(u"videoKind"_s) == u"movies"_s
-                                      ? LibraryKind::Movie
-                                      : LibraryKind::MusicVideo,
+        m_library.folders.append({path, configuredFolderKind(config).value_or(FolderKind::All),
                                   path != nas});
     }
     const auto missing = [this](const auto &item) {
@@ -1121,9 +1123,8 @@ QString FakeService::UpdateSettings(const QString &expected, const QString &patc
 }
 
 QDBusObjectPath FakeService::AddLibraryFolder(const QString &path, const QString &kind) {
-    if (!absolutePath(path) || (kind != u"music-videos"_s && kind != u"movies"_s)) {
-        sendError(
-            {u"InvalidArgument"_s, u"Expected an absolute path and music-videos or movies"_s});
+    if (!absolutePath(path) || !parseFolderKind(kind)) {
+        sendError({u"InvalidArgument"_s, u"Expected an absolute path and a library folder kind"_s});
         return noObject();
     }
     const auto clean = QDir::cleanPath(path);
@@ -1132,7 +1133,7 @@ QDBusObjectPath FakeService::AddLibraryFolder(const QString &path, const QString
         if (folders.at(i - 1).toObject().value(u"path"_s) == clean)
             folders.removeAt(i - 1);
     }
-    folders.append(QJsonObject{{u"path"_s, clean}, {u"videoKind"_s, kind}});
+    folders.append(QJsonObject{{u"path"_s, clean}, {u"kind"_s, kind}});
     UpdateSettings(QString::number(m_revision), json({{u"libraryFolders"_s, folders}}));
     return RescanLibrary();
 }

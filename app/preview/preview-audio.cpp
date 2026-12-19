@@ -65,7 +65,7 @@ int PreviewAudio::queue(std::span<const float> pcm, int silentFrames) {
     return count;
 }
 
-void PreviewAudio::callback(void *userdata, Uint8 *bytes, int count) {
+void PreviewAudio::callback(void *userdata, uint8_t *bytes, int count) {
     auto &self = *static_cast<PreviewAudio *>(userdata);
     auto *samples = reinterpret_cast<float *>(bytes);
     const int requested = count / (int(sizeof(float)) * channels);
