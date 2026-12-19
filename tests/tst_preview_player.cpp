@@ -18,8 +18,10 @@ private slots:
     void timeline();
     void metadata();
     void decodeAudio();
+    void replayWithoutDuration();
     void decodeVideo();
     void missingFile();
+    void retryFailedPreview();
 };
 
 void PreviewPlayerTest::timeline() {
@@ -72,6 +74,31 @@ void PreviewPlayerTest::decodeAudio() {
     QVERIFY(QFile::remove(path));
     QTRY_VERIFY(player.source().isEmpty());
     QVERIFY(!player.playing());
+}
+
+void PreviewPlayerTest::replayWithoutDuration() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"streaming.flac"_s);
+    QProcess encoder;
+    // Pipe output leaves the FLAC STREAMINFO sample count unset.
+    encoder.setStandardOutputFile(path);
+    encoder.start(u"ffmpeg"_s, {u"-nostdin"_s, u"-v"_s, u"error"_s, u"-f"_s, u"lavfi"_s, u"-i"_s,
+                                u"sine=duration=0.7"_s, u"-f"_s, u"flac"_s, u"pipe:1"_s});
+    QVERIFY(encoder.waitForFinished());
+    QCOMPARE(encoder.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(encoder.exitCode(), 0);
+
+    MediaPreviewPlayer player;
+    player.open(path, {}, {}, {}, 0, {}, {}, false);
+    QTRY_VERIFY(player.playing() && player.decodedAudioFrames() > 0);
+    QTRY_VERIFY(!player.playing());
+    QCOMPARE(player.durationMs(), 0);
+    QVERIFY(player.errorText().isEmpty());
+    QVERIFY(player.positionMs() >= 600);
+    player.togglePlayPause();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        player.playing() && player.positionMs() > 0 && player.positionMs() < 600, 2000);
 }
 
 void PreviewPlayerTest::decodeVideo() {
@@ -128,6 +155,27 @@ void PreviewPlayerTest::missingFile() {
     QTRY_VERIFY(!player.loading());
     QVERIFY(!player.errorText().isEmpty());
     QVERIFY(!player.playing());
+}
+
+void PreviewPlayerTest::retryFailedPreview() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"sine.wav"_s);
+    MediaPreviewPlayer player;
+    player.open(path, u"A Song"_s, u"Artist"_s, {}, 0, {}, {}, false);
+    QTRY_VERIFY(!player.loading());
+    QVERIFY(!player.errorText().isEmpty());
+
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=2.4"_s, path}, error),
+        error.constData());
+    QCOMPARE(player.source(), path);
+    player.togglePlayPause();
+    QTRY_VERIFY(player.playing() && player.decodedAudioFrames() > 0);
+    QVERIFY(player.errorText().isEmpty());
+    QCOMPARE(player.title(), u"A Song"_s);
+    QCOMPARE(player.subtitle(), u"Artist"_s);
 }
 
 QTEST_MAIN(PreviewPlayerTest)

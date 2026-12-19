@@ -73,6 +73,7 @@ signals:
     void frameChanged();
 
 private:
+    void startPlayback(QString path, bool video);
     void applySnapshot();
     void clearWatches();
     void setPosition(qint64 position);

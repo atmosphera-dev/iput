@@ -43,9 +43,7 @@ void MediaPreviewPlayer::open(const QString &path, const QString &title, const Q
                               const QString &badge, bool video) {
     if (path.isEmpty())
         return;
-    clearWatches();
     const QFileInfo file(path);
-    m_watcher.addPaths({path, file.absolutePath()});
     m_title =
         title.trimmed().isEmpty() || title == file.completeBaseName() ? file.fileName() : title;
     m_artist = artist;
@@ -53,6 +51,12 @@ void MediaPreviewPlayer::open(const QString &path, const QString &title, const Q
     m_size = size;
     m_badge = badge;
     m_duration = std::max<qint64>(0, duration);
+    startPlayback(path, video);
+}
+
+void MediaPreviewPlayer::startPlayback(QString path, bool video) {
+    clearWatches();
+    m_watcher.addPaths({path, QFileInfo(path).absolutePath()});
     m_error.clear();
     m_loading = true;
     m_ended = false;
@@ -71,11 +75,11 @@ void MediaPreviewPlayer::open(const QString &path, const QString &title, const Q
 }
 
 void MediaPreviewPlayer::togglePlayPause() {
-    if (source().isEmpty() || !m_error.isEmpty())
+    if (source().isEmpty())
         return;
-    if (m_ended) {
-        m_request.play = true;
-        seek(0);
+    // Starting from the beginning creates a fresh decoder session; it is not a seek.
+    if (m_ended || !m_error.isEmpty()) {
+        startPlayback(source(), isVideo());
         return;
     }
     m_request.play = !m_request.play;
