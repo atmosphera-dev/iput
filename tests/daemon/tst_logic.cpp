@@ -6,6 +6,7 @@
 #include "job-object.h"
 #include "service.h"
 #include "backup/backup.h"
+#include "device/gpod_database.h"
 #include "../media/ffmpeg_fixture.h"
 
 #include <QDir>
@@ -29,6 +30,10 @@ private slots:
     void patchOtherTypes();
     void revisions();
     void settingsRoundTrip();
+    void startsWithDamagedSettings_data();
+    void startsWithDamagedSettings();
+    void keepsLastGoodAfterFlushFailure();
+    void checksRecoveredDeviceMedia();
     void deviceSettings();
     void deviceSetup();
     void appSettings();
@@ -772,6 +777,131 @@ void LogicTest::settingsRoundTrip() {
     QCOMPARE(repo.update(current, u"{}"_s, validDeviceSettings).code, u"Failed"_s);
     QVERIFY(edited.open(QIODevice::ReadOnly));
     QCOMPARE(edited.readAll(), QByteArray("{broken"));
+}
+
+void LogicTest::startsWithDamagedSettings_data() {
+    QTest::addColumn<QByteArray>("lastGood");
+    QTest::newRow("last good") << QByteArray(R"({"appIconStyle":"neon"})");
+    QTest::newRow("defaults") << QByteArray{};
+}
+
+void LogicTest::startsWithDamagedSettings() {
+    QFETCH(QByteArray, lastGood);
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const Paths paths{temp.path(), temp.filePath(u"data"_s), temp.filePath(u"cache"_s),
+                      temp.filePath(u"staging"_s)};
+    const auto path = temp.filePath(u"settings.json"_s);
+    const auto copy = path + u".last-good"_s;
+    const QByteArray damaged("{\"libraryFolders\": [");
+    const auto writeBytes = [](const QString &filePath, const QByteArray &bytes) {
+        QFile file(filePath);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    QVERIFY(writeBytes(path, damaged));
+    if (!lastGood.isEmpty())
+        QVERIFY(writeBytes(copy, lastGood));
+
+    auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    Service service(paths, bus);
+    QVERIFY(service.start());
+    const auto unregister =
+        qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
+    const auto problem = service.property("SettingsProblem").toString();
+    QVERIFY(problem.contains(path));
+    QVERIFY(problem.contains(lastGood.isEmpty() ? u"started with default settings"_s
+                                                : u"loaded the last good copy"_s));
+    const auto preserved = QDir(temp.path()).entryList({u"settings.json.damaged-*"_s}, QDir::Files);
+    QCOMPARE(preserved.size(), 1);
+    const auto preservedPath = temp.filePath(preserved.first());
+    QVERIFY(problem.contains(preservedPath));
+    const auto read = [](const QString &filePath) {
+        QFile file(filePath);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    QCOMPARE(read(path), damaged);
+    QCOMPARE(read(preservedPath), damaged);
+    QCOMPARE(read(copy), lastGood);
+    QCOMPARE(service.property("AppIconStyle").toString(),
+             lastGood.isEmpty() ? u"plastic"_s : u"neon"_s);
+
+    QString revision;
+    service.GetSettings(revision);
+    QVERIFY(!service.UpdateSettings(revision, uR"({"appIconStyle":"drawing"})"_s).isEmpty());
+    QCOMPARE(service.property("SettingsProblem").toString(), QString{});
+    QCOMPARE(service.property("AppIconStyle").toString(), u"drawing"_s);
+    QVERIFY(read(path) != damaged);
+    QCOMPARE(read(path), read(copy));
+    QCOMPARE(read(preservedPath), damaged);
+}
+
+void LogicTest::keepsLastGoodAfterFlushFailure() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto path = temp.filePath(u"device.json"_s);
+    bool failFlush = false;
+    Settings settings(path, SettingsFile::DeviceState, [&](const QString &) -> Result {
+        return failFlush ? Result{u"Failed"_s, u"Injected flush failure"_s} : Result{};
+    });
+    const auto read = [](const QString &filePath) {
+        QFile file(filePath);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    QVERIFY(settings.saveDurable({{u"Serial"_s, u"before"_s}}).ok());
+    const auto lastGood = path + u".last-good"_s;
+    const auto good = read(lastGood);
+    QVERIFY(!good.isEmpty());
+    QCOMPARE(good, read(path));
+    failFlush = true;
+    const auto saved = settings.saveDurable({{u"Serial"_s, u"after"_s}});
+    QCOMPARE(saved.failure, DurableSaveFailure::Flush);
+    QVERIFY(read(path).contains("after"));
+    QVERIFY(settings.load().ok());
+    QCOMPARE(read(lastGood), good);
+    failFlush = false;
+    QVERIFY(settings.saveDurable(settings.value).ok());
+    QCOMPARE(read(lastGood), read(path));
+}
+
+void LogicTest::checksRecoveredDeviceMedia() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.filePath(u"mount"_s));
+    QVERIFY(root.mkpath(u"iPod_Control/Device"_s));
+    QVERIFY(root.mkpath(u"iPod_Control/Music/F00"_s));
+    QVERIFY(root.mkpath(u"iPod_Control/iTunes"_s));
+    QFile raw(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+    QVERIFY(raw.open(QIODevice::ReadOnly));
+    const auto bytes = raw.readAll();
+    const auto guid = parseIdentity(bytes).guid;
+    QVERIFY(!guid.isEmpty());
+    QCOMPARE(writeIdentityFiles(root.path(), bytes, parseIdentity(bytes, guid)), QString{});
+    GpodDatabase db;
+    QCOMPARE(db.open(root.path(), DatabaseMode::CreateNew, guid), QString{});
+    QFile track(temp.filePath(u"fixture.mp3"_s));
+    QVERIFY(track.open(QIODevice::WriteOnly));
+    QCOMPARE(track.write("placeholder media"), 17);
+    track.close();
+    TrackInput input;
+    input.mediaFile = track.fileName();
+    input.durationMs = 1000;
+    input.tags.title = u"Fixture track"_s;
+    input.tags.kind = MediaKind::Music;
+    const auto added = db.addTrack(input);
+    QCOMPARE(added.error, QString{});
+    QCOMPARE(db.write(), QString{});
+    const auto media = db.tracks().first().mediaPath;
+    db.close();
+    QVERIFY(recoveredDeviceChecksOut(root.path()));
+
+    QFile partial(media + u".iput-recovery-test.partial"_s);
+    QVERIFY(partial.open(QIODevice::WriteOnly));
+    partial.close();
+    QVERIFY(!recoveredDeviceChecksOut(root.path()));
+    QVERIFY(partial.remove());
+    QVERIFY(QFile::remove(media));
+    QVERIFY(!recoveredDeviceChecksOut(root.path()));
 }
 
 void LogicTest::deviceSettings() {

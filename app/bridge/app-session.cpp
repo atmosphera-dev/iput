@@ -76,6 +76,17 @@ void NoticeModel::dismiss(quint64 id) {
     }
 }
 
+void NoticeModel::collectSettingsProblem(const QString &text) {
+    if (text.isEmpty())
+        return;
+    const auto before = count();
+    beginResetModel();
+    m_center.collectSettingsProblem(text);
+    endResetModel();
+    if (before != count())
+        emit changed();
+}
+
 DeviceListModel::DeviceListModel(AppSession &session) : m_session(session) {}
 
 int DeviceListModel::rowCount(const QModelIndex &parent) const {
@@ -387,6 +398,9 @@ void AppSession::update() {
         advanceGeneration();
     }
     m_devices.update(ready() ? m_service.snapshot() : Snapshot{}, switched);
+    if (ready())
+        m_notices.collectSettingsProblem(
+            m_service.snapshot().root.value("SettingsProblem").toString());
     const auto revision = m_service.settingsRevision();
     if (m_settingsRevision != revision) {
         m_settingsRevision = revision;

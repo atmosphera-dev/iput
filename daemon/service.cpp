@@ -13,6 +13,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QTemporaryFile>
 #include <QtAlgorithms>
 #include <algorithm>
 #include <utility>
@@ -31,6 +32,14 @@ QJsonArray withoutFolder(const QJsonArray &folders, const QString &path) {
     }
     return result;
 }
+
+QString dataDirectoryError(const QString &path) {
+    if (!QDir().mkpath(path))
+        return u"Cannot create data directory %1"_s.arg(path);
+    QTemporaryFile probe(QDir(path).filePath(u".iput-write-check-XXXXXX"_s));
+    return probe.open() ? QString{}
+                        : u"Cannot write data directory %1: %2"_s.arg(path, probe.errorString());
+}
 } // namespace
 
 Result removeLibraryFolderSetting(Settings &settings, const QString &folder) {
@@ -45,7 +54,7 @@ Result removeLibraryFolderSetting(Settings &settings, const QString &folder) {
 
 Service::Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders readers)
     : ManagedRoot(bus), m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
-      m_settings(m_paths.config + u"/settings.json"_s) {
+      m_settings(m_paths.config + u"/settings.json"_s, SettingsFile::AppSettings) {
     qDBusRegisterMetaType<Rows>();
     qDBusRegisterMetaType<ObjectPaths>();
     new RootAdaptor(this);
@@ -77,8 +86,16 @@ Service::~Service() {
 }
 
 bool Service::start() {
-    if (!m_bus.isConnected() || !QDir().mkpath(m_paths.data) || !m_settings.load().ok())
+    if (!m_bus.isConnected()) {
+        qWarning().noquote() << u"Cannot connect to the session bus: %1"_s.arg(
+            m_bus.lastError().message());
         return false;
+    }
+    if (const auto error = dataDirectoryError(m_paths.data); !error.isEmpty()) {
+        qWarning().noquote() << error;
+        return false;
+    }
+    m_settings.load();
     m_appOpen = m_bus.interface()->isServiceRegistered(dbus::App).value();
     publish({{u"ApiVersion"_s, 1u}, {u"LibraryProblems"_s, QVariant::fromValue(Rows{})}});
     updateDiscovery(false);
@@ -88,14 +105,22 @@ bool Service::start() {
             addDevice(file.completeBaseName());
     }
     publishSummary();
-    if (!exportObject())
+    if (!exportObject()) {
+        qWarning().noquote() << u"Cannot export the root object: %1"_s.arg(
+            m_bus.lastError().message());
         return false;
+    }
     m_watcher.start();
     const auto registered = m_bus.interface()->registerService(
         QString::fromLatin1(dbus::Service), QDBusConnectionInterface::DontQueueService,
         QDBusConnectionInterface::DontAllowReplacement);
-    if (!registered.isValid() || registered.value() != QDBusConnectionInterface::ServiceRegistered)
+    if (!registered.isValid() ||
+        registered.value() != QDBusConnectionInterface::ServiceRegistered) {
+        qWarning().noquote() << u"Cannot acquire %1: %2"_s.arg(
+            QString::fromLatin1(dbus::Service),
+            registered.isValid() ? u"name already owned"_s : registered.error().message());
         return false;
+    }
     QTimer::singleShot(0, this, [this] {
         refreshLibraryViews();
         decideIdle();
@@ -257,6 +282,7 @@ void Service::publishSummary() {
     publish({{u"State"_s, jobs.isEmpty() ? u"idle"_s : u"busy"_s},
              {u"LibrarySummary"_s,
               librarySummary(m_settings.value.value(u"libraryFolders"_s).toArray().size())},
+             {u"SettingsProblem"_s, m_settings.problem()},
              {u"SettingsRevision"_s, m_settings.revision},
              {u"AppIconStyle"_s, appIconStyle(m_settings.value)},
              {u"Devices"_s, QVariant::fromValue(devices)},

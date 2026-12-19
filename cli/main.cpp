@@ -524,9 +524,13 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::Status:
     case Command::Devices: {
         QTextStream out(stdout);
-        if (args.command == Command::Status)
+        if (args.command == Command::Status) {
             out << "iPut: " << snapshot.root.value("State").toString() << '\n'
                 << "Library: " << snapshot.root.value("LibrarySummary").toString() << '\n';
+            if (const auto problem = snapshot.root.value("SettingsProblem").toString();
+                !problem.isEmpty())
+                out << problem << '\n';
+        }
         const auto discovery = snapshot.root.value("DiscoveryText").toString();
         if (!discovery.isEmpty())
             out << discovery << '\n';

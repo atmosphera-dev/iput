@@ -229,6 +229,20 @@ private slots:
         QCOMPARE(notices.notices().last().message, u"A job is busy"_s);
     }
 
+    void settingsProblemsAppearOncePerDistinctText() {
+        NoticeCenter notices;
+        notices.collectSettingsProblem({});
+        notices.collectSettingsProblem(u"Loaded the last good copy"_s);
+        notices.collectSettingsProblem(u"Loaded the last good copy"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        notices.dismiss(notices.notices().first().id);
+        notices.collectSettingsProblem(u"Loaded the last good copy"_s);
+        QVERIFY(notices.notices().isEmpty());
+        notices.collectSettingsProblem(u"Started with defaults"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        QCOMPARE(notices.notices().first().message, u"Started with defaults"_s);
+    }
+
     void settingsQueue_data() {
         QTest::addColumn<QString>("target");
         QTest::addColumn<bool>("failedWrite");

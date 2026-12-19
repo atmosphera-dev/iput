@@ -27,6 +27,7 @@
 #include <QStorageInfo>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <filesystem>
 #include <utility>
 #include <fcntl.h>
 #include <unistd.h>
@@ -124,7 +125,19 @@ namespace {
 const QStringList restoreStateKeys{u"PlaylistIds"_s, u"SyncedPlaylists"_s, u"LastSync"_s};
 
 bool verifiedRestorePending(const QJsonObject &state) {
-    return state.value(u"PendingRestore"_s).toObject().value(u"verified"_s).toBool();
+    return !stateRecovered(state) &&
+           state.value(u"PendingRestore"_s).toObject().value(u"verified"_s).toBool();
+}
+
+bool trustedRestoreRequired(const QJsonObject &state) {
+    return !stateRecovered(state) &&
+           (state.contains(u"PendingPublication"_s) || state.contains(u"PendingRestore"_s));
+}
+
+void clearRecoveredJournals(QJsonObject &state) {
+    clearStateRecovery(state);
+    for (const auto &key : {u"PendingPublication"_s, u"PendingRestore"_s, u"Retired"_s})
+        state.remove(key);
 }
 
 PlaylistIds playlistIds(const QJsonObject &state) {
@@ -814,7 +827,7 @@ WorkResult refreshLibraryAvailability(const Paths &paths, const LibraryReaders &
 
 DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers)
     : m_paths(std::move(paths)), m_libraryReaders(std::move(readers)), m_guid(std::move(guid)),
-      m_state(m_paths.deviceState(m_guid)) {}
+      m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState) {}
 
 Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) const {
     if ((checkSeat && !activeSeat(request.disk)) ||
@@ -925,6 +938,30 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
     return {};
 }
 
+bool recoveredDeviceChecksOut(const QString &mount) {
+    GpodDatabase db;
+    if (!db.open(mount).isEmpty())
+        return false;
+    const auto count = db.tracks().size();
+    db.close();
+    if (!verifyDevice(mount, count).ok())
+        return false;
+
+    namespace fs = std::filesystem;
+    const auto music = QFile::encodeName(QDir(mount).filePath(u"iPod_Control/Music"_s));
+    std::error_code error;
+    if (!fs::exists(music.constData(), error))
+        return !error;
+    for (fs::recursive_directory_iterator it(music.constData(), error), end; !error && it != end;
+         it.increment(error)) {
+        const auto path = QFile::decodeName(it->path().filename().c_str());
+        if (!it->is_directory(error) && path.endsWith(u".partial"_s, Qt::CaseInsensitive) &&
+            path.contains(u".iput-"_s, Qt::CaseInsensitive))
+            return false;
+    }
+    return !error;
+}
+
 Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel, const Report &report) {
     const auto previousMount = m_mount;
@@ -974,6 +1011,25 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     out.mountedIdentity = m_identity.hasFireWireGuid();
     if (out.explicitPrepare && !out.mountedIdentity)
         return {u"DeviceIdentityMissing"_s, u"Cannot verify the mounted iPod's identity"_s};
+    const bool recovered = stateRecovered(m_state.value);
+    if (recovered) {
+        if (cancel.load())
+            return cancelled();
+        const MountHandle mount(m_mount, m_mountId);
+        if (mount.path().isEmpty())
+            return {u"NotConnected"_s, u"Cannot bind the recovery check to the iPod mount"_s};
+        const bool checksOut = recoveredDeviceChecksOut(mount.path());
+        if (const auto guarded = checkMount(request); !guarded.ok())
+            return guarded;
+        if (cancel.load())
+            return cancelled();
+        if (!checksOut) {
+            m_failedRecoveryAttachment = request.live;
+            return failed(
+                u"iPut's records for this iPod were damaged and the iPod does not check out; restore a backup."_s);
+        }
+        m_failedRecoveryAttachment.reset();
+    }
     Result completion;
     if (verifiedRestorePending(m_state.value)) {
         completion = resumeRestore(request, out, cancel);
@@ -981,6 +1037,8 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
             return completion;
     }
     auto state = m_state.value;
+    if (recovered)
+        clearRecoveredJournals(state);
     if (!m_identity.modelNumber.isEmpty()) {
         state.insert(u"ModelNumber"_s, m_identity.modelNumber);
         state.insert(u"ModelName"_s, u"iPod Classic (7th generation)"_s);
@@ -1804,7 +1862,7 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
 
 Result DeviceWork::cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
                                      QString &notice) {
-    if (!m_state.value.contains(u"PendingPublication"_s))
+    if (stateRecovered(m_state.value) || !m_state.value.contains(u"PendingPublication"_s))
         return {};
     const auto journal = m_state.value.value(u"PendingPublication"_s).toObject();
     const auto snapshot = journal.value(u"snapshot"_s).toString();
@@ -1883,13 +1941,13 @@ Result DeviceWork::cleanCreatedMedia(const DeviceRequest &request, const MountHa
 }
 
 Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &notice) {
+    if (!trustedRestoreRequired(m_state.value))
+        return {};
     if (m_state.value.contains(u"PendingRestore"_s)) {
         const auto restore = m_state.value.value(u"PendingRestore"_s).toObject();
         return failed(
             u"The last restore did not finish: %1"_s.arg(restore.value(u"backup"_s).toString()));
     }
-    if (!m_state.value.contains(u"PendingPublication"_s))
-        return {};
     const auto id =
         m_state.value.value(u"PendingPublication"_s).toObject().value(u"snapshot"_s).toString();
     const auto failure = [&](const QString &detail) {
@@ -2245,7 +2303,8 @@ Result DeviceWork::applyRestoreRecords(const std::optional<BackupState> &snapsho
     }
     m_undo.clear();
     auto state = m_state.value;
-    state.remove(u"Retired"_s);
+    if (!stateRecovered(state))
+        state.remove(u"Retired"_s);
     for (const auto &key : restoreStateKeys) {
         if (records.deviceState.contains(key))
             state.insert(key, records.deviceState.value(key));
@@ -2277,8 +2336,12 @@ Result DeviceWork::completeRestoreJournal(const DeviceRequest &request, const Mo
         return cleaned;
     auto state = m_state.value;
     // Persist the pair together so an interrupted Restore never exposes only one marker.
-    state.remove(u"PendingPublication"_s);
-    state.remove(u"PendingRestore"_s);
+    if (stateRecovered(state)) {
+        clearRecoveredJournals(state);
+    } else {
+        state.remove(u"PendingPublication"_s);
+        state.remove(u"PendingRestore"_s);
+    }
     return restoreJournalRemovalResult(m_state.saveDurable(state), m_paths.deviceState(m_guid));
 }
 
@@ -2326,7 +2389,8 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
     BackupScope scope;
     if (const auto verified = verifyBackup(path, checkCancellation, &scope); !verified.isEmpty())
         return cancel.load() ? cancelled() : Result{u"VerifyFailed"_s, verified};
-    if (m_state.value.contains(u"PendingRestore"_s) && scope == BackupScope::Database &&
+    if (!stateRecovered(m_state.value) && m_state.value.contains(u"PendingRestore"_s) &&
+        scope == BackupScope::Database &&
         m_state.value.value(u"PendingRestore"_s).toObject().value(u"scope"_s).toString() !=
             u"database"_s)
         return failed(u"A full restore did not finish. Restore a full backup to finish it."_s);
@@ -2449,8 +2513,14 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.result = result;
         return out;
     }
+    const auto recoveryCheckFailed = [&] {
+        return request.live && m_failedRecoveryAttachment.lock() == request.live;
+    };
     if (cancel.load())
         out.result = cancelled();
+    else if (stateRecovered(m_state.value) &&
+             (op == Operation::Sync || (op == Operation::Restore && !recoveryCheckFailed())))
+        out.result = failed(u"Prepare must check the iPod after its records were recovered"_s);
     else if (op == Operation::Prepare)
         out.result = prepare(request, out, cancel, report);
     else if (op == Operation::Backup)
@@ -2505,8 +2575,11 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
             out.result = outcomeResult(out.saveSkips, u"SaveSkipped"_s, out.processedCount,
                                        OutcomeDetailDestination::Message);
     }
-    out.requiresRestore = m_state.value.contains(u"PendingPublication"_s) ||
-                          m_state.value.contains(u"PendingRestore"_s);
+    out.requiresRestore = trustedRestoreRequired(m_state.value);
+    out.recoveredStateCheckFailed = stateRecovered(m_state.value) && recoveryCheckFailed();
+    if (!stateRecovered(m_state.value))
+        m_failedRecoveryAttachment.reset();
+    out.problems.stateRecovery = stateRecoveryRows(m_state.value);
     if (!out.publicationNotice.isEmpty()) {
         if (!out.result.message.isEmpty())
             out.result.message += u'\n';

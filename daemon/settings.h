@@ -30,9 +30,13 @@ struct DurableSaveResult : Result {
     DurableSaveFailure failure = DurableSaveFailure::None;
 };
 
+enum class SettingsFile { DevicePreferences, AppSettings, DeviceState };
+
 class Settings {
 public:
-    explicit Settings(QString path);
+    using Flush = std::function<Result(const QString &directory)>;
+    explicit Settings(QString path, SettingsFile file = SettingsFile::DevicePreferences,
+                      Flush flush = {});
     Result load();
     Result save(const QJsonObject &value);
     DurableSaveResult saveDurable(const QJsonObject &value);
@@ -43,11 +47,23 @@ public:
     QJsonObject value;
     QString revision;
     QString json() const;
+    QString problem() const;
 
 private:
+    Result replace(const QJsonObject &next, const QByteArray &bytes);
+    void updateLastGood(const QByteArray &bytes);
+    void finishSave(const QByteArray &bytes);
     QString m_path;
+    SettingsFile m_file;
+    Flush m_flush;
+    QString m_problem, m_damagedRevision, m_damagedPath;
+    QString m_unflushedRevision;
+    bool m_canReplace = true;
 };
 
+bool stateRecovered(const QJsonObject &state);
+Rows stateRecoveryRows(const QJsonObject &state);
+void clearStateRecovery(QJsonObject &state);
 bool absolutePath(const QString &path);
 bool validDeviceSettings(const QJsonObject &object);
 QJsonObject normalizedDeviceSetup(QJsonObject object);

@@ -26,6 +26,8 @@ private slots:
     void problemsSurviveUnrelatedJobs();
     void successfulRestoreSupersedesJobFailures();
     void recoveryMatchesProblemCategories();
+    void recoveredStateSurvivesStagingRefresh();
+    void ejectReachesUdisksWithDamagedState();
     void prepareRecoveryOnMockDevice_data();
     void prepareRecoveryOnMockDevice();
 };
@@ -149,11 +151,91 @@ void DeviceQueueTest::recoveryMatchesProblemCategories() {
     check({});
 }
 
+void DeviceQueueTest::recoveredStateSurvivesStagingRefresh() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"stage"_s)};
+    const auto guid = u"000A27000000F00D"_s;
+    const auto statePath = paths.deviceState(guid);
+    const auto staging = dir.filePath(u"iPod"_s);
+    QVERIFY(Settings(statePath + u".last-good"_s).save({{u"StagingPath"_s, staging}}).ok());
+    QFile primary(statePath);
+    QVERIFY(primary.open(QIODevice::WriteOnly));
+    QCOMPARE(primary.write("{broken"), 7);
+    primary.close();
+
+    Rows recovery;
+    {
+        DeviceWork worker(paths, guid);
+        const std::atomic_bool cancel{false};
+        const auto refreshed = worker.run({Operation::Refresh}, cancel, [](const Progress &) {});
+        QVERIFY2(refreshed.result.ok(), qPrintable(refreshed.result.message));
+        QVERIFY(refreshed.problems.stateRecovery.has_value());
+        recovery = *refreshed.problems.stateRecovery;
+        QCOMPARE(recovery.size(), 1);
+        QCOMPARE(recovery.first().value(u"code"_s).toString(), u"StateRecovered"_s);
+    }
+    Settings primaryAfterRefresh(statePath);
+    QVERIFY(primaryAfterRefresh.load().ok());
+    QCOMPARE(primaryAfterRefresh.value.value(u"StateRecovered"_s), QJsonValue(true));
+
+    const QDBusConnection bus(u"recovered-state-restart"_s);
+    DeviceObject restarted(bus, paths, guid, {}, nullptr);
+    QCOMPARE(restarted.property("Problems").value<Rows>(), recovery);
+    restarted.m_live = std::make_shared<std::atomic_bool>(true);
+    restarted.changeState(DeviceEvent::Attach);
+    QCOMPARE(restarted.property("RecoveryAction").toString(), u"retry-prepare"_s);
+    QVERIFY(!restarted.property("CanSync").toBool());
+    QVERIFY(!restarted.actions().canRestore);
+}
+
 void DeviceQueueTest::prepareRecoveryOnMockDevice_data() {
     QTest::addColumn<QString>("fault");
     QTest::newRow("mount") << u"mount"_s;
     QTest::newRow("identity") << u"identity"_s;
     QTest::newRow("unreadable staging item") << u"staging"_s;
+}
+
+void DeviceQueueTest::ejectReachesUdisksWithDamagedState() {
+    const auto baseline = qEnvironmentVariable("IPUT_MOCK_CONTROL_SNAPSHOT");
+    if (baseline.isEmpty())
+        QSKIP("Requires the project VM's emulator and IPUT_MOCK_CONTROL_SNAPSHOT");
+    QCOMPARE(QSysInfo::machineHostName(), u"arch-iput"_s);
+    QVERIFY(QFileInfo(baseline + u"/Device/SysInfoExtended"_s).isFile());
+    const auto guid = u"000A270021397D25"_s;
+    Disk disk;
+    UdisksWatcher watcher;
+    connect(&watcher, &UdisksWatcher::inventory, this, [&](const auto &disks) {
+        for (const auto &entry : disks) {
+            if (entry.guid == guid && entry.node == u"/dev/sda"_s &&
+                entry.identitySource == IdentitySource::DeviceFiles &&
+                !entry.mounts.value(entry.filesystem).isEmpty())
+                disk = entry;
+        }
+    });
+    QVERIFY(watcher.start());
+    QTRY_VERIFY(!disk.guid.isEmpty());
+    const auto mount = disk.mounts.value(disk.filesystem).first();
+    QVERIFY(mountId(mount));
+    disk.canPowerOff = false; // Test UDisks Unmount without removing the emulator from the VM.
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    QFile primary(paths.deviceState(guid));
+    QVERIFY(QDir().mkpath(QFileInfo(primary).absolutePath()));
+    QVERIFY(primary.open(QIODevice::WriteOnly));
+    QCOMPARE(primary.write("{broken"), 7);
+    primary.close();
+    DeviceWork worker(paths, guid);
+    const std::atomic_bool cancel{false};
+    const auto ejected =
+        worker.run({Operation::Eject, disk, std::make_shared<std::atomic_bool>(true)}, cancel, {});
+    QCOMPARE(ejected.ejectOutcome, std::optional(EjectOutcome::Unmounted));
+    QVERIFY(!mountId(mount));
+    QVERIFY(primary.open(QIODevice::ReadOnly));
+    QCOMPARE(primary.readAll(), QByteArray("{broken"));
+    QVERIFY(!QFileInfo::exists(primary.fileName() + u".last-good"_s));
 }
 
 // Opt in only on the project VM with the documented emulator and a verified

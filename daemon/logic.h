@@ -56,10 +56,12 @@ struct ProblemUpdate {
     // Disengaged means uncomputed; an engaged, empty list clears that category.
     std::optional<Rows> plan, staging, imports;
     std::optional<JobProblemUpdate> failure;
+    std::optional<Rows> stateRecovery;
 };
 struct DeviceProblems {
     Rows plan, staging, imports;
     QMap<ProblemJob, Rows> failures;
+    Rows stateRecovery;
     Rows rows() const;
 };
 void mergeDeviceProblems(DeviceProblems &current, const ProblemUpdate &update);
@@ -111,6 +113,7 @@ struct DeviceReadiness {
     bool databaseReadable = false;
     bool needsSetup = false;
     bool requiresRestore = false;
+    bool recoveredStateCheckFailed = false;
 };
 enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);

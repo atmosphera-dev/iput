@@ -210,6 +210,7 @@ Rows DeviceProblems::rows() const {
     Rows result = plan;
     result.append(staging);
     result.append(imports);
+    result.append(stateRecovery);
     for (const auto &rows : failures)
         result.append(rows);
     return result;
@@ -222,6 +223,8 @@ void mergeDeviceProblems(DeviceProblems &current, const ProblemUpdate &update) {
         current.staging = *update.staging;
     if (update.imports)
         current.imports = *update.imports;
+    if (update.stateRecovery)
+        current.stateRecovery = *update.stateRecovery;
     if (update.failure) {
         const auto &[job, rows] = *update.failure;
         if (rows.isEmpty())
@@ -345,8 +348,12 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     const bool mounted = !busy && facts.mountedIdentity;
     const bool recoveryState = state == S::Ready || state == S::Problem;
     const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);
+    const bool recovered = !problems.stateRecovery.isEmpty();
     QString recovery;
-    if (mounted && recoveryState && facts.requiresRestore) {
+    if (recovered && !facts.recoveredStateCheckFailed) {
+        recovery = u"retry-prepare"_s;
+    } else if (mounted && recoveryState &&
+               (facts.requiresRestore || facts.recoveredStateCheckFailed)) {
         recovery = u"restore"_s;
     } else if (prepare == PrepareMode::Full) {
         recovery = u"retry-prepare"_s;
@@ -358,10 +365,10 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
             recovery = u"retry-prepare"_s;
     }
     return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
-                recoveryState && !facts.needsSetup && !facts.requiresRestore,
+                recoveryState && !facts.needsSetup && !facts.requiresRestore && !recovered,
             !busy,
             mounted,
-            mounted,
+            mounted && (!recovered || facts.recoveredStateCheckFailed),
             prepare != PrepareMode::Unavailable,
             recovery};
 }

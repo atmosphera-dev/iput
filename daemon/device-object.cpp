@@ -82,9 +82,10 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
       m_settings(paths.deviceSettings(guid)),
       m_work(std::make_shared<DeviceWork>(paths, guid, std::move(readers))) {
     new DeviceAdaptor(this);
-    Settings state(paths.deviceState(guid));
+    Settings state(paths.deviceState(guid), SettingsFile::DeviceState);
     state.load();
     m_problems.imports = importSkipRows(loadImportSkips(state.value));
+    m_problems.stateRecovery = stateRecoveryRows(state.value);
     if (m_settings.load().ok()) {
         // InitialImport is only committed after the initial backup has been hash-verified.
         const auto initial = state.value.value(u"InitialBackup"_s).toString();
@@ -644,6 +645,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     if (current) {
         if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore)
             m_readiness.requiresRestore = out.requiresRestore;
+        if (op == Operation::Prepare || op == Operation::Restore)
+            m_readiness.recoveredStateCheckFailed = out.recoveredStateCheckFailed;
         if (op == Operation::Restore && out.result.ok())
             m_problems.failures.clear();
         if (const auto category = problemJob(op))
@@ -663,7 +666,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
                     op != Operation::Refresh))
         apply(out);
     else // A committed import result belongs to this GUID, not just to this attachment.
-        applyProblems({.imports = out.problems.imports});
+        applyProblems(
+            {.imports = out.problems.imports, .stateRecovery = out.problems.stateRecovery});
     if (!current && !m_live && op == Operation::Eject && out.result.ok()) {
         // PowerOff normally removes objects before its method reply is delivered.
         changeState(DeviceEvent::PoweredOff);

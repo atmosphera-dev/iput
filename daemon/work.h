@@ -65,6 +65,7 @@ struct WorkResult {
     core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips;
     bool mountedIdentity = false;
     bool requiresRestore = false;
+    bool recoveredStateCheckFailed = false;
     std::optional<bool> databaseReadable;
     bool importComplete = false;
     bool explicitPrepare = false;
@@ -87,6 +88,7 @@ struct WorkResult {
 };
 
 QByteArray stagingStamp(const QString &root);
+bool recoveredDeviceChecksOut(const QString &mount);
 bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
 
 enum class Operation {
@@ -220,6 +222,7 @@ private:
     QByteArray m_raw;
     QString m_mount;
     quint64 m_mountId = 0;
+    std::weak_ptr<std::atomic_bool> m_failedRecoveryAttachment;
     QString m_verifiedInitial;
     core::BackupSizes m_backupSizes;
     core::DeviceIdentity m_identity;
