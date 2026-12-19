@@ -8,6 +8,7 @@ import IPut.App
 
 ColumnLayout {
     id: screen
+    required property MediaPreviewPlayer preview
     required property Device device
     required property ItemView folders
     signal closeRequested()
@@ -255,6 +256,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         items: stagingItems
+        preview: screen.preview
         accent: screen.accent
         beforeFooter: BackgroundProgressStrip {
             id: backgroundProgress

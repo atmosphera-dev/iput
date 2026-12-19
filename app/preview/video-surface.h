@@ -11,7 +11,8 @@ namespace iput::preview {
 class VideoSurface : public QQuickPaintedItem {
     Q_OBJECT
     QML_ELEMENT
-    Q_PROPERTY(MediaPreviewPlayer *player READ player WRITE setPlayer NOTIFY playerChanged FINAL)
+    Q_PROPERTY(iput::preview::MediaPreviewPlayer *player READ player WRITE setPlayer NOTIFY
+                   playerChanged FINAL)
 
 public:
     explicit VideoSurface(QQuickItem *parent = nullptr);

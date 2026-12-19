@@ -145,6 +145,17 @@ QtObject {
     readonly property int thumbWidth: 64 // .thumb
     readonly property int thumbHeight: 36 // .thumb
     readonly property int coverSize: 48 // .cover
+    readonly property int previewCoverSize: 42
+    readonly property int previewVideoWidth: 640
+    readonly property int previewVideoHeight: 360
+    readonly property int previewButtonSize: 30
+    readonly property int previewThumbSize: 12
+    readonly property int previewHeadingSize: 18
+    readonly property int previewMetaWidth: 245
+    readonly property color previewHighlight: dark ? "#33231F" : "#FBEEE7"
+    readonly property color previewButtonSurface: "#D909101B"
+    readonly property color previewButtonInk: "#FFFFFF"
+    readonly property color previewBand: dark ? field : canvas
     readonly property int artRadius: 3 // .thumb, .cover
     readonly property int editorCoverSize: 82
     readonly property int rowSubtitleHeight: 19 // Subtitle lane fits the status badge

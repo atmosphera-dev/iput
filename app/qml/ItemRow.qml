@@ -14,6 +14,8 @@ FocusScope {
     property bool hasDestination: true
     property bool library: false
     property bool opensGroup: false
+    property bool previewActive: false
+    property bool previewPlaying: false
     property string addText
     signal picked()
     signal addRequested()
@@ -22,6 +24,7 @@ FocusScope {
     signal cleanUpRequested()
     signal editRequested(string itemId)
     signal undoRequested()
+    signal previewRequested()
     implicitHeight: layout.implicitHeight
     readonly property bool reveal: hover.hovered || highlighted || activeFocus
     readonly property bool showDeviceActions: !library && reveal
@@ -51,9 +54,18 @@ FocusScope {
     }
     Rectangle {
         anchors.fill: parent
-        color: Theme.hover
+        color: row.previewActive ? Theme.previewHighlight : Theme.hover
         radius: Theme.rowRadius
-        visible: row.reveal
+        visible: row.reveal || row.previewActive
+    }
+    Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: Theme.tabBar
+        color: Theme.orange
+        radius: width / 2
+        visible: row.previewActive
     }
     RowLayout {
         id: layout
@@ -66,6 +78,10 @@ FocusScope {
             Layout.bottomMargin: Theme.gap
             video: row.entry.video
             source: row.entry.image
+            canPreview: row.entry.canPreview === true
+            showPreview: row.reveal || row.previewActive
+            playing: row.previewPlaying
+            onPreviewRequested: row.previewRequested()
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -96,29 +112,10 @@ FocusScope {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelSize
                 }
-                Label {
+                MetadataBadge {
                     visible: row.showNeedsInfo
                     text: row.entry.needsInfoLabel ?? ""
-                    color: Theme.ink
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.smallSize
-                    leftPadding: Theme.gap
-                    rightPadding: leftPadding
-                    topPadding: Theme.hairGap
-                    bottomPadding: topPadding
-                    background: Rectangle {
-                        radius: Theme.markerRadius
-                        color: Theme.free
-                    }
-                    Accessible.description: row.entry.needsInfoReason ?? ""
-                    HoverHandler { id: needsInfoHover }
-                    ToolTip {
-                        visible: needsInfoHover.hovered && text !== ""
-                        text: row.entry.needsInfoReason ?? ""
-                        palette.toolTipBase: Theme.field
-                        palette.toolTipText: Theme.ink
-                        padding: Theme.gap
-                    }
+                    details: row.entry.needsInfoReason ?? ""
                 }
             }
         }

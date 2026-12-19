@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.impl as Impl
+import QtQuick.Controls.Basic as Basic
 import IPut.App
 
 Rectangle {
     id: tile
     property url source
     property bool video: false
+    property bool canPreview: false
+    property bool showPreview: false
+    property bool playing: false
+    signal previewRequested()
     implicitWidth: video ? Theme.thumbWidth : Theme.coverSize
     implicitHeight: video ? Theme.thumbHeight : Theme.coverSize
     color: Theme.free
@@ -28,5 +33,39 @@ Rectangle {
         visible: art.status !== Image.Ready
         source: Theme.assets + (tile.video ? "i-film.svg" : "i-vinyl.svg")
         color: Theme.muted
+    }
+    Basic.Button {
+        id: previewButton
+        anchors.fill: parent
+        visible: tile.canPreview
+        hoverEnabled: true
+        text: tile.playing ? "Pause" : "Play"
+        Accessible.name: text
+        onClicked: {
+            forceActiveFocus(Qt.MouseFocusReason)
+            tile.previewRequested()
+        }
+        Keys.onReturnPressed: tile.previewRequested()
+        Keys.onEnterPressed: tile.previewRequested()
+        background: Item {}
+        contentItem: Item {
+            Rectangle {
+                anchors.centerIn: parent
+                width: Theme.previewButtonSize
+                height: width
+                radius: width / 2
+                color: Theme.previewButtonSurface
+                border.width: previewButton.visualFocus ? Theme.outlineWidth : Theme.zero
+                border.color: Theme.orange
+                visible: tile.showPreview || previewButton.hovered || previewButton.activeFocus
+                Impl.IconImage {
+                    anchors.centerIn: parent
+                    width: Theme.tabIcon
+                    height: width
+                    color: Theme.previewButtonInk
+                    source: Theme.assets + (tile.playing ? "i-player-pause.svg" : "i-player-play.svg")
+                }
+            }
+        }
     }
 }

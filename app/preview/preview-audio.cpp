@@ -15,6 +15,8 @@ PreviewAudio::~PreviewAudio() {
 }
 
 bool PreviewAudio::open() {
+    // SDL is an audio backend, not the owner of the application's event loop.
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     m_initialized = SDL_InitSubSystem(SDL_INIT_AUDIO) == 0;
     if (!m_initialized)
         return false;
