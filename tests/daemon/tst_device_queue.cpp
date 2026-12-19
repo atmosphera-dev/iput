@@ -10,6 +10,7 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
 
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
@@ -22,9 +23,106 @@ private slots:
     void udisksUnavailableBlocksMountedWork();
     void browsesCachedRowsDuringBackgroundWork();
     void detachClearsBattery();
+    void problemsSurviveUnrelatedJobs();
+    void recoveryMatchesProblemCategories();
     void prepareRecoveryOnMockDevice_data();
     void prepareRecoveryOnMockDevice();
 };
+
+void DeviceQueueTest::problemsSurviveUnrelatedJobs() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    DeviceCallbacks callbacks;
+    callbacks.finishJob = [](JobObject *, const Result &) {};
+    const QDBusConnection bus(u"problem-lifetimes"_s);
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    JobObject job(bus, 1, u"backup"_s, device.path(), [] {}, nullptr);
+    WorkResult failedPrepare;
+    failedPrepare.result = {u"Failed"_s, u"Prepare failed"_s};
+    device.jobFinished(Operation::Prepare, failedPrepare, &job, true, false);
+    const Rows failure{{{u"code"_s, u"Failed"_s},
+                        {u"count"_s, 1u},
+                        {u"items"_s, QStringList{}},
+                        {u"detail"_s, u"Prepare failed"_s}}};
+    QCOMPARE(device.property("Problems").value<Rows>(), failure);
+    WorkResult scan;
+    scan.stagingChanged = true;
+    scan.problems.staging = Rows{};
+    device.jobFinished(Operation::Refresh, scan, &job, true, false);
+    QCOMPARE(device.property("Problems").value<Rows>(), failure);
+    device.jobFinished(Operation::Prepare, {}, &job, true, false);
+    QVERIFY(device.property("Problems").value<Rows>().isEmpty());
+}
+
+void DeviceQueueTest::recoveryMatchesProblemCategories() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    const auto path = u"/media/ipod/bad.mp3"_s;
+    Settings state(paths.deviceState(guid));
+    QJsonObject next;
+    storeImportSkips(next, {{42, {u"42"_s, path, u"Broken"_s, u"Cannot read"_s, u"Artist"_s}}});
+    QVERIFY(state.save(next).ok());
+    DeviceCallbacks callbacks;
+    callbacks.finishJob = [](JobObject *, const Result &) {};
+    const QDBusConnection bus(u"recovery-facts"_s);
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    JobObject job(bus, 1, u"backup"_s, device.path(), [] {}, nullptr);
+    const QVariantMap import{{u"code"_s, u"ImportSkipped"_s},
+                             {u"count"_s, 1u},
+                             {u"items"_s, QStringList{u"42"_s}},
+                             {u"title"_s, u"Broken / Artist"_s},
+                             {u"path"_s, path},
+                             {u"detail"_s, u"Broken / Artist: Cannot read"_s}};
+    const QVariantMap unreadable{{u"code"_s, u"UnreadableStagingItem"_s}};
+    const QVariantMap playlist{{u"code"_s, u"PlaylistEntrySkipped"_s}};
+    QCOMPARE(device.property("Problems").value<Rows>(), Rows{import});
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.changeState(DeviceEvent::Attach);
+    WorkResult prepare;
+    prepare.properties.insert(u"HasInitialBackup"_s, true);
+    prepare.mountedIdentity = prepare.importComplete = prepare.active = true;
+    prepare.databaseReadable = true;
+    prepare.problems.imports = Rows{import};
+    device.jobFinished(Operation::Prepare, prepare, &job, true, false);
+    const auto check = [&](const Rows &expected) {
+        const auto rows = device.property("Problems").value<Rows>();
+        QCOMPARE(rows, expected);
+        const bool retry = hasUnreadableStagingItems(rows) ||
+                           std::any_of(rows.cbegin(), rows.cend(), [](const auto &row) {
+                               return row.value(u"code"_s) == u"ImportSkipped"_s;
+                           });
+        QCOMPARE(device.property("RecoveryAction").toString(), retry ? u"retry-prepare"_s : u""_s);
+    };
+    check({import});
+    for (const auto op : {Operation::Refresh, Operation::Stage, Operation::StagePaths,
+                          Operation::Unstage, Operation::CleanUp, Operation::Edit, Operation::Save,
+                          Operation::Backup, Operation::Sync, Operation::Restore}) {
+        WorkResult result;
+        result.importComplete = true;
+        result.problems.staging = Rows{unreadable, playlist};
+        device.jobFinished(op, result, &job, true, false);
+        check({unreadable, playlist, import});
+        device.jobFinished(op, {}, &job, true, false);
+        check({unreadable, playlist, import});
+        result.problems.staging = Rows{playlist};
+        device.jobFinished(op, result, &job, true, false);
+        check({playlist, import});
+    }
+    prepare.problems.imports = Rows{};
+    prepare.problems.staging = Rows{unreadable, playlist};
+    device.jobFinished(Operation::Prepare, prepare, &job, true, false);
+    check({unreadable, playlist});
+    prepare.problems.staging = Rows{playlist};
+    device.jobFinished(Operation::Prepare, prepare, &job, true, false);
+    check({playlist});
+    prepare.problems.staging = Rows{};
+    device.jobFinished(Operation::Prepare, prepare, &job, true, false);
+    check({});
+}
 
 void DeviceQueueTest::prepareRecoveryOnMockDevice_data() {
     QTest::addColumn<QString>("fault");

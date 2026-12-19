@@ -5,6 +5,7 @@
 #include "device/plug_action.h"
 
 #include <QJsonValue>
+#include <QMap>
 #include <QSet>
 #include <QStringList>
 #include <QVariantMap>
@@ -45,6 +46,24 @@ bool isBlockingProblem(core::SyncProblemKind kind);
 bool isBlockingProblem(const QString &code);
 QString problemCode(core::SyncProblemKind kind);
 Rows problemRows(const core::SyncPlan &plan, bool hasIdentity);
+
+enum class ProblemJob { Prepare, Sync, Restore };
+struct JobProblemUpdate {
+    ProblemJob job;
+    Rows rows;
+};
+struct ProblemUpdate {
+    // Disengaged means uncomputed; an engaged, empty list clears that category.
+    std::optional<Rows> plan, staging, imports;
+    std::optional<JobProblemUpdate> failure;
+};
+struct DeviceProblems {
+    Rows plan, staging, imports;
+    QMap<ProblemJob, Rows> failures;
+    Rows rows() const;
+};
+void mergeDeviceProblems(DeviceProblems &current, const ProblemUpdate &update);
+
 core::PlugBehavior plannedPlugBehavior(core::PlugAction action, bool graphical,
                                        const Rows &problems, bool firstConnect);
 bool shouldOpenAppImmediately(core::PlugAction action, bool graphical, bool alreadyOpenedForAttach);
@@ -90,15 +109,13 @@ struct DeviceReadiness {
     bool backupVerified = false;
     bool importComplete = false;
     bool databaseReadable = false;
-    bool importsPending = false;
     bool needsSetup = false;
-    bool stagingUnreadable = false;
 };
 enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);
 bool hasUnreadableStagingItems(const QList<QVariantMap> &problems);
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &readiness,
-                            bool busy, bool cancellableSync);
+                            bool busy, bool cancellableSync, const DeviceProblems &problems = {});
 
 enum class IdleDecision { Wait, Grace, Confirm, Exit };
 IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,

@@ -79,7 +79,8 @@ public:
                                         ItemOutcomes *outcomes = nullptr) const;
     std::optional<QList<LibraryPlaylist>> scanPlaylists(QString *error = nullptr,
                                                         ItemOutcomes *outcomes = nullptr,
-                                                        ItemOutcomes *entrySkips = nullptr) const;
+                                                        ItemOutcomes *entrySkips = nullptr,
+                                                        bool requireReadable = false) const;
     std::optional<QString> stagePlaylist(const QString &name, const QStringList &members,
                                          const QString &replace = {},
                                          QString *error = nullptr) const;

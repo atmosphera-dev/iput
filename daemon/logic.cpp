@@ -200,6 +200,31 @@ Rows problemRows(const core::SyncPlan &plan, bool hasIdentity) {
     return grouped.values();
 }
 
+Rows DeviceProblems::rows() const {
+    Rows result = plan;
+    result.append(staging);
+    result.append(imports);
+    for (const auto &rows : failures)
+        result.append(rows);
+    return result;
+}
+
+void mergeDeviceProblems(DeviceProblems &current, const ProblemUpdate &update) {
+    if (update.plan)
+        current.plan = *update.plan;
+    if (update.staging)
+        current.staging = *update.staging;
+    if (update.imports)
+        current.imports = *update.imports;
+    if (update.failure) {
+        const auto &[job, rows] = *update.failure;
+        if (rows.isEmpty())
+            current.failures.remove(job);
+        else
+            current.failures.insert(job, rows);
+    }
+}
+
 core::PlugBehavior plannedPlugBehavior(core::PlugAction action, bool graphical,
                                        const Rows &problems, bool firstConnect) {
     const bool blocked = std::any_of(problems.cbegin(), problems.cend(), [](const auto &problem) {
@@ -303,7 +328,7 @@ bool hasUnreadableStagingItems(const QList<QVariantMap> &problems) {
 }
 
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &facts,
-                            bool busy, bool cancellableSync) {
+                            bool busy, bool cancellableSync, const DeviceProblems &problems) {
     using S = DeviceState;
     if (!attached || state == S::Disconnected || state == S::SafeToUnplug || state == S::Ejecting)
         return {false, false};
@@ -318,8 +343,8 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     } else if (prepare == PrepareMode::Resume) {
         if (!facts.databaseReadable && facts.backupVerified)
             recovery = u"restore"_s;
-        else if (!facts.backupVerified || !facts.importComplete || facts.importsPending ||
-                 facts.stagingUnreadable)
+        else if (!facts.backupVerified || !facts.importComplete || !problems.imports.isEmpty() ||
+                 hasUnreadableStagingItems(problems.staging))
             recovery = u"retry-prepare"_s;
     }
     return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&

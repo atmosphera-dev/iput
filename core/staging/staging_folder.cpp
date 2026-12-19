@@ -630,7 +630,8 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
 
 std::optional<QList<LibraryPlaylist>> StagingFolder::scanPlaylists(QString *error,
                                                                    ItemOutcomes *outcomes,
-                                                                   ItemOutcomes *entrySkips) const {
+                                                                   ItemOutcomes *entrySkips,
+                                                                   bool requireReadable) const {
     if (!readDevice(error))
         return std::nullopt;
     const QFileInfo folder(QDir(m_root).filePath(u"Playlists"_s));
@@ -652,7 +653,7 @@ std::optional<QList<LibraryPlaylist>> StagingFolder::scanPlaylists(QString *erro
         const auto bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
         if (!file.isOpen() || file.error() != QFileDevice::NoError) {
             // A caller that might change playlists must account for uncertainty.
-            if (!outcomes) {
+            if (!outcomes || requireReadable) {
                 fail(error, file.errorString());
                 return std::nullopt;
             }

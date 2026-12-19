@@ -31,17 +31,23 @@ Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code) {
     return rows;
 }
 
+static QString outcomeDetailWithPath(const QVariantMap &row) {
+    const auto path = row.value(u"path"_s).toString();
+    return row.value(u"detail"_s).toString() + (path.isEmpty() ? QString{} : u" (%1)"_s.arg(path));
+}
+
 Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qsizetype successful,
-                     const QString &summary) {
+                     OutcomeDetailDestination details, const QString &summary) {
     const auto rows = outcomeRows(outcomes, code);
     if (rows.isEmpty())
         return {};
     QString message = summary.isEmpty() ? QString() : summary + u". "_s;
     if (rows.size() == 1) {
-        const auto &row = rows.first();
-        const auto path = row.value(u"path"_s).toString();
-        message += u"Skipped 1: "_s + row.value(u"detail"_s).toString() +
-                   (path.isEmpty() ? QString{} : u" (%1)"_s.arg(path));
+        message += u"Skipped 1: "_s + outcomeDetailWithPath(rows.first());
+    } else if (details == OutcomeDetailDestination::Message) {
+        message += u"Skipped %1 items:"_s.arg(rows.size());
+        for (const auto &row : rows)
+            message += u'\n' + outcomeDetailWithPath(row);
     } else {
         message +=
             u"Skipped %1 items; see Problems for individual paths and reasons"_s.arg(rows.size());

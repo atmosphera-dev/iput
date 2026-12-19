@@ -2,6 +2,7 @@
 #pragma once
 
 #include "logic.h"
+#include "model/item_outcome.h"
 #include "library/library_index.h"
 #include "media/cleanup.h"
 
@@ -9,6 +10,11 @@
 #include <functional>
 
 namespace iput::daemon {
+
+using ImportSkips = QMap<quint64, core::ItemOutcome>;
+ImportSkips loadImportSkips(const QJsonObject &state);
+void storeImportSkips(QJsonObject &state, const ImportSkips &skips);
+Rows importSkipRows(const ImportSkips &skips);
 
 struct Paths {
     QString config, data, cache, staging;

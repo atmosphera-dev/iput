@@ -272,8 +272,9 @@ void FakeDevice::updateDisplay() {
     const auto actions =
         deviceActions(m_state, onDisk,
                       {onDisk, property("HasInitialBackup").toBool(), onDisk, onDisk,
-                       m_failedImport, property("NeedsSetup").toBool()},
-                      m_active != nullptr, m_state == DeviceState::Syncing && !m_ejectQueued);
+                       property("NeedsSetup").toBool()},
+                      m_active != nullptr, m_state == DeviceState::Syncing && !m_ejectQueued,
+                      {.imports = property("Problems").value<Rows>()});
     const auto runningKind = m_active && m_active->property("State").toString() == u"running"_s
                                  ? m_active->property("Kind").toString()
                                  : QString();

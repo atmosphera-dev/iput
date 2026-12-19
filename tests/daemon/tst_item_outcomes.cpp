@@ -98,17 +98,69 @@ private slots:
         ItemOutcomes items;
         items.skip(u"123"_s, u"/music/Bad.mp3"_s, u"Bad title"_s, u"Cannot read"_s, u"Author"_s);
         const auto code = u"ImportSkipped"_s;
+        constexpr auto problems = OutcomeDetailDestination::Problems;
         QCOMPARE(outcomeRows(items, code).first().value(u"items"_s).toStringList(),
                  QStringList{u"123"_s});
-        QCOMPARE(outcomeResult(items, code, 1).message,
+        QCOMPARE(outcomeResult(items, code, 1, problems).message,
                  u"Skipped 1: Bad title / Author: Cannot read (/music/Bad.mp3)"_s);
-        QVERIFY(outcomeResult(items, code, 1).ok());
-        QVERIFY(!outcomeResult(items, code, 0).ok());
+        QVERIFY(outcomeResult(items, code, 1, problems).ok());
+        QVERIFY(!outcomeResult(items, code, 0, problems).ok());
         QVERIFY(!isBlockingProblem(code));
         QVERIFY(!isBlockingProblem(u"UnreadableStagingItem"_s));
         QVERIFY(!isBlockingProblem(u"StageSkipped"_s));
         items.skip(u"234"_s, u"/music/Other.mp3"_s, {}, u"Bad fingerprint"_s);
-        QVERIFY(outcomeResult(items, code, 1).message.contains(u"Skipped 2 items"_s));
+        QVERIFY(outcomeResult(items, code, 1, problems).message.contains(u"Skipped 2 items"_s));
+        const auto prepare = outcomeResult(items, code, 1, problems, u"Imported 1 of 3 tracks"_s);
+        QVERIFY(prepare.ok());
+        QCOMPARE(prepare.skippedCount, 2u);
+        QCOMPARE(
+            prepare.message,
+            u"Imported 1 of 3 tracks. Skipped 2 items; see Problems for individual paths and reasons"_s);
+        const auto partial =
+            outcomeResult(items, u"StageSkipped"_s, 1, OutcomeDetailDestination::Message);
+        QVERIFY(partial.ok());
+        QCOMPARE(partial.skippedCount, 2u);
+        QCOMPARE(partial.message,
+                 u"Skipped 2 items:\nBad title / Author: Cannot read (/music/Bad.mp3)\n"
+                 "Other.mp3: Bad fingerprint (/music/Other.mp3)"_s);
+    }
+
+    void describesMultipleJobOnlySkips_data() {
+        QTest::addColumn<bool>("stage");
+        QTest::newRow("Stage") << true;
+        QTest::newRow("Save") << false;
+    }
+
+    void describesMultipleJobOnlySkips() {
+        QFETCH(bool, stage);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        DeviceWork work(paths, guid);
+        DeviceRequest request{};
+        request.operation = stage ? Operation::Stage : Operation::Save;
+        const auto missing = dir.filePath(u"Missing song.mp3"_s);
+        request.argument = dir.filePath(u"library"_s);
+        request.ids = stage ? QStringList{missing, u"unknown-library-id"_s}
+                            : QStringList{u"Music/Missing song.mp3"_s, u"Music/Other.mp3"_s};
+        const auto out = work.run(request, {}, [](const auto &) {});
+        QCOMPARE(out.result.code, stage ? u"StageSkipped"_s : u"SaveSkipped"_s);
+        QCOMPARE(out.result.skippedCount, 2u);
+        QVERIFY(out.problems.staging && out.problems.staging->isEmpty());
+        QVERIFY(!out.problems.plan && !out.problems.imports && !out.problems.failure);
+
+        QString expected;
+        if (stage) {
+            expected = u"Skipped 2 items:\n%1: Item is no longer in the library index (%1)\n"
+                       "unknown-library-id: Item is no longer in the library index"_s.arg(missing);
+        } else {
+            const QDir staging(out.properties.value(u"StagingPath"_s).toString());
+            const auto reason = u"Not a regular file inside a staging media folder"_s;
+            expected = u"Skipped 2 items:\nMissing song: %1 (%2)\nOther: %1 (%3)"_s.arg(
+                reason, staging.filePath(request.ids.first()),
+                staging.filePath(request.ids.last()));
+        }
+        QCOMPARE(out.result.message, expected);
     }
 
     void scansAroundUnreadableEntries() {
@@ -182,6 +234,7 @@ private slots:
         const auto scannedLists = stage.scanPlaylists(nullptr, &playlists);
         QVERIFY(scannedLists && scannedLists->isEmpty());
         QCOMPARE(playlists.skipped.first().id, list);
+        QVERIFY(!stage.scanPlaylists(nullptr, &playlists, nullptr, true));
         const auto plan = planSync({{path, {1, "old fingerprint"}}}, *scanned,
                                    {{{1, {u"/music"_s, {}, true}}}, 100000});
         QVERIFY(plan.removes.isEmpty());
@@ -217,6 +270,8 @@ private slots:
         QVERIFY(first.result.ok());
         QCOMPARE(first.result.skippedCount, 1u);
         QVERIFY(first.result.message.contains(u"Middle"_s));
+        QVERIFY(!first.problems.plan && !first.problems.imports && !first.problems.failure);
+        QVERIFY(first.problems.staging && first.problems.staging->isEmpty());
         QCOMPARE(first.tracks.size(), 2);
         QCOMPARE(first.playlists.size(), 1);
         const auto folder = first.properties.value(u"StagingPath"_s).toString();
@@ -255,6 +310,8 @@ private slots:
         QVERIFY2(saved.result.ok(), qPrintable(saved.result.message));
         QCOMPARE(saved.result.skippedCount, 1u);
         QVERIFY(saved.result.message.contains(u"Missing middle.mp3"_s));
+        QVERIFY(!saved.problems.plan && !saved.problems.imports && !saved.problems.failure);
+        QVERIFY(saved.problems.staging && saved.problems.staging->isEmpty());
         const auto indexed = index.items();
         QVERIFY(indexed);
         QCOMPARE(std::count_if(

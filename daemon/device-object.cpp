@@ -50,6 +50,28 @@ QString jobKind(Operation op) {
 bool mountedOperation(Operation op) {
     return op == Operation::Sync || op == Operation::Restore || op == Operation::Backup;
 }
+
+std::optional<ProblemJob> problemJob(Operation op) {
+    switch (op) {
+    case Operation::Prepare:
+        return ProblemJob::Prepare;
+    case Operation::Sync:
+        return ProblemJob::Sync;
+    case Operation::Restore:
+        return ProblemJob::Restore;
+    default:
+        return std::nullopt;
+    }
+}
+
+Rows jobFailureRows(const Result &result) {
+    if (result.ok() || result.code == u"Cancelled"_s || result.code == u"ImportSkipped"_s)
+        return {};
+    return {{{u"code"_s, result.code},
+             {u"count"_s, 1u},
+             {u"items"_s, QStringList{}},
+             {u"detail"_s, result.message}}};
+}
 } // namespace
 
 DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const QString &guid,
@@ -61,6 +83,7 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
     new DeviceAdaptor(this);
     Settings state(paths.deviceState(guid));
     state.load();
+    m_problems.imports = importSkipRows(loadImportSkips(state.value));
     if (m_settings.load().ok()) {
         // InitialImport is only committed after the initial backup has been hash-verified.
         const auto initial = state.value.value(u"InitialBackup"_s).toString();
@@ -82,7 +105,7 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
                        {u"PendingRemoves"_s, 0u},
                        {u"NeedsInfoCount"_s, 0u},
                        {u"CanCleanUp"_s, false},
-                       {u"Problems"_s, QVariant::fromValue(Rows{})}};
+                       {u"Problems"_s, QVariant::fromValue(m_problems.rows())}};
     for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s})
         values.insert(key, state.value.value(key).toString());
     for (const auto &key : {u"CapacityBytes"_s, u"FreeBytes"_s, u"MusicBytes"_s, u"VideoBytes"_s})
@@ -137,20 +160,22 @@ void DeviceObject::changeState(DeviceEvent event) {
     publishDisplay();
 }
 
-DeviceActions DeviceObject::actions() const {
+DeviceActions DeviceObject::actions(std::optional<bool> backupVerified) const {
     auto readiness = m_readiness;
-    readiness.backupVerified = property("HasInitialBackup").toBool();
+    readiness.backupVerified = backupVerified.value_or(property("HasInitialBackup").toBool());
     readiness.needsSetup = property("NeedsSetup").toBool();
-    readiness.stagingUnreadable = hasUnreadableStagingItems(property("Problems").value<Rows>());
     return deviceActions(m_state, m_discoveryAvailable && m_live && m_live->load() && !m_ejected,
-                         readiness, m_busy, m_syncRunning && !m_ejectQueued);
+                         readiness, m_busy, m_syncRunning && !m_ejectQueued, m_problems);
 }
 
-void DeviceObject::publishActions() {
-    const auto current = actions();
-    publish({{u"CanSync"_s, current.canSync},
-             {u"CanEject"_s, current.canEject},
-             {u"RecoveryAction"_s, current.recoveryAction}});
+void DeviceObject::publishActions(QVariantMap values) {
+    const auto backup = values.constFind(u"HasInitialBackup"_s);
+    const auto current =
+        actions(backup == values.cend() ? std::nullopt : std::optional(backup->toBool()));
+    values.insert(u"CanSync"_s, current.canSync);
+    values.insert(u"CanEject"_s, current.canEject);
+    values.insert(u"RecoveryAction"_s, current.recoveryAction);
+    publish(values);
 }
 
 void DeviceObject::setBusy(bool busy) {
@@ -346,7 +371,7 @@ void DeviceObject::updateProgress(const Progress &progress) {
 void DeviceObject::apply(WorkResult &out) {
     if (out.stagingChanged)
         m_summaryRemovals = out.summaryRemovals;
-    publish(out.properties);
+    applyProblems(out.problems, out.properties);
     applySettings();
     if (out.stagingChanged) {
         m_stagingStamp = std::move(out.stagingStamp);
@@ -357,6 +382,12 @@ void DeviceObject::apply(WorkResult &out) {
     }
     if (out.libraryChanged)
         m_callbacks.libraryChanged();
+}
+
+void DeviceObject::applyProblems(const ProblemUpdate &update, QVariantMap values) {
+    mergeDeviceProblems(m_problems, update);
+    values.insert(u"Problems"_s, QVariant::fromValue(m_problems.rows()));
+    publishActions(std::move(values));
 }
 
 void DeviceObject::checkSession() {
@@ -517,7 +548,11 @@ void DeviceObject::startJob(QueuedJob queued) {
     const auto &[op, ids, argument, object, automatic, edit] = queued;
     m_syncRunning = op == Operation::Sync;
     m_refreshing = op == Operation::Refresh;
-    setBusy(true);
+    m_busy = true;
+    if (const auto category = problemJob(op))
+        applyProblems({.failure = JobProblemUpdate{*category, {}}});
+    else
+        publishActions();
     m_job = object;
     m_jobAttachment = m_live;
     publish({{u"ActiveJob"_s, QVariant::fromValue(object->path())}});
@@ -571,7 +606,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
                                bool automatic) {
     m_syncRunning = false;
     m_refreshing = false;
-    setBusy(false);
+    m_busy = false;
     m_job = nullptr;
     m_jobAttachment.reset();
     const bool hadLiveRows = !m_copying.isEmpty() || !m_added.isEmpty();
@@ -587,35 +622,35 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         m_removedTitle.clear();
         m_undoToken.clear();
     }
-    if (current || (!mountedOperation(op) && op != Operation::Prepare && op != Operation::Eject &&
-                    op != Operation::Refresh))
-        apply(out);
     if (out.rememberedAlias && m_callbacks.rememberAlias) {
         const auto &[oldArtist, artist] = *out.rememberedAlias;
         const auto result = m_callbacks.rememberAlias(oldArtist, artist);
         if (!result.ok() && out.result.ok())
             out.result = result;
     }
-    if (current && !out.result.ok() && out.result.code != u"Cancelled"_s &&
-        (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore ||
-         op == Operation::Eject) &&
-        out.result.code != u"ImportSkipped"_s) {
-        auto problems = property("Problems").value<Rows>();
-        const auto code = out.result.code;
-        problems.append({{u"code"_s, code},
-                         {u"count"_s, 1u},
-                         {u"items"_s, QStringList{}},
-                         {u"detail"_s, out.result.message}});
-        publish({{u"Problems"_s, QVariant::fromValue(problems)}});
+    if (current) {
+        if (const auto category = problemJob(op))
+            out.problems.failure = JobProblemUpdate{*category, jobFailureRows(out.result)};
+        if (op == Operation::Prepare) {
+            m_readiness.mountedIdentity = out.mountedIdentity;
+            m_readiness.databaseReadable = out.databaseReadable.value_or(false);
+            m_readiness.importComplete = out.importComplete;
+        } else if (op == Operation::Sync || op == Operation::Restore) {
+            if (out.databaseReadable)
+                m_readiness.databaseReadable = *out.databaseReadable;
+            if (out.hasPlan())
+                m_readiness.importComplete = out.importComplete;
+        }
     }
+    if (current || (!mountedOperation(op) && op != Operation::Prepare && op != Operation::Eject &&
+                    op != Operation::Refresh))
+        apply(out);
+    else // A committed import result belongs to this GUID, not just to this attachment.
+        applyProblems({.imports = out.problems.imports});
     if (!current && !m_live && op == Operation::Eject && out.result.ok()) {
         // PowerOff normally removes objects before its method reply is delivered.
         changeState(DeviceEvent::PoweredOff);
     } else if (current && op == Operation::Prepare) {
-        m_readiness.mountedIdentity = out.mountedIdentity;
-        m_readiness.databaseReadable = out.databaseReadable.value_or(false);
-        m_readiness.importComplete = out.importComplete;
-        m_readiness.importsPending = out.importPending;
         m_waitForSeat = !out.active && out.result.code != u"Cancelled"_s;
         m_seatReady = out.active;
         changeState(out.result.ok() ? DeviceEvent::Prepared : DeviceEvent::Fail);
@@ -634,12 +669,6 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             changeState(m_ejected ? DeviceEvent::Safe : DeviceEvent::Fail);
         }
     } else if (current && (op == Operation::Sync || op == Operation::Restore)) {
-        if (out.databaseReadable)
-            m_readiness.databaseReadable = *out.databaseReadable;
-        if (out.hasPlan) {
-            m_readiness.importComplete = out.importComplete;
-            m_readiness.importsPending = out.importPending;
-        }
         if (out.result.ok())
             changeState(DeviceEvent::Prepared);
         else
@@ -669,11 +698,10 @@ void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {
         m_disk.sequence == m_actedSequence)
         return;
     if (property("PlugAction").toString() != u"sync-eject"_s ||
-        !property("HasInitialBackup").toBool() || !out.hasPlan)
+        !property("HasInitialBackup").toBool() || !out.hasPlan())
         return;
-    const auto problems = property("Problems").value<Rows>();
-    const auto behavior =
-        plannedPlugBehavior(core::PlugAction::SyncAndEject, false, problems, out.firstConnect);
+    const auto behavior = plannedPlugBehavior(core::PlugAction::SyncAndEject, false,
+                                              m_problems.plan, out.firstConnect);
     m_actedSequence = m_disk.sequence;
     if (behavior == core::PlugBehavior::SyncThenEject)
         job(Operation::Sync, {}, {}, true);

@@ -42,6 +42,7 @@ private slots:
     void deviceActionFlags_data();
     void deviceActionFlags();
     void independentDeviceReadiness();
+    void mergesDeviceProblemCategories();
     void setupBlocksSyncOnly();
     void prepareRecoveryModes();
     void managedObjects();
@@ -566,8 +567,9 @@ void LogicTest::independentDeviceReadiness() {
     QVERIFY(!incomplete.canSync && incomplete.canPrepare);
     QCOMPARE(incomplete.recoveryAction, u"retry-prepare"_s);
 
+    const DeviceProblems imports{.imports = {{{u"code"_s, u"ImportSkipped"_s}}}};
     const auto partial =
-        deviceActions(DeviceState::Ready, true, {true, true, true, true, true}, false, false);
+        deviceActions(DeviceState::Ready, true, {true, true, true, true}, false, false, imports);
     QVERIFY(partial.canSync && partial.canPrepare);
     QCOMPARE(partial.recoveryAction, u"retry-prepare"_s);
 
@@ -578,6 +580,32 @@ void LogicTest::independentDeviceReadiness() {
 
     const auto noMount = deviceActions(DeviceState::Connected, true, {}, false, false);
     QVERIFY(noMount.canEject && !noMount.canBackup && !noMount.canRestore && !noMount.canSync);
+}
+
+void LogicTest::mergesDeviceProblemCategories() {
+    const QVariantMap plan{{u"code"_s, u"NeedsConversion"_s}};
+    const QVariantMap playlist{{u"code"_s, u"PlaylistEntrySkipped"_s}};
+    const QVariantMap staging{{u"code"_s, u"UnreadableStagingItem"_s}};
+    const QVariantMap imports{{u"code"_s, u"ImportSkipped"_s}};
+    const QVariantMap prepare{{u"code"_s, u"Failed"_s}, {u"detail"_s, u"prepare"_s}};
+    const QVariantMap sync{{u"code"_s, u"Failed"_s}, {u"detail"_s, u"sync"_s}};
+    const QVariantMap restore{{u"code"_s, u"Failed"_s}, {u"detail"_s, u"restore"_s}};
+    DeviceProblems current;
+    mergeDeviceProblems(current, {.plan = Rows{plan}, .imports = Rows{imports}});
+    mergeDeviceProblems(current, {.failure = JobProblemUpdate{ProblemJob::Restore, {restore}}});
+    mergeDeviceProblems(current, {.staging = Rows{staging, playlist},
+                                  .failure = JobProblemUpdate{ProblemJob::Prepare, {prepare}}});
+    mergeDeviceProblems(current, {.failure = JobProblemUpdate{ProblemJob::Sync, {sync}}});
+    mergeDeviceProblems(current, {});
+    QCOMPARE(current.rows(), (Rows{plan, staging, playlist, imports, prepare, sync, restore}));
+    mergeDeviceProblems(current, {.plan = Rows{},
+                                  .staging = Rows{playlist},
+                                  .failure = JobProblemUpdate{ProblemJob::Restore, {}}});
+    QCOMPARE(current.rows(), (Rows{playlist, imports, prepare, sync}));
+    mergeDeviceProblems(current, {.staging = Rows{},
+                                  .imports = Rows{},
+                                  .failure = JobProblemUpdate{ProblemJob::Prepare, {}}});
+    QCOMPARE(current.rows(), Rows{sync});
 }
 
 void LogicTest::setupBlocksSyncOnly() {
@@ -605,13 +633,14 @@ void LogicTest::prepareRecoveryModes() {
     QVERIFY(hasUnreadableStagingItems({{{u"code"_s, u"UnreadableStagingItem"_s}}}));
     QVERIFY(!hasUnreadableStagingItems({{{u"code"_s, u"ImportSkipped"_s}}}));
 
-    DeviceReadiness staging{true, true, true, true};
-    staging.stagingUnreadable = true;
-    const auto readableDb = deviceActions(Ready, true, staging, false, false);
+    DeviceReadiness mounted{true, true, true, true};
+    const DeviceProblems staging{.staging = {{{u"code"_s, u"UnreadableStagingItem"_s}}}};
+    const auto readableDb = deviceActions(Ready, true, mounted, false, false, staging);
     QCOMPARE(readableDb.recoveryAction, u"retry-prepare"_s);
     QVERIFY(readableDb.canPrepare && readableDb.canSync);
-    staging.databaseReadable = false;
-    QCOMPARE(deviceActions(Problem, true, staging, false, false).recoveryAction, u"restore"_s);
+    mounted.databaseReadable = false;
+    QCOMPARE(deviceActions(Problem, true, mounted, false, false, staging).recoveryAction,
+             u"restore"_s);
     const auto early = deviceActions(Problem, true, {}, false, false);
     QCOMPARE(early.recoveryAction, u"retry-prepare"_s);
     QVERIFY(early.canPrepare && !early.canSync);

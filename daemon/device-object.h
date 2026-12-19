@@ -74,12 +74,13 @@ private:
     void jobFinished(Operation operation, WorkResult result, JobObject *job, bool current,
                      bool automatic);
     void apply(WorkResult &out);
+    void applyProblems(const ProblemUpdate &update, QVariantMap values = {});
     void updateProgress(const Progress &progress);
     QString removalTitle(const QStringList &ids) const;
     void applySettings();
     void changeState(DeviceEvent event);
-    DeviceActions actions() const;
-    void publishActions();
+    DeviceActions actions(std::optional<bool> backupVerified = {}) const;
+    void publishActions(QVariantMap values = {});
     void publishDisplay();
     void setBusy(bool busy);
     void syncAndEjectAfterPrepare(const WorkResult &out);
@@ -120,6 +121,7 @@ private:
     quint64 m_actedSequence = 0, m_openedSequence = 0;
     bool m_busy = false, m_waitForSeat = false, m_waitForGui = false;
     DeviceReadiness m_readiness;
+    DeviceProblems m_problems;
     DeviceState m_beforeEject = DeviceState::Disconnected;
     bool m_autoSyncOnAttachment = false;
     bool m_checkingSession = false, m_seatReady = false, m_ejected = false;

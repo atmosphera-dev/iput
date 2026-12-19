@@ -16,8 +16,9 @@ struct BatteryReading;
 namespace iput::daemon {
 
 Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code);
+enum class OutcomeDetailDestination { Problems, Message };
 Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qsizetype successful,
-                     const QString &summary = {});
+                     OutcomeDetailDestination details, const QString &summary = {});
 
 QString lastSyncText(qint64 seconds);
 QString backupText(const QString &id, qint64 created, bool initial, quint64 bytes);

@@ -17,6 +17,35 @@
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
 
+ImportSkips loadImportSkips(const QJsonObject &state) {
+    ImportSkips skips;
+    for (const auto &value : state.value(u"ImportSkipped"_s).toArray()) {
+        const auto row = value.toObject();
+        const auto id = row.value(u"id"_s).toString();
+        const auto path = row.value(u"path"_s).toString();
+        const auto reason = row.value(u"reason"_s).toString();
+        if (const auto dbid = id.toULongLong(); dbid && !path.isEmpty() && !reason.isEmpty())
+            skips.insert(dbid, {id, path, row.value(u"title"_s).toString(), reason,
+                                row.value(u"artist"_s).toString()});
+    }
+    return skips;
+}
+
+void storeImportSkips(QJsonObject &state, const ImportSkips &skips) {
+    QJsonArray rows;
+    for (const auto &skip : skips)
+        rows.append(QJsonObject{{u"id"_s, skip.id},
+                                {u"path"_s, skip.path},
+                                {u"title"_s, skip.title},
+                                {u"artist"_s, skip.artist},
+                                {u"reason"_s, skip.reason}});
+    state.insert(u"ImportSkipped"_s, rows);
+}
+
+Rows importSkipRows(const ImportSkips &skips) {
+    return outcomeRows({skips.values()}, u"ImportSkipped"_s);
+}
+
 Paths Paths::standard() {
     using S = QStandardPaths;
     return {S::writableLocation(S::ConfigLocation) + u"/iput"_s,

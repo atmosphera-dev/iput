@@ -295,14 +295,20 @@ detected by full hash verification. Failure blocks Sync with `NeedsInitialBackup
 Problem keys: `code` (s), `count` (u), `items` (as, staging IDs where applicable),
 `detail` (s). Planner codes: `MissingStagingFile`, `MissingDeviceTrack`,
 `MissingDeviceFile`, `NeedsConversion`, `NotEnoughDeviceSpace` and
-`DeviceIdentityMissing`. Device job failures may also appear here.
+`DeviceIdentityMissing`. Plan problems last until the next plan. Prepare, Sync,
+and Restore failures last until that operation runs again.
 
-`ImportSkipped`, `UnreadableStagingItem`, `StageSkipped`, `SaveSkipped` and
+`UnreadableStagingItem` and `PlaylistEntrySkipped` last until the next staging
+scan. `ImportSkipped` rows are updated by Prepare, survive daemon restart, and
+clear as the corresponding tracks are imported. These codes and the library's
 `LibraryScanSkipped` report one item per row and include `title` and `path` (s).
 `items` identifies the affected item (device DBID, item ID, or path).
 Independent work can succeed despite skips. Skipped imports do not authorize
 removals. Unreadable staging media and playlists retain their existing device
 associations; unreadable playlist members preserve the existing playlist order.
+Stage and Save skips are reported by the job, not in the device's `Problems`.
+`Message` includes the name, reason and available path for each skipped item;
+`SkippedCount` reports their count.
 
 Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`,
 `NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,

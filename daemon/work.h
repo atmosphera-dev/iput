@@ -58,9 +58,8 @@ struct WorkResult {
     Result result;
     QVariantMap properties;
     Rows tracks, playlists, folders, backups;
-    core::ItemOutcomes imports, stagingProblems, playlistEntrySkips, stageSkips, saveSkips,
-        librarySkips;
-    bool importPending = false;
+    ProblemUpdate problems;
+    core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips;
     bool mountedIdentity = false;
     std::optional<bool> databaseReadable;
     bool importComplete = false;
@@ -70,7 +69,7 @@ struct WorkResult {
     qsizetype importedCount = 0, processedCount = 0;
     bool stagingChanged = false;
     bool libraryChanged = false;
-    bool hasPlan = false;
+    bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;
     bool undoExpired = false;
@@ -166,7 +165,16 @@ private:
     Result restore(const DeviceRequest &request, const std::atomic_bool &cancel);
     Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel);
     Result ensureStaging(const DeviceRequest &request);
-    Result readStaging(WorkResult &out);
+    struct StagingScan {
+        core::StagingSnapshot tracks;
+        std::optional<QList<core::LibraryPlaylist>> playlists;
+        QString playlistError;
+        QSet<QString> uncertainPlaylists;
+    };
+    std::optional<StagingScan> scanStaging(WorkResult &out, QString &error,
+                                           const core::ReportScan &report = {},
+                                           bool requireReadablePlaylists = false);
+    Result readStaging(WorkResult &out, const StagingScan &scan);
     QString undoForPath(const QString &path) const;
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
 
