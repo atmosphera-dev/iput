@@ -156,6 +156,8 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.activity = [this] { activity(); };
     callbacks.libraryChanged = [this] { refreshLibraryViews(); };
     callbacks.pendingCalls = [this](int delta) { pendingCalls(delta); };
+    callbacks.beginSessionProbe = [this](auto *device) { beginSessionProbe(device); };
+    callbacks.releaseSessionProbe = [this](auto *device) { return releaseSessionProbe(device); };
     callbacks.appSettings = [this] { return m_settings.value; };
     callbacks.rememberAlias = [this](const QString &oldArtist, const QString &artist) {
         const auto revision = m_settings.revision;
@@ -209,8 +211,22 @@ void Service::removeDevice(const QString &guid, quint64 sequence) {
     device->unexportObject();
     removeManaged(device);
     emit DeviceRemoved(device->path());
-    device->deleteLater();
+    releaseSessionProbe(device);
+    device->retire();
     publishSummary();
+}
+
+void Service::beginSessionProbe(DeviceObject *device) {
+    Q_ASSERT(!m_sessionProbes.contains(device));
+    m_sessionProbes.insert(device);
+    pendingCalls(1);
+}
+
+bool Service::releaseSessionProbe(DeviceObject *device) {
+    if (!m_sessionProbes.remove(device))
+        return false;
+    pendingCalls(-1);
+    return true;
 }
 
 void Service::updateInventory(const QList<Disk> &disks) {

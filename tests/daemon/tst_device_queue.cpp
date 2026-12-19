@@ -2,12 +2,15 @@
 #include "device-object.h"
 #include "device/battery.h"
 #include "presentation.h"
+#include "service.h"
 #include "../media/ffmpeg_fixture.h"
 
 #include <QDBusPendingCallWatcher>
 #include <QDBusMetaType>
 #include <QFile>
+#include <QPointer>
 #include <QScopeGuard>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
@@ -23,6 +26,8 @@ private slots:
     void udisksUnavailableBlocksMountedWork();
     void browsesCachedRowsDuringBackgroundWork();
     void detachClearsBattery();
+    void sessionProbeHold_data();
+    void sessionProbeHold();
     void problemsSurviveUnrelatedJobs();
     void successfulRestoreSupersedesJobFailures();
     void recoveryMatchesProblemCategories();
@@ -364,6 +369,92 @@ void DeviceQueueTest::detachClearsBattery() {
     QVERIFY(device.property("BatteryIcon").toString().isEmpty());
     QVERIFY(!device.m_batteryPending);
     QVERIFY(!device.m_batteryTimer.isActive());
+}
+
+void DeviceQueueTest::sessionProbeHold_data() {
+    QTest::addColumn<QString>("first");
+    QTest::newRow("forget first") << u"forget"_s;
+    QTest::newRow("completion first") << u"complete"_s;
+    QTest::newRow("detach first") << u"detach"_s;
+}
+
+void DeviceQueueTest::sessionProbeHold() {
+    QFETCH(QString, first);
+    const auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    const auto clientName = u"session-probe-client"_s;
+    const auto appName = QString::fromLatin1(dbus::App);
+    auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, clientName);
+    const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(clientName); });
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(Settings(paths.deviceSettings(guid)).save(normalizedDeviceSetup({})).ok());
+
+    QSemaphore release;
+    std::atomic_bool entered = false, completed = false;
+    Service service(paths, bus);
+    QVERIFY(client.registerService(appName));
+    QTRY_VERIFY(service.m_appOpen);
+    QPointer<DeviceObject> device = service.addDevice(guid);
+    QVERIFY(device);
+    device->m_callbacks.probeSession = [&](const Disk &, const Attachment &, bool) {
+        entered.store(true);
+        release.tryAcquire(1, 10000); // Unblock a broken retirement on the test's failure path.
+        completed.store(true);
+        return WorkResult{};
+    };
+    const auto unblock = qScopeGuard([&] { release.release(); });
+    service.updateDiscovery(true);
+    Disk disk;
+    disk.guid = guid;
+    disk.sequence = 1;
+    service.updateInventory({disk});
+    QTRY_VERIFY(entered.load());
+    QCOMPARE(service.m_pendingCalls, 1);
+    const auto live = device->m_live;
+
+    if (first == u"forget"_s) {
+        device->Forget();
+        QVERIFY(!completed.load());
+        QVERIFY(!service.m_devices.contains(guid));
+        QCOMPARE(service.m_pendingCalls, 0);
+        QVERIFY(!live->load());
+        // Processing deferred destruction must not wait for the probe's barrier.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!completed.load());
+        release.release();
+        QTRY_VERIFY(!device);
+        service.updateInventory({});
+    } else {
+        if (first == u"detach"_s) {
+            service.updateInventory({});
+            QCOMPARE(service.m_devices.value(guid), device.data());
+            QVERIFY(!live->load());
+            QCOMPARE(service.m_pendingCalls, 1);
+        }
+        release.release();
+        QTRY_VERIFY(!device->m_checkingSession);
+        QCOMPARE(service.m_pendingCalls, 0);
+        if (first == u"complete"_s) {
+            device->Forget();
+            QTRY_VERIFY(!device);
+            service.updateInventory({});
+        }
+    }
+    QVERIFY(completed.load());
+    QCOMPARE(service.m_pendingCalls, 0);
+    QVERIFY(client.unregisterService(appName));
+    QTRY_VERIFY(!service.m_appOpen);
+    QVERIFY(service.m_idle.isActive());
+    QTimer watchdog;
+    watchdog.setSingleShot(true);
+    connect(&watchdog, &QTimer::timeout, qApp, [] { QCoreApplication::exit(1); });
+    watchdog.start(5000);
+    QTimer::singleShot(0, &service, &Service::idleTimeout);
+    QCOMPARE(QCoreApplication::exec(), 0);
+    QVERIFY(service.m_confirmed);
 }
 
 void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
