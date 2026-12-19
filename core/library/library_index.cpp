@@ -2,6 +2,7 @@
 #include "library/library_index.h"
 #include "library/local_scan.h"
 #include "library/sqlite_store.h"
+#include "files/media_generation.h"
 #include "media/conversion_cache.h"
 #include "media/compatibility.h"
 #include "media/primary_stream.h"
@@ -150,15 +151,18 @@ bool mediaCandidate(const QFileInfo &info) {
            extensions.contains(info.suffix().toLower());
 }
 
-std::optional<LibraryItem> inspectItem(const QString &path, FolderKind folderKind,
-                                       const LibraryReaders &readers, const ProbeResult &probe) {
+std::optional<LibraryItem> inspectGeneration(const QString &path, const QString &descriptorPath,
+                                             qint64 size, FolderKind folderKind,
+                                             const LibraryReaders &readers,
+                                             const ProbeResult &probe) {
     const QFileInfo info(path);
     const auto kind = libraryKindFor(probe, folderKind);
-    if (!kind || probe.durationMs <= 0 || info.size() <= 0)
+    if (!kind || probe.durationMs <= 0 || size <= 0)
         return std::nullopt;
-    const auto read = readers.tags(path, probe.container);
+    const auto read = readers.tags ? readers.tags(path, probe.container)
+                                   : readTags(descriptorPath, probe.container);
     LibraryItem item;
-    item.contentHash = sha256File(path);
+    item.contentHash = sha256File(descriptorPath);
     item.id = libraryItemId(item.contentHash, path);
     if (item.id.isEmpty())
         return std::nullopt;
@@ -170,9 +174,35 @@ std::optional<LibraryItem> inspectItem(const QString &path, FolderKind folderKin
         item.tags.title = info.completeBaseName();
     item.tags.kind = *kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
     item.durationMs = probe.durationMs;
-    item.sizeBytes = info.size();
+    item.sizeBytes = size;
     item.available = true;
     return item;
+}
+
+struct ItemInspection {
+    ProbeResult probe;
+    std::optional<LibraryItem> item;
+    QString error;
+};
+
+ItemInspection inspectItem(const QString &path, FolderKind kind, const LibraryReaders &readers,
+                           const MediaProcess &media) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        OpenMediaGeneration generation(path);
+        if (!generation.identity)
+            return {{}, {}, attempt ? u"File changed during scan"_s : u"Cannot open media file"_s};
+        const auto descriptor = generation.descriptorPath();
+        ItemInspection inspected;
+        inspected.probe = readers.probe
+                              ? readers.probe(path)
+                              : probeWithDefaultCache(path, descriptor, &inspected.error, media);
+        if (inspected.error.isEmpty() && !media.cancelled())
+            inspected.item = inspectGeneration(path, descriptor, generation.identity->size, kind,
+                                               readers, inspected.probe);
+        if (generation.unchanged() || media.cancelled())
+            return inspected;
+    }
+    return {{}, {}, u"File changed during scan"_s};
 }
 
 bool putItem(const SqliteStore &db, const QString &folder, const LibraryItem &item, qint64 stamp,
@@ -306,10 +336,7 @@ ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path, Q
 LibraryIndex::LibraryIndex(const QString &dbPath, LibraryReaders readers, MediaProcess media,
                            bool readOnly)
     : m_dbPath(absolute(dbPath)), m_readers(std::move(readers)), m_media(media),
-      m_readOnly(readOnly) {
-    if (!m_readers.tags)
-        m_readers.tags = readTags;
-}
+      m_readOnly(readOnly) {}
 
 bool unsupportedLibraryAudioSuffix(const QString &suffix) {
     const auto ext = suffix.toLower();
@@ -490,14 +517,14 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                                      .arg(issue.spelling));
             }
         } else {
-            QString probeError;
-            const auto probe = readMediaProbe(m_readers, file, &probeError, m_media);
+            const auto inspection = inspectItem(file, kind, m_readers, m_media);
+            const auto &probe = inspection.probe;
             if (m_media.cancelled())
                 return fail(error, u"Library scan cancelled"_s);
-            if (!probeError.isEmpty()) {
-                unreadable.skip(file, file, info.completeBaseName(), probeError);
-            } else if (const auto item = inspectItem(file, kind, m_readers, probe)) {
-                indexed.append(*item);
+            if (!inspection.error.isEmpty()) {
+                unreadable.skip(file, file, info.completeBaseName(), inspection.error);
+            } else if (inspection.item) {
+                indexed.append(*inspection.item);
             } else if (!libraryKindFor(probe, FolderKind::All) || probe.durationMs <= 0) {
                 auto diagnosis = musicAudioFormat(probe).compatibility.reason;
                 if (diagnosis.isEmpty())
@@ -621,13 +648,12 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
         }
         kind = static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 0));
     }
-    QString probeError;
-    const auto probe = readMediaProbe(m_readers, file, &probeError, m_media);
-    if (!probeError.isEmpty()) {
-        fail(error, probeError);
+    auto inspection = inspectItem(file, kind, m_readers, m_media);
+    if (!inspection.error.isEmpty()) {
+        fail(error, inspection.error);
         return std::nullopt;
     }
-    auto item = inspectItem(file, kind, m_readers, probe);
+    auto item = std::move(inspection.item);
     if (!item) {
         fail(error, u"Cannot read library item"_s);
         return std::nullopt;

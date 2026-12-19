@@ -5,12 +5,20 @@
 
 #include <QByteArray>
 #include <QString>
+#include <functional>
+#include <atomic>
 
 namespace iput::core {
 
 // Raw 32-byte digest from sha256File; the result is an ASCII filename stem.
 QString cacheKey(const QByteArray &sourceSha256, const QString &recipeId);
 QByteArray sha256File(const QString &path);
+
+using BuildDerivative = std::function<bool(const QString &, QString *)>;
+bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha256,
+                          const QString &recipe, const QString &destination,
+                          const BuildDerivative &build, const std::atomic_bool *cancel,
+                          QString *error);
 
 enum class CopyResult { Failed, Copied, Reflinked };
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false,

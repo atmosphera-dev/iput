@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/process_runner.h"
+#include "files/media_generation.h"
 
 #include <QDeadlineTimer>
+#include <QHash>
+#include <QMutex>
 #include <QProcess>
 #include <QStandardPaths>
 
@@ -179,6 +182,33 @@ bool MediaProcess::cancelled() const {
 ProcessResult MediaProcess::run(ProcessRequest request) const {
     request.cancel = cancel;
     return runner ? runner->run(request) : ProcessRunner{}.run(request);
+}
+
+QString mediaToolVersion(const QString &tool) {
+    const auto path = QStandardPaths::findExecutable(tool);
+    const auto identity = FileGeneration::read(path);
+    if (!identity)
+        return {};
+    struct CachedVersion {
+        FileGeneration file;
+        QString version;
+    };
+    static QMutex mutex;
+    static QHash<QString, CachedVersion> cache;
+    const QMutexLocker lock(&mutex);
+    const auto known = cache.constFind(path);
+    if (known != cache.cend() && known->file == *identity)
+        return known->version;
+    const auto output = ProcessRunner().run({.tool = path,
+                                             .step = QStringLiteral("version"),
+                                             .args = {QStringLiteral("-version")},
+                                             .out = ProcessOutput::collect()});
+    if (!output.ok() || FileGeneration::read(path) != identity)
+        return {};
+    const auto version = QString::fromUtf8(output.out).trimmed();
+    if (!version.isEmpty())
+        cache.insert(path, {*identity, version});
+    return version;
 }
 
 } // namespace iput::core

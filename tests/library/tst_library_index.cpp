@@ -157,6 +157,49 @@ private slots:
         QVERIFY(!retained->first().available);
     }
 
+    void inspectionRetriesAChangedGeneration() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto media = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkpath(media));
+        const auto path = media + u"/Source.mp3"_s;
+        QVERIFY(writeFile(path, "a"));
+        int probes = 0;
+        int changes = 1;
+        bool writes = true;
+        LibraryReaders readers;
+        readers.probe = [&](const QString &file) {
+            auto probe = fakeProbe(file);
+            probe.durationMs = ++probes;
+            if (changes > 0) {
+                --changes;
+                writes &= writeFile(path, QByteArray(probes + 8, char('a' + probes)));
+            }
+            return probe;
+        };
+        const LibraryIndex index(dir.filePath(u"index.db"_s), readers);
+        QVERIFY(index.scanFolder(media, FolderKind::Music));
+        QCOMPARE(probes, 2);
+        QVERIFY(writes);
+        const auto first = index.items();
+        QVERIFY(first && first->size() == 1);
+        QCOMPARE(first->first().durationMs, 2);
+        QCOMPARE(first->first().contentHash, sha256File(path));
+
+        changes = 2;
+        ItemOutcomes outcomes;
+        QVERIFY(index.scanFolder(media, FolderKind::Music, nullptr, {}, &outcomes));
+        QVERIFY(writes);
+        QCOMPARE(probes, 4);
+        QCOMPARE(outcomes.skipped.size(), 1);
+        QCOMPARE(outcomes.skipped.first().path, path);
+        QCOMPARE(outcomes.skipped.first().reason, u"File changed during scan"_s);
+        const auto latest = index.items();
+        QVERIFY(latest && latest->size() == 1);
+        QVERIFY(!latest->first().available);
+        QCOMPARE(latest->first().contentHash, first->first().contentHash);
+    }
+
     void targetedIndexing() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

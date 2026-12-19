@@ -272,34 +272,28 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
     QString diagnosis;
     const MediaProcess process{options.conversion.cancel, options.conversion.runner};
     const auto candidates = encoderCandidates(probeVaapi(options.conversion.renderNode, process));
+    const auto version = mediaToolVersion(u"ffmpeg"_s);
     for (const auto encoder : candidates) {
         if (isCancelled(options))
             return fail(error, u"Conversion cancelled"_s);
-        const auto key = cacheKey(hash, conversionRecipeId(framing, encoder));
-        const auto cached = QDir(cache).filePath(key + u".m4v"_s);
-        if (!QFileInfo(cached).isSymLink() &&
-            isClassicVideoDerivative(runProbe(cached, nullptr, process, u"cached validation"_s))) {
-            return reflinkOrCopy(cached, workPath) != CopyResult::Failed ||
-                   fail(error, u"Cannot copy conversion from cache"_s);
+        const auto effective =
+            effectiveEncodeRecipe(probe, framing, encoder, options.conversion.renderNode, version);
+        const auto build = [&](const QString &output, QString *problem) {
+            const auto result =
+                runConversionWithEncoder(probe, framing, output, encoder, options.conversion);
+            if (!result.ok)
+                return fail(problem, result.error);
+            return (sha256File(probe.inputPath) == hash && !isCancelled(options)) ||
+                   fail(problem, u"Conversion cancelled or source changed"_s);
+        };
+        if (effective.isEmpty()) {
+            if (build(workPath, &diagnosis))
+                return true;
+        } else if (copyCachedDerivative(cache, hash,
+                                        conversionRecipeId(framing, encoder) + u'\n' + effective,
+                                        workPath, build, options.conversion.cancel, &diagnosis)) {
+            return true;
         }
-        QTemporaryDir pending(QDir(cache).filePath(u".iput-cache-XXXXXX"_s));
-        if (!pending.isValid())
-            return fail(error, pending.errorString());
-        const auto output = pending.filePath(u"media.m4v"_s);
-        const auto result =
-            runConversionWithEncoder(probe, framing, output, encoder, options.conversion);
-        if (result.cancelled)
-            return fail(error, result.error);
-        if (!result.ok) {
-            diagnosis = result.error;
-            continue;
-        }
-        if (sha256File(probe.inputPath) != hash || isCancelled(options))
-            return fail(error, u"Conversion cancelled or source changed"_s);
-        // If another job won the race or a cache entry is stale, use our verified output.
-        const auto &copyFrom = renameNewFile(output, cached) ? cached : output;
-        return reflinkOrCopy(copyFrom, workPath) != CopyResult::Failed ||
-               fail(error, u"Cannot copy conversion from cache"_s);
     }
     return fail(error, diagnosis.isEmpty() ? u"Cannot prepare converted video"_s : diagnosis);
 }

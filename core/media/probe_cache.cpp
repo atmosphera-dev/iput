@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/probe_cache.h"
+#include "files/media_generation.h"
 #include "library/sqlite_store.h"
 #include "media/primary_stream.h"
 #include "media/probe.h"
@@ -127,46 +128,65 @@ std::optional<ProbeResult> decodeResult(const QByteArray &bytes, const QFileInfo
 
 struct CacheKey {
     QString path;
-    qint64 size;
-    qint64 mtimeMs;
+    std::optional<FileGeneration> file;
+    QString toolVersion;
     bool operator==(const CacheKey &) const = default;
 };
 
-CacheKey cacheKey(const QFileInfo &file) {
-    return {file.canonicalFilePath(), file.size(), file.lastModified().toMSecsSinceEpoch()};
+CacheKey cacheKey(const QFileInfo &file, const QString &toolVersion) {
+    return {file.canonicalFilePath(), FileGeneration::read(file.filePath()), toolVersion};
 }
 
 bool bindKey(sqlite3_stmt *statement, const CacheKey &key) {
-    return SqliteStore::bind(statement, 1, key.path) && SqliteStore::bind(statement, 2, key.size) &&
-           SqliteStore::bind(statement, 3, key.mtimeMs) &&
+    const auto &file = *key.file;
+    const auto generation = u"%1:%2:%3:%4:%5:%6:%7"_s.arg(file.device)
+                                .arg(file.inode)
+                                .arg(file.size)
+                                .arg(file.mtimeSeconds)
+                                .arg(file.mtimeNs)
+                                .arg(file.ctimeSeconds)
+                                .arg(file.ctimeNs);
+    return SqliteStore::bind(statement, 1, key.path) &&
+           SqliteStore::bind(statement, 2, generation) &&
+           SqliteStore::bind(statement, 3, key.toolVersion) &&
            SqliteStore::bind(statement, 4, SchemaVersion);
 }
 
-} // namespace
-
-ProbeResult cachedProbe(const QString &dbPath, const QString &filePath,
-                        const std::function<ProbeResult(const QString &)> &probeFn) {
+ProbeResult cachedProbeForGeneration(const QString &dbPath, const QString &filePath,
+                                     const QString &descriptorPath,
+                                     const std::function<ProbeResult(const QString &)> &probeFn,
+                                     const QString &version) {
     const QFileInfo file(filePath);
-    if (dbPath.isEmpty() || !file.isFile() || !QDir().mkpath(QFileInfo(dbPath).absolutePath()))
-        return probeFn(filePath);
-    const CacheKey key = cacheKey(file);
-    if (key.path.isEmpty())
-        return probeFn(filePath);
+    const auto probe = [&] {
+        auto result = probeFn(descriptorPath);
+        if (!result.inputPath.isEmpty())
+            result.inputPath = file.absoluteFilePath();
+        return result;
+    };
+    const CacheKey key = cacheKey(file, version);
+    if (dbPath.isEmpty() || key.path.isEmpty() || !key.file || version.isEmpty() ||
+        FileGeneration::read(descriptorPath) != key.file ||
+        !QDir().mkpath(QFileInfo(dbPath).absolutePath()))
+        return probe();
     const SqliteStore db(dbPath);
     if (!db.isOpen() ||
-        !db.exec("CREATE TABLE IF NOT EXISTS probes(path TEXT PRIMARY KEY, size INTEGER NOT NULL, "
-                 "mtimeMs INTEGER NOT NULL, version INTEGER NOT NULL, payload BLOB NOT NULL)"))
-        return probeFn(filePath);
+        !db.exec("CREATE TABLE IF NOT EXISTS probe_generations(path TEXT PRIMARY KEY, "
+                 "file_generation TEXT NOT NULL, tool_version TEXT NOT NULL, "
+                 "version INTEGER NOT NULL, payload BLOB NOT NULL)"))
+        return probe();
     {
-        const auto stmt = db.prepare("SELECT payload FROM probes WHERE path=?1 AND size=?2 AND "
-                                     "mtimeMs=?3 AND version=?4");
+        const auto stmt = db.prepare("SELECT payload FROM probe_generations WHERE path=?1 AND "
+                                     "file_generation=?2 AND tool_version=?3 AND version=?4");
         if (stmt && bindKey(stmt.get(), key) && sqlite3_step(stmt.get()) == SQLITE_ROW)
             if (auto hit = decodeResult(SqliteStore::blob(stmt.get(), 0), file))
-                return *hit;
+                if (cacheKey(QFileInfo(filePath), version) == key)
+                    return *hit;
     }
-    auto result = probeFn(filePath);
-    if (cacheable(result) && cacheKey(QFileInfo(filePath)) == key) {
-        const auto stmt = db.prepare("INSERT OR REPLACE INTO probes VALUES(?1,?2,?3,?4,?5)");
+    auto result = probe();
+    if (cacheable(result) && cacheKey(QFileInfo(filePath), version) == key &&
+        FileGeneration::read(descriptorPath) == key.file) {
+        const auto stmt =
+            db.prepare("INSERT OR REPLACE INTO probe_generations VALUES(?1,?2,?3,?4,?5)");
         const auto payload = QJsonDocument(encodeResult(result)).toJson(QJsonDocument::Compact);
         if (stmt && bindKey(stmt.get(), key) && SqliteStore::bind(stmt.get(), 5, payload))
             sqlite3_step(stmt.get());
@@ -174,18 +194,33 @@ ProbeResult cachedProbe(const QString &dbPath, const QString &filePath,
     return result;
 }
 
+} // namespace
+
+ProbeResult cachedProbe(const QString &dbPath, const QString &filePath,
+                        const std::function<ProbeResult(const QString &)> &probeFn) {
+    return cachedProbeForGeneration(dbPath, filePath, filePath, probeFn, u"injected reader"_s);
+}
+
 ProbeResult probeWithDefaultCache(const QString &filePath, QString *error,
                                   const MediaProcess &media) {
+    const OpenMediaGeneration opened(filePath);
+    return probeWithDefaultCache(filePath, opened.identity ? opened.descriptorPath() : filePath,
+                                 error, media);
+}
+
+ProbeResult probeWithDefaultCache(const QString &filePath, const QString &descriptorPath,
+                                  QString *error, const MediaProcess &media) {
     if (error)
         error->clear();
-    if (media.cancelled())
-        return runProbe(filePath, error, media);
     const auto base = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
     const auto dbPath = base.isEmpty() ? QString() : QDir(base).filePath(u"iput/probe-cache.db"_s);
-    return cachedProbe(dbPath, filePath, [&](const QString &path) {
-        auto result = runProbe(path, error, media);
-        return media.cancelled() ? ProbeResult{} : result;
-    });
+    return cachedProbeForGeneration(
+        dbPath, filePath, descriptorPath,
+        [&](const QString &path) {
+            auto result = runProbe(path, error, media);
+            return media.cancelled() ? ProbeResult{} : result;
+        },
+        media.cancelled() ? QString{} : mediaToolVersion(u"ffprobe"_s));
 }
 
 } // namespace iput::core

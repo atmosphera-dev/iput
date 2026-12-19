@@ -13,5 +13,7 @@ ProbeResult cachedProbe(const QString &dbPath, const QString &filePath,
                         const std::function<ProbeResult(const QString &)> &probeFn);
 ProbeResult probeWithDefaultCache(const QString &filePath, QString *error = nullptr,
                                   const MediaProcess &media = {});
+ProbeResult probeWithDefaultCache(const QString &filePath, const QString &descriptorPath,
+                                  QString *error, const MediaProcess &media);
 
 } // namespace iput::core

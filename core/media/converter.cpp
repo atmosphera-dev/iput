@@ -145,6 +145,15 @@ bool isClassicVideoDerivative(const ProbeResult &probe) {
            hasClassicMp4Layout(probe.inputPath);
 }
 
+QString effectiveEncodeRecipe(const ProbeResult &probe, Framing framing, VideoEncoder encoder,
+                              const QString &renderNode, const QString &toolVersion) {
+    auto input = probe;
+    input.inputPath = u"/<source>"_s;
+    const auto args = buildEncodeArgs(input, framing, {encoder, u"/<output>"_s, renderNode});
+    return args.isEmpty() || toolVersion.isEmpty() ? QString{}
+                                                   : toolVersion + u'\n' + args.join(u'\n');
+}
+
 ConvertResult runConversionWithEncoder(const ProbeResult &probe, Framing framing,
                                        const QString &destination, VideoEncoder encoder,
                                        const ConvertOptions &options) {

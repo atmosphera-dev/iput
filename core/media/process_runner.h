@@ -68,4 +68,6 @@ struct MediaProcess {
     ProcessResult run(ProcessRequest request) const;
 };
 
+QString mediaToolVersion(const QString &tool);
+
 } // namespace iput::core

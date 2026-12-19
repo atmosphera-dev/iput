@@ -11,6 +11,9 @@
 
 namespace iput::core {
 
+QString effectiveEncodeRecipe(const ProbeResult &probe, Framing framing, VideoEncoder encoder,
+                              const QString &renderNode, const QString &toolVersion);
+
 struct EncodeProgress {
     std::optional<qint64> outTimeUs;
     std::optional<qint64> frame;

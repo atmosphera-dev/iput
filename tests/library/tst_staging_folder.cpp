@@ -7,6 +7,7 @@
 #include "../media/ffmpeg_fixture.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QScopeGuard>
@@ -599,11 +600,12 @@ private slots:
         QVERIFY2(first, qPrintable(error));
         QCOMPARE(converting, *first);
         QVERIFY(updates > 0);
+        const auto recipe =
+            conversionRecipeId(Framing::Pad, VideoEncoder::Libx264) + u'\n' +
+            effectiveEncodeRecipe(runProbe(source), Framing::Pad, VideoEncoder::Libx264, {},
+                                  mediaToolVersion(u"ffmpeg"_s));
         const auto cached =
-            QDir(options.cacheDirectory)
-                .filePath(cacheKey(item.contentHash,
-                                   conversionRecipeId(Framing::Pad, VideoEncoder::Libx264)) +
-                          u".m4v"_s);
+            QDir(options.cacheDirectory).filePath(cacheKey(item.contentHash, recipe) + u".m4v"_s);
         QVERIFY(QFileInfo::exists(cached));
         const auto cacheHash = sha256File(cached);
         item.tags.title = u"Different title"_s;
@@ -625,6 +627,39 @@ private slots:
         const auto files = stage.scan(&error);
         QVERIFY2(files && files->size() == 2, qPrintable(error));
         QVERIFY(files->value(*second).conversionReason.isEmpty());
+
+        const auto other = dir.filePath(u"compatible.mp4"_s);
+        QVERIFY2(iput::test::videoFixture(other, detail), detail.constData());
+        QVERIFY(isClassicVideoDerivative(runProbe(other)));
+        const auto unrelatedHash = sha256File(other);
+        QVERIFY(!unrelatedHash.isEmpty() && unrelatedHash != cacheHash);
+        for (const bool unrelated : {false, true}) {
+            QVERIFY(QFile::remove(cached));
+            if (unrelated) {
+                QVERIFY(QFile::copy(other, cached));
+            } else {
+                QFile truncated(cached);
+                QVERIFY(truncated.open(QIODevice::WriteOnly));
+                QCOMPARE(truncated.write("truncated"), 9);
+            }
+            const auto rejectedHash = sha256File(cached);
+            updates = 0;
+            item.tags.title += u" repair"_s;
+            const auto rebuilt = stage.stageFromLibrary(item, options, &error);
+            QVERIFY2(rebuilt, qPrintable(error));
+            QVERIFY(updates > 0);
+            QVERIFY(sha256File(cached) != rejectedHash);
+            QDirIterator rejected(options.cacheDirectory + u"/quarantine"_s, {u"*.m4v"_s},
+                                  QDir::Files, QDirIterator::Subdirectories);
+            bool kept = false;
+            while (rejected.hasNext())
+                kept |= sha256File(rejected.next()) == rejectedHash;
+            QVERIFY(kept);
+            updates = 0;
+            item.tags.title += u" hit"_s;
+            QVERIFY2(stage.stageFromLibrary(item, options, &error), qPrintable(error));
+            QCOMPARE(updates, 0);
+        }
     }
 
     void trashUndo() {
