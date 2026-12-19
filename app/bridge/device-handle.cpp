@@ -4,8 +4,9 @@
 
 using namespace Qt::StringLiterals;
 
-DeviceHandle::DeviceHandle(AppSession &session, const QString &path)
-    : QObject(&session), m_session(session), m_path(path), m_settings(session.connection(), path) {
+DeviceHandle::DeviceHandle(AppSession &session, const QString &path, quint64 incarnation)
+    : QObject(&session), m_session(session), m_path(path), m_incarnation(incarnation),
+      m_settings(session.connection(), path) {
     connect(&m_settings, &IPut::Client::SettingsWriter::changed, this, [this] {
         if (m_pendingSettings != m_settings.pending()) {
             m_pendingSettings = m_settings.pending();
@@ -155,12 +156,9 @@ void DeviceHandle::cleanUp(const QString &scope, const QStringList &ids, const Q
         m_session.watchIntent(m_session.connection().cleanUp(m_path, scope, ids), label, m_path);
 }
 
-void DeviceHandle::editItem(const QString &id, QVariantMap changes, const QString &label) {
-    if (!ready())
-        return;
-    if (auto track = changes.find("trackNumber"); track != changes.end())
-        *track = track->toUInt();
-    m_session.watchIntent(m_session.connection().editItem(m_path, id, changes), label, m_path);
+void DeviceHandle::editItem(const QString &id, const QVariantMap &changes, const QString &label) {
+    if (ready())
+        m_session.watchIntent(m_session.connection().editItem(m_path, id, changes), label, m_path);
 }
 
 void DeviceHandle::saveToLibrary(const QString &id, const QString &folder) {

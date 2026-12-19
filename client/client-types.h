@@ -39,6 +39,8 @@ struct Item {
     QStringList stageIds, memberIds;
     bool canPreview = false, video = false, showSize = false, showTrackNumber = false;
     bool add = false, remove = false, save = false, canUndo = false;
+
+    bool operator==(const Item &) const = default;
 };
 
 struct BrowseTarget {

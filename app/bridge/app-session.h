@@ -54,6 +54,7 @@ signals:
 private:
     AppSession &m_session;
     QList<DeviceHandle *> m_handles;
+    quint64 m_nextIncarnation = 0;
 };
 
 class StatusModel final : public QObject {
@@ -126,9 +127,9 @@ public:
     Q_INVOKABLE void reconnect();
     Q_INVOKABLE void setAppIconStyle(const QString &style);
     Q_INVOKABLE void notify(const QString &label, const QString &message);
-    Q_INVOKABLE void addFolder(const QString &path, const QString &kind);
-    Q_INVOKABLE void removeFolder(const QString &path);
-    Q_INVOKABLE void changeFolderKind(const QString &path, const QString &kind);
+    void addFolder(const QString &path, const QString &kind);
+    void removeFolder(const QString &path);
+    void changeFolderKind(const QString &path, const QString &kind);
     void watchIntent(quint64 id, const QString &label, const QString &target = {});
 
 signals:

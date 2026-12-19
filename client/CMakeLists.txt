@@ -7,6 +7,7 @@ foreach(kind IN ITEMS ROOT DEVICE JOB)
 endforeach()
 
 add_library(iput-client STATIC ${proxies}
+    browser.cpp browser.h row-actions.cpp row-actions.h drafts.cpp drafts.h
     client-types.cpp client-types.h service-connection.cpp service-connection.h
     notice-center.cpp notice-center.h settings-writer.cpp settings-writer.h)
 set_target_properties(iput-client PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)

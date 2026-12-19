@@ -8,9 +8,9 @@ qt_add_executable(iput-app main.cpp)
 set(qml_files
     qml/Main.qml qml/Sidebar.qml qml/DeviceView.qml qml/IpodDrawing.qml
     qml/ItemList.qml qml/ListFooterBar.qml qml/ItemRow.qml qml/LibraryView.qml qml/SettingsView.qml
-    qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml
+    qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml qml/BrowserListView.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/DevicePicker.qml
-    qml/ItemView.qml qml/OperationNotices.qml qml/DeviceProblems.qml
+    qml/OperationNotices.qml qml/DeviceProblems.qml
     qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml qml/NoticeStrip.qml
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
     qml/BackgroundProgressStrip.qml qml/NullStateView.qml qml/DeviceWizard.qml
@@ -33,9 +33,9 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/IPut/App"
     IMPORT_PATH "${CMAKE_BINARY_DIR}"
     QML_FILES ${qml_files}
-    SOURCES app-icon.h app-icon.cpp local-file.h portal-chooser.h portal-chooser.cpp
+    SOURCES app-icon.h app-icon.cpp portal-chooser.h portal-chooser.cpp
             bridge/app-session.h bridge/app-session.cpp bridge/device-handle.h bridge/device-handle.cpp
-            bridge/browse-relay.h bridge/browse-relay.cpp
+            bridge/browser-model.h bridge/browser-model.cpp bridge/draft-bridge.h bridge/draft-bridge.cpp
             preview/media-preview-player.h preview/media-preview-player.cpp
             preview/video-surface.h preview/video-surface.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")

@@ -6,7 +6,7 @@ import IPut.App
 
 RowLayout {
     id: control
-    required property ItemView folders
+    required property BrowserModel folders
     property int requestId: 0
     property int chooserGeneration: 0
     property string requestedKind: ""

@@ -9,7 +9,7 @@ import IPut.App
 ColumnLayout {
     id: screen
     required property var devices
-    required property ItemView folders
+    required property BrowserModel folders
     required property AppIcon appIcon
     property string sectionPath: devices[0] ?? ""
     readonly property DeviceHandle device: devices.includes(sectionPath) ? AppSession.deviceAt(sectionPath) : null
@@ -293,26 +293,26 @@ ColumnLayout {
             EmptyState {
                 Layout.fillWidth: true
                 title: screen.folders.readError
-                description: screen.folders.loaded && !screen.folders.hasRows ? "No library folders yet." : ""
+                description: screen.folders.empty ? "No library folders yet." : ""
                 action: AddFolderControl { folders: screen.folders }
             }
             Repeater {
-                model: screen.folders.rows
+                model: screen.folders
                 FolderRow {
                     id: folder
-                    required property var modelData
+                    required property browserRow rowInfo
                     Layout.fillWidth: true
                     Layout.leftMargin: Theme.contentInset
                     Layout.rightMargin: Theme.contentInset
-                    entry: modelData
+                    entry: rowInfo
                     showKindBadge: false
                     actions: [
                         FolderKindPicker {
                             id: kind
-                            committedKind: folder.modelData.folderKind
-                            onActivated: index => screen.folders.changeVideoKind(folder.modelData.id, kind.videoKind(index))
+                            committedKind: folder.entry.folderKind
+                            onActivated: index => screen.folders.changeVideoKind(folder.entry.id, kind.videoKind(index))
                         },
-                        ActionButton { text: "Remove"; quiet: true; onClicked: screen.folders.removeFolder(folder.modelData.id) }
+                        ActionButton { text: "Remove"; quiet: true; onClicked: screen.folders.removeFolder(folder.entry.id) }
                     ]
                 }
             }

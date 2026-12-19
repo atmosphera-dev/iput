@@ -8,13 +8,13 @@ import IPut.App
 ColumnLayout {
     id: wizard
     required property DeviceHandle device
-    required property ItemView folders
+    required property BrowserModel folders
     required property color accent
     readonly property int step: device?.setupStep ?? 0
     readonly property string name: pendingName || (device?.suggestedName ?? "My iPod")
     readonly property color bodyColor: device?.bodyColor || Theme.sky
     readonly property color wheelColor: device?.wheelColor || Theme.wheel
-    readonly property bool hasFolders: folders.rows.length > 0
+    readonly property bool hasFolders: folders.hasRows
     readonly property string plugAction: !hasFolders && device?.plugAction === "sync-eject"
         ? "open" : device?.plugAction ?? "open"
     property bool navigating: false
@@ -260,16 +260,16 @@ ColumnLayout {
                 spacing: Theme.largeGap
                 LabelText { text: "Library folders"; font.pixelSize: Theme.statusSize }
                 Repeater {
-                    model: wizard.folders.rows
+                    model: wizard.folders
                     delegate: FolderRow {
                         id: folder
-                        required property var modelData
+                        required property browserRow rowInfo
                         Layout.fillWidth: true
-                        entry: modelData
+                        entry: rowInfo
                         actions: ActionButton {
                             text: "Remove"
                             quiet: true
-                            onClicked: wizard.folders.removeFolder(folder.modelData.id)
+                            onClicked: wizard.folders.removeFolder(folder.entry.id)
                         }
                     }
                 }

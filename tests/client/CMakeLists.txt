@@ -4,6 +4,11 @@ set_target_properties(iput-client-types-test PROPERTIES AUTOMOC ON)
 target_link_libraries(iput-client-types-test PRIVATE iput-client Qt6::Test)
 add_test(NAME iput-client-types COMMAND iput-client-types-test)
 
+add_executable(iput-browser-policy-test browser-policy-test.cpp)
+set_target_properties(iput-browser-policy-test PROPERTIES AUTOMOC ON)
+target_link_libraries(iput-browser-policy-test PRIVATE iput-client Qt6::Test)
+add_test(NAME iput-browser-policy COMMAND iput-browser-policy-test)
+
 set(app_bridge "${PROJECT_SOURCE_DIR}/app/bridge")
 add_executable(iput-app-status-test app-status-test.cpp
     "${app_bridge}/app-session.cpp" "${app_bridge}/app-session.h"

@@ -71,9 +71,10 @@ class DeviceHandle final : public QObject {
     Q_PROPERTY(bool hasPendingSettings READ hasPendingSettings NOTIFY hasPendingSettingsChanged)
 
 public:
-    DeviceHandle(AppSession &session, const QString &path);
+    DeviceHandle(AppSession &session, const QString &path, quint64 incarnation);
 
     QString objectPath() const { return m_path; }
+    quint64 incarnation() const { return m_incarnation; }
     void update(const QVariantMap &device, const QVariantMap &job);
     void retire();
     AppSession &session() const { return m_session; }
@@ -147,12 +148,12 @@ public:
     Q_INVOKABLE void prepare();
     Q_INVOKABLE void restore(const QString &backupId);
     Q_INVOKABLE void retry();
-    Q_INVOKABLE void stage(const QStringList &ids);
-    Q_INVOKABLE void unstage(const QStringList &ids);
-    Q_INVOKABLE void undo(const QString &token, const QString &label);
-    Q_INVOKABLE void cleanUp(const QString &scope, const QStringList &ids, const QString &label);
-    Q_INVOKABLE void editItem(const QString &id, QVariantMap changes, const QString &label);
-    Q_INVOKABLE void saveToLibrary(const QString &id, const QString &folder);
+    void stage(const QStringList &ids);
+    void unstage(const QStringList &ids);
+    void undo(const QString &token, const QString &label);
+    void cleanUp(const QString &scope, const QStringList &ids, const QString &label);
+    void editItem(const QString &id, const QVariantMap &changes, const QString &label);
+    void saveToLibrary(const QString &id, const QString &folder);
 
     Q_INVOKABLE void rename(const QString &value);
     Q_INVOKABLE void setBodyColor(const QString &value);
@@ -172,6 +173,7 @@ private:
     QString string(const QString &key, const QString &fallback = {}) const;
     AppSession &m_session;
     const QString m_path;
+    const quint64 m_incarnation;
     IPut::Client::SettingsWriter m_settings;
     QVariantMap m_device, m_job;
     IPut::Client::DeviceBattery m_battery;

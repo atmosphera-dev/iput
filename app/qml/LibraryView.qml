@@ -10,20 +10,22 @@ ColumnLayout {
     required property MediaPreviewPlayer preview
     required property var devices
     required property DeviceHandle defaultDevice
-    required property ItemView folders
-    property string targetPath: ""
-    readonly property DeviceHandle targetDevice: {
-        const paths = AppSession.devices.paths
-        return paths.includes(targetPath) ? AppSession.deviceAt(targetPath) : defaultDevice
-    }
-    property string tab: "albums"
-    readonly property bool noFolders: folders.loaded && !folders.hasRows
-    readonly property bool showBrowser: !noFolders && folders.readError === ""
+    required property BrowserModel folders
+    readonly property DeviceHandle targetDevice: libraryItems.device
     readonly property color accent: targetDevice && targetDevice.accentColor ? targetDevice.accentColor : Theme.sky
     spacing: Theme.zero
 
-    ItemView { id: libraryItems; device: screen.targetDevice; view: screen.tab; library: true }
-    ItemView { id: videos; view: "music-videos"; library: true }
+    BrowserModel {
+        id: libraryItems
+        defaultDevice: screen.defaultDevice
+        library: true
+        Component.onCompleted: selectView("albums")
+    }
+    BrowserModel {
+        id: videos
+        library: true
+        Component.onCompleted: selectView("music-videos")
+    }
 
     Rectangle {
         Layout.fillWidth: true
@@ -54,7 +56,7 @@ ColumnLayout {
                     Layout.alignment: Qt.AlignVCenter
                     selectedDevice: screen.targetDevice
                     devices: screen.devices
-                    onPicked: path => screen.targetPath = path
+                    onPicked: path => libraryItems.pickTarget(path)
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
@@ -76,49 +78,48 @@ ColumnLayout {
             width: folderList.availableWidth
             spacing: 0
             Repeater {
-                model: screen.folders.rows
+                model: screen.folders
                 FolderRow {
                     id: libraryFolder
-                    required property var modelData
+                    required property browserRow rowInfo
                     required property int index
                     Layout.fillWidth: true
-                    entry: modelData
+                    entry: rowInfo
                     actions: ActionButton {
                         text: libraryFolder.entry.openLabel ?? ""
                         quiet: true
-                        enabled: libraryItems.ready && libraryFolder.entry.available
-                        onClicked: libraryItems.openGroup(libraryFolder.index, libraryFolder.entry.id, screen.folders)
+                        enabled: libraryItems.ready && libraryItems.canOpenFolder(libraryFolder.entry)
+                        onClicked: libraryItems.openFolder(libraryFolder.index, libraryFolder.entry.id, screen.folders)
                     }
                 }
             }
         }
     }
     BrowserTabs {
-        visible: screen.showBrowser
+        visible: screen.folders.showLibraryBrowser
         Layout.fillWidth: true
-        selected: screen.tab
+        selected: libraryItems.view
         offlineVideos: videos.offline
-        onPicked: key => screen.tab = key
+        onPicked: key => libraryItems.selectView(key)
     }
     EmptyState {
         Layout.fillWidth: true
-        visible: !screen.showBrowser
-        title: screen.noFolders ? "No library folders yet" : screen.folders.readError
-        description: screen.noFolders
+        visible: !screen.folders.showLibraryBrowser
+        title: screen.folders.empty ? "No library folders yet" : screen.folders.readError
+        description: screen.folders.empty
                      ? "Add a folder with your music or music videos to start adding them to your iPod." : ""
-        action: screen.noFolders ? addFolder : screen.folders.readError !== "" ? retryFolders : null
+        action: screen.folders.empty ? addFolder : screen.folders.readError !== "" ? retryFolders : null
         Component { id: addFolder; AddFolderControl { folders: screen.folders } }
         Component { id: retryFolders; ActionButton { text: "Retry"; onClicked: screen.folders.reload() } }
     }
     ItemList {
-        visible: screen.showBrowser
+        visible: screen.folders.showLibraryBrowser
         Layout.fillWidth: true
         Layout.fillHeight: true
         items: libraryItems
         preview: screen.preview
         accent: screen.accent
-        summaryRight: screen.tab === "albums" && libraryItems.hasRows && !libraryItems.groupTitle
-                      ? "Sorted by artist" : ""
+        summaryRight: libraryItems.sortedByArtist ? "Sorted by artist" : ""
     }
-    Item { visible: !screen.showBrowser; Layout.fillHeight: true }
+    Item { visible: !screen.folders.showLibraryBrowser; Layout.fillHeight: true }
 }

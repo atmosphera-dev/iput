@@ -10,21 +10,18 @@ ColumnLayout {
     id: screen
     required property MediaPreviewPlayer preview
     required property DeviceHandle device
-    required property ItemView folders
+    required property BrowserModel folders
     readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
     readonly property color videoSwatch: Theme.storageVideo(accent)
-    readonly property bool disconnected: device !== null && device.connectionState === "disconnected"
     readonly property bool hasStorage: device !== null && device.capacityBytes > Theme.zero
     readonly property bool onboarding: device?.needsSetup ?? false
     readonly property bool loaded: onboarding ? wizard.active && wizard.status === Loader.Ready : stagingItems.loaded
-    property string chosenTab: ""
     spacing: Theme.zero
 
-    ItemView {
+    BrowserModel {
         id: stagingItems
-        device: screen.device
+        defaultDevice: screen.device
         destinations: screen.folders
-        view: screen.chosenTab || (screen.disconnected ? "playlists" : "music-videos")
     }
 
     Rectangle {
@@ -222,7 +219,7 @@ ColumnLayout {
                                 : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
                             edge: Theme.accentLine
                             enabled: screen.device?.canSync ?? false
-                            onClicked: stagingItems.sync()
+                            onClicked: screen.device?.sync()
                         }
                         ActionButton {
                             display: AbstractButton.IconOnly
@@ -230,7 +227,7 @@ ColumnLayout {
                             text: "Eject"
                             glyph: Theme.assets + "h-eject.svg"
                             enabled: screen.device !== null && screen.device.canEject
-                            onClicked: stagingItems.eject()
+                            onClicked: screen.device?.eject()
                         }
                     }
                 }
@@ -251,7 +248,7 @@ ColumnLayout {
         heading: "On this iPod"
         selected: stagingItems.view
         accent: screen.accent
-        onPicked: key => screen.chosenTab = key
+        onPicked: key => stagingItems.selectView(key)
     }
     ItemList {
         visible: screen.device !== null && !screen.onboarding
@@ -292,15 +289,6 @@ ColumnLayout {
                 onDismissed: stagingItems.dismissUndo()
             }
         ]
-        onSaveRequested: itemId => {
-            if (stagingItems.startSave(itemId))
-                saveDialog.open()
-        }
-        onEditRequested: itemId => {
-            const row = stagingItems.startEdit(itemId)
-            if (row)
-                editDialog.showItem(row)
-        }
     }
     Loader {
         id: wizard
@@ -322,45 +310,43 @@ ColumnLayout {
     OverlayDialog {
         id: saveDialog
         title: "Save to library..."
-        readonly property bool currentSelection: stagingItems.canSaveSelection
+        readonly property SaveDraft draft: stagingItems.saveDraft
         modal: true
         footer: DialogActions { onRejected: saveDialog.reject() }
-        onCurrentSelectionChanged: {
-            if (!currentSelection && visible)
-                close()
+        Connections {
+            target: saveDialog.draft
+            function onActiveChanged() {
+                if (saveDialog.draft.active)
+                    saveDialog.open()
+                else
+                    saveDialog.close()
+            }
         }
-        onClosed: stagingItems.clearSave()
-        contentItem: ListView {
+        onClosed: draft.cancel()
+        contentItem: BrowserListView {
             id: destinations
             implicitWidth: Theme.nameWidth
             implicitHeight: Math.min(contentHeight, Theme.diagramHeight)
             clip: true
-            model: screen.folders.rows
+            browserModel: screen.folders
             keyNavigationEnabled: true
             ScrollBar.vertical: AppScrollBar { }
             activeFocusOnTab: true
             focus: true
             delegate: ActionButton {
                 id: destination
-                required property var modelData
+                required property browserRow rowInfo
+                required property int index
                 width: destinations.width
-                text: modelData.title
-                enabled: modelData.available && saveDialog.currentSelection
+                text: rowInfo.title
+                enabled: rowInfo.available && saveDialog.draft.active
                 keyboardCurrent: ListView.isCurrentItem && destinations.activeFocus
-                onClicked: {
-                    stagingItems.saveTo(destination.modelData.id)
-                    saveDialog.close()
-                }
+                onClicked: saveDialog.draft.submit(destination.index, destination.rowInfo.id)
             }
             Keys.onReturnPressed: (currentItem as ActionButton)?.click()
             Keys.onEnterPressed: (currentItem as ActionButton)?.click()
         }
     }
 
-    EditItemDialog {
-        id: editDialog
-        currentSelection: stagingItems.canEditSelection
-        onSaveRequested: (fields, label) => stagingItems.editItem(fields, label)
-        onClosed: stagingItems.clearEdit()
-    }
+    EditItemDialog { draft: stagingItems.editDraft }
 }

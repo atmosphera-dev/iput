@@ -92,10 +92,10 @@ ApplicationWindow {
         style: AppSession.appIconStyle
     }
 
-    ItemView {
+    BrowserModel {
         id: folderItems
         library: true
-        view: "folders"
+        Component.onCompleted: selectView("folders")
     }
 
     RowLayout {

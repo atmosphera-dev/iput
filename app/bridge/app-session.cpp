@@ -152,7 +152,7 @@ void DeviceListModel::update(const Snapshot &snapshot, bool reset) {
         if (auto *device = deviceAt(it.key())) {
             device->update(it.value(), job);
         } else {
-            device = new DeviceHandle(m_session, it.key());
+            device = new DeviceHandle(m_session, it.key(), ++m_nextIncarnation);
             device->update(it.value(), job);
             const auto row = rowCount();
             beginInsertRows({}, row, row);

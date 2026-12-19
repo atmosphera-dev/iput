@@ -7,27 +7,25 @@ import IPut.App
 
 ColumnLayout {
     id: browser
-    required property ItemView items
+    required property BrowserModel items
     required property MediaPreviewPlayer preview
     property color accent: Theme.sky
-    property string summaryRight: items.device?.connectionState === "syncing" ? "" : items.plan
+    property string summaryRight: items.device?.connectionState === "syncing" ? "" : items.device?.planSummary ?? ""
     property alias footerActions: footer.actions
     property alias notices: noticeStack.data
-    signal saveRequested(string itemId)
-    signal editRequested(string itemId)
     spacing: Theme.zero
 
     property var previewSelection: null
     readonly property bool ownsPreview: previewSelection !== null
         && preview.source === previewSelection.path
     readonly property int previewIndex: previewSelection === null ? -1
-        : items.rows.findIndex(row => row.id === previewSelection.id && row.canPreview === true
+        : items.previewRows.findIndex(row => row.id === previewSelection.id && row.canPreview === true
                                && row.previewPath === previewSelection.path)
-    readonly property var previewEntry: previewIndex >= 0 ? items.rows[previewIndex] : null
+    readonly property var previewEntry: previewIndex >= 0 ? items.previewRows[previewIndex] : null
     readonly property bool showPreview: visible && ownsPreview && previewEntry !== null
 
     function requestPreview(index: int, id: string) {
-        const entry = items.rows[index]
+        const entry = items.previewRows[index]
         if (!items.ready || entry?.id !== id || entry.canPreview !== true)
             return
         if (ownsPreview && previewSelection.id === id && previewSelection.path === entry.previewPath) {
@@ -58,7 +56,7 @@ ColumnLayout {
         function onPlaybackEnded() {
             if (!browser.preview.autoplay || !browser.showPreview || !browser.items.ready)
                 return
-            const rows = browser.items.rows
+            const rows = browser.items.previewRows
             const next = browser.preview.nextPlayableIndex(
                 rows.map(row => row.canPreview === true && row.available !== false), browser.previewIndex)
             if (next >= 0) {
@@ -69,7 +67,7 @@ ColumnLayout {
     }
 
     RowLayout {
-        visible: browser.items.group !== null
+        visible: browser.items.inGroup
         Layout.fillWidth: true
         Layout.margins: Theme.rowPadding
         Layout.leftMargin: Theme.contentInset
@@ -98,31 +96,33 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: title !== "" || description !== ""
         title: browser.items.readError
-        description: title === "" && browser.items.loaded && !browser.items.hasRows
-                     ? "Nothing here yet." : ""
+        description: browser.items.empty ? "Nothing here yet." : ""
         action: title !== "" ? retryBrowse : null
         Component { id: retryBrowse; ActionButton { text: "Retry"; onClicked: browser.items.reload() } }
     }
-    ListView {
+    BrowserListView {
         id: view
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.leftMargin: Theme.listInset
         Layout.rightMargin: Theme.listInset
         clip: true
-        model: browser.items.rows
+        browserModel: browser.items
         activeFocusOnTab: count > 0
         keyNavigationEnabled: true
         ScrollBar.vertical: AppScrollBar {}
         delegate: ListEntry {}
         component ListEntry: ColumnLayout {
             id: listRow
-            required property var modelData
+            required property browserRow rowInfo
+            required property browserActions rowActions
             required property int index
             width: view.width
             spacing: Theme.zero
 
-            function activate() { itemRow.activate() }
+            function activate() {
+                itemRow.activate(browser.items.keyboardAction(listRow.index, listRow.rowInfo.id, itemRow.reveal))
+            }
 
             Rectangle {
                 visible: listRow.index > Theme.zero
@@ -133,30 +133,23 @@ ColumnLayout {
             ItemRow {
                 id: itemRow
                 Layout.fillWidth: true
-                entry: listRow.modelData
+                entry: listRow.rowInfo
+                actions: listRow.rowActions
                 accent: browser.accent
                 library: browser.items.library
                 addText: browser.items.device?.addText ?? ""
                 highlighted: view.currentIndex === listRow.index && view.activeFocus
-                previewActive: browser.showPreview && browser.previewSelection.id === listRow.modelData.id
+                previewActive: browser.showPreview && browser.previewSelection.id === listRow.rowInfo.id
                 previewPlaying: previewActive && browser.preview.playing
-                hasTarget: browser.items.ready && (browser.items.device?.ready ?? false)
-                hasDestination: browser.items.hasDestination
-                opensGroup: browser.items.isGroup(listRow.modelData)
                 onPicked: {
                     view.currentIndex = listRow.index
                     view.forceActiveFocus(Qt.MouseFocusReason)
-                    browser.items.openGroup(listRow.index, listRow.modelData.id)
+                    browser.items.act(BrowserModel.Open, listRow.index, listRow.rowInfo.id)
                 }
-                onAddRequested: browser.items.add(listRow.index, listRow.modelData.id)
-                onRemoveRequested: browser.items.remove(listRow.index, listRow.modelData.id)
-                onSaveRequested: itemId => browser.saveRequested(itemId)
-                onCleanUpRequested: browser.items.cleanUpItem(listRow.index, listRow.modelData.id)
-                onEditRequested: itemId => browser.editRequested(itemId)
-                onUndoRequested: browser.items.undoRow(listRow.index, listRow.modelData.id)
+                onActionRequested: action => browser.items.act(action, listRow.index, listRow.rowInfo.id)
                 onPreviewRequested: {
                     view.currentIndex = listRow.index
-                    browser.requestPreview(listRow.index, listRow.modelData.id)
+                    browser.requestPreview(listRow.index, listRow.rowInfo.id)
                 }
             }
         }
@@ -208,10 +201,7 @@ ColumnLayout {
             if (index < 0 || !browser.items.ready)
                 return
             browser.preview.stop()
-            if (browser.items.library)
-                browser.items.add(index, id)
-            else
-                browser.editRequested(id)
+            browser.items.previewAction(index, id)
         }
     }
 }

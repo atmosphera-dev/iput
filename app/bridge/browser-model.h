@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "device-handle.h"
+#include "draft-bridge.h"
+#include "row-actions.h"
+
+#include <QAbstractListModel>
+#include <QPointer>
+
+class BrowserRow {
+    Q_GADGET
+    QML_VALUE_TYPE(browserRow)
+#define IPUT_ROW_ROLE(Type, name)                                                                  \
+    Q_PROPERTY(Type name READ name CONSTANT)                                                       \
+    Type name() const {                                                                            \
+        return m_row.name;                                                                         \
+    }
+    IPUT_ROW_ROLE(QString, id)
+    IPUT_ROW_ROLE(QString, title)
+    IPUT_ROW_ROLE(QString, state)
+    IPUT_ROW_ROLE(QString, subtitle)
+    IPUT_ROW_ROLE(QString, image)
+    IPUT_ROW_ROLE(QString, countText)
+    IPUT_ROW_ROLE(QString, durationText)
+    IPUT_ROW_ROLE(QString, sizeText)
+    IPUT_ROW_ROLE(QString, marker)
+    IPUT_ROW_ROLE(QString, markerIcon)
+    IPUT_ROW_ROLE(QString, needsInfoLabel)
+    IPUT_ROW_ROLE(QString, needsInfoReason)
+    IPUT_ROW_ROLE(QString, undoLabel)
+    IPUT_ROW_ROLE(QString, cleanUpLabel)
+    IPUT_ROW_ROLE(QString, editLabel)
+    IPUT_ROW_ROLE(QString, displayPath)
+    IPUT_ROW_ROLE(QString, openLabel)
+    IPUT_ROW_ROLE(QString, folderKind)
+    IPUT_ROW_ROLE(QString, kindLabel)
+    IPUT_ROW_ROLE(QString, detail)
+    IPUT_ROW_ROLE(bool, available)
+    IPUT_ROW_ROLE(bool, canPreview)
+    IPUT_ROW_ROLE(bool, video)
+    IPUT_ROW_ROLE(bool, needsInfo)
+    IPUT_ROW_ROLE(bool, showSize)
+    IPUT_ROW_ROLE(double, progress)
+#undef IPUT_ROW_ROLE
+
+public:
+    BrowserRow() = default;
+    explicit BrowserRow(const IPut::Client::Item &row) : m_row(row) {}
+
+private:
+    friend class BrowserModel;
+    IPut::Client::Item m_row;
+};
+
+class BrowserActions {
+    Q_GADGET
+    QML_VALUE_TYPE(browserActions)
+    Q_PROPERTY(bool opensGroup READ opensGroup CONSTANT)
+    Q_PROPERTY(bool showDeviceActions READ showDeviceActions CONSTANT)
+    bool opensGroup() const { return m_actions.open; }
+    bool showDeviceActions() const {
+        return m_actions.edit.visible || m_actions.save.visible || m_actions.remove.visible ||
+               m_actions.cleanUp.visible;
+    }
+#define IPUT_ACTION_ROLE(name)                                                                     \
+    Q_PROPERTY(bool name##Visible READ name##Visible CONSTANT)                                     \
+    Q_PROPERTY(bool name##Enabled READ name##Enabled CONSTANT)                                     \
+    bool name##Visible() const {                                                                   \
+        return m_actions.name.visible;                                                             \
+    }                                                                                              \
+    bool name##Enabled() const {                                                                   \
+        return m_actions.name.enabled;                                                             \
+    }
+    IPUT_ACTION_ROLE(add)
+    IPUT_ACTION_ROLE(undo)
+    IPUT_ACTION_ROLE(edit)
+    IPUT_ACTION_ROLE(save)
+    IPUT_ACTION_ROLE(remove)
+    IPUT_ACTION_ROLE(cleanUp)
+#undef IPUT_ACTION_ROLE
+
+public:
+    BrowserActions() = default;
+    explicit BrowserActions(const IPut::Client::RowActions &actions) : m_actions(actions) {}
+
+private:
+    IPut::Client::RowActions m_actions;
+};
+
+class BrowserModel : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(DeviceHandle *defaultDevice READ defaultDevice WRITE setDefaultDevice NOTIFY
+                   defaultDeviceChanged)
+    Q_PROPERTY(DeviceHandle *device READ device NOTIFY deviceChanged)
+    Q_PROPERTY(BrowserModel *destinations READ destinations WRITE setDestinations NOTIFY
+                   destinationsChanged)
+    Q_PROPERTY(bool library READ library WRITE setLibrary NOTIFY libraryChanged)
+    Q_PROPERTY(QString view READ view NOTIFY changed)
+    Q_PROPERTY(bool ready READ ready NOTIFY changed)
+    Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
+    Q_PROPERTY(QString readError READ readError NOTIFY changed)
+    Q_PROPERTY(QString summary READ summary NOTIFY changed)
+    Q_PROPERTY(bool inGroup READ inGroup NOTIFY changed)
+    Q_PROPERTY(QString groupTitle READ groupTitle NOTIFY changed)
+    Q_PROPERTY(bool hasRows READ hasRows NOTIFY changed)
+    Q_PROPERTY(bool offline READ offline NOTIFY changed)
+    Q_PROPERTY(bool empty READ empty NOTIFY changed)
+    Q_PROPERTY(bool showLibraryBrowser READ showLibraryBrowser NOTIFY changed)
+    Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
+    Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
+    Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
+    Q_PROPERTY(QVariantList previewRows READ previewRows NOTIFY rowsReplaced)
+    Q_PROPERTY(EditDraft *editDraft READ editDraft CONSTANT)
+    Q_PROPERTY(SaveDraft *saveDraft READ saveDraft CONSTANT)
+
+public:
+    // QML applies the focus/click mechanics after the shared client chooses the action.
+    enum Action {
+        None = int(IPut::Client::RowAction::None),
+        Open = int(IPut::Client::RowAction::Open),
+        Add = int(IPut::Client::RowAction::Add),
+        Undo = int(IPut::Client::RowAction::Undo),
+        Edit = int(IPut::Client::RowAction::Edit),
+        Save = int(IPut::Client::RowAction::Save),
+        Remove = int(IPut::Client::RowAction::Remove),
+        CleanUp = int(IPut::Client::RowAction::CleanUp)
+    };
+    Q_ENUM(Action)
+
+    explicit BrowserModel(QObject *parent = nullptr);
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    const IPut::Client::Browser &browser() const { return m_browser; }
+    const QList<IPut::Client::Item> &destinationRows() const;
+    DeviceHandle *defaultDevice() const { return m_defaultDevice; }
+    DeviceHandle *device() const { return m_device; }
+    BrowserModel *destinations() const { return m_destinations; }
+    void setDefaultDevice(DeviceHandle *device);
+    void setDestinations(BrowserModel *destinations);
+    void setLibrary(bool library);
+    bool library() const { return m_library; }
+    QString view() const { return m_browser.view(); }
+    bool ready() const { return m_browser.ready(); }
+    bool loaded() const { return m_browser.state() == IPut::Client::Browser::State::Ready; }
+    QString readError() const;
+    QString summary() const { return m_browser.summary(); }
+    bool inGroup() const { return m_browser.inGroup(); }
+    QString groupTitle() const { return m_browser.groupTitle(); }
+    bool hasRows() const { return !m_browser.rows().isEmpty(); }
+    bool offline() const { return IPut::Client::allRowsOffline(m_browser.rows()); }
+    bool empty() const { return m_browser.isEmpty(); }
+    bool showLibraryBrowser() const { return m_browser.showLibraryBrowser(); }
+    bool sortedByArtist() const { return m_browser.sortedByArtist(); }
+    QString categoryCleanUpLabel() const { return m_browser.categoryCleanUpLabel(); }
+    QString undoMessage() const;
+    QVariantList previewRows() const;
+    EditDraft *editDraft() { return &m_edit; }
+    SaveDraft *saveDraft() { return &m_save; }
+
+    Q_INVOKABLE void pickTarget(const QString &path);
+    Q_INVOKABLE void selectView(const QString &view);
+    Q_INVOKABLE void reload();
+    Q_INVOKABLE void back();
+    Q_INVOKABLE bool canOpenFolder(const BrowserRow &row) const;
+    Q_INVOKABLE void openFolder(int index, const QString &id, BrowserModel *source);
+    Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
+    Q_INVOKABLE void act(Action action, int index, const QString &id);
+    Q_INVOKABLE void previewAction(int index, const QString &id);
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void dismissUndo();
+    Q_INVOKABLE void cleanUpAll();
+    Q_INVOKABLE void cleanUpCategory();
+    Q_INVOKABLE void addFolder(const QString &path, const QString &kind);
+    Q_INVOKABLE void removeFolder(const QString &path);
+    Q_INVOKABLE void changeVideoKind(const QString &path, const QString &kind);
+
+signals:
+    void changed();
+    void undoMessageChanged();
+    void defaultDeviceChanged();
+    void deviceChanged();
+    void destinationsChanged();
+    void libraryChanged();
+    void rowsReplaced();
+
+private:
+    void syncDevice();
+    void updateActions();
+    IPut::Client::RowActions describe(const IPut::Client::Item &row) const;
+    AppSession &m_session;
+    IPut::Client::Browser m_browser;
+    IPut::Client::UndoBanner m_undo;
+    EditDraft m_edit;
+    SaveDraft m_save;
+    QPointer<DeviceHandle> m_defaultDevice, m_device;
+    QPointer<BrowserModel> m_destinations;
+    mutable std::optional<QVariantList> m_previewRows;
+    QString m_pickedTarget;
+    bool m_library = false;
+};

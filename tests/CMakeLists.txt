@@ -30,12 +30,6 @@ target_compile_definitions(tst_app_icon PRIVATE IPUT_TEST_DESKTOP_ENTRY="${PROJE
 target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::Test)
 add_test(NAME iput-app-icon COMMAND tst_app_icon)
 
-add_executable(tst_local_file tst_local_file.cpp ../app/local-file.h)
-set_target_properties(tst_local_file PROPERTIES AUTOMOC ON)
-target_include_directories(tst_local_file PRIVATE "${PROJECT_SOURCE_DIR}/app")
-target_link_libraries(tst_local_file PRIVATE Qt6::Qml Qt6::Test)
-add_test(NAME iput-local-file COMMAND tst_local_file)
-
 add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/media-preview-player.cpp
     ../app/preview/video-surface.cpp)
 set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)

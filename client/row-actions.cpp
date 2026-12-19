@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "row-actions.h"
+
+#include <algorithm>
+
+using namespace Qt::StringLiterals;
+
+namespace IPut::Client {
+
+bool opensGroup(const Item &row) {
+    return row.kind == u"album"_s || row.kind == u"artist"_s || row.kind == u"playlist"_s ||
+           row.kind == u"folder"_s;
+}
+
+RowActions describeRow(const Item &row, bool library, bool ready, bool target, bool destination) {
+    RowActions result;
+    result.open = ready && opensGroup(row);
+    const bool showAdd = library && target && row.add;
+    const bool showUndo = !library && row.canUndo;
+    const bool showEdit = !library && row.canEdit;
+    const bool showSave = !library && row.save;
+    const bool showRemove = !library && row.remove;
+    const bool showCleanup = !library && row.canCleanUp;
+    result.add = {showAdd, showAdd && !row.stageIds.isEmpty()};
+    result.undo = {showUndo, showUndo && target && !row.undoToken.isEmpty()};
+    result.edit = {showEdit, showEdit && target};
+    result.save = {showSave, showSave && target && destination};
+    result.remove = {showRemove, showRemove && target && row.kind != u"folder"_s &&
+                                     (!opensGroup(row) || !row.memberIds.isEmpty())};
+    result.cleanUp = {showCleanup, showCleanup && target};
+    return result;
+}
+
+RowAction keyboardAction(const RowActions &actions, bool revealed) {
+    if (actions.open)
+        return RowAction::Open;
+    if (actions.add.enabled)
+        return RowAction::Add;
+    if (actions.undo.enabled)
+        return RowAction::Undo;
+    if (revealed && actions.edit.enabled)
+        return RowAction::Edit;
+    if (revealed && actions.save.enabled)
+        return RowAction::Save;
+    // As before, the final fallback is a focus target, never a Remove intent.
+    if (revealed && actions.remove.visible)
+        return RowAction::Remove;
+    return RowAction::None;
+}
+
+std::optional<RowIntent> rowIntent(RowAction action, const Item &row, const RowActions &actions) {
+    switch (action) {
+    case RowAction::Add:
+        if (actions.add.enabled)
+            return RowIntent{.ids = row.stageIds};
+        break;
+    case RowAction::Remove:
+        if (actions.remove.enabled)
+            // For playlists the daemon supplies the .m3u8 path instead of the member tracks.
+            return RowIntent{.ids = opensGroup(row) ? row.memberIds : QStringList{row.id}};
+        break;
+    case RowAction::Undo:
+        if (actions.undo.enabled)
+            return RowIntent{.token = row.undoToken, .label = row.undoLabel};
+        break;
+    case RowAction::CleanUp:
+        if (actions.cleanUp.enabled)
+            return RowIntent{.ids = {row.id}, .scope = u"items"_s, .label = row.cleanUpLabel};
+        break;
+    default:
+        break;
+    }
+    return std::nullopt;
+}
+
+std::optional<RowIntent> cleanupIntent(bool allowed, const QString &label, const QString &view) {
+    if (!allowed || (!view.isEmpty() && label.isEmpty()))
+        return std::nullopt;
+    if (view.isEmpty())
+        return RowIntent{.scope = u"all"_s, .label = label};
+    return RowIntent{.ids = {view}, .scope = u"category"_s, .label = label};
+}
+
+bool containsFolder(const QList<Item> &rows, const QString &path) {
+    return std::any_of(rows.cbegin(), rows.cend(),
+                       [&](const Item &row) { return row.id == path && row.kind == u"folder"_s; });
+}
+
+QString UndoBanner::token(bool library, const QString &deviceToken) const {
+    return library || deviceToken == m_dismissed ? QString() : deviceToken;
+}
+
+std::optional<RowIntent> UndoBanner::intent(bool library, bool ready,
+                                            const QString &deviceToken) const {
+    const auto current = token(library, deviceToken);
+    if (!ready || current.isEmpty())
+        return std::nullopt;
+    return RowIntent{.token = current, .label = u"Undo removal"_s};
+}
+
+void UndoBanner::dismiss(bool library, const QString &deviceToken) {
+    m_dismissed = token(library, deviceToken);
+}
+
+void UndoBanner::reset() {
+    m_dismissed.clear();
+}
+
+} // namespace IPut::Client
