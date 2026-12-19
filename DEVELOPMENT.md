@@ -19,8 +19,8 @@ The VM needs CMake 3.28 or newer, a C++20 compiler, pkg-config, Qt 6.8 or newer
 development files. For local CI, use clang-format (18 recommended) and Qt 6
 qmllint.
 
-The app also needs dbusqml v1.1.2 or newer (`qt6-dbusqml` from the AUR).
-The VM's QML import path must include that module for linting and launch.
+For Add folder and cover image selection, the app needs a running
+`xdg-desktop-portal` with a FileChooser backend.
 
 ```sh
 mkdir -p build-dev/tmp
