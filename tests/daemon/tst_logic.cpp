@@ -1393,12 +1393,15 @@ void LogicTest::saveSurvivesConcurrentScan() {
     QVERIFY(service.start());
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
-    QTRY_VERIFY(!ready.isEmpty());
     auto *device = qobject_cast<DeviceObject *>(
         bus.objectRegisteredAt(QString::fromLatin1(iput::dbus::Devices) + guid));
     QVERIFY(device);
-    QTRY_VERIFY(!device->property("ActiveJob").value<QDBusObjectPath>().path().isEmpty());
-    QTRY_COMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), noObject());
+    // Startup loads staging after discovery settles. An idle ActiveJob alone can
+    // also mean the initial refresh has not started yet.
+    QSignalSpy stagingLoaded(device, &DeviceObject::StagingChanged);
+    QTRY_VERIFY(!ready.isEmpty());
+    QVERIFY(!stagingLoaded.isEmpty() || stagingLoaded.wait());
+    QCOMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), noObject());
     const auto scan = service.RescanLibrary();
     QVERIFY(scan != noObject());
     QTRY_VERIFY(enumerated.load());

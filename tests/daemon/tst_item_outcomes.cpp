@@ -95,6 +95,64 @@ private slots:
             QVERIFY(QFileInfo::exists(root.filePath(id)));
     }
 
+    void trashWithMissingDataHome_data() {
+        QTest::addColumn<bool>("blocked");
+        QTest::newRow("missing parent") << false;
+        QTest::newRow("blocked parent") << true;
+    }
+
+    void trashWithMissingDataHome() {
+        QFETCH(bool, blocked);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto parent = dir.filePath(u"desktop"_s);
+        const auto dataHome = parent + u"/data"_s;
+        const auto restoreEnv = qScopeGuard([original = qgetenv("XDG_DATA_HOME")] {
+            if (original.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", original);
+        });
+        QVERIFY(qputenv("XDG_DATA_HOME", QFile::encodeName(dataHome)));
+        if (blocked)
+            QVERIFY(writeFile(parent, "not a directory"));
+        const auto paths = pathsFor(dir);
+        const QDir root(paths.staging);
+        QVERIFY(StagingFolder(root.path()).initialize({guid, {}, {}}));
+        QVERIFY(root.mkpath(u"Music"_s));
+        const auto id = u"Music/Track.mp3"_s;
+        const auto path = root.filePath(id);
+        QVERIFY(song(path, u"Track"_s, 300));
+        const auto original = readFile(path);
+        QVERIFY(!original.isEmpty());
+        QVERIFY(Settings(paths.deviceState(guid)).save({{u"StagingPath"_s, root.path()}}).ok());
+        QVERIFY(!QFileInfo::exists(dataHome));
+
+        DeviceWork worker(paths, guid);
+        std::atomic_bool cancel{false};
+        DeviceRequest remove{Operation::Unstage};
+        remove.ids = {id};
+        const auto trash = worker.run(remove, cancel, [](const auto &) {});
+        if (blocked) {
+            QCOMPARE(trash.result.code, u"Failed"_s);
+            QVERIFY2(trash.result.message.contains(dataHome), qPrintable(trash.result.message));
+            QVERIFY(trash.undo.isEmpty());
+            QCOMPARE(trash.processedCount, 0u);
+            QCOMPARE(readFile(path), original);
+            return;
+        }
+        QVERIFY2(trash.result.ok(), qPrintable(trash.result.message));
+        QVERIFY(!trash.undo.isEmpty());
+        QVERIFY(!QFileInfo::exists(path));
+        QCOMPARE(readFile(QDir(dataHome).filePath(u"Trash/files/Track.mp3"_s)), original);
+
+        DeviceRequest undo{Operation::Undo};
+        undo.argument = trash.undo;
+        const auto restored = worker.run(undo, cancel, [](const auto &) {});
+        QVERIFY2(restored.result.ok(), qPrintable(restored.result.message));
+        QCOMPARE(readFile(path), original);
+    }
+
     void cancelLibraryPublication() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
