@@ -4,7 +4,6 @@
 #include "preview-logic.h"
 #include "preview-worker.h"
 
-#include <QFileSystemWatcher>
 #include <QObject>
 #include <QTimer>
 
@@ -16,7 +15,7 @@ class PreviewSession : public QObject {
     Q_OBJECT
 
 public:
-    explicit PreviewSession(QObject *parent = nullptr);
+    explicit PreviewSession(QObject *parent = nullptr, OpenMediaFile openMedia = {});
     ~PreviewSession() override;
 
     const QString &queueKey() const { return m_contextKey; }
@@ -81,13 +80,15 @@ signals:
     void frameChanged();
 
 private:
+    friend struct PreviewSessionTestAccess;
     const PreviewEntry *currentEntry() const;
     void startEntry(int index);
     void navigateTo(int index);
     void startPlayback(bool play);
     void setPlaying(bool play);
     void applySnapshot();
-    void clearWatches();
+    void startWatch();
+    void cancelWatch();
     void notifyPosition(qint64 oldPosition);
     qint64 scrubPosition(double value) const;
     void setGain(bool muted, double volume);
@@ -95,8 +96,10 @@ private:
     QString m_contextKey;
     QList<PreviewEntry> m_entries;
     int m_index = -1;
+    OpenMediaFile m_openMedia;
+    std::shared_ptr<PreviewAudio> m_audio = std::make_shared<PreviewAudio>();
     std::unique_ptr<PreviewWorker> m_worker;
-    QFileSystemWatcher m_watcher;
+    std::shared_ptr<std::atomic<bool>> m_watchCancelled;
     QTimer m_updates;
     PlaybackRequest m_request;
     QString m_resolution, m_error;

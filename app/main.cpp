@@ -125,8 +125,10 @@ int main(int argc, char **argv) {
     engine.setInitialProperties({{u"selectedGuid"_s, guid}});
     engine.loadFromModule(u"IPut.App"_s, u"Main"_s);
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
-    if (!window)
+    if (!window) {
+        bus.unregisterService(iput::dbus::App);
         return 1;
+    }
     activation->attach(window);
     if (parser.isSet(coldLoad)) {
         const auto quitIfLoaded = [&session] {
@@ -142,7 +144,9 @@ int main(int argc, char **argv) {
         });
     }
     connection.start();
-    return app.exec();
+    const int result = app.exec();
+    bus.unregisterService(iput::dbus::App);
+    return result;
 }
 
 #include "main.moc"

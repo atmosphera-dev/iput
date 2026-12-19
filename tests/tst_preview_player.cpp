@@ -10,10 +10,13 @@
 
 #include <QDBusMetaType>
 #include <QPainter>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
+#include <condition_variable>
 #include <limits>
+#include <mutex>
 
 using namespace Qt::StringLiterals;
 using namespace iput::preview;
@@ -25,6 +28,46 @@ const auto otherContext = u"test/music-videos"_s;
 PreviewEntry entry(const QString &path, const QString &id = u"test-id"_s) {
     return {.id = id, .path = path, .playable = true};
 }
+
+struct ReadGate {
+    void release() {
+        const std::lock_guard lock(mutex);
+        released = true;
+        changed.notify_all();
+    }
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::atomic<bool> armed = false;
+    std::atomic<bool> held = false;
+    std::atomic<bool> closed = false;
+    bool released = false;
+};
+
+class GatedFile : public QFile {
+public:
+    GatedFile(const QString &path, std::shared_ptr<ReadGate> gate)
+        : QFile(path), m_gate(std::move(gate)) {}
+    ~GatedFile() override { m_gate->closed = true; }
+
+protected:
+    qint64 readData(char *data, qint64 size) override {
+        if (m_gate->armed) {
+            std::unique_lock lock(m_gate->mutex);
+            if (!m_gate->released) {
+                m_gate->held = true;
+                // Watchdog so a regression in teardown fails instead of hanging the suite.
+                m_gate->changed.wait_for(lock, std::chrono::seconds(5),
+                                         [this] { return m_gate->released; });
+                m_gate->held = false;
+            }
+        }
+        return QFile::readData(data, size);
+    }
+
+private:
+    std::shared_ptr<ReadGate> m_gate;
+};
 } // namespace
 
 namespace iput::preview {
@@ -34,6 +77,14 @@ struct PreviewAudioTestAccess {
         PreviewAudio::callback(&audio, reinterpret_cast<uint8_t *>(samples.data()),
                                sizeof(samples));
         return samples;
+    }
+
+    static int queued(const PreviewAudio &audio) { return audio.queued(); }
+};
+
+struct PreviewSessionTestAccess {
+    static int queued(const PreviewSession &session) {
+        return PreviewAudioTestAccess::queued(*session.m_audio);
     }
 };
 } // namespace iput::preview
@@ -45,9 +96,12 @@ private slots:
     void timeline();
     void metadata();
     void decodeAudio();
+    void blockedReadCanBeAbandoned();
+    void blockedReadDoesNotHoldDestruction();
     void volumeClamp();
     void mutePolicy();
     void volumeScalesPcm();
+    void audioFeedRejectsStaleGeneration();
     void playbackEndedOnlyAtEof();
     void nextPlayable();
     void queueNavigation();
@@ -118,6 +172,70 @@ void PreviewPlayerTest::decodeAudio() {
     QVERIFY(!player.playing());
 }
 
+void PreviewPlayerTest::blockedReadCanBeAbandoned() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") != u"dummy"_s)
+        QSKIP("The blocked-read handoff checks the SDL output lane.");
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto stalled = scratch.filePath(u"stalled.wav"_s);
+    const auto local = scratch.filePath(u"local.wav"_s);
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=12"_s, stalled}, error),
+        error.constData());
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=8"_s, local}, error),
+             error.constData());
+
+    const auto gate = std::make_shared<ReadGate>();
+    const auto open = [stalled, gate](const QString &path) -> std::unique_ptr<QFile> {
+        if (path == stalled)
+            return std::make_unique<GatedFile>(path, gate);
+        return std::make_unique<QFile>(path);
+    };
+    auto player = std::make_unique<PreviewSession>(nullptr, open);
+    const auto release = qScopeGuard([&] { gate->release(); });
+    player->playFrom(context, {entry(stalled)}, 0);
+    QTRY_VERIFY(player->playing() && player->positionMs() > 150);
+    QTRY_VERIFY(PreviewSessionTestAccess::queued(*player) > 0);
+    gate->armed = true;
+    QTRY_VERIFY(gate->held);
+
+    player->stop();
+    QVERIFY(player->source().isEmpty());
+    QVERIFY(!player->playing());
+    QCOMPARE(PreviewSessionTestAccess::queued(*player), 0);
+    player->playFrom(context, {entry(local)}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(player->playing() && player->positionMs() > 150, 2500);
+    QTRY_VERIFY(PreviewSessionTestAccess::queued(*player) > 0);
+    QVERIFY(gate->held);
+    player->stop();
+    gate->release();
+    QTRY_VERIFY(gate->closed);
+    QVERIFY(player->source().isEmpty());
+    QCOMPARE(PreviewSessionTestAccess::queued(*player), 0);
+}
+
+void PreviewPlayerTest::blockedReadDoesNotHoldDestruction() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"stalled.wav"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=1"_s, path}, error),
+             error.constData());
+    const auto gate = std::make_shared<ReadGate>();
+    gate->armed = true;
+    auto player = std::make_unique<PreviewSession>(nullptr, [gate](const QString &source) {
+        return std::make_unique<GatedFile>(source, gate);
+    });
+    const auto release = qScopeGuard([&] { gate->release(); });
+    player->playFrom(context, {entry(path)}, 0);
+    QTRY_VERIFY(gate->held);
+    player.reset();
+    QVERIFY(gate->held);
+    gate->release();
+    QTRY_VERIFY(gate->closed);
+}
+
 void PreviewPlayerTest::volumeClamp() {
     PreviewSession player;
     QSignalSpy changes(&player, &PreviewSession::volumeChanged);
@@ -158,17 +276,43 @@ void PreviewPlayerTest::volumeScalesPcm() {
     if (qEnvironmentVariable("SDL_AUDIODRIVER") == u"no-audio-device"_s)
         QSKIP("The no-device lane has no PCM output; the dummy lane verifies it.");
     PreviewAudio audio;
-    QVERIFY(audio.open());
+    audio.reset(1);
+    audio.configure(1, {48000, 2});
+    QVERIFY(audio.state(1)->available);
     const std::array<float, 4> input{0.5f, -1.0f, -0.25f, 0.75f};
     for (const auto gain : {1.0f, 0.25f, 0.0f}) {
         // Change the gain after queuing, as the user would during playback.
-        QCOMPARE(audio.queue(input), 2);
-        audio.setGain(gain);
+        QCOMPARE(audio.feed(1, input), 2);
+        audio.setGain(1, gain);
         const auto result = PreviewAudioTestAccess::render(audio);
-        QCOMPARE(audio.queued(), 0);
+        QCOMPARE(audio.state(1)->queued, 0);
         for (size_t i = 0; i < input.size(); ++i)
             QCOMPARE(result[i], input[i] * gain);
     }
+}
+
+void PreviewPlayerTest::audioFeedRejectsStaleGeneration() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") != u"dummy"_s)
+        QSKIP("The dummy lane checks acceptance and rejection on an open audio device.");
+    PreviewAudio audio;
+    const std::array<float, 2> first{0.5f, 0.25f};
+    const std::array<float, 2> second{-0.25f, -0.5f};
+    audio.reset(1);
+    audio.configure(1, {48000, 2});
+    QVERIFY(audio.state(1)->available);
+    QCOMPARE(audio.feed(1, first), 1);
+    audio.reset(2);
+    audio.configure(1, {22050, 1});
+    QVERIFY(!audio.state(2));
+    audio.configure(2, {48000, 2});
+    QVERIFY(audio.state(2)->available);
+    QCOMPARE(audio.state(2)->queued, 0);
+    QCOMPARE(audio.feed(2, second), 1);
+    QCOMPARE(audio.feed(1, first), 0);
+    audio.clear(1);
+    QCOMPARE(audio.state(2)->queued, 1);
+    const std::array<float, 4> expected{second[0], second[1], 0, 0};
+    QCOMPARE(PreviewAudioTestAccess::render(audio), expected);
 }
 
 void PreviewPlayerTest::playbackEndedOnlyAtEof() {

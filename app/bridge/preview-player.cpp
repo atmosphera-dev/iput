@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "preview-player.h"
 
+#include <QCoreApplication>
+
 using iput::preview::PreviewSession;
 
 PreviewPlayer::PreviewPlayer(QObject *parent) : QObject(parent) {
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &m_session,
+            &PreviewSession::stop);
     connect(&m_session, &PreviewSession::mediaChanged, this, &PreviewPlayer::mediaChanged);
     connect(&m_session, &PreviewSession::metaLineChanged, this, &PreviewPlayer::metaLineChanged);
     connect(&m_session, &PreviewSession::stateChanged, this, &PreviewPlayer::stateChanged);
