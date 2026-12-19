@@ -27,6 +27,10 @@ constexpr auto NoOwner = "org.freedesktop.DBus.Error.NameHasNoOwner";
 constexpr auto Disconnected = "org.freedesktop.DBus.Error.Disconnected";
 constexpr auto TimeoutMs = 10000;
 constexpr auto RetentionMs = 10 * 60 * 1000;
+
+bool isJobPath(const QString &path) {
+    return path.startsWith(Jobs) && path.size() > QLatin1StringView(Jobs).size();
+}
 } // namespace
 
 ServiceConnection::ServiceConnection(QDBusConnection bus, QObject *parent)
@@ -218,6 +222,9 @@ void ServiceConnection::adopt(const QString &owner, const QString &error) {
     m_owner = owner;
     m_connectionError = error;
     m_snapshot = {};
+    const auto refreshPaths = m_reads.keys();
+    for (const auto &path : refreshPaths)
+        abandonSettingsRefreshes(path);
     m_reads.clear();
     m_readErrors.clear();
     m_followedJobs.clear();
@@ -225,9 +232,12 @@ void ServiceConnection::adopt(const QString &owner, const QString &error) {
     m_results.clear();
     for (const auto &path : unknown) {
         const auto result = unknownJobResult();
+        reportJobOutcome(path, result, oldOwner);
         emit jobFinished(path, result.state, result.errorCode, result.message);
     }
-    const auto abandoned = m_intents;
+    m_reportedJobs.clear();
+    m_jobIntents.clear();
+    const auto abandoned = m_intents.keys();
     for (const auto id : abandoned)
         finish(id, {}, "org.iput.Client.Error.OwnerChanged", "The iPut service owner changed.");
     if (!m_owner.isEmpty())
@@ -261,70 +271,88 @@ void ServiceConnection::readProperties(const QString &path) {
                                     : IPutJOBProxy::staticInterfaceName();
     const auto epoch = m_generation;
     const auto serial = ++m_nextRead;
-    m_reads.insert(path, Read{serial, {}, {}});
+    m_reads.insert(path, Read{serial, {}, {}, false, m_settingsRefreshes.take(path)});
     auto call = QDBusMessage::createMethodCall(m_owner, path, Properties, "GetAll");
     call.setAutoStartService(false);
     call << QString(interface);
-    watch(m_bus.asyncCall(call, TimeoutMs),
-          [this, epoch, serial, path, root, device](const QDBusMessage &message) {
-              if (epoch != m_generation)
-                  return;
-              const auto it = m_reads.find(path);
-              if (it == m_reads.end() || it->serial != serial)
-                  return;
-              const auto pending = *it;
-              m_reads.erase(it);
-              const QDBusPendingReply<QVariantMap> reply(message);
-              if (reply.isError() || reply.value().isEmpty()) {
-                  const auto error = reply.isError() ? reply.error().name() : QString();
-                  if (!root && !device && isMissingJobReply(error, !reply.isError())) {
-                      finishMissingJob(path);
-                      refreshDeviceState();
-                      emit changed();
-                      return;
-                  }
-                  const auto name =
-                      reply.isError() ? error : QString("org.iput.Client.Error.InvalidReply");
-                  m_readErrors.insert(path, name);
-                  if (m_followedJobs.remove(path) && jobResult(path).state.isEmpty())
-                      emit jobReadFailed(path, name,
-                                         reply.isError() ? reply.error().message() : QString());
-              } else {
-                  m_readErrors.remove(path);
-                  auto props = unpack(reply.value()).toMap();
-                  mergeProperties(props, pending.changed, pending.invalidated);
-                  if (root) {
-                      m_snapshot.root = props;
-                      if (props.value("ApiVersion").toUInt() != 1 &&
-                          !pending.invalidated.contains("ApiVersion"))
-                          m_readErrors.insert(path, "org.iput.Client.Error.UnsupportedApiVersion");
-                      reconcileInventory();
-                  } else if (device) {
-                      m_snapshot.devices.insert(path, props);
-                  } else {
-                      const auto result = m_results.value(path);
-                      if (result.state == unknownJobResult().state) {
-                          m_results.remove(path);
-                          m_retainedJobs.remove(path);
-                      } else if (!result.state.isEmpty()) {
-                          props.insert("State", result.state);
-                          props.insert("ErrorCode", result.errorCode);
-                          props.insert("Message", result.message);
-                      }
-                      m_snapshot.jobs.insert(path, props);
-                      if (!jobResultFromProperties(props).state.isEmpty())
-                          rememberTerminal(path);
-                  }
-              }
-              if (pending.again)
-                  readProperties(path);
-              emit changed();
-          });
+    watch(m_bus.asyncCall(call, TimeoutMs), [this, epoch, serial, path, root,
+                                             device](const QDBusMessage &message) {
+        if (epoch != m_generation)
+            return;
+        const auto it = m_reads.find(path);
+        if (it == m_reads.end() || it->serial != serial)
+            return;
+        const auto pending = *it;
+        m_reads.erase(it);
+        const QDBusPendingReply<QVariantMap> reply(message);
+        const bool ok = !reply.isError() && !reply.value().isEmpty();
+        if (!ok) {
+            const auto error = reply.isError() ? reply.error().name() : QString();
+            if (!root && !device && isMissingJobReply(error, !reply.isError())) {
+                finishMissingJob(path);
+                refreshDeviceState();
+                emit changed();
+                return;
+            }
+            const auto name =
+                reply.isError() ? error : QString("org.iput.Client.Error.InvalidReply");
+            m_readErrors.insert(path, name);
+            if (m_followedJobs.remove(path) && jobResult(path).state.isEmpty()) {
+                reportJobOutcome(path,
+                                 {QStringLiteral("failed"), name,
+                                  reply.isError() ? reply.error().message() : QString()},
+                                 m_owner);
+                emit jobReadFailed(path, name,
+                                   reply.isError() ? reply.error().message() : QString());
+            }
+        } else {
+            m_readErrors.remove(path);
+            auto props = unpack(reply.value()).toMap();
+            mergeProperties(props, pending.changed, pending.invalidated);
+            if (root) {
+                m_snapshot.root = props;
+                if (props.value("ApiVersion").toUInt() != 1 &&
+                    !pending.invalidated.contains("ApiVersion"))
+                    m_readErrors.insert(path, "org.iput.Client.Error.UnsupportedApiVersion");
+                reconcileInventory();
+            } else if (device) {
+                m_snapshot.devices.insert(path, props);
+                observeDeviceJob(props);
+            } else {
+                const auto result = m_results.value(path);
+                if (result.state == unknownJobResult().state) {
+                    m_results.remove(path);
+                    m_retainedJobs.remove(path);
+                } else if (!result.state.isEmpty()) {
+                    props.insert("State", result.state);
+                    props.insert("ErrorCode", result.errorCode);
+                    props.insert("Message", result.message);
+                }
+                m_snapshot.jobs.insert(path, props);
+                const auto terminal = jobResultFromProperties(props);
+                if (!terminal.state.isEmpty()) {
+                    rememberTerminal(path);
+                    reportJobOutcome(path, terminal, m_owner);
+                }
+            }
+        }
+        if (pending.again)
+            readProperties(path);
+        for (const auto id : pending.settingsRefreshes)
+            emit settingsSnapshotRefreshed(
+                id, ok && (!device ||
+                           !m_snapshot.devices.value(path).value("Guid").toString().isEmpty()));
+        emit changed();
+    });
 }
 
 void ServiceConnection::reconcileInventory() {
     const auto devices = m_snapshot.root.value("Devices").toStringList();
     const auto jobs = m_snapshot.root.value("Jobs").toStringList();
+    for (const auto &path : jobs) {
+        if (isJobPath(path) && !m_retainedJobs.contains(path))
+            m_followedJobs.insert(path);
+    }
     for (const auto &path : m_snapshot.devices.keys()) {
         if (m_snapshot.root.contains("Devices") && !devices.contains(path))
             m_snapshot.devices.remove(path);
@@ -338,8 +366,10 @@ void ServiceConnection::reconcileInventory() {
         if ((path.startsWith(Devices) && m_snapshot.root.contains("Devices") &&
              !devices.contains(path)) ||
             (path.startsWith(Jobs) && m_snapshot.root.contains("Jobs") && !jobs.contains(path) &&
-             !m_followedJobs.contains(path) && !m_retainedJobs.contains(path)))
+             !m_followedJobs.contains(path) && !m_retainedJobs.contains(path))) {
+            abandonSettingsRefreshes(path);
             m_reads.remove(path);
+        }
     }
     for (const auto &path : m_readErrors.keys()) {
         if ((path.startsWith(Devices) && !devices.contains(path)) ||
@@ -354,6 +384,12 @@ void ServiceConnection::reconcileInventory() {
         if (!m_snapshot.jobs.contains(path) && !m_retainedJobs.contains(path))
             readProperties(path);
     }
+}
+
+void ServiceConnection::observeDeviceJob(const QVariantMap &device) {
+    const auto path = device.value("ActiveJob").toString();
+    if (isJobPath(path) && !m_followedJobs.contains(path) && !m_retainedJobs.contains(path))
+        watchJob(path);
 }
 
 void ServiceConnection::propertiesChanged(const QString &interface, const QVariantMap &changed,
@@ -386,9 +422,15 @@ void ServiceConnection::propertiesChanged(const QString &interface, const QVaria
     }
     if (props) {
         mergeProperties(*props, changed, invalidated);
-        if (interface == IPutJOBProxy::staticInterfaceName() &&
-            !jobResultFromProperties(*props).state.isEmpty())
-            rememberTerminal(path);
+        if (interface == IPutDEVICEProxy::staticInterfaceName()) {
+            observeDeviceJob(*props);
+        } else if (interface == IPutJOBProxy::staticInterfaceName()) {
+            const auto terminal = jobResultFromProperties(*props);
+            if (!terminal.state.isEmpty()) {
+                rememberTerminal(path);
+                reportJobOutcome(path, terminal, m_owner);
+            }
+        }
     }
     if (root)
         reconcileInventory();
@@ -421,7 +463,7 @@ void ServiceConnection::onStagingChanged(const QDBusMessage &message) {
 }
 
 void ServiceConnection::watchJob(const QString &path) {
-    if (!path.startsWith(Jobs))
+    if (!isJobPath(path))
         return;
     if (m_owner.isEmpty()) {
         if (m_connectionError == NoOwner) {
@@ -429,6 +471,7 @@ void ServiceConnection::watchJob(const QString &path) {
             auto &retired = m_retiredResults[m_lastOwner];
             if (!retired.contains(path)) {
                 retired.insert(path, result);
+                emit operationFinished(0, jobOutcome(path, result), m_lastOwner);
                 emit jobFinished(path, result.state, result.errorCode, result.message);
             }
             emit changed();
@@ -447,10 +490,12 @@ void ServiceConnection::finishMissingJob(const QString &path) {
     rememberTerminal(path);
     if (!result.state.isEmpty()) {
         m_results.insert(path, result);
+        reportJobOutcome(path, result, m_owner);
         return;
     }
     const auto unknown = unknownJobResult();
     m_results.insert(path, unknown);
+    reportJobOutcome(path, unknown, m_owner);
     emit jobFinished(path, unknown.state, unknown.errorCode, unknown.message);
 }
 
@@ -465,15 +510,28 @@ void ServiceConnection::rememberTerminal(const QString &path) {
             return;
         m_retainedJobs.remove(path);
         m_results.remove(path);
+        m_reportedJobs.remove(path);
         reconcileInventory();
         emit changed();
     });
 }
 
+void ServiceConnection::reportJobOutcome(const QString &path, const JobResult &result,
+                                         const QString &owner) {
+    const auto intents = m_jobIntents.take(path);
+    const bool first = !m_reportedJobs.contains(path);
+    m_reportedJobs.insert(path);
+    const auto outcome = jobOutcome(path, result);
+    if (intents.isEmpty() && first)
+        emit operationFinished(0, outcome, owner);
+    for (const auto id : intents)
+        emit operationFinished(id, outcome, owner);
+}
+
 void ServiceConnection::onJobFinished(const QString &state, const QString &errorCode,
                                       const QString &text, const QDBusMessage &message) {
     const auto path = message.path();
-    if (!fromOwner(message) || !path.startsWith(Jobs))
+    if (!fromOwner(message) || !isJobPath(path))
         return;
     const auto details = m_snapshot.jobs.value(path);
     const auto pending = m_reads.constFind(path);
@@ -487,20 +545,38 @@ void ServiceConnection::onJobFinished(const QString &state, const QString &error
         job->insert("ErrorCode", errorCode);
         job->insert("Message", text);
     }
+    // If the job was unknown at Finished time, read its properties so the
+    // outcome includes SkippedCount, which is not a Finished signal argument.
+    if (!observed.isValid())
+        readProperties(path);
+    else
+        reportJobOutcome(path, m_results.value(path), m_owner);
     emit jobFinished(path, state, errorCode, text);
     emit changed();
 }
 
 void ServiceConnection::finish(quint64 id, const QVariant &value, const QString &error,
-                               const QString &text) {
-    if (m_intents.remove(id))
-        emit intentFinished(id, value, error, text);
+                               const QString &text, const QString &job) {
+    if (!m_intents.contains(id))
+        return;
+    const auto sent = m_intents.take(id);
+    const auto owner = m_owner;
+    if (!job.isEmpty())
+        m_jobIntents[job].append(id);
+    emit intentFinished(id, value, error, text);
+    if (job.isEmpty()) {
+        emit operationFinished(id, intentOutcome(error, text, sent), owner);
+    } else if (!m_reads.contains(job)) {
+        const auto terminal = jobResult(job, owner);
+        if (!terminal.state.isEmpty())
+            reportJobOutcome(job, terminal, owner);
+    }
 }
 
 template <typename Proxy, typename Call>
 quint64 ServiceConnection::invoke(const QString &path, Call call) {
     const auto id = ++m_nextIntent;
-    m_intents.insert(id);
+    m_intents.insert(id, false);
     const bool validPath =
         (std::is_same_v<Proxy, IPutROOTProxy> && path == Root) ||
         (std::is_same_v<Proxy, IPutDEVICEProxy> && m_snapshot.devices.contains(path)) ||
@@ -516,6 +592,7 @@ quint64 ServiceConnection::invoke(const QString &path, Call call) {
     const auto epoch = m_generation;
     Proxy proxy(m_owner, path, m_bus);
     proxy.setTimeout(TimeoutMs);
+    m_intents[id] = true;
     using Reply = decltype(call(proxy));
     watch(call(proxy), [this, epoch, id](const QDBusMessage &message) {
         if (epoch != m_generation)
@@ -527,17 +604,20 @@ quint64 ServiceConnection::invoke(const QString &path, Call call) {
         }
         if constexpr (std::is_same_v<Reply, QDBusPendingReply<QDBusObjectPath>>) {
             const auto path = reply.value().path();
-            if (!path.startsWith(Jobs)) {
+            if (!isJobPath(path)) {
                 finish(id, {}, "org.iput.Client.Error.InvalidReply", "No job was returned.");
                 return;
             }
             watchJob(path);
-            finish(id, path);
+            finish(id, path, {}, {}, path);
         } else if constexpr (std::is_same_v<Reply, QDBusPendingReply<QString, QString>>) {
             finish(id, QVariantMap{{"json", reply.template argumentAt<0>()},
                                    {"revision", reply.template argumentAt<1>()}});
         } else if constexpr (std::is_same_v<Reply, QDBusPendingReply<DictionaryList>>) {
             finish(id, unpack(QVariant::fromValue(reply.value())));
+        } else if constexpr (std::is_same_v<Reply, QDBusPendingReply<DictionaryList, QString>>) {
+            finish(id, QVariant::fromValue(decodeBrowseResult(reply.template argumentAt<0>(),
+                                                              reply.template argumentAt<1>())));
         } else if constexpr (std::is_same_v<Reply, QDBusPendingReply<QString>>) {
             finish(id, reply.value());
         } else {
@@ -570,6 +650,16 @@ quint64 ServiceConnection::removeLibraryFolder(const QString &path) {
 quint64 ServiceConnection::listLibrary(const QString &view, const QVariantMap &query) {
     return invoke<IPutROOTProxy>(
         Root, [&](auto &proxy) { return proxy.ListLibrary(view, libraryQuery(query)); });
+}
+
+quint64 ServiceConnection::browse(const BrowseTarget &target, const QString &view,
+                                  const BrowseQuery &query) {
+    const auto arguments = browseArguments(target, query);
+    if (target.surface == BrowseTarget::Surface::Library)
+        return invoke<IPutROOTProxy>(
+            Root, [&](auto &proxy) { return proxy.BrowseLibrary(view, arguments); });
+    return invoke<IPutDEVICEProxy>(
+        target.device, [&](auto &proxy) { return proxy.BrowseStaging(view, arguments); });
 }
 
 quint64 ServiceConnection::rescanLibrary() {
@@ -656,6 +746,34 @@ quint64 ServiceConnection::forget(const QString &device) {
 
 quint64 ServiceConnection::cancel(const QString &job) {
     return invoke<IPutJOBProxy>(job, [](auto &proxy) { return proxy.Cancel(); });
+}
+
+QString ServiceConnection::settingsRevision(const QString &device) const {
+    const auto &properties = device.isEmpty() ? m_snapshot.root : m_snapshot.devices.value(device);
+    return properties.value("SettingsRevision").toString();
+}
+
+quint64 ServiceConnection::refreshSettingsSnapshot(const QString &device) {
+    const auto id = ++m_nextIntent;
+    const auto path = device.isEmpty() ? QString::fromLatin1(Root) : device;
+    if (m_owner.isEmpty() || (!device.isEmpty() && !m_snapshot.devices.contains(device))) {
+        QTimer::singleShot(0, this, [this, id] { emit settingsSnapshotRefreshed(id, false); });
+    } else {
+        m_settingsRefreshes[path].append(id);
+        if (auto pending = m_reads.find(path); pending != m_reads.end())
+            pending->again = true;
+        else
+            readProperties(path);
+    }
+    return id;
+}
+
+void ServiceConnection::abandonSettingsRefreshes(const QString &path) {
+    auto refreshes = m_settingsRefreshes.take(path);
+    if (const auto pending = m_reads.constFind(path); pending != m_reads.cend())
+        refreshes.append(pending->settingsRefreshes);
+    for (const auto id : refreshes)
+        emit settingsSnapshotRefreshed(id, false);
 }
 
 } // namespace IPut::Client
