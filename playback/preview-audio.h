@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QString>
 #include <QtTypes>
 
 #include <array>
@@ -22,6 +23,7 @@ struct AudioState {
     bool available;
     int queued;
     int period;
+    QString error;
 };
 
 // Session-owned SDL device and bounded interleaved float ring. Only the session
@@ -50,7 +52,11 @@ public:
 private:
     friend struct PreviewAudioTestAccess;
     static void callback(void *userdata, uint8_t *bytes, int count);
-    bool open();
+    struct OpenResult {
+        bool available;
+        QString error;
+    };
+    OpenResult open();
     void close();
     void playDevice(bool enabled);
     void clearRing();
@@ -59,6 +65,7 @@ private:
     mutable std::mutex m_mutex;
     quint64 m_media = 0;
     std::optional<AudioFormat> m_format;
+    OpenResult m_openResult{false, {}};
     bool m_configured = false;
 
     uint32_t m_device = 0;

@@ -115,6 +115,7 @@ private slots:
     void replayWithoutDuration();
     void decodeVideo();
     void audioFirstVideo();
+    void missingAudioOutput();
     void missingFile();
     void retryFailedPreview();
 };
@@ -858,6 +859,48 @@ void PreviewPlayerTest::audioFirstVideo() {
     player.play();
     QTRY_VERIFY(player.playing() && player.positionMs() > 1350);
     QVERIFY(player.errorText().isEmpty());
+}
+
+void PreviewPlayerTest::missingAudioOutput() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") != u"no-audio-device"_s)
+        QSKIP("This case forces SDL initialization to fail in a separate process.");
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto song = scratch.filePath(u"song.wav"_s);
+    const auto movie = scratch.filePath(u"movie.mp4"_s);
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.4"_s, song}, error),
+        error.constData());
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=3"_s, u"-f"_s,
+                                 u"lavfi"_s, u"-i"_s, u"testsrc2=s=160x120:r=10:d=3"_s, u"-c:a"_s,
+                                 u"aac"_s, u"-c:v"_s, u"libx264"_s, movie},
+                                error),
+             error.constData());
+    PreviewSession player;
+    QSignalSpy ended(&player, &PreviewSession::playbackEnded);
+    QSignalSpy advanced(&player, &PreviewSession::advanced);
+    auto video = entry(movie, u"video"_s);
+    video.video = true;
+    player.setAutoplay(true);
+    player.playFrom(context, {entry(song), video}, 0);
+    QTRY_VERIFY(!player.loading());
+    const auto errorPrefix = u"No audio output is available: "_s;
+    QVERIFY(player.errorText().startsWith(errorPrefix));
+    QVERIFY(player.errorText().size() > errorPrefix.size());
+    QVERIFY(!player.audioAvailable());
+    QCOMPARE(player.audioUnavailableReason(), u"No audio output is available"_s);
+    QVERIFY(!player.playing());
+    QTest::qWait(500); // Observe beyond the short song's natural end.
+    QCOMPARE(player.positionMs(), 0);
+    QCOMPARE(player.currentIndex(), 0);
+    QCOMPARE(ended.size(), 0);
+    QCOMPARE(advanced.size(), 0);
+    player.playFrom(context, {video}, 0);
+    QTRY_VERIFY(player.playing() && player.positionMs() > 150 && !player.frame().isNull());
+    QVERIFY(player.errorText().isEmpty());
+    QVERIFY(!player.audioAvailable());
+    QCOMPARE(player.audioUnavailableReason(), u"No audio output is available"_s);
 }
 
 void PreviewPlayerTest::missingFile() {

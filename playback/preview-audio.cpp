@@ -40,7 +40,7 @@ void PreviewAudio::configure(quint64 media, AudioFormat format) {
     // the float stereo ring, including source layouts SDL cannot play directly.
     if (m_format != format) {
         close();
-        open();
+        m_openResult = open();
         m_format = format;
     }
     m_configured = true;
@@ -56,15 +56,15 @@ std::optional<AudioState> PreviewAudio::state(quint64 media) const {
     const std::scoped_lock lock(m_mutex);
     if (media != m_media || !m_configured)
         return {};
-    return AudioState{m_device != 0, queued(), m_period};
+    return AudioState{m_openResult.available, queued(), m_period, m_openResult.error};
 }
 
-bool PreviewAudio::open() {
+PreviewAudio::OpenResult PreviewAudio::open() {
     // SDL is an audio backend, not the owner of the application's event loop.
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     m_initialized = SDL_InitSubSystem(SDL_INIT_AUDIO) == 0;
     if (!m_initialized)
-        return false;
+        return {false, QString::fromUtf8(SDL_GetError())};
     SDL_AudioSpec wanted{};
     wanted.freq = rate;
     wanted.format = AUDIO_F32SYS;
@@ -75,7 +75,9 @@ bool PreviewAudio::open() {
     SDL_AudioSpec obtained{};
     m_device = SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
     m_period = obtained.samples;
-    return m_device != 0;
+    if (!m_device)
+        return {false, QString::fromUtf8(SDL_GetError())};
+    return {true, {}};
 }
 
 void PreviewAudio::play(quint64 media, bool enabled) {

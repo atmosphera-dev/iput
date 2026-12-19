@@ -48,6 +48,7 @@ struct PlaybackSnapshot {
     bool ended = false;
     PreviewFrame frame;
     std::optional<AudioFormat> audioFormat;
+    QString audioUnavailableReason;
 };
 
 class PreviewWorker {

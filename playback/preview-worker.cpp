@@ -111,6 +111,7 @@ private:
     std::weak_ptr<PreviewAudio> m_output;
     std::optional<AudioFormat> m_audioFormat;
     bool m_audioAvailable = false;
+    QString m_audioUnavailableReason, m_audioOutputError;
     AVIOContext *m_io = nullptr;
     AVFormatContext *m_format = nullptr;
     AVPacket *m_packet = nullptr;
@@ -528,6 +529,15 @@ PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
             return pending;
         }
         m_audioAvailable = audio->available;
+        if (!m_audioAvailable) {
+            m_audioUnavailableReason = u"No audio output is available"_s;
+            if (!m_video) {
+                m_audioOutputError = m_audioUnavailableReason + u": "_s + audio->error;
+                m_error = true;
+                m_seek = request.seek;
+                return snapshot();
+            }
+        }
     }
     if (m_seek != request.seek && !jump(request.seekMs, request.seek))
         m_error = true;
@@ -587,7 +597,9 @@ PlaybackSnapshot Session::snapshot() const {
     const auto pos = m_position / usPerMs;
     return {m_media,
             m_seek,
-            m_error ? u"Could not decode this file"_s : QString(),
+            !m_audioOutputError.isEmpty() ? m_audioOutputError
+            : m_error                     ? u"Could not decode this file"_s
+                                          : QString(),
             m_resolution,
             m_duration > 0 ? std::min(pos, m_duration / usPerMs) : pos,
             m_duration / usPerMs,
@@ -595,7 +607,8 @@ PlaybackSnapshot Session::snapshot() const {
             m_ready && !m_error,
             m_ended,
             m_picture,
-            m_audioFormat};
+            m_audioFormat,
+            m_audioUnavailableReason};
 }
 
 } // namespace

@@ -26,6 +26,8 @@ class PreviewPlayer : public QObject {
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged FINAL)
     Q_PROPERTY(bool autoplay READ autoplay WRITE setAutoplay NOTIFY autoplayChanged FINAL)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged FINAL)
+    Q_PROPERTY(bool audioAvailable READ audioAvailable NOTIFY stateChanged FINAL)
+    Q_PROPERTY(QString audioUnavailableReason READ audioUnavailableReason NOTIFY stateChanged FINAL)
 
 public:
     explicit PreviewPlayer(QObject *parent = nullptr);
@@ -50,6 +52,8 @@ public:
     bool autoplay() const { return m_session.autoplay(); }
     void setAutoplay(bool autoplay) { m_session.setAutoplay(autoplay); }
     QString errorText() const { return m_session.errorText(); }
+    bool audioAvailable() const { return m_session.audioAvailable(); }
+    QString audioUnavailableReason() const { return m_session.audioUnavailableReason(); }
 
     Q_INVOKABLE void togglePlayPause() { m_session.togglePlayPause(); }
     Q_INVOKABLE void stop() { m_session.stop(); }

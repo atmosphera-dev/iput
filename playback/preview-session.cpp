@@ -185,6 +185,7 @@ void PreviewSession::startPlayback(bool play) {
     cancelWatch();
     m_worker.reset();
     m_error.clear();
+    m_audioUnavailableReason.clear();
     m_loading = true;
     m_ended = false;
     m_seekedToEnd = false;
@@ -323,6 +324,7 @@ void PreviewSession::stop() {
     m_index = -1;
     m_resolution.clear();
     m_error.clear();
+    m_audioUnavailableReason.clear();
     m_loading = false;
     m_ended = false;
     m_scrubTarget.reset();
@@ -387,10 +389,12 @@ void PreviewSession::applySnapshot() {
     const bool loading = !snapshot->ready && snapshot->error.isEmpty();
     const bool naturalEnd = snapshot->ended && !m_ended && m_request.play && !m_seekedToEnd &&
                             snapshot->error.isEmpty();
-    const bool announceState =
-        loading != m_loading || snapshot->error != m_error || snapshot->ended != m_ended;
+    const bool announceState = loading != m_loading || snapshot->error != m_error ||
+                               snapshot->ended != m_ended ||
+                               snapshot->audioUnavailableReason != m_audioUnavailableReason;
     m_loading = loading;
     m_error = snapshot->error;
+    m_audioUnavailableReason = snapshot->audioUnavailableReason;
     m_ended = snapshot->ended;
     if (m_ended || !m_error.isEmpty()) {
         m_request.play = false;

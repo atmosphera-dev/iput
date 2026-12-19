@@ -38,12 +38,18 @@ set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
 target_include_directories(tst_preview_player PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
 target_link_libraries(tst_preview_player PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
 foreach(backend IN ITEMS dummy no-audio-device)
+    set(preview_cases)
+    if(backend STREQUAL "no-audio-device")
+        # Audio transport tests run with dummy output. The invalid driver lane
+        # proves the intentional failure/degradation, not silent song playback.
+        set(preview_cases missingAudioOutput decodeVideo)
+    endif()
     if(DBUS_RUN_SESSION)
         add_test(NAME iput-preview-player-${backend} COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args}
             "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf" --
-            ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1 $<TARGET_FILE:tst_preview_player>)
+            ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1 $<TARGET_FILE:tst_preview_player> ${preview_cases})
     else()
-        add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player)
+        add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player ${preview_cases})
     endif()
     set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")

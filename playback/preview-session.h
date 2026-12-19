@@ -45,6 +45,8 @@ public:
     double volume() const { return m_volume; }
     bool autoplay() const { return m_autoplay; }
     QString errorText() const { return m_error; }
+    bool audioAvailable() const { return m_audioUnavailableReason.isEmpty(); }
+    QString audioUnavailableReason() const { return m_audioUnavailableReason; }
     const PreviewFrame &frame() const { return m_frame; }
     quint64 decodedAudioFrames() const { return m_audioFrames; }
 
@@ -102,7 +104,7 @@ private:
     std::shared_ptr<std::atomic<bool>> m_watchCancelled;
     QTimer m_updates;
     PlaybackRequest m_request;
-    QString m_resolution, m_error;
+    QString m_resolution, m_error, m_audioUnavailableReason;
     qint64 m_position = 0;
     qint64 m_duration = 0;
     std::optional<qint64> m_scrubTarget;
