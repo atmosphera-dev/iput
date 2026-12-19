@@ -7,7 +7,7 @@
 namespace iput::daemon {
 
 struct DeviceCallbacks {
-    std::function<void()> activity, libraryChanged, refreshLibrary;
+    std::function<void()> activity, libraryChanged;
     std::function<void(int)> pendingCalls;
     std::function<QJsonObject()> appSettings;
     std::function<Result(const QString &, const QString &)> rememberAlias;
@@ -20,13 +20,13 @@ class DeviceObject : public BusObject {
     Q_OBJECT
 public:
     DeviceObject(const QDBusConnection &bus, const Paths &paths, const QString &guid,
-                 DeviceCallbacks callbacks, QObject *parent);
+                 DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers = {});
     ~DeviceObject() override;
     void updateDisk(const Disk &disk);
     void detach(const QString &objectPath = {});
     void reconsider();
     void loadStaging();
-    void refreshStaging(std::function<void(Result)> done = {});
+    void scheduleStagingRefresh();
     void setDiscoveryAvailable(bool available);
 
     Rows ListStaging(const QString &view, const QVariantMap &query);
@@ -86,7 +86,7 @@ private:
     void syncAndEjectAfterPrepare(const WorkResult &out);
     void sessionChecked(const Attachment &live, const WorkResult &out);
     bool startPrepareIfReady();
-    void scheduleStagingRefresh();
+    void refreshStaging();
     void checkSession();
     void refreshBattery();
     void clearBattery();
@@ -109,7 +109,8 @@ private:
     Rows m_tracks, m_playlists;
     uint m_summaryRemovals = 0;
     QByteArray m_stagingStamp;
-    QList<std::function<void(Result)>> m_browseWaiters;
+    quint64 m_stagingVersion = 0;
+    bool m_checkingStaging = false;
     bool m_refreshing = false, m_discoveryAvailable = true;
     bool m_stagingLoadEnabled = false, m_loadStaging = false, m_refreshScheduled = false;
     QVariantMap m_converting;

@@ -672,9 +672,9 @@ void Worker::submit(QObject *context, Work work, Done done,
 
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
-                          const QString &onlyFolder) {
+                          const QString &onlyFolder, LibraryReaders readers) {
     WorkResult out;
-    const LibraryIndex index(paths.library());
+    const LibraryIndex index(paths.library(), std::move(readers));
     QString error;
     const auto configured = settings.value(u"libraryFolders"_s).toArray();
     if (scan) {
@@ -769,8 +769,18 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
     return refreshLibrary(paths, {}, false, cancel, report);
 }
 
-DeviceWork::DeviceWork(Paths paths, QString guid)
-    : m_paths(std::move(paths)), m_guid(std::move(guid)), m_state(m_paths.deviceState(m_guid)) {}
+WorkResult refreshLibraryAvailability(const Paths &paths, const LibraryReaders &readers,
+                                      const Rows &cached, const std::atomic_bool &cancel,
+                                      const Report &report) {
+    const auto folders = LibraryIndex(paths.library(), readers).folders();
+    if (folders && !libraryAvailabilityChanged(cached, *folders))
+        return {};
+    return refreshLibrary(paths, {}, false, cancel, report, {}, readers);
+}
+
+DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers)
+    : m_paths(std::move(paths)), m_libraryReaders(std::move(readers)), m_guid(std::move(guid)),
+      m_state(m_paths.deviceState(m_guid)) {}
 
 Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) const {
     if ((checkSeat && !activeSeat(request.disk)) ||
@@ -1420,7 +1430,7 @@ QString DeviceWork::undoForPath(const QString &path) const {
 Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                          const std::atomic_bool &cancel, const Report &report) {
     QString error;
-    const LibraryIndex index(m_paths.library());
+    const LibraryIndex index(m_paths.library(), m_libraryReaders);
     const auto snapshot = index.snapshot(&error);
     if (!snapshot)
         return failed(error);

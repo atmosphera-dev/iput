@@ -42,6 +42,25 @@ Item item(const QString &id, const QString &kind = u"song"_s, bool available = t
 class BrowserPolicyTest final : public QObject {
     Q_OBJECT
 private slots:
+    void waitsForPublishedBrowse() {
+        BrowseFixture read;
+        auto &browser = read.browser;
+        browser.setContext(Surface::Staging, 1, true, Device);
+        browser.selectView(u"songs"_s);
+        QTRY_COMPARE(read.calls.size(), 1);
+        browser.complete(1, {}, false, browseNotReady(u"org.iput.IPut1.Error.NotReady"_s));
+        QCOMPARE(browser.state(), Browser::State::Loading);
+        QVERIFY(Browser::readError(browser.state()).isEmpty());
+        browser.invalidateLists(u"/device/other"_s);
+        QCoreApplication::processEvents();
+        QCOMPARE(read.calls.size(), 1);
+        browser.invalidateLists(Device.path);
+        QTRY_COMPARE(read.calls.size(), 2);
+        read.reply({item(u"ready"_s)});
+        QCOMPARE(browser.state(), Browser::State::Ready);
+        QCOMPARE(browser.rows().front().id, u"ready"_s);
+    }
+
     void targetFallbackAndDefaultTab() {
         QCOMPARE(libraryTarget(u"other"_s, {}, {}), QString());
         QCOMPARE(libraryTarget(u"other"_s, {Device.path}, Device.path), Device.path);

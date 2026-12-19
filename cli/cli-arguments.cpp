@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cli-arguments.h"
+#include "browser.h"
 #include "choices.h"
+#include "item-handles.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -10,6 +12,50 @@
 #include <limits>
 
 namespace IPut::Cli {
+IntentReply retryBrowse(const std::function<IntentReply()> &read,
+                        const std::function<bool()> &waitForChange) {
+    auto reply = read();
+    while (Client::browseNotReady(reply.error) && waitForChange())
+        reply = read();
+    return reply;
+}
+
+int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream &out,
+                     QTextStream &err) {
+    if (!reply.error.isEmpty()) {
+        err << "iput: " << reply.error;
+        if (!reply.message.isEmpty())
+            err << ": " << reply.message;
+        err << '\n';
+        return 1;
+    }
+    const auto write = [&](std::initializer_list<QStringView> fields) {
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            if (it != fields.begin())
+                out << '\t';
+            out << Client::escapeField(*it);
+        }
+        out << '\n';
+    };
+    using namespace Qt::StringLiterals;
+    const auto result = reply.result.value<Client::BrowseResult>();
+    if (view == u"folders") {
+        write({u"ID", u"KIND", u"STATE", u"DETAIL"});
+        for (const auto &row : result.rows) {
+            const auto state = row.state.isEmpty()
+                                   ? (row.available ? u"available"_s : u"unavailable"_s)
+                                   : row.state;
+            write({row.id, row.folderKind, state, row.detail});
+        }
+    } else {
+        write({u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE"});
+        for (const auto &row : result.rows)
+            write({Client::ItemHandle{row.kind, row.id}.text(), row.title,
+                   row.artist.isEmpty() ? row.albumArtist : row.artist, row.album, row.state});
+    }
+    return 0;
+}
+
 namespace {
 Arguments setupArguments(const QString &device, const QStringList &operands) {
     using Action = Client::SetupDraft::Action;

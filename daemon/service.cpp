@@ -43,8 +43,8 @@ Result removeLibraryFolderSetting(Settings &settings, const QString &folder) {
     return settings.save(next);
 }
 
-Service::Service(Paths paths, const QDBusConnection &bus)
-    : ManagedRoot(bus), m_paths(std::move(paths)),
+Service::Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders readers)
+    : ManagedRoot(bus), m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
       m_settings(m_paths.config + u"/settings.json"_s) {
     qDBusRegisterMetaType<Rows>();
     qDBusRegisterMetaType<ObjectPaths>();
@@ -107,10 +107,6 @@ DeviceObject *Service::addDevice(const QString &guid) {
     DeviceCallbacks callbacks;
     callbacks.activity = [this] { activity(); };
     callbacks.libraryChanged = [this] { refreshLibraryViews(); };
-    callbacks.refreshLibrary = [this] {
-        if (libraryNeedsRefresh() && !m_libraryBusy)
-            refreshLibraryViews();
-    };
     callbacks.pendingCalls = [this](int delta) { pendingCalls(delta); };
     callbacks.appSettings = [this] { return m_settings.value; };
     callbacks.rememberAlias = [this](const QString &oldArtist, const QString &artist) {
@@ -125,7 +121,8 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.addJob = [this](const auto &kind, const auto &path) { return addJob(kind, path); };
     callbacks.finishJob = [this](auto *job, const auto &result) { finishJob(job, result); };
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };
-    auto *device = new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this);
+    auto *device =
+        new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this, m_libraryReaders);
     device->setDiscoveryAvailable(m_watcher.available());
     if (!device->exportObject()) {
         delete device;
@@ -358,6 +355,7 @@ QString Service::UpdateSettings(const QString &expected, const QString &patch) {
 void Service::applyLibrary(WorkResult &out) {
     publish(out.properties);
     if (out.libraryChanged) {
+        ++m_libraryVersion;
         m_tracks = std::move(out.tracks);
         m_playlists = std::move(out.playlists);
         m_folders = std::move(out.folders);
@@ -403,8 +401,8 @@ void Service::refreshLibraryViews() {
     pendingCalls(1);
     m_library->submit(
         this,
-        [paths = m_paths](const auto &cancel, const auto &report) {
-            return refreshLibrary(paths, {}, false, cancel, report);
+        [paths = m_paths, readers = m_libraryReaders](const auto &cancel, const auto &report) {
+            return refreshLibrary(paths, {}, false, cancel, report, {}, readers);
         },
         [this](WorkResult out) {
             m_libraryBusy = false;
@@ -412,25 +410,40 @@ void Service::refreshLibraryViews() {
             if (!out.result.ok())
                 qWarning().noquote() << out.result.message;
             pendingCalls(-1);
-            finishLibraryRefresh(out.result);
+            finishLibraryRefresh();
         },
         std::make_shared<std::atomic_bool>(false));
 }
 
-bool Service::libraryNeedsRefresh() const {
-    const auto folders = core::LibraryIndex(m_paths.library()).folders();
-    auto indexedRows = m_folders;
-    indexedRows.removeIf([](const auto &row) { return row.value(u"unindexed"_s).toBool(); });
-    return !folders || libraryAvailabilityChanged(indexedRows, *folders);
-}
-
-void Service::finishLibraryRefresh(Result result) {
-    if (std::exchange(m_libraryDirty, false)) {
+void Service::checkLibraryAvailability() {
+    if (m_libraryBusy || m_checkingLibraryAvailability)
+        return;
+    if (!m_libraryVersion) {
         refreshLibraryViews();
         return;
     }
-    for (const auto &done : std::exchange(m_libraryWaiters, {}))
-        done(result);
+    auto indexedRows = m_folders;
+    indexedRows.removeIf([](const auto &row) { return row.value(u"unindexed"_s).toBool(); });
+    m_checkingLibraryAvailability = true;
+    pendingCalls(1);
+    m_library->submit(
+        this,
+        [paths = m_paths, readers = m_libraryReaders,
+         rows = std::move(indexedRows)](const auto &cancel, const auto &report) {
+            return refreshLibraryAvailability(paths, readers, rows, cancel, report);
+        },
+        [this, version = m_libraryVersion](WorkResult out) {
+            m_checkingLibraryAvailability = false;
+            if (!m_libraryBusy && m_libraryVersion == version && out.libraryChanged)
+                applyLibrary(out);
+            pendingCalls(-1);
+        },
+        std::make_shared<std::atomic_bool>(false));
+}
+
+void Service::finishLibraryRefresh() {
+    if (std::exchange(m_libraryDirty, false))
+        refreshLibraryViews();
 }
 
 QDBusObjectPath Service::scanLibrary(const QString &path) {
@@ -449,15 +462,15 @@ QDBusObjectPath Service::scanLibrary(const QString &path) {
     job->start();
     m_library->submit(
         this,
-        [paths = m_paths, settings = m_settings.value, path](const auto &cancel,
-                                                             const auto &report) {
-            return refreshLibrary(paths, settings, true, cancel, report, path);
+        [paths = m_paths, settings = m_settings.value, path,
+         readers = m_libraryReaders](const auto &cancel, const auto &report) {
+            return refreshLibrary(paths, settings, true, cancel, report, path, readers);
         },
         [this, job](WorkResult out) {
             m_libraryBusy = false;
             applyLibrary(out);
             finishJob(job, out.result);
-            finishLibraryRefresh(out.result);
+            finishLibraryRefresh();
         },
         job->cancel, [job](const Progress &p) { job->update(p); });
     return job->path();
@@ -543,7 +556,7 @@ void Service::RemoveLibraryFolder(const QString &path) {
             applyLibrary(out);
             sendReply(call, out.result);
             pendingCalls(-1);
-            finishLibraryRefresh(out.result);
+            finishLibraryRefresh();
         },
         std::make_shared<std::atomic_bool>(false));
 }
@@ -564,40 +577,13 @@ Rows Service::browseLibrary(const QString &view, const QVariantMap &query, QStri
         sendError({u"NotFound"_s, u"The selected iPod is not known"_s});
         return {};
     }
-    // A pending folder is already published, but cannot match the SQLite
-    // snapshot until the scan commits. Never hold its folder list behind it.
-    const auto needsRefresh = !(m_libraryBusy && view == u"folders"_s) && libraryNeedsRefresh();
-    if (calledFromDBus() && (needsRefresh || (device && view != u"folders"_s))) {
-        const auto call = deferReply();
-        pendingCalls(1);
-        const auto finish = [this, call, view, query,
-                             withSummary = summary != nullptr](Result result) {
-            const auto device =
-                QPointer<DeviceObject>(m_devices.value(queryDeviceGuid(query.value(u"device"_s))));
-            if (result.ok() && query.contains(u"device"_s) && !device)
-                result = {u"NotFound"_s, u"The selected iPod is not known"_s};
-            const auto reply = [this, call, view, query, device, withSummary](Result result) {
-                if (result.ok() && query.contains(u"device"_s) && !device)
-                    result = {u"NotFound"_s, u"The selected iPod is not known"_s};
-                const auto rows = libraryView(view, query, device.data());
-                QVariantList args{QVariant::fromValue(rows)};
-                if (withSummary)
-                    args.append(itemSummary(view, rows));
-                sendReply(call, result, args);
-                pendingCalls(-1);
-            };
-            if (result.ok() && device && view != u"folders"_s)
-                device->refreshStaging(reply);
-            else
-                reply(result);
-        };
-        if (needsRefresh) {
-            m_libraryWaiters.append(finish);
-            if (!m_libraryBusy)
-                refreshLibraryViews();
-        } else {
-            finish({});
-        }
+    if (calledFromDBus()) {
+        checkLibraryAvailability();
+        if (device && view != u"folders"_s)
+            device->scheduleStagingRefresh();
+    }
+    if (summary && !m_libraryVersion) {
+        sendError({u"NotReady"_s, u"The library is still loading"_s});
         return {};
     }
     const auto rows = libraryView(view, query, device);

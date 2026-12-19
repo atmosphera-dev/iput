@@ -305,6 +305,15 @@ void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
     const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, clientName);
     const auto disconnect =
         qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
+    device.m_busy = true;
+    auto first = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
+                                                u"org.iput.IPut1.Device1"_s, u"BrowseStaging"_s);
+    first.setArguments({u"playlists"_s, QVariantMap{}});
+    QDBusPendingCallWatcher beforePublication(client.asyncCall(first));
+    QTRY_VERIFY(beforePublication.isFinished());
+    QCOMPARE(beforePublication.error().name(), u"org.iput.IPut1.Error.NotReady"_s);
+    QCOMPARE(beforePublication.error().message(), u"The iPod folder is still loading"_s);
+    device.m_stagingVersion = 1;
     for (const auto refreshing : {false, true}) {
         // Hold Prepare or Refresh open until both wire replies arrive. A deferred reply
         // cannot complete because only this test releases the background job.

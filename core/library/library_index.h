@@ -48,6 +48,8 @@ struct LibraryPlaylist {
 struct LibraryReaders {
     std::function<ProbeResult(const QString &)> probe;
     std::function<std::optional<ReadTagsResult>(const QString &, Container)> tags;
+    std::function<bool(const QString &, const QString &)> available;
+    std::function<bool(QString *)> beginSnapshot;
 };
 
 struct LibrarySnapshot {

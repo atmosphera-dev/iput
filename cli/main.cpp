@@ -100,12 +100,7 @@ QString waitForSnapshot(ServiceConnection &service) {
     return error.isEmpty() ? QString("Timed out waiting for the iPut snapshot") : error;
 }
 
-struct IntentReply {
-    QVariant result;
-    QString error, message;
-};
-
-IntentReply await(ServiceConnection &service, quint64 id) {
+IntentReply await(ServiceConnection &service, quint64 id, QTimer *timeout = nullptr) {
     QEventLoop loop;
     IntentReply reply;
     QObject::connect(&service, &ServiceConnection::intentFinished, &loop,
@@ -116,6 +111,8 @@ IntentReply await(ServiceConnection &service, quint64 id) {
                              loop.quit();
                          }
                      });
+    if (timeout)
+        QObject::connect(timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
     loop.exec();
     return reply;
 }
@@ -239,33 +236,55 @@ IntentReply browse(ServiceConnection &service, const QString &device, const QStr
     const BrowseTarget target =
         device.isEmpty() ? BrowseTarget{}
                          : BrowseTarget{BrowseTarget::Surface::Staging, QDBusObjectPath(device)};
-    return await(service, service.browse(target, parent.isEmpty() ? view : u"members"_s,
-                                         {.parent = parent, .offset = {}, .limit = {}}));
+    QEventLoop changed;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    deadline.setTimerType(Qt::PreciseTimer);
+    quint64 revision = 0, seen = 0;
+    bool waiting = false;
+    IntentReply notReady;
+    const auto invalidated = [&] {
+        ++revision;
+        changed.quit();
+    };
+    if (device.isEmpty())
+        QObject::connect(&service, &ServiceConnection::libraryChanged, &changed, invalidated);
+    else
+        QObject::connect(&service, &ServiceConnection::stagingChanged, &changed,
+                         [&](const QString &name) {
+                             if (name == device)
+                                 invalidated();
+                         });
+    QObject::connect(&deadline, &QTimer::timeout, &changed, &QEventLoop::quit);
+    return retryBrowse(
+        [&] {
+            seen = revision;
+            auto reply = await(service,
+                               service.browse(target, parent.isEmpty() ? view : u"members"_s,
+                                              {.parent = parent, .offset = {}, .limit = {}}),
+                               waiting ? &deadline : nullptr);
+            if (waiting && !deadline.isActive())
+                return notReady;
+            if (browseNotReady(reply.error))
+                notReady = reply;
+            return reply;
+        },
+        [&] {
+            if (!waiting) {
+                waiting = true;
+                deadline.start(30000);
+            }
+            if (deadline.isActive() && revision == seen)
+                changed.exec();
+            return deadline.isActive() && revision != seen;
+        });
 }
 
 int printBrowse(ServiceConnection &service, const QString &device, const QString &view,
                 const QString &parent = {}) {
     const auto reply = browse(service, device, view, parent);
-    if (!reply.error.isEmpty())
-        return failure(reply.error, reply.message);
-    QTextStream out(stdout);
-    const auto result = reply.result.value<BrowseResult>();
-    if (view == u"folders") {
-        writeTsvRow(out, {u"ID", u"KIND", u"STATE", u"DETAIL"});
-        for (const auto &row : result.rows) {
-            const auto state = row.state.isEmpty()
-                                   ? (row.available ? u"available"_s : u"unavailable"_s)
-                                   : row.state;
-            writeTsvRow(out, {row.id, row.folderKind, state, row.detail});
-        }
-    } else {
-        writeTsvRow(out, {u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE"});
-        for (const auto &row : result.rows)
-            writeTsvRow(out, {ItemHandle{row.kind, row.id}.text(), row.title,
-                              row.artist.isEmpty() ? row.albumArtist : row.artist, row.album,
-                              row.state});
-    }
-    return 0;
+    QTextStream out(stdout), err(stderr);
+    return writeBrowseReply(reply, view, out, err);
 }
 
 int unsupportedOperand(const QString &operand) {

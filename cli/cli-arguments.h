@@ -4,6 +4,10 @@
 #include "client-types.h"
 #include "setup.h"
 
+#include <functional>
+
+class QTextStream;
+
 namespace IPut::Cli {
 
 enum class Command {
@@ -66,5 +70,14 @@ bool stageBatchCanContinue(const Client::JobResult &result);
 int mixedStageExitCode(const Client::JobResult &items, const Client::JobResult &paths);
 QString jobErrorLine(const QString &path, const Client::JobResult &result);
 QStringList backupLines(const QVariantList &rows);
+
+struct IntentReply {
+    QVariant result;
+    QString error, message;
+};
+IntentReply retryBrowse(const std::function<IntentReply()> &read,
+                        const std::function<bool()> &waitForChange);
+int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream &out,
+                     QTextStream &err);
 
 } // namespace IPut::Cli

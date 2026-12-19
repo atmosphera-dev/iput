@@ -31,6 +31,10 @@ bool allRowsOffline(const QList<Item> &rows) {
     return !rows.isEmpty() && !hasAvailableFolder(rows);
 }
 
+bool browseNotReady(const QString &error) {
+    return error == u"org.iput.IPut1.Error.NotReady"_s;
+}
+
 Browser::Browser(ServiceConnection &service)
     : Browser(
           [&service](const BrowseTarget &target, const QString &view, const BrowseQuery &query) {
@@ -39,7 +43,8 @@ Browser::Browser(ServiceConnection &service)
     connect(&service, &ServiceConnection::intentFinished, this,
             [this](quint64 request, const QVariant &value, const QString &error, const QString &) {
                 if (request == m_request)
-                    complete(request, value.value<BrowseResult>(), error.isEmpty());
+                    complete(request, value.value<BrowseResult>(), error.isEmpty(),
+                             browseNotReady(error));
             });
 }
 
@@ -116,10 +121,14 @@ void Browser::startRead() {
     m_request = m_read(target, inGroup() ? u"members"_s : m_view, {m_parent, {}, {}});
 }
 
-void Browser::complete(quint64 request, BrowseResult result, bool ok) {
+void Browser::complete(quint64 request, BrowseResult result, bool ok, bool notReady) {
     if (!m_request || request != m_request || m_requestContext != m_context || !ready())
         return;
     m_request = 0;
+    if (notReady) {
+        publish(m_result, State::Loading);
+        return;
+    }
     publish(ok ? std::move(result) : BrowseResult{}, ok ? State::Ready : State::Failed);
 }
 

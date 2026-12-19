@@ -433,7 +433,8 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
 }
 
 namespace {
-std::optional<QList<LibraryFolder>> readFolders(const SqliteStore &db, QString *error) {
+std::optional<QList<LibraryFolder>> readFolders(const SqliteStore &db, QString *error,
+                                                const LibraryReaders &readers) {
     auto stmt = db.prepare("SELECT path, video_kind, available, volume_root, "
                            "EXISTS (SELECT 1 FROM scan_issues WHERE folder=folders.path AND walk), "
                            "(SELECT count(*) FROM scan_issues WHERE folder=folders.path) "
@@ -444,7 +445,8 @@ std::optional<QList<LibraryFolder>> readFolders(const SqliteStore &db, QString *
         const auto path = SqliteStore::text(stmt.get(), 0);
         const auto volume = SqliteStore::text(stmt.get(), 3);
         const bool connected =
-            (!volume.isEmpty() || sqlite3_column_int(stmt.get(), 2) != 0) && online(path, volume);
+            (!volume.isEmpty() || sqlite3_column_int(stmt.get(), 2) != 0) &&
+            (readers.available ? readers.available(path, volume) : online(path, volume));
         const bool incomplete = connected && sqlite3_column_int(stmt.get(), 4) != 0;
         result.append({path, static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 1)), connected,
                        incomplete, uint(sqlite3_column_int(stmt.get(), 5))});
@@ -536,7 +538,7 @@ std::optional<QList<LibraryFolder>> LibraryIndex::folders(QString *error) const 
         return std::nullopt;
     }
     const SqliteStore db(m_dbPath);
-    return initialize(db, error) ? readFolders(db, error) : std::nullopt;
+    return initialize(db, error) ? readFolders(db, error, m_readers) : std::nullopt;
 }
 
 std::optional<QList<LibraryItem>> LibraryIndex::items(QString *error) const {
@@ -547,7 +549,7 @@ std::optional<QList<LibraryItem>> LibraryIndex::items(QString *error) const {
         fail(error, db.error());
         return std::nullopt;
     }
-    const auto rows = readFolders(db, error);
+    const auto rows = readFolders(db, error, m_readers);
     return rows ? readItems(db, availabilityByFolder(*rows), error) : std::nullopt;
 }
 
@@ -559,6 +561,8 @@ std::optional<QList<LibraryPlaylist>> LibraryIndex::playlists(QString *error) co
 }
 
 std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
+    if (m_readers.beginSnapshot && !m_readers.beginSnapshot(error))
+        return std::nullopt;
     if (!QDir().mkpath(QFileInfo(m_dbPath).absolutePath())) {
         fail(error, u"Cannot create library database directory"_s);
         return std::nullopt;
@@ -570,7 +574,7 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
         fail(error, db.error());
         return std::nullopt;
     }
-    auto folders = readFolders(db, error);
+    auto folders = readFolders(db, error, m_readers);
     if (!folders)
         return std::nullopt;
     const auto availability = availabilityByFolder(*folders);

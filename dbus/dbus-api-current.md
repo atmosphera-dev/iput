@@ -320,7 +320,7 @@ Stage and Save skips are reported by the job, not in the device's `Problems`.
 `Message` includes the name, reason and available path for each skipped item;
 `SkippedCount` reports their count.
 
-Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`,
+Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`, `NotReady`,
 `NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,
 `DeviceIdentityMissing`, `VerifyFailed`, or `Failed`. Job cancellation uses
 the unqualified result code `Cancelled`. Standard D-Bus transport/object

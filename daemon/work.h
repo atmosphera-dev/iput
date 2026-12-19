@@ -144,7 +144,7 @@ private:
 
 class DeviceWork {
 public:
-    DeviceWork(Paths paths, QString guid);
+    DeviceWork(Paths paths, QString guid, core::LibraryReaders readers = {});
     WorkResult run(const DeviceRequest &request, const std::atomic_bool &cancel,
                    const Report &report);
 
@@ -193,6 +193,7 @@ private:
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
 
     Paths m_paths;
+    core::LibraryReaders m_libraryReaders;
     QString m_guid;
     Settings m_state;
     std::unique_ptr<core::StagingFolder> m_staging;
@@ -219,7 +220,10 @@ private:
 
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
-                          const QString &onlyFolder = {});
+                          const QString &onlyFolder = {}, core::LibraryReaders readers = {});
+WorkResult refreshLibraryAvailability(const Paths &paths, const core::LibraryReaders &readers,
+                                      const Rows &cached, const std::atomic_bool &cancel,
+                                      const Report &report);
 WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &folder,
                                          const std::atomic_bool &cancel, const Report &report);
 std::optional<QList<core::LibraryItem>> resolveStageItems(const QList<core::LibraryItem> &items,
