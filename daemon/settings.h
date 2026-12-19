@@ -69,6 +69,7 @@ bool validDeviceSettings(const QJsonObject &object);
 QJsonObject normalizedDeviceSetup(QJsonObject object);
 QJsonObject migrateDeviceSetup(QJsonObject object, const QString &guid, bool verifiedBackup);
 QVariantMap deviceSetupProperties(const QJsonObject &object, const QString &guid);
+bool syncEjectLinked(const QJsonObject &deviceSettings);
 bool validAppSettings(const QJsonObject &object);
 std::optional<core::FolderKind> configuredFolderKind(const QJsonObject &folder);
 QString appIconStyle(const QJsonObject &object);

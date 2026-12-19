@@ -42,6 +42,7 @@ public:
     void UndoUnstage(const QString &token);
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
+    QDBusObjectPath SyncAndEject();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
     QDBusObjectPath Prepare();
@@ -86,6 +87,7 @@ private:
     void publishDisplay();
     void setBusy(bool busy);
     void syncAndEjectAfterPrepare(const WorkResult &out);
+    QDBusObjectPath startSync(bool ejectAfter);
     void sessionChecked(const Attachment &live, const WorkResult &out);
     bool startPrepareIfReady();
     void refreshStaging();

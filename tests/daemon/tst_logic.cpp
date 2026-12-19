@@ -37,6 +37,7 @@ private slots:
     void checksRecoveredDeviceMedia();
     void deviceSettings();
     void deviceSetup();
+    void linkedSyncEjectSetting();
     void appSettings();
     void changes();
     void recognition();
@@ -44,6 +45,7 @@ private slots:
     void problems();
     void plannedPlugAction();
     void immediateOpenDecision();
+    void ejectAfterSyncDecision();
     void backgroundProgressProperties();
     void jobTransitions();
     void jobResultProperties();
@@ -1010,6 +1012,50 @@ void LogicTest::deviceSetup() {
     QCOMPARE(deviceSetupProperties(settings.value, guid).value(u"NeedsSetup"_s), false);
 }
 
+void LogicTest::linkedSyncEjectSetting() {
+    const auto key = u"linkSyncEject"_s;
+    QVERIFY(!syncEjectLinked({}));
+    QVERIFY(validDeviceSettings({{key, true}}));
+    QVERIFY(validDeviceSettings({{key, false}}));
+    QVERIFY(!validDeviceSettings({{key, 1}}));
+    QVERIFY(!validDeviceSettings({{key, u"true"_s}}));
+    QVERIFY(!validDeviceSettings({{key, QJsonValue::Null}}));
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto path = temp.filePath(u"device.json"_s);
+    Settings settings(path);
+    QVERIFY(settings.save(normalizedDeviceSetup({})).ok());
+    const auto initial = settings.revision;
+    QVERIFY(settings
+                .update(initial, uR"({"linkSyncEject":true})"_s, validDeviceSettings,
+                        normalizedDeviceSetup)
+                .ok());
+    QVERIFY(settings.revision != initial);
+    Settings reopened(path);
+    QVERIFY(reopened.load().ok());
+    QVERIFY(syncEjectLinked(reopened.value));
+    QCOMPARE(reopened.revision, settings.revision);
+    const auto linked = reopened.revision;
+    QCOMPARE(reopened
+                 .update(linked, uR"({"linkSyncEject":"yes"})"_s, validDeviceSettings,
+                         normalizedDeviceSetup)
+                 .code,
+             u"InvalidArgument"_s);
+    QCOMPARE(reopened.revision, linked);
+    QCOMPARE(reopened
+                 .update(initial, uR"({"linkSyncEject":false})"_s, validDeviceSettings,
+                         normalizedDeviceSetup)
+                 .code,
+             u"Conflict"_s);
+    QVERIFY(reopened
+                .update(linked, uR"({"linkSyncEject":null})"_s, validDeviceSettings,
+                        normalizedDeviceSetup)
+                .ok());
+    QVERIFY(!syncEjectLinked(reopened.value));
+    QVERIFY(!reopened.value.contains(key));
+}
+
 void LogicTest::appSettings() {
     const auto icon = u"appIconStyle"_s;
     const auto aliases = u"artistAliases"_s;
@@ -1099,6 +1145,16 @@ void LogicTest::plannedPlugAction() {
     plan.problems.append({SyncProblemKind::NotEnoughDeviceSpace, {}, 0, {}});
     QCOMPARE(plannedPlugBehavior(action, true, problemRows(plan, true), false),
              PlugBehavior::StayMounted);
+}
+
+void LogicTest::ejectAfterSyncDecision() {
+    // requested, cancelled, succeeded, current attachment, eject already queued
+    QVERIFY(ejectsAfterSync(true, false, true, true, false));
+    QVERIFY(!ejectsAfterSync(false, false, true, true, false));
+    QVERIFY(!ejectsAfterSync(true, true, true, true, false));
+    QVERIFY(!ejectsAfterSync(true, false, false, true, false));
+    QVERIFY(!ejectsAfterSync(true, false, true, false, false));
+    QVERIFY(!ejectsAfterSync(true, false, true, true, true));
 }
 
 void LogicTest::jobTransitions() {

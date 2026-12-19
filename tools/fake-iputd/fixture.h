@@ -25,6 +25,7 @@ public:
     void UndoUnstage(const QString &token);
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
+    QDBusObjectPath SyncAndEject();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
     QDBusObjectPath Prepare();
@@ -53,8 +54,9 @@ private:
     void updateDisplay();
     void seedStaging(const QString &state);
     void changedStaging();
-    void syncTick(JobObject *job, const QStringList &paths, uint done);
-    void finishSync(JobObject *job, const Result &result);
+    QDBusObjectPath startSync(bool ejectAfter);
+    void syncTick(JobObject *job, const QStringList &paths, uint done, bool ejectAfter);
+    void finishSync(JobObject *job, const Result &result, bool ejectAfter);
     void backupPreviewTick(quint64 bytes);
     Rows stagingPlaylists(const Rows &tracks) const;
     Rows stagingView(const QString &view, const QVariantMap &query, bool browse);

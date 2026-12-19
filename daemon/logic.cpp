@@ -247,6 +247,11 @@ bool shouldOpenAppImmediately(core::PlugAction action, bool graphical,
     return action == core::PlugAction::OpenIPut && graphical && !alreadyOpenedForAttach;
 }
 
+bool ejectsAfterSync(bool ejectRequested, bool cancelRequested, bool succeeded, bool current,
+                     bool ejectQueued) {
+    return ejectRequested && !cancelRequested && succeeded && current && !ejectQueued;
+}
+
 bool canTransition(JobState from, JobState to) {
     using enum JobState;
     return (from == Queued && (to == Running || to == Cancelled || to == Failed)) ||

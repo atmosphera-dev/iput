@@ -252,6 +252,7 @@ void FakeDevice::updateSettings() {
              {u"AppearanceLabels"_s, appearanceLabels()},
              {u"PlugAction"_s, m_settings.value(u"plugAction"_s).toString(u"open"_s)},
              {u"VideoFraming"_s, m_settings.value(u"videoFraming"_s).toString(u"fill"_s)},
+             {u"SyncEjectLinked"_s, syncEjectLinked(m_settings)},
              {u"SettingsRevision"_s, QString::number(m_revision)},
              {u"AccentColor"_s, accent},
              {u"LightAccentText"_s, useLightAccentText(accent)},
@@ -649,6 +650,14 @@ QDBusObjectPath FakeDevice::SaveToLibrary(const QStringList &ids, const QString 
 }
 
 QDBusObjectPath FakeDevice::Sync() {
+    return startSync(false);
+}
+
+QDBusObjectPath FakeDevice::SyncAndEject() {
+    return startSync(true);
+}
+
+QDBusObjectPath FakeDevice::startSync(bool ejectAfter) {
     if (!property("CanSync").toBool()) {
         sendError(m_active ? Result{u"Busy"_s, u"This iPod already has work in progress"_s}
                            : Result{u"NotConnected"_s, u"The iPod is not connected"_s});
@@ -665,19 +674,20 @@ QDBusObjectPath FakeDevice::Sync() {
     updateDisplay();
     const auto paths =
         rowIds(m_tracks, u"will-be-added"_s) + rowIds(m_tracks, u"will-be-updated"_s);
-    QTimer::singleShot(400, this, [this, job, paths] { syncTick(job, paths, 0); });
+    QTimer::singleShot(400, this,
+                       [this, job, paths, ejectAfter] { syncTick(job, paths, 0, ejectAfter); });
     return job->path();
 }
 
-void FakeDevice::syncTick(JobObject *job, const QStringList &paths, uint done) {
+void FakeDevice::syncTick(JobObject *job, const QStringList &paths, uint done, bool ejectAfter) {
     if (job->cancel->load()) {
-        finishSync(job, cancelled());
+        finishSync(job, cancelled(), ejectAfter);
         return;
     }
     if (!m_copying.isEmpty())
         m_added.insert(m_copying);
     if (done == uint(paths.size())) {
-        finishSync(job, {});
+        finishSync(job, {}, ejectAfter);
         return;
     }
     m_copying = paths.at(done);
@@ -688,10 +698,12 @@ void FakeDevice::syncTick(JobObject *job, const QStringList &paths, uint done) {
                  double(done) / paths.size()});
     updateDisplay();
     emit StagingChanged();
-    QTimer::singleShot(650, this, [this, job, paths, done] { syncTick(job, paths, done + 1); });
+    QTimer::singleShot(650, this, [this, job, paths, done, ejectAfter] {
+        syncTick(job, paths, done + 1, ejectAfter);
+    });
 }
 
-void FakeDevice::finishSync(JobObject *job, const Result &result) {
+void FakeDevice::finishSync(JobObject *job, const Result &result, bool ejectAfter) {
     m_copying.clear();
     m_added.clear();
     if (result.ok()) {
@@ -716,7 +728,10 @@ void FakeDevice::finishSync(JobObject *job, const Result &result) {
     m_state = deviceTransition(m_state, DeviceEvent::Prepared);
     changedStaging();
     m_service->finishJob(job, result);
-    drainQueue();
+    if (ejectsAfterSync(ejectAfter, job->cancel->load(), result.ok(), true, m_ejectQueued))
+        mutation(u"eject"_s, [this](JobObject *) { return ejectNow(); }, true);
+    else
+        drainQueue();
 }
 
 QDBusObjectPath FakeDevice::startBackupPreview(quint64 bytes) {

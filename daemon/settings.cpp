@@ -298,7 +298,7 @@ bool validDeviceSettings(const QJsonObject &object) {
             (key == u"plugAction"_s &&
              (text == u"nothing"_s || text == u"open"_s || text == u"sync-eject"_s)) ||
             (key == u"videoFraming"_s && (text == u"fill"_s || text == u"whole"_s)) ||
-            (key == u"setupCompleted"_s && it.value().isBool()) ||
+            ((key == u"setupCompleted"_s || key == u"linkSyncEject"_s) && it.value().isBool()) ||
             (key == u"setupStep"_s && it.value().isDouble() &&
              std::trunc(it.value().toDouble()) == it.value().toDouble()))
             continue;
@@ -329,6 +329,10 @@ QVariantMap deviceSetupProperties(const QJsonObject &object, const QString &guid
     return {{u"NeedsSetup"_s, !object.value(u"setupCompleted"_s).toBool()},
             {u"SetupStep"_s, setupStep(object)},
             {u"SuggestedName"_s, suggestedDeviceName(object.value(u"name"_s).toString(), guid)}};
+}
+
+bool syncEjectLinked(const QJsonObject &deviceSettings) {
+    return deviceSettings.value(u"linkSyncEject"_s).toBool();
 }
 
 static bool validIconStyle(const QString &style) {

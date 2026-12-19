@@ -145,6 +145,7 @@ void DeviceObject::applySettings() {
              {u"AppearanceLabels"_s, appearanceLabels()},
              {u"PlugAction"_s, settings.value(u"plugAction"_s).toString(u"open"_s)},
              {u"VideoFraming"_s, settings.value(u"videoFraming"_s).toString(u"fill"_s)},
+             {u"SyncEjectLinked"_s, syncEjectLinked(settings)},
              {u"SettingsRevision"_s, m_settings.revision}});
     const auto accent =
         accentColor(property("BodyColor").toString(), property("WheelColor").toString(),
@@ -636,7 +637,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     if (hadLiveRows && (!out.stagingChanged || !current))
         emit StagingChanged();
     publish({{u"ActiveJob"_s, QVariant::fromValue(noObject())}});
-    const auto automaticEject = automatic && op == Operation::Sync && !object->cancel->load();
+    const bool cancelRequested = object->cancel->load();
     if (out.undoExpired) {
         m_removedTitle.clear();
         m_undoToken.clear();
@@ -704,7 +705,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     m_callbacks.finishJob(object, out.result);
     if (current && out.result.ok() && op == Operation::Prepare && !out.explicitPrepare)
         syncAndEjectAfterPrepare(out);
-    else if (current && out.result.ok() && automaticEject && !m_ejectQueued)
+    else if (ejectsAfterSync(automatic && op == Operation::Sync, cancelRequested, out.result.ok(),
+                             current, m_ejectQueued))
         job(Operation::Eject);
     if (!startPrepareIfReady())
         startQueuedJob();
@@ -856,9 +858,19 @@ QDBusObjectPath DeviceObject::SaveToLibrary(const QStringList &ids, const QStrin
     return job(Operation::Save, ids, QDir::cleanPath(folder));
 }
 
+QDBusObjectPath DeviceObject::startSync(bool ejectAfter) {
+    // Sync and SyncAndEject share admission: job() checks available(Operation::Sync).
+    return job(Operation::Sync, {}, {}, ejectAfter);
+}
+
 QDBusObjectPath DeviceObject::Sync() {
     m_callbacks.activity();
-    return job(Operation::Sync);
+    return startSync(false);
+}
+
+QDBusObjectPath DeviceObject::SyncAndEject() {
+    m_callbacks.activity();
+    return startSync(true);
 }
 
 QDBusObjectPath DeviceObject::Eject() {

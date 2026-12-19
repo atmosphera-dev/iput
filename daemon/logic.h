@@ -69,6 +69,10 @@ void mergeDeviceProblems(DeviceProblems &current, const ProblemUpdate &update);
 core::PlugBehavior plannedPlugBehavior(core::PlugAction action, bool graphical,
                                        const Rows &problems, bool firstConnect);
 bool shouldOpenAppImmediately(core::PlugAction action, bool graphical, bool alreadyOpenedForAttach);
+// A sync started with eject-after (the plug action chain or SyncAndEject) ejects only when it
+// succeeded on the current attachment without cancellation and no eject is already queued.
+bool ejectsAfterSync(bool ejectRequested, bool cancelRequested, bool succeeded, bool current,
+                     bool ejectQueued);
 
 enum class JobState { Queued, Running, Done, Failed, Cancelled };
 bool canTransition(JobState from, JobState to);

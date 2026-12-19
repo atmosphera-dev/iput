@@ -20,6 +20,9 @@ class DeviceQueueTest : public QObject {
 private slots:
     void keepsFilesUntilSyncFinishes();
     void ejectImmediatelyReturnsQueuedJob();
+    void syncAndEjectSharesSyncAdmission();
+    void syncAndEjectEjectsOnlyAfterSuccessfulSync();
+    void linkedSettingPublishesProperty();
     void udisksUnavailableBlocksMountedWork();
     void browsesCachedRowsDuringBackgroundWork();
     void detachClearsBattery();
@@ -30,6 +33,9 @@ private slots:
     void ejectReachesUdisksWithDamagedState();
     void prepareRecoveryOnMockDevice_data();
     void prepareRecoveryOnMockDevice();
+
+private:
+    static void makeReady(DeviceObject &device, JobObject &prepareJob);
 };
 
 void DeviceQueueTest::problemsSurviveUnrelatedJobs() {
@@ -545,6 +551,171 @@ void DeviceQueueTest::ejectImmediatelyReturnsQueuedJob() {
     device.detach();
     QTRY_COMPARE(completed, (QStringList{u"sync"_s, u"eject"_s, u"stage"_s}));
     QCOMPARE(jobs.last()->property("ErrorCode").toString(), u"NotConnected"_s);
+}
+
+namespace {
+struct JobLog {
+    QObject owner;
+    QList<JobObject *> jobs;
+    QStringList finished;
+    DeviceCallbacks callbacks(const QDBusConnection &bus) {
+        DeviceCallbacks out;
+        out.activity = [] {};
+        out.pendingCalls = [](int) {};
+        out.appSettings = [] { return QJsonObject{}; };
+        out.addJob = [this, bus](const QString &kind, const QDBusObjectPath &device) {
+            auto *job = new JobObject(bus, quint64(jobs.size()) + 1, kind, device, [] {}, &owner);
+            jobs.append(job);
+            return job;
+        };
+        out.finishJob = [this](JobObject *job, const Result &result) {
+            if (jobs.contains(job)) // Jobs the device exported, not test-made stand-ins.
+                finished.append(job->property("Kind").toString());
+            job->finish(result);
+        };
+        return out;
+    }
+    QStringList kinds() const {
+        QStringList out;
+        for (const auto *job : jobs)
+            out.append(job->property("Kind").toString());
+        return out;
+    }
+};
+
+void saveCompletedSetup(const Paths &paths, const QString &guid) {
+    QVERIFY(Settings(paths.deviceSettings(guid))
+                .save({{u"setupCompleted"_s, true}, {u"setupStep"_s, 2}})
+                .ok());
+}
+} // namespace
+
+// Ready as after a successful attach preparation: mounted, verified, imported.
+void DeviceQueueTest::makeReady(DeviceObject &device, JobObject &prepareJob) {
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.changeState(DeviceEvent::Attach);
+    WorkResult prepare;
+    prepare.properties.insert(u"HasInitialBackup"_s, true);
+    prepare.mountedIdentity = prepare.importComplete = prepare.active = true;
+    prepare.databaseReadable = true;
+    prepare.explicitPrepare = true;
+    device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+}
+
+void DeviceQueueTest::syncAndEjectSharesSyncAdmission() {
+    const auto bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected())
+        QSKIP("Requires a private session bus");
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    saveCompletedSetup(paths, guid);
+    JobLog log;
+    DeviceObject device(bus, paths, guid, log.callbacks(bus), nullptr);
+    QVERIFY(device.exportObject());
+    const auto clientName = u"sync-and-eject-admission"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, clientName);
+    const auto disconnect =
+        qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
+    const auto call = [&](const QString &method) {
+        const auto message = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
+                                                            u"org.iput.IPut1.Device1"_s, method);
+        QDBusPendingCallWatcher reply(client.asyncCall(message));
+        // The device answers on this thread, so keep its event loop running.
+        QTest::qWaitFor([&] { return reply.isFinished(); }, 5000);
+        return reply.reply();
+    };
+    const auto sameRejection = [&](const QString &code) {
+        const auto sync = call(u"Sync"_s);
+        const auto linked = call(u"SyncAndEject"_s);
+        QCOMPARE(sync.type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(sync.errorName(), u"org.iput.IPut1.Error."_s + code);
+        QCOMPARE(linked.type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(linked.errorName(), sync.errorName());
+        QCOMPARE(linked.errorMessage(), sync.errorMessage());
+        QVERIFY(log.jobs.isEmpty());
+    };
+    sameRejection(u"NotConnected"_s);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.changeState(DeviceEvent::Attach);
+    sameRejection(u"NeedsInitialBackup"_s);
+    device.m_busy = true;
+    sameRejection(u"Busy"_s);
+    device.m_busy = false;
+    device.setDiscoveryAvailable(false);
+    sameRejection(u"Failed"_s);
+}
+
+void DeviceQueueTest::syncAndEjectEjectsOnlyAfterSuccessfulSync() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"stage"_s)};
+    saveCompletedSetup(paths, guid);
+    const QDBusConnection bus(u"sync-and-eject"_s);
+    JobLog log;
+    DeviceObject device(bus, paths, guid, log.callbacks(bus), nullptr);
+    JobObject prepare(bus, 100, u"backup"_s, device.path(), [] {}, nullptr);
+    makeReady(device, prepare);
+    QCOMPARE(device.property("State").toString(), u"ready"_s);
+    QVERIFY(device.property("CanSync").toBool());
+
+    // The worker cannot finish a sync without a mounted iPod: a failed sync does not eject.
+    const auto failing = device.SyncAndEject();
+    QVERIFY(failing != noObject());
+    QCOMPARE(log.kinds(), QStringList{u"sync"_s});
+    QCOMPARE(failing.path(), log.jobs.first()->path().path());
+    QCOMPARE(device.property("State").toString(), u"syncing"_s);
+    QTRY_COMPARE(log.finished, QStringList{u"sync"_s});
+    QCOMPARE(log.jobs.first()->property("State").toString(), u"failed"_s);
+    QTest::qWait(50);
+    QCOMPARE(log.kinds(), QStringList{u"sync"_s});
+
+    // A cancelled sync does not eject.
+    makeReady(device, prepare);
+    const auto cancelledSync = device.SyncAndEject();
+    QVERIFY(cancelledSync != noObject());
+    QCOMPARE(log.jobs.size(), 2);
+    log.jobs.last()->Cancel();
+    QTRY_COMPARE(log.finished.size(), 2);
+    QTest::qWait(50);
+    QCOMPARE(log.kinds(), (QStringList{u"sync"_s, u"sync"_s}));
+
+    // A successful sync started with eject-after is followed by Eject; plain Sync is not.
+    makeReady(device, prepare);
+    JobObject plain(bus, 101, u"sync"_s, device.path(), [] {}, nullptr);
+    device.jobFinished(Operation::Sync, {}, &plain, true, false);
+    QCOMPARE(log.kinds(), (QStringList{u"sync"_s, u"sync"_s}));
+    makeReady(device, prepare);
+    JobObject linked(bus, 102, u"sync"_s, device.path(), [] {}, nullptr);
+    device.jobFinished(Operation::Sync, {}, &linked, true, true);
+    QCOMPARE(log.kinds(), (QStringList{u"sync"_s, u"sync"_s, u"eject"_s}));
+    QCOMPARE(device.property("State").toString(), u"ejecting"_s);
+    QTRY_COMPARE(log.finished.size(), 3);
+}
+
+void DeviceQueueTest::linkedSettingPublishesProperty() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const QDBusConnection bus(u"sync-eject-linked"_s);
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    QCOMPARE(device.property("SyncEjectLinked"), QVariant(false));
+    QString revision;
+    device.GetSettings(revision);
+    const auto linked = device.UpdateSettings(revision, uR"({"linkSyncEject":true})"_s);
+    QVERIFY(!linked.isEmpty());
+    QCOMPARE(device.property("SyncEjectLinked"), QVariant(true));
+    QCOMPARE(device.property("SettingsRevision").toString(), linked);
+    QVERIFY(device.UpdateSettings(linked, uR"({"linkSyncEject":1})"_s).isEmpty());
+    QCOMPARE(device.property("SyncEjectLinked"), QVariant(true));
+    DeviceObject restarted(bus, paths, guid, callbacks, nullptr);
+    QCOMPARE(restarted.property("SyncEjectLinked"), QVariant(true));
 }
 
 void DeviceQueueTest::udisksUnavailableBlocksMountedWork() {
