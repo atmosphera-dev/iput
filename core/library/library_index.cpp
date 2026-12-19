@@ -75,6 +75,7 @@ bool initialize(const SqliteStore &db, QString *error) {
     if (error)
         error->clear();
     bool scanCompleteAdded = false;
+    bool issueGenerationAdded = false;
     return (db.isOpen() && db.exec("BEGIN IMMEDIATE") && db.exec(schema) &&
             ensureColumn(db, "PRAGMA table_info(folders)", u"scan_complete"_s,
                          "ALTER TABLE folders ADD COLUMN scan_complete INTEGER NOT NULL DEFAULT 0",
@@ -92,6 +93,11 @@ bool initialize(const SqliteStore &db, QString *error) {
             ensureColumn(
                 db, "PRAGMA table_info(playlists)", u"scan_available"_s,
                 "ALTER TABLE playlists ADD COLUMN scan_available INTEGER NOT NULL DEFAULT 1") &&
+            ensureColumn(db, "PRAGMA table_info(scan_issues)", u"generation"_s,
+                         "ALTER TABLE scan_issues ADD COLUMN generation INTEGER NOT NULL DEFAULT 0",
+                         &issueGenerationAdded) &&
+            (!issueGenerationAdded ||
+             db.exec("UPDATE scan_issues SET generation=(SELECT generation FROM index_clock)")) &&
             db.exec("COMMIT")) ||
            fail(error, db.error());
 }
@@ -384,9 +390,25 @@ bool inListedDirectory(const QString &path, const QSet<QString> &listed) {
     return listed.contains(QFileInfo(path).absolutePath());
 }
 
+bool directoryConfirmedAbsent(const QString &directory, const QString &folder,
+                              const QSet<QString> &listed, const QSet<QString> &walkFailures) {
+    auto child = directory;
+    while (inside(folder, child)) {
+        if (walkFailures.contains(child) || listed.contains(child))
+            return false;
+        const auto parent = QFileInfo(child).absolutePath();
+        // An observed directory was either listed or recorded as a walk failure.
+        if (listed.contains(parent))
+            return true;
+        child = parent;
+    }
+    return false;
+}
+
 bool reconcileScannedPaths(const SqliteStore &db, const QString &folder, qint64 start,
-                           const QSet<QString> &listed, const QStringList &excluded,
-                           const char *query, const char *drop, const char *unavailable) {
+                           const QSet<QString> &listed, const QSet<QString> &walkFailures,
+                           const QStringList &excluded, const char *query, const char *drop,
+                           const char *unavailable) {
     QStringList removed, unknown;
     {
         auto rows = db.prepare(query);
@@ -396,10 +418,13 @@ bool reconcileScannedPaths(const SqliteStore &db, const QString &folder, qint64 
         int rc;
         while ((rc = sqlite3_step(rows.get())) == SQLITE_ROW) {
             const auto path = SqliteStore::text(rows.get(), 0);
+            const auto parent = QFileInfo(path).absolutePath();
+            const bool parentListed = listed.contains(parent);
             if (inExcludedTree(path, excluded) ||
-                (inListedDirectory(path, listed) && sqlite3_column_int(rows.get(), 1) == 0))
+                (parentListed && sqlite3_column_int(rows.get(), 1) == 0) ||
+                directoryConfirmedAbsent(parent, folder, listed, walkFailures))
                 removed.append(path);
-            else if (!inListedDirectory(path, listed))
+            else if (!parentListed)
                 unknown.append(path);
         }
         if (rc != SQLITE_DONE)
@@ -428,6 +453,26 @@ QStringList excludedInFolder(const QString &folder, const QStringList &canonical
             excluded.append(QDir(folder).filePath(QDir(canonicalFolder).relativeFilePath(root)));
     }
     return excluded;
+}
+
+bool recordPlaylistIssues(const QFileInfo &info, const PlaylistReadResult &parsed,
+                          ItemOutcomes &unreadable, ItemOutcomes &skipped) {
+    bool readable = true;
+    const auto path = info.absoluteFilePath();
+    const auto name = info.completeBaseName();
+    for (const auto &issue : parsed.issues) {
+        if (classifyPlaylistEntry(playlistIssueEvidence(issue.kind)) ==
+            PlaylistEntryClass::Uncertain) {
+            readable = false;
+            unreadable.skip(path, path, name,
+                            u"Unreadable playlist text on line %1"_s.arg(issue.line));
+        } else {
+            skipped.skip(
+                path, path, name,
+                u"Unsupported playlist entry on line %1: %2"_s.arg(issue.line).arg(issue.spelling));
+        }
+    }
+    return readable;
 }
 } // namespace
 
@@ -474,6 +519,9 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     QSet<QString> listed;
     const auto excluded = excludedInFolder(folder, excludedRoots);
     const auto files = detail::scanLocalPaths(folder, walks, listed, excluded);
+    QSet<QString> walkFailures;
+    for (const auto &issue : walks.skipped)
+        walkFailures.insert(issue.path);
     if (m_readers.afterEnumeration)
         m_readers.afterEnumeration();
 
@@ -509,12 +557,9 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                 unreadable.skip(file, file, info.completeBaseName(), playlist.errorString());
             } else {
                 const auto parsed = parseM3u8(bytes, info.absolutePath());
-                if (isLocalPlaylist(parsed))
+                if (recordPlaylistIssues(info, parsed, unreadable, skipped) &&
+                    isLocalPlaylist(parsed))
                     playlists.append({file, bytes});
-                for (const auto &issue : parsed.issues)
-                    skipped.skip(file, file, info.completeBaseName(),
-                                 u"Unsupported playlist entry on line %1: %2"_s.arg(issue.line)
-                                     .arg(issue.spelling));
             }
         } else {
             const auto inspection = inspectItem(file, kind, m_readers, m_media);
@@ -526,10 +571,13 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
             } else if (inspection.item) {
                 indexed.append(*inspection.item);
             } else if (!libraryKindFor(probe, FolderKind::All) || probe.durationMs <= 0) {
-                auto diagnosis = musicAudioFormat(probe).compatibility.reason;
+                const auto compatibility = musicAudioFormat(probe).compatibility;
+                auto diagnosis = compatibility.reason;
                 if (diagnosis.isEmpty())
                     diagnosis = u"Unreadable or unsupported media"_s;
-                auto *target = probe.container == Container::Unknown ? &unreadable : &unsupported;
+                auto *target = compatibility.status == CompatibilityStatus::NeedsConversion
+                                   ? &unsupported
+                                   : &unreadable;
                 target->skip(file, file, info.completeBaseName(), diagnosis);
             } else if (libraryKindFor(probe, kind)) {
                 unreadable.skip(file, file, info.completeBaseName(),
@@ -560,13 +608,14 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
         const auto saveIssues = [&](const ItemOutcomes &items, bool uncertain, bool walk,
                                     bool format) {
             for (const auto &item : items.skipped) {
-                auto stmt = db.prepare("INSERT INTO scan_issues VALUES(?, ?, ?, ?, ?, ?)");
+                auto stmt = db.prepare("INSERT INTO scan_issues VALUES(?, ?, ?, ?, ?, ?, ?)");
                 if (!stmt || !SqliteStore::bind(stmt.get(), 1, folder) ||
                     !SqliteStore::bind(stmt.get(), 2, item.path) ||
                     !SqliteStore::bind(stmt.get(), 3, item.reason) ||
                     !SqliteStore::bind(stmt.get(), 4, qint64(uncertain)) ||
                     !SqliteStore::bind(stmt.get(), 5, qint64(walk)) ||
                     !SqliteStore::bind(stmt.get(), 6, qint64(format)) ||
+                    !SqliteStore::bind(stmt.get(), 7, *start) ||
                     sqlite3_step(stmt.get()) != SQLITE_DONE)
                     return false;
             }
@@ -576,14 +625,14 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
             !saveIssues(skipped, false, false, false) ||
             !saveIssues(unsupported, false, false, true))
             return fail(error, db.error());
-        if (!reconcileScannedPaths(db, folder, *start, listed, excluded,
+        if (!reconcileScannedPaths(db, folder, *start, listed, walkFailures, excluded,
                                    "SELECT path,EXISTS (SELECT 1 FROM scan_issues i WHERE "
                                    "i.folder=items.folder AND i.uncertain AND i.path=items.path) "
                                    "FROM items WHERE folder=? AND generation<=?",
                                    "DELETE FROM items WHERE folder=? AND path=?",
                                    "UPDATE items SET scan_available=0 WHERE folder=? AND path=?") ||
             !reconcileScannedPaths(
-                db, folder, *start, listed, excluded,
+                db, folder, *start, listed, walkFailures, excluded,
                 "SELECT path,EXISTS (SELECT 1 FROM scan_issues i WHERE "
                 "i.folder=playlists.folder AND i.uncertain AND i.path=playlists.path) "
                 "FROM playlists WHERE folder=? AND generation<=?",
@@ -710,7 +759,7 @@ readItems(const SqliteStore &db, const QHash<QString, bool> &availability, QStri
     auto stmt = db.prepare(
         "SELECT id, path, hash, kind, tags, duration, size, folder, "
         "NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i WHERE i.folder=items.folder AND "
-        "i.uncertain AND (i.path=items.path OR (i.walk AND "
+        "i.uncertain AND items.generation<=i.generation AND (i.path=items.path OR (i.walk AND "
         "substr(items.path,1,length(i.path)+1)=i.path||'/'))) "
         "FROM items ORDER BY path, folder");
     QList<LibraryItem> result;
