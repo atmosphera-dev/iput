@@ -11,44 +11,12 @@ ColumnLayout {
     required property var devices
     required property ItemView folders
     required property AppIcon appIcon
-    signal closeRequested()
     property string sectionPath: devices[0] ?? ""
     readonly property Device device: IputBus.deviceAt(sectionPath)
     readonly property color bodyColor: device && device.bodyColor ? device.bodyColor : Theme.sky
     readonly property color wheelColor: device && device.wheelColor ? device.wheelColor : Theme.wheel
     readonly property color accent: device && device.accentColor ? device.accentColor : bodyColor
     spacing: Theme.zero
-
-    component FormRow: ColumnLayout {
-        id: field
-        required property string label
-        property int labelLineHeight: 0
-        property int labelInset: 0
-        property bool divider: true
-        property int verticalPadding: Theme.buttonPadding
-        property alias controls: values.data
-        spacing: Theme.zero
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: field.verticalPadding
-            Layout.bottomMargin: field.verticalPadding
-            spacing: Theme.pageBottom
-            Text {
-                Layout.preferredWidth: Theme.settingsLabelWidth
-                Layout.alignment: field.labelLineHeight > 0 || field.labelInset > 0 ? Qt.AlignTop : Qt.AlignVCenter
-                Layout.preferredHeight: field.labelLineHeight > 0 ? field.labelLineHeight : implicitHeight
-                Layout.topMargin: field.labelInset
-                verticalAlignment: Text.AlignVCenter
-                text: field.label
-                color: Theme.ink
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.bodySize
-                font.bold: true
-            }
-            RowLayout { id: values; Layout.fillWidth: true; spacing: Theme.gap }
-        }
-        Rectangle { visible: field.divider; Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
-    }
 
     Rectangle {
         Layout.fillWidth: true
@@ -76,15 +44,7 @@ ColumnLayout {
                 }
                 Text { text: "Changes save as you make them."; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
             }
-            RowLayout {
-                Layout.alignment: Qt.AlignTop
-                spacing: Theme.mediumGap
-                IconChoice {}
-                WindowCloseButton {
-                    Layout.alignment: Qt.AlignTop
-                    onCloseRequested: screen.closeRequested()
-                }
-            }
+            IconChoice { Layout.alignment: Qt.AlignVCenter }
         }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
@@ -212,7 +172,11 @@ ColumnLayout {
                 Layout.leftMargin: Theme.contentInset
                 spacing: Theme.zero
                 Text {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Theme.nameWidth + Theme.settingsLabelWidth
                     text: screen.device?.settingsError ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
                     visible: text !== ""
                     color: Theme.ink
                     font.family: Theme.fontFamily
@@ -275,7 +239,6 @@ ColumnLayout {
                 FormRow {
                     Layout.fillWidth: true
                     label: screen.device?.appearanceLabels.accent ?? ""
-                    labelLineHeight: Theme.buttonHeight
                     controls: AccentPicker {
                         Layout.fillWidth: true
                         device: screen.device
@@ -286,7 +249,7 @@ ColumnLayout {
                 FormRow {
                     Layout.fillWidth: true
                     label: "When plugged in"
-                    labelLineHeight: Theme.radioHeight
+                    firstControlHeight: Theme.radioHeight
                     controls: PlugActionPicker {
                         enabled: screen.device?.settingsReady ?? false
                         value: screen.device?.plugAction ?? ""
@@ -296,7 +259,6 @@ ColumnLayout {
                 FormRow {
                     Layout.fillWidth: true
                     label: "Video framing"
-                    labelInset: Theme.frameCardInset
                     divider: false
                     controls: VideoFramingCards {
                         Layout.fillWidth: false
@@ -306,20 +268,12 @@ ColumnLayout {
                     }
                 }
             }
-            ColumnLayout {
-                Layout.alignment: Qt.AlignTop
+            DevicePreviewColumn {
                 Layout.topMargin: Theme.largeGap
                 Layout.rightMargin: Theme.contentInset
-                Layout.preferredWidth: Theme.settingsPreviewWidth
-                spacing: Theme.rowPadding
-                IpodDrawing {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredHeight: Theme.previewHeight
-                    bodyColor: screen.bodyColor
-                    wheelColor: screen.wheelColor
-                    accentColor: screen.accent
-                }
-                Text { Layout.alignment: Qt.AlignHCenter; text: "Preview"; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.labelSize }
+                bodyColor: screen.bodyColor
+                wheelColor: screen.wheelColor
+                accentColor: screen.accent
             }
         }
     }
@@ -351,6 +305,7 @@ ColumnLayout {
                     Layout.leftMargin: Theme.contentInset
                     Layout.rightMargin: Theme.contentInset
                     entry: modelData
+                    showKindBadge: false
                     actions: [
                         FolderKindPicker {
                             id: kind

@@ -78,22 +78,6 @@ ColumnLayout {
         implicitHeight: Theme.ruleWidth
         color: Theme.rule
     }
-    component FieldRow: ColumnLayout {
-        id: field
-        required property string title
-        property alias controls: values.data
-        property bool divider: true
-        spacing: Theme.zero
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: Theme.largeGap
-            Layout.bottomMargin: Theme.largeGap
-            spacing: Theme.rowGap
-            LabelText { Layout.preferredWidth: Theme.folderTitleWidth; text: field.title }
-            RowLayout { id: values; Layout.fillWidth: true }
-        }
-        Rule { visible: field.divider }
-    }
 
     RowLayout {
         Layout.fillWidth: true
@@ -188,9 +172,9 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.zero
-                FieldRow {
+                FormRow {
                     Layout.fillWidth: true
-                    title: "Friendly name"
+                    label: "Friendly name"
                     controls: AppTextField {
                         id: nameField
                         property bool edited: false
@@ -211,9 +195,10 @@ ColumnLayout {
                         onEditingFinished: edited = false
                     }
                 }
-                FieldRow {
+                FormRow {
                     Layout.fillWidth: true
-                    title: "Device color"
+                    label: "Device color"
+                    verticalPadding: Theme.gap
                     controls: ColorPicker {
                         device: wizard.device
                         part: "body"
@@ -224,9 +209,10 @@ ColumnLayout {
                         onPicked: hex => wizard.device?.setSetting("bodyColor", hex)
                     }
                 }
-                FieldRow {
+                FormRow {
                     Layout.fillWidth: true
-                    title: "Click wheel color"
+                    label: "Click wheel color"
+                    verticalPadding: Theme.gap
                     controls: ColorPicker {
                         device: wizard.device
                         part: "wheel"
@@ -237,9 +223,9 @@ ColumnLayout {
                         onPicked: hex => wizard.device?.setSetting("wheelColor", hex)
                     }
                 }
-                FieldRow {
+                FormRow {
                     Layout.fillWidth: true
-                    title: "Use color from"
+                    label: "Use color from"
                     divider: false
                     controls: AccentPicker {
                         device: wizard.device
@@ -248,26 +234,21 @@ ColumnLayout {
                     }
                 }
             }
-            ColumnLayout {
-                Layout.alignment: Qt.AlignTop
-                Layout.fillWidth: true
-                spacing: Theme.rowPadding
-                IpodDrawing {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredHeight: Theme.previewHeight
-                    bodyColor: wizard.bodyColor
-                    wheelColor: wizard.wheelColor
-                    accentColor: wizard.accent
-                }
-                BodyText { Layout.alignment: Qt.AlignHCenter; text: "Live preview" }
+            DevicePreviewColumn {
+                bodyColor: wizard.bodyColor
+                wheelColor: wizard.wheelColor
+                accentColor: wizard.accent
             }
         }
     }
 
     Component {
         id: library
-        RowLayout {
-            spacing: Theme.settingsGap
+        GridLayout {
+            id: libraryForm
+            columns: width >= Theme.wizardLibraryTwoColumnWidth ? 2 : 1
+            columnSpacing: Theme.settingsGap
+            rowSpacing: Theme.settingsGap
             ColumnLayout {
                 Layout.alignment: Qt.AlignTop
                 Layout.fillWidth: true
@@ -389,7 +370,7 @@ ColumnLayout {
                             spacing: Theme.gap
                             BodyText { Layout.preferredWidth: Theme.folderTitleWidth; text: entry.modelData.label }
                             Rectangle {
-                                visible: entry.modelData.sample !== undefined
+                                opacity: entry.modelData.sample !== undefined ? 1 : 0
                                 implicitWidth: Theme.largeGap
                                 implicitHeight: implicitWidth
                                 radius: implicitWidth

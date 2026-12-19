@@ -7,6 +7,7 @@ import IPut.App
 ColumnLayout {
     id: folder
     required property var entry
+    property bool showKindBadge: true
     property alias actions: tools.data
     spacing: Theme.zero
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
@@ -18,41 +19,57 @@ ColumnLayout {
         Impl.IconImage {
             Layout.preferredWidth: Theme.icon
             Layout.preferredHeight: Theme.icon
-            color: Theme.ink
-            opacity: folder.entry.available ? 1 : Theme.offlineOpacity
+            color: folder.entry.available ? Theme.ink : Theme.muted
             source: Theme.assets + "i-folder.svg"
         }
-        Text {
-            Layout.preferredWidth: Theme.folderTitleWidth
-            text: folder.entry.title
-            elide: Text.ElideRight
-            color: Theme.ink
-            opacity: folder.entry.available ? 1 : Theme.offlineOpacity
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.bodySize
-            font.bold: true
-        }
-        Text {
+        ColumnLayout {
             Layout.fillWidth: true
-            text: folder.entry.displayPath ?? folder.entry.path
-            elide: Text.ElideRight
-            color: Theme.muted
-            opacity: folder.entry.available ? 1 : Theme.offlineOpacity
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.labelSize
-        }
-        Impl.IconImage {
-            Layout.preferredWidth: Theme.tabIcon
-            Layout.preferredHeight: Theme.tabIcon
-            visible: !folder.entry.available
-            color: Theme.muted
-            source: Theme.assets + "i-nas-off.svg"
+            Layout.minimumWidth: 0
+            spacing: Theme.hairGap
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.gap
+                Text {
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: Math.ceil(implicitWidth)
+                    text: folder.entry.title ?? ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.ink
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodySize
+                    font.bold: true
+                }
+                MetadataBadge {
+                    visible: folder.showKindBadge && text !== ""
+                    text: folder.entry.kindLabel ?? ""
+                }
+                Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: folder.entry.displayPath ?? folder.entry.path ?? ""
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.labelSize
+            }
         }
         Text {
-            text: folder.entry.detail
+            id: status
+            text: folder.entry.detail === "Library folder is offline" ? "Offline" : folder.entry.detail ?? ""
+            textFormat: Text.PlainText
+            Layout.maximumWidth: Theme.folderTitleWidth
+            elide: Text.ElideRight
             color: folder.entry.available ? Theme.muted : Theme.ink
             font.family: Theme.fontFamily
             font.pixelSize: Theme.labelSize
+            HoverHandler { id: statusHover }
+            AppToolTip {
+                text: folder.entry.detail ?? ""
+                visible: statusHover.hovered && (status.truncated || text !== status.text)
+            }
         }
         RowLayout { id: tools; spacing: Theme.gap; visible: children.length > 0 }
     }

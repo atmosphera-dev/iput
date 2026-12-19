@@ -6,7 +6,6 @@ import IPut.App
 ColumnLayout {
     id: screen
     signal libraryRequested()
-    signal closeRequested()
     spacing: Theme.zero
 
     Rectangle {
@@ -37,11 +36,6 @@ ColumnLayout {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.bodySize
                 }
-            }
-            WindowCloseButton {
-                Layout.alignment: Qt.AlignTop
-                Layout.topMargin: Theme.bandTop
-                onCloseRequested: screen.closeRequested()
             }
         }
         Rectangle {

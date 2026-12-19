@@ -8,6 +8,8 @@ Dialog {
     id: dialog
     parent: Overlay.overlay
     anchors.centerIn: parent
+    width: Math.min(implicitWidth, Math.max(0, (parent?.width ?? 0) - 2 * Theme.headerPadding))
+    height: Math.min(implicitHeight, Math.max(0, (parent?.height ?? 0) - 2 * Theme.headerPadding))
     padding: Theme.headerPadding
     font.family: Theme.fontFamily
     font.pixelSize: Theme.bodySize

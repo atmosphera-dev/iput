@@ -16,6 +16,7 @@ Rectangle {
     signal homePicked()
     signal libraryPicked()
     signal settingsPicked()
+    signal closeRequested()
     color: Theme.rail
 
     ColumnLayout {
@@ -100,6 +101,20 @@ Rectangle {
             symbol: "gear"
             selected: rail.page === 2
             onClicked: rail.settingsPicked()
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.railDividerInset
+            Layout.rightMargin: Theme.railDividerInset
+            implicitHeight: Theme.ruleWidth
+            color: Theme.railRule
+        }
+        SourceButton {
+            Layout.fillWidth: true
+            text: "Close"
+            symbol: "close"
+            Accessible.name: "Close iPut"
+            onClicked: rail.closeRequested()
         }
     }
     Rectangle {

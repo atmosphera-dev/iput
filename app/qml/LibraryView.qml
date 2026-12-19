@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import IPut.App
 
@@ -10,7 +11,6 @@ ColumnLayout {
     required property var devices
     required property Device defaultDevice
     required property ItemView folders
-    signal closeRequested()
     property string targetPath: ""
     readonly property Device targetDevice: IputBus.deviceAt(targetPath) ?? defaultDevice
     property string tab: "albums"
@@ -37,64 +37,57 @@ ColumnLayout {
                 Layout.topMargin: Theme.bandTop
                 Layout.bottomMargin: Theme.pageBottom
                 spacing: Theme.bandGap
-                Item {
+                Text {
                     Layout.fillWidth: true
-                    implicitWidth: titleAndFolders.implicitWidth
-                    implicitHeight: titleAndFolders.implicitHeight
-                    ColumnLayout {
-                        id: titleAndFolders
-                        anchors.fill: parent
-                        spacing: Theme.largeGap
-                        Text {
-                            text: "Library"
-                            color: Theme.ink
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.titleSize
-                            font.letterSpacing: Theme.titleTracking
-                            font.bold: true
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.zero
-                            Repeater {
-                                model: screen.folders.rows
-                                FolderRow {
-                                    id: libraryFolder
-                                    required property var modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    entry: modelData
-                                    actions: [
-                                        ActionButton {
-                                            text: libraryFolder.entry.openLabel ?? ""
-                                            quiet: true
-                                            enabled: libraryItems.ready
-                                            onClicked: libraryItems.openGroup(libraryFolder.index, libraryFolder.entry.id,
-                                                                              screen.folders)
-                                        }
-                                    ]
-                                }
-                            }
-                        }
-                    }
+                    text: "Library"
+                    color: Theme.ink
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.titleSize
+                    font.letterSpacing: Theme.titleTracking
+                    font.bold: true
                 }
-                RowLayout {
-                    Layout.alignment: Qt.AlignTop
-                    spacing: Theme.mediumGap
-                    DevicePicker {
-                        visible: screen.targetDevice !== null
-                        Layout.alignment: Qt.AlignTop
-                        selectedDevice: screen.targetDevice
-                        devices: screen.devices
-                        onPicked: path => screen.targetPath = path
-                    }
-                    WindowCloseButton {
-                        Layout.alignment: Qt.AlignTop
-                        onCloseRequested: screen.closeRequested()
-                    }
+                DevicePicker {
+                    visible: screen.targetDevice !== null
+                    Layout.alignment: Qt.AlignVCenter
+                    selectedDevice: screen.targetDevice
+                    devices: screen.devices
+                    onPicked: path => screen.targetPath = path
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+        }
+    }
+    AppScrollView {
+        id: folderList
+        visible: screen.folders.hasRows
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.contentInset
+        Layout.rightMargin: Theme.contentInset
+        Layout.preferredHeight: Math.min(contentHeight, Theme.libraryFolderViewport)
+        contentWidth: availableWidth
+        contentHeight: folderRows.implicitHeight
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        clip: true
+        ColumnLayout {
+            id: folderRows
+            width: folderList.availableWidth
+            spacing: 0
+            Repeater {
+                model: screen.folders.rows
+                FolderRow {
+                    id: libraryFolder
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    entry: modelData
+                    actions: ActionButton {
+                        text: libraryFolder.entry.openLabel ?? ""
+                        quiet: true
+                        enabled: libraryItems.ready && libraryFolder.entry.available
+                        onClicked: libraryItems.openGroup(libraryFolder.index, libraryFolder.entry.id, screen.folders)
+                    }
+                }
+            }
         }
     }
     BrowserTabs {

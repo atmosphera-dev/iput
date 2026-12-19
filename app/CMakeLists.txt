@@ -8,7 +8,7 @@ qt_add_executable(iput-app main.cpp)
 set(qml_files
     qml/Main.qml qml/Sidebar.qml qml/DeviceView.qml qml/IpodDrawing.qml
     qml/ItemList.qml qml/ListFooterBar.qml qml/ItemRow.qml qml/LibraryView.qml qml/SettingsView.qml
-    qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/WindowCloseButton.qml qml/BrowserTabs.qml
+    qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/IputBus.qml qml/DevicePicker.qml
     qml/Device.qml qml/ItemView.qml qml/IputSession.qml qml/Job.qml qml/OperationNotices.qml
     qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml qml/NoticeStrip.qml
@@ -17,7 +17,8 @@ set(qml_files
     qml/ChoiceRadio.qml qml/VideoFramingCards.qml qml/PlugActionPicker.qml qml/AccentPicker.qml
     qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/MetadataBadge.qml
     qml/ChoiceBox.qml qml/ChoicePopup.qml qml/ChoiceDelegate.qml qml/AppToolTip.qml qml/AppTextField.qml
-    qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml)
+    qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml
+    qml/FormRow.qml qml/DevicePreviewColumn.qml)
 # dbus/ is configured first; read the same definitions as its C++ header.
 foreach(variable IN ITEMS IPUT_ROOT_PATH IPUT_DEVICES_PATH IPUT_JOBS_PATH
                           IPUT_DEVICE_INTERFACE IPUT_JOB_INTERFACE)

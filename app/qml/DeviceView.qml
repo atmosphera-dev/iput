@@ -11,7 +11,6 @@ ColumnLayout {
     required property MediaPreviewPlayer preview
     required property Device device
     required property ItemView folders
-    signal closeRequested()
     readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
     readonly property color videoSwatch: Theme.storageVideo(accent)
     readonly property bool disconnected: device !== null && device.connectionState === "disconnected"
@@ -234,11 +233,6 @@ ColumnLayout {
                             enabled: screen.device !== null && screen.device.canEject
                             onClicked: stagingItems.eject()
                         }
-                    }
-                    WindowCloseButton {
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: Theme.bandTop
-                        onCloseRequested: screen.closeRequested()
                     }
                 }
             }

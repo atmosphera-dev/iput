@@ -118,6 +118,7 @@ ApplicationWindow {
             onHomePicked: window.page = 0
             onLibraryPicked: window.page = 1
             onSettingsPicked: window.page = 2
+            onCloseRequested: window.close()
         }
 
         ColumnLayout {
@@ -140,12 +141,10 @@ ApplicationWindow {
                         device: window.selectedDevice
                         folders: folderItems
                         preview: mediaPreview
-                        onCloseRequested: window.close()
                     }
                     NullStateView {
                         id: emptyDevice
                         onLibraryRequested: window.page = 1
-                        onCloseRequested: window.close()
                     }
                 }
                 LibraryView {
@@ -154,14 +153,12 @@ ApplicationWindow {
                     defaultDevice: window.selectedDevice
                     folders: folderItems
                     preview: mediaPreview
-                    onCloseRequested: window.close()
                 }
                 SettingsView {
                     id: settingsScreen
                     devices: window.devices
                     folders: folderItems
                     appIcon: icons
-                    onCloseRequested: window.close()
                 }
             }
         }

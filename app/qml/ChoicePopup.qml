@@ -12,7 +12,9 @@ Popup {
     property real preferredWidth: Theme.folderTitleWidth
     signal activated(int index)
     property int keyboardIndex: -1
-    readonly property point origin: popup.parent ? trigger.mapToItem(popup.parent, 0, 0) : Qt.point(0, 0)
+    // mapToItem does not track layout changes in the trigger's ancestors.
+    // Resolve its final position when opening, not when the page is constructed.
+    property point origin: Qt.point(0, 0)
     readonly property real spaceBelow: (popup.parent?.height ?? 0) - origin.y - trigger.height - Theme.gap
     readonly property real spaceAbove: origin.y - Theme.gap
     readonly property bool below: spaceBelow >= implicitHeight || spaceBelow >= spaceAbove
@@ -37,6 +39,9 @@ Popup {
     }
 
     function openFor(widthHint: real) {
+        if (!popup.parent || !trigger.visible)
+            return
+        origin = trigger.mapToItem(popup.parent, 0, 0)
         preferredWidth = widthHint
         open()
     }

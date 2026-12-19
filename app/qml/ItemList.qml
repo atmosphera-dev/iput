@@ -135,7 +135,7 @@ ColumnLayout {
                 accent: browser.accent
                 library: browser.items.library
                 addText: browser.items.device?.addText ?? ""
-                highlighted: view.currentIndex === listRow.index && (view.activeFocus || view.selected)
+                highlighted: view.currentIndex === listRow.index && view.activeFocus
                 previewActive: browser.showPreview && browser.previewSelection.id === listRow.modelData.id
                 previewPlaying: previewActive && browser.preview.playing
                 hasTarget: browser.items.ready && (browser.items.device?.ready ?? false)
@@ -143,7 +143,6 @@ ColumnLayout {
                 opensGroup: browser.items.isGroup(listRow.modelData)
                 onPicked: {
                     view.currentIndex = listRow.index
-                    view.selected = true
                     view.forceActiveFocus(Qt.MouseFocusReason)
                     browser.items.openGroup(listRow.index, listRow.modelData.id)
                 }
@@ -153,7 +152,10 @@ ColumnLayout {
                 onCleanUpRequested: browser.items.cleanUpItem(listRow.index, listRow.modelData.id)
                 onEditRequested: itemId => browser.editRequested(itemId)
                 onUndoRequested: browser.items.undoRow(listRow.index, listRow.modelData.id)
-                onPreviewRequested: browser.requestPreview(listRow.index, listRow.modelData.id)
+                onPreviewRequested: {
+                    view.currentIndex = listRow.index
+                    browser.requestPreview(listRow.index, listRow.modelData.id)
+                }
             }
         }
         Keys.onReturnPressed: (currentItem as ListEntry)?.activate()
@@ -166,8 +168,6 @@ ColumnLayout {
                 event.accepted = false
             }
         }
-        property bool selected: false
-        onModelChanged: selected = false
     }
     ColumnLayout {
         id: noticeStack

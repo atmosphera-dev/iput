@@ -31,6 +31,8 @@ FocusScope {
     readonly property bool showNeedsInfo: !library && entry.needsInfo === true
     readonly property bool showSubtitle: (entry.subtitle ?? "") !== ""
 
+    component PlainText: Text { textFormat: Text.PlainText }
+
     function activate() {
         if (opensGroup)
             picked()
@@ -54,9 +56,17 @@ FocusScope {
     }
     Rectangle {
         anchors.fill: parent
-        color: row.previewActive ? Theme.previewHighlight : Theme.hover
+        color: row.previewPlaying ? Theme.previewHighlight : Theme.hover
         radius: Theme.rowRadius
-        visible: row.reveal || row.previewActive
+        visible: hover.hovered || row.previewPlaying
+    }
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.clear
+        border.color: Theme.accentRing
+        border.width: Theme.outlineWidth
+        radius: Theme.rowRadius
+        visible: row.highlighted || row.activeFocus
     }
     Rectangle {
         anchors.left: parent.left
@@ -87,7 +97,7 @@ FocusScope {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignVCenter
             spacing: Theme.hairGap
-            Text {
+            PlainText {
                 Layout.fillWidth: true
                 text: row.entry.title
                 elide: Text.ElideRight
@@ -103,7 +113,7 @@ FocusScope {
                 Layout.maximumWidth: implicitWidth
                 Layout.minimumHeight: Theme.rowSubtitleHeight
                 spacing: Theme.gap
-                Text {
+                PlainText {
                     Layout.fillWidth: true
                     text: row.entry.subtitle ?? ""
                     visible: row.showSubtitle
@@ -168,7 +178,7 @@ FocusScope {
                 onClicked: row.removeRequested()
             }
         }
-        Text {
+        PlainText {
             Layout.preferredWidth: Theme.measureWidth
             Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
@@ -197,7 +207,8 @@ FocusScope {
             }
             Rectangle {
                 visible: row.entry.marker !== ""
-                Layout.preferredWidth: row.entry.progress >= Theme.zero ? Theme.rowStatusWidth : implicitWidth
+                Layout.fillWidth: row.entry.progress >= Theme.zero
+                Layout.preferredWidth: implicitWidth
                 Layout.maximumWidth: Theme.rowStatusWidth
                 implicitWidth: marker.implicitWidth + Theme.rowPadding * 2
                 implicitHeight: Theme.markerHeight
@@ -227,7 +238,11 @@ FocusScope {
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.labelSize
                     }
-                    ProgressLine { fraction: row.entry.progress; accent: row.accent }
+                    ProgressLine {
+                        Layout.preferredWidth: Theme.measureWidth
+                        fraction: row.entry.progress
+                        accent: row.accent
+                    }
                 }
             }
             ActionButton {
@@ -238,7 +253,7 @@ FocusScope {
                 text: row.entry.undoLabel ?? ""
                 onClicked: row.undoRequested()
             }
-            Text {
+            PlainText {
                 visible: !row.library && row.entry.showSize
                 text: row.entry.sizeText
                 horizontalAlignment: Text.AlignRight
@@ -247,7 +262,7 @@ FocusScope {
                 font.pixelSize: Theme.labelSize
             }
         }
-        Text {
+        PlainText {
             visible: row.library
             Layout.preferredWidth: Theme.sizeMeasure
             Layout.minimumWidth: Layout.preferredWidth
