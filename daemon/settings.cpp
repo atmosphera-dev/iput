@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings.h"
+#include "folder-kind-compat.h"
 #include "presentation.h"
 
 #include <QCryptographicHash>
@@ -384,15 +385,10 @@ Result rememberArtistAlias(Settings &settings, const QString &oldArtist, const Q
 }
 
 std::optional<core::FolderKind> configuredFolderKind(const QJsonObject &folder) {
-    using core::FolderKind;
     if (folder.contains(u"kind"_s))
         return core::parseFolderKind(folder.value(u"kind"_s).toString());
-    const auto legacy = folder.value(u"videoKind"_s).toString();
-    if (legacy == u"music-videos"_s)
-        return FolderKind::All; // Older settings classified video without filtering audio.
-    if (legacy == u"movies"_s)
-        return FolderKind::Movies;
-    return std::nullopt;
+    return core::parseFolderKind(
+        dbus::folderKindForLegacyVideoKind(folder.value(u"videoKind"_s).toString()).toString());
 }
 
 bool validAppSettings(const QJsonObject &object) {

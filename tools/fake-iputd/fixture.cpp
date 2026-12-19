@@ -1294,6 +1294,10 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
     for (const auto &item : m_library.items) {
         if (item.kind == LibraryKind::Movie)
             continue;
+        const auto folder = std::find_if(m_library.folders.cbegin(), m_library.folders.cend(),
+                                         [&](const auto &row) { return row.path == item.folder; });
+        if (folder == m_library.folders.cend() || !folderAllowsLibraryKind(folder->kind, item.kind))
+            continue;
         auto row = libraryTrackRow(item, item.available ? artwork(item.id) : QString());
         if (item.available && item.tags.title == u"Shadow of the Moon"_s)
             applyPreviewFile(row, true);

@@ -52,7 +52,7 @@ set(cli_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../cli")
 add_executable(iput-cli-arguments-test cli-arguments-test.cpp "${cli_dir}/cli-arguments.cpp")
 set_target_properties(iput-cli-arguments-test PROPERTIES AUTOMOC ON)
 target_include_directories(iput-cli-arguments-test PRIVATE "${cli_dir}")
-target_link_libraries(iput-cli-arguments-test PRIVATE iput-client Qt6::Test)
+target_link_libraries(iput-cli-arguments-test PRIVATE iput-client iput-dbus-contract Qt6::Test)
 add_test(NAME iput-cli-arguments COMMAND iput-cli-arguments-test)
 
 if(DBUS_RUN_SESSION)

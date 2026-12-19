@@ -58,6 +58,9 @@ int choiceIndex(ChoiceKind kind, const QString &key) {
 }
 
 QString choiceLabel(ChoiceKind kind, const QString &key) {
+    // A committed legacy value has a label but is not a choice for new folders.
+    if (kind == ChoiceKind::Folder && key == u"movies"_s)
+        return u"Movies"_s;
     const auto index = choiceIndex(kind, key);
     return index < 0 ? QString() : choices(kind).at(index).label;
 }

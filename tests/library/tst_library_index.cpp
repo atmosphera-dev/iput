@@ -139,6 +139,40 @@ private slots:
         QCOMPARE(index.playlists()->size(), 0);
     }
 
+    void offlineKindChangeFiltersItemsOnReconnectWithoutRescan() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir root(dir.path());
+        QVERIFY(root.mkdir(u"media"_s));
+        const auto folder = root.filePath(u"media"_s);
+        const auto song = root.filePath(u"media/Song.mp3"_s);
+        const auto video = root.filePath(u"media/Video.webm"_s);
+        QVERIFY(writeFile(song, "song"));
+        QVERIFY(writeFile(video, "video"));
+        const LibraryIndex index(root.filePath(u"index.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::All));
+        const auto initial = index.snapshot();
+        QVERIFY(initial && initial->items.size() == 2);
+        QCOMPARE(initial->items.first().path, song);
+
+        QVERIFY(root.rename(u"media"_s, u"offline"_s));
+        QVERIFY(index.scanFolder(folder, FolderKind::MusicVideos));
+        const auto offline = index.folders();
+        QVERIFY(offline && offline->size() == 1 && !offline->first().available);
+        QCOMPARE(offline->first().kind, FolderKind::MusicVideos);
+
+        QVERIFY(root.rename(u"offline"_s, u"media"_s));
+        const auto reconnected = index.snapshot();
+        QVERIFY(reconnected && reconnected->folders.first().available);
+        QCOMPARE(reconnected->items.size(), 1);
+        QCOMPARE(reconnected->items.first().path, video);
+        QVERIFY(reconnected->items.first().available);
+        const auto items = index.items();
+        QVERIFY(items);
+        QCOMPARE(items->size(), 1);
+        QCOMPARE(items->first().path, video);
+    }
+
     void distinguishesAbsentAndUnlistableDirectories() {
         if (geteuid() == 0)
             QSKIP("Directory permissions cannot block a root test process");

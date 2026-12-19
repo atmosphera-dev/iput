@@ -69,6 +69,7 @@ struct LibrarySnapshot {
 
 QString libraryItemId(const QByteArray &contentHash, const QString &absolutePath);
 std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind);
+bool folderAllowsLibraryKind(FolderKind folder, LibraryKind item);
 bool unsupportedLibraryAudioSuffix(const QString &suffix);
 
 struct LibraryScanProgress {
@@ -86,7 +87,7 @@ public:
     explicit LibraryIndex(const QString &dbPath, LibraryReaders readers = {},
                           MediaProcess media = {}, bool readOnly = false);
 
-    // True also for a successfully recorded offline folder; old items remain visible.
+    // True also for a successfully recorded offline folder; matching old items remain visible.
     bool scanFolder(const QString &path, FolderKind kind, QString *error = nullptr,
                     const LibraryScanReport &report = {}, ItemOutcomes *outcomes = nullptr,
                     const QStringList &excluded = {}, const LibraryWrite &write = {}) const;

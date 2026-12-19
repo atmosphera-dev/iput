@@ -298,6 +298,14 @@ constexpr FolderKindEntry folderKinds[]{
     {FolderKind::All, u"all", u"Music & Videos"},
     {FolderKind::Movies, u"movies", u"Movies (legacy)"},
 };
+
+std::optional<LibraryKind> classifyLibraryMedia(MediaKind media, FolderKind folder) {
+    if (media == MediaKind::Music)
+        return folder == FolderKind::MusicVideos ? std::nullopt : std::optional{LibraryKind::Music};
+    if (folder == FolderKind::Music)
+        return std::nullopt;
+    return folder == FolderKind::Movies ? LibraryKind::Movie : LibraryKind::MusicVideo;
+}
 } // namespace
 
 std::optional<FolderKind> parseFolderKind(const QString &key) {
@@ -323,10 +331,15 @@ QString folderKindLabel(FolderKind kind) {
 
 std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind) {
     if (musicAudioFormat(probe).format)
-        return kind == FolderKind::MusicVideos ? std::nullopt : std::optional{LibraryKind::Music};
-    if (kind != FolderKind::Music && selectPrimaryStream(probe, StreamType::Video))
-        return kind == FolderKind::Movies ? LibraryKind::Movie : LibraryKind::MusicVideo;
+        return classifyLibraryMedia(MediaKind::Music, kind);
+    if (selectPrimaryStream(probe, StreamType::Video))
+        return classifyLibraryMedia(MediaKind::MusicVideo, kind);
     return std::nullopt;
+}
+
+bool folderAllowsLibraryKind(FolderKind folder, LibraryKind item) {
+    const auto media = item == LibraryKind::Music ? MediaKind::Music : MediaKind::MusicVideo;
+    return classifyLibraryMedia(media, folder) == item;
 }
 
 ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path, QString *error,
@@ -747,15 +760,15 @@ std::optional<QList<LibraryFolder>> readFolders(const SqliteStore &db, QString *
     return std::nullopt;
 }
 
-QHash<QString, bool> availabilityByFolder(const QList<LibraryFolder> &folders) {
-    QHash<QString, bool> availability;
+QHash<QString, LibraryFolder> foldersByPath(const QList<LibraryFolder> &folders) {
+    QHash<QString, LibraryFolder> result;
     for (const auto &folder : folders)
-        availability.insert(folder.path, folder.available);
-    return availability;
+        result.insert(folder.path, folder);
+    return result;
 }
 
 std::optional<QList<LibraryItem>>
-readItems(const SqliteStore &db, const QHash<QString, bool> &availability, QString *error) {
+readItems(const SqliteStore &db, const QHash<QString, LibraryFolder> &folders, QString *error) {
     auto stmt = db.prepare(
         "SELECT id, path, hash, kind, tags, duration, size, folder, "
         "NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i WHERE i.folder=items.folder AND "
@@ -767,15 +780,18 @@ readItems(const SqliteStore &db, const QHash<QString, bool> &availability, QStri
     int rc = SQLITE_ERROR;
     while (stmt && (rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
         LibraryItem item;
-        item.id = SqliteStore::text(stmt.get(), 0);
         item.folder = SqliteStore::text(stmt.get(), 7);
-        item.available = availability.value(item.folder) && sqlite3_column_int(stmt.get(), 8) == 0;
+        item.kind = static_cast<LibraryKind>(sqlite3_column_int(stmt.get(), 3));
+        const auto folder = folders.constFind(item.folder);
+        if (folder == folders.cend() || !folderAllowsLibraryKind(folder->kind, item.kind))
+            continue;
+        item.id = SqliteStore::text(stmt.get(), 0);
+        item.available = folder->available && sqlite3_column_int(stmt.get(), 8) == 0;
         const auto position = positions.value(item.id, -1);
         if (position >= 0 && (result.at(position).available || !item.available))
             continue;
         item.path = SqliteStore::text(stmt.get(), 1);
         item.contentHash = SqliteStore::blob(stmt.get(), 2);
-        item.kind = static_cast<LibraryKind>(sqlite3_column_int(stmt.get(), 3));
         item.tags = decodeTags(SqliteStore::blob(stmt.get(), 4), item.kind);
         item.durationMs = sqlite3_column_int64(stmt.get(), 5);
         item.sizeBytes = sqlite3_column_int64(stmt.get(), 6);
@@ -793,7 +809,7 @@ readItems(const SqliteStore &db, const QHash<QString, bool> &availability, QStri
 }
 
 std::optional<QList<LibraryPlaylist>>
-readPlaylists(const SqliteStore &db, const QHash<QString, bool> &availability, QString *error) {
+readPlaylists(const SqliteStore &db, const QHash<QString, LibraryFolder> &folders, QString *error) {
     auto stmt = db.prepare(
         "SELECT path, content, folder, NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i "
         "WHERE i.folder=playlists.folder AND i.uncertain AND (i.path=playlists.path "
@@ -803,14 +819,16 @@ readPlaylists(const SqliteStore &db, const QHash<QString, bool> &availability, Q
     int rc = SQLITE_ERROR;
     while (stmt && (rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
         const auto path = SqliteStore::text(stmt.get(), 0);
-        const bool available = availability.value(SqliteStore::text(stmt.get(), 2)) &&
-                               sqlite3_column_int(stmt.get(), 3) == 0;
+        const auto folderPath = SqliteStore::text(stmt.get(), 2);
+        const auto folder = folders.constFind(folderPath);
+        const bool available =
+            folder != folders.cend() && folder->available && sqlite3_column_int(stmt.get(), 3) == 0;
         const bool duplicate = !result.isEmpty() && result.last().path == path;
         if (duplicate && (result.last().available || !available))
             continue;
         const auto content = SqliteStore::blob(stmt.get(), 1);
         LibraryPlaylist row{path, parseM3u8(content, QFileInfo(path).absolutePath()), available,
-                            SqliteStore::text(stmt.get(), 2)};
+                            folderPath};
         if (duplicate)
             result.last() = std::move(row);
         else
@@ -839,7 +857,7 @@ std::optional<QList<LibraryItem>> LibraryIndex::items(QString *error) const {
         return std::nullopt;
     }
     const auto rows = readFolders(db, error, m_readers);
-    return rows ? readItems(db, availabilityByFolder(*rows), error) : std::nullopt;
+    return rows ? readItems(db, foldersByPath(*rows), error) : std::nullopt;
 }
 
 std::optional<QList<LibraryPlaylist>> LibraryIndex::playlists(QString *error) const {
@@ -862,9 +880,9 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
     auto folders = readFolders(db, error, m_readers);
     if (!folders)
         return std::nullopt;
-    const auto availability = availabilityByFolder(*folders);
-    auto items = readItems(db, availability, error);
-    auto lists = items ? readPlaylists(db, availability, error) : std::nullopt;
+    const auto foldersById = foldersByPath(*folders);
+    auto items = readItems(db, foldersById, error);
+    auto lists = items ? readPlaylists(db, foldersById, error) : std::nullopt;
     if (!lists)
         return std::nullopt;
     auto stmt = db.prepare(

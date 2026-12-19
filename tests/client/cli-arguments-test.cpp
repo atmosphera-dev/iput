@@ -175,13 +175,14 @@ void CliArgumentsTest::parseLibraryVideoKind() {
         QCOMPARE(explicitKind.command, Command::AddLibrary);
         QCOMPARE(explicitKind.videoKind, kind);
     }
-    for (const auto &kind : QStringList{"music-videos", "movies"}) {
-        const auto explicitKind =
-            parseArguments({"library", "add", "/music", "--video-kind", kind});
-        QVERIFY(explicitKind.command == Command::AddLibrary);
-        QCOMPARE(explicitKind.values, QStringList{"/music"});
-        QCOMPARE(explicitKind.videoKind, kind);
-    }
+    const auto movies = parseArguments({"library", "add", "/music", "--video-kind", "movies"});
+    QCOMPARE(movies.command, Command::AddLibrary);
+    QCOMPARE(movies.values, QStringList{"/music"});
+    QCOMPARE(movies.videoKind, QStringLiteral("movies"));
+    const auto mixed = parseArguments({"library", "add", "/music", "--video-kind", "music-videos"});
+    QCOMPARE(mixed.command, Command::AddLibrary);
+    QCOMPARE(mixed.values, QStringList{"/music"});
+    QCOMPARE(mixed.videoKind, QStringLiteral("all"));
     const QList<QStringList> invalid{
         {"library", "add", "/music", "--video-kind"},
         {"library", "add", "/music", "--video-kind", "podcasts"},

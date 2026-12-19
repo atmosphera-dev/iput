@@ -2,6 +2,8 @@
 #include "fixture.h"
 
 #include <QDBusMetaType>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QtTest>
 #include <algorithm>
 
@@ -203,6 +205,29 @@ private slots:
         QCOMPARE(jobProperties(service, path).value(u"State"_s).toString(), u"done"_s);
         QVERIFY(device->property("Problems").value<Rows>().isEmpty());
         QVERIFY(device->property("RecoveryAction").toString().isEmpty());
+    }
+
+    void libraryViewFiltersItemsAfterFolderKindChange() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        QVERIFY(!service.ListLibrary(u"songs"_s, {}).isEmpty());
+        const auto videos = service.ListLibrary(u"music-videos"_s, {});
+        QVERIFY(!videos.isEmpty());
+
+        QString revision;
+        const auto settings = QJsonDocument::fromJson(service.GetSettings(revision).toUtf8());
+        auto folders = settings.object().value(u"libraryFolders"_s).toArray();
+        QCOMPARE(folders.size(), 2);
+        auto mixed = folders.first().toObject();
+        QCOMPARE(mixed.value(u"kind"_s).toString(), u"all"_s);
+        mixed.insert(u"kind"_s, u"music-videos"_s);
+        folders[0] = mixed;
+        const QJsonDocument patch(QJsonObject{{u"libraryFolders"_s, folders}});
+        QVERIFY(!service.UpdateSettings(revision, QString::fromUtf8(patch.toJson())).isEmpty());
+
+        QString summary;
+        QVERIFY(service.BrowseLibrary(u"songs"_s, {}, summary).isEmpty());
+        QCOMPARE(service.ListLibrary(u"music-videos"_s, {}), videos);
     }
 
     void libraryScanPublishesPendingFolderAndRejectsSecondAdd() {

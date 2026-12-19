@@ -10,7 +10,6 @@ class ChoiceCatalog : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
-    Q_PROPERTY(QStringList folderLabels READ folderLabels CONSTANT)
     Q_PROPERTY(QVariantList accents READ accents CONSTANT)
     Q_PROPERTY(QVariantList appIcons READ appIcons CONSTANT)
     Q_PROPERTY(QVariantList plugActions READ plugActions CONSTANT)
@@ -19,14 +18,14 @@ class ChoiceCatalog : public QObject {
 
 public:
     using QObject::QObject;
-    QStringList folderLabels() const;
+    Q_INVOKABLE QStringList folderLabels(const QString &committedKind) const;
     QVariantList accents() const;
     QVariantList appIcons() const;
     QVariantList plugActions() const;
     QVariantList framing() const;
     QVariantList mediaTabs() const;
     Q_INVOKABLE int folderIndex(const QString &key) const;
-    Q_INVOKABLE QString folderKey(int index) const;
+    Q_INVOKABLE QString folderKey(const QString &committedKind, int index) const;
 };
 
 class SettingsPanel : public QObject {

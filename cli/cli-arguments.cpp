@@ -2,6 +2,7 @@
 #include "cli-arguments.h"
 #include "browser.h"
 #include "choices.h"
+#include "folder-kind-compat.h"
 #include "item-handles.h"
 
 #include <QJsonDocument>
@@ -187,10 +188,15 @@ Arguments parseArguments(const QStringList &args) {
         if (values.first() == "add") {
             if (values.size() == 2)
                 return {Command::AddLibrary, {}, folder, false, "all"};
-            if (values.size() == 4 && (values[2] == "--kind" || values[2] == "--video-kind") &&
-                (values[3] == "music" || values[3] == "music-videos" || values[3] == "all" ||
-                 (values[2] == "--video-kind" && values[3] == "movies")))
-                return {Command::AddLibrary, {}, folder, false, values[3]};
+            if (values.size() == 4 && (values[2] == "--kind" || values[2] == "--video-kind")) {
+                if (values[2] == "--video-kind") {
+                    const auto legacy = iput::dbus::folderKindForLegacyVideoKind(values[3]);
+                    if (!legacy.isEmpty())
+                        return {Command::AddLibrary, {}, folder, false, legacy.toString()};
+                }
+                if (canonicalChoice(Client::ChoiceKind::Folder, values[3]))
+                    return {Command::AddLibrary, {}, folder, false, values[3]};
+            }
         } else if (values.first() == "remove" && values.size() == 2) {
             return {Command::RemoveLibrary, {}, folder};
         }
