@@ -236,6 +236,15 @@ if(IPUT_BUILD_APP)
         "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-highlight-fixtures"
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source.cmake"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source-test.cmake")
+
+    add_executable(tst_preview_autoplay_soak tst_preview_autoplay_soak.cpp)
+    set_target_properties(tst_preview_autoplay_soak PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_preview_autoplay_soak PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(tst_preview_autoplay_soak PRIVATE iput-playback Qt6::Test)
+    iput_add_isolated_test(NAME iput-preview-autoplay-soak COMMAND
+        $<TARGET_FILE:tst_preview_autoplay_soak>)
+    set_tests_properties(iput-preview-autoplay-soak PROPERTIES TIMEOUT 300
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 endif()
 
 add_subdirectory(media)
