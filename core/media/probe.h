@@ -10,6 +10,8 @@
 namespace iput::core {
 
 ProbeResult parseProbeJson(const QByteArray &json);
+ProbeResult probeMedia(const QString &path, std::optional<MediaError> &error,
+                       const MediaProcess &media = {}, const QString &purpose = {});
 ProbeResult runProbe(const QString &path, QString *error = nullptr, const MediaProcess &media = {},
                      const QString &purpose = {});
 

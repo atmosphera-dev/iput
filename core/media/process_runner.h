@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "media/media_failure.h"
+
 #include <QByteArray>
 #include <QStringList>
 #include <atomic>
@@ -47,8 +49,11 @@ struct ProcessResult {
     QByteArray out, err;
     QString detail;
     bool ok() const { return status == ProcessStatus::Ok; }
-    QString message(const ProcessRequest &request) const;
+    QString diagnostic(const ProcessRequest &request) const;
 };
+
+MediaError processFailure(const ProcessResult &result, const ProcessRequest &request,
+                          MediaFailure exitFailure);
 
 class ProcessRunner {
 public:

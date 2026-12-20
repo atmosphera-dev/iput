@@ -405,6 +405,13 @@ bool writeTagsWithArtwork(const QString &path, const TrackTags &tags,
         path, tags, artwork.mode == ArtworkIntent::Replace ? artwork.bytes : QByteArray{});
 }
 
+std::optional<MediaError> writeMediaTags(const QString &path, const TrackTags &tags,
+                                         const ArtworkIntent &artwork) {
+    if (writeTagsWithArtwork(path, tags, artwork))
+        return std::nullopt;
+    return MediaError{MediaFailure::TagWriteFailed, {}};
+}
+
 bool tagsMatch(const TrackTags &actual, const TrackTags &expected) {
     for (const auto &field : textFields) {
         if (actual.*(field.value) != expected.*(field.value))

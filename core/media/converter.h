@@ -38,7 +38,7 @@ struct ConvertResult {
     bool ok = false;
     bool cancelled = false;
     VideoEncoder encoder = VideoEncoder::Libx264;
-    QString error;
+    std::optional<MediaError> error;
 };
 
 // Blocking worker operation. Does not replace an existing destination.

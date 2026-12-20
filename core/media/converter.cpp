@@ -50,7 +50,9 @@ ConvertResult encode(const QStringList &args, const QString &source, VideoEncode
                                  .idleMs = 120000};
     const auto result = MediaProcess{options.cancel, options.runner}.run(request);
     return {result.ok(), result.status == ProcessStatus::Cancelled, encoder,
-            result.ok() ? QString{} : result.message(request)};
+            result.ok()
+                ? std::nullopt
+                : std::optional(processFailure(result, request, MediaFailure::EncodeFailed))};
 }
 
 } // namespace
@@ -158,36 +160,48 @@ ConvertResult runConversionWithEncoder(const ProbeResult &probe, Framing framing
                                        const QString &destination, VideoEncoder encoder,
                                        const ConvertOptions &options) {
     if (cancelled(options))
-        return {false, true, encoder, u"Conversion cancelled"_s};
+        return {false, true, encoder,
+                MediaError{MediaFailure::Cancelled, u"Conversion cancelled"_s}};
     const QFileInfo target(destination);
     if (target.exists() || target.isSymLink())
-        return {false, false, encoder, u"Destination already exists"_s};
+        return {false, false, encoder,
+                MediaError{MediaFailure::Io, u"Destination already exists"_s}};
     QTemporaryDir stage(target.absoluteDir().filePath(u".iput-encode-XXXXXX"_s));
     if (!stage.isValid())
-        return {false, false, encoder, stage.errorString()};
+        return {false, false, encoder, MediaError{MediaFailure::Io, stage.errorString()}};
     const auto output = stage.filePath(u"output.m4v"_s);
     // M1 already supplies -progress pipe:1 and the no-overwrite option.
     auto args = buildEncodeArgs(probe, framing, {encoder, output, options.renderNode});
-    if (args.isEmpty())
-        return {false, false, encoder, u"Cannot map input audio/video or determine frame rate"_s};
+    if (args.isEmpty()) {
+        const auto kind =
+            !selectPrimaryStream(probe, StreamType::Video)   ? MediaFailure::NoVideoStream
+            : !selectPrimaryStream(probe, StreamType::Audio) ? MediaFailure::NoAudioStream
+                                                             : MediaFailure::EncodeFailed;
+        return {false, false, encoder,
+                MediaError{kind, u"Cannot map input audio/video or determine frame rate"_s}};
+    }
     const auto input = args.indexOf(u"-i"_s);
     args.insert(input, u"-protocol_whitelist"_s);
     args.insert(input + 1, u"file"_s);
     const auto result = encode(args, probe.inputPath, encoder, options);
     if (!result.ok)
         return result;
-    QString probeError;
+    std::optional<MediaError> probeError;
     const auto verified =
-        runProbe(output, &probeError, {options.cancel, options.runner}, u"validation"_s);
+        probeMedia(output, probeError, {options.cancel, options.runner}, u"validation"_s);
     if (cancelled(options))
-        return {false, true, encoder, u"Conversion cancelled"_s};
-    if (!probeError.isEmpty())
+        return {
+            false, true, encoder,
+            probeError.value_or(MediaError{MediaFailure::Cancelled, u"Conversion cancelled"_s})};
+    if (probeError)
         return {false, false, encoder, probeError};
     if (!isClassicVideoDerivative(verified))
-        return {false, false, encoder, u"Encoded file failed Classic compatibility checks"_s};
+        return {false, false, encoder,
+                MediaError{MediaFailure::OutputInvalid,
+                           u"Encoded file failed Classic compatibility checks"_s}};
     QString error;
     if (!renameNewFile(output, target.absoluteFilePath(), &error))
-        return {false, false, encoder, error};
+        return {false, false, encoder, MediaError{MediaFailure::Io, error}};
     return result;
 }
 
