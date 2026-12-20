@@ -17,7 +17,7 @@ void DeviceHandle::update(const QVariantMap &device, const QVariantMap &job) {
         return;
     m_device = device;
     m_job = job;
-    m_battery = IPut::Client::decodeDeviceBattery(device);
+    m_lcd = IPut::Client::deviceLcd(device, job);
     m_setupProgress.observe(m_device.value("SetupStep").toInt());
     emit changed();
 }

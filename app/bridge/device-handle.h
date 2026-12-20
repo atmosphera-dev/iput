@@ -27,9 +27,11 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(QString, shortStatus)
     IPUT_DEVICE_ROLE(QString, sidebarName)
     IPUT_DEVICE_ROLE(QString, sidebarStatus)
-    IPUT_DEVICE_ROLE(QString, batteryText)
     IPUT_DEVICE_ROLE(QString, batteryDetail)
-    IPUT_DEVICE_ROLE(QString, batteryIcon)
+    IPUT_DEVICE_ROLE(QString, lcdArtwork)
+    IPUT_DEVICE_ROLE(QString, lcdIcon)
+    IPUT_DEVICE_ROLE(QString, lcdText)
+    IPUT_DEVICE_ROLE(int, lcdCharge)
     IPUT_DEVICE_ROLE(QString, capacityText)
     IPUT_DEVICE_ROLE(QString, storageHeadline)
     IPUT_DEVICE_ROLE(QString, musicText)
@@ -130,9 +132,11 @@ public:
     IPUT_DEVICE_STRING(videoFraming, "VideoFraming")
     IPUT_DEVICE_STRING(recoveryAction, "RecoveryAction")
 #undef IPUT_DEVICE_STRING
-    QString batteryText() const { return m_battery.text; }
-    QString batteryDetail() const { return m_battery.detail; }
-    QString batteryIcon() const { return m_battery.icon; }
+    QString batteryDetail() const { return m_lcd.battery.detail; }
+    QString lcdArtwork() const { return m_lcd.artwork; }
+    QString lcdIcon() const { return m_lcd.icon; }
+    QString lcdText() const { return m_lcd.text; }
+    int lcdCharge() const { return m_lcd.battery.percent; }
     double capacityBytes() const { return m_device.value("CapacityBytes").toDouble(); }
     double musicBytes() const { return m_device.value("MusicBytes").toDouble(); }
     double videoBytes() const { return m_device.value("VideoBytes").toDouble(); }
@@ -181,7 +185,7 @@ private:
     const quint64 m_incarnation;
     IPut::Client::SettingsWriter m_settings;
     QVariantMap m_device, m_job;
-    IPut::Client::DeviceBattery m_battery;
+    IPut::Client::DeviceLcd m_lcd;
     IPut::Client::SetupProgress m_setupProgress;
     bool m_current = true;
 };

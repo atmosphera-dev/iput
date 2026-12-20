@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" width="2048" height="2048">
+  <style>
+    /* Programmatic theming in browsers/CSS engines: override any :root variable.
+       Shares exact variable names with ipod_top_semantic.svg and unplugged_semantic.svg,
+       plus screen-bevel and screen-icon for the LCD upload arrow.
+       Non-CSS SVG renderers read inline fill/stroke attributes directly.
+       Set bg variable to transparent (or remove #background) for transparent export. */
+    :root {
+      --bg:            transparent;
+      --bezel:         #EEEFF1;
+      --faceplate:     #EEEFF1;
+      --screen:        #BAC9B6;
+      --screen-bevel:  #9FAD9B;
+      --screen-stroke: #C9CCD1;
+      --screen-icon:   #202B3D;
+      --wheel:         #F9FAFA;
+      --center-button: #F9FAFA;
+      --stroke:        #C9CCD1;
+    }
+    #background        { fill: var(--bg, transparent); }
+    #ipod-bezel        { fill: var(--bezel, #EEEFF1); stroke: var(--stroke, #C9CCD1); }
+    #ipod-bevel-seam   { stroke: var(--stroke, #C9CCD1); }
+    #ipod-faceplate    { fill: var(--faceplate, #EEEFF1); stroke: var(--stroke, #C9CCD1); }
+    #ipod-outer-rail   { stroke: var(--stroke, #C9CCD1); }
+    #ipod-screen-bevel { fill: var(--screen-bevel, #9FAD9B); }
+    #ipod-screen       { fill: var(--screen, #BAC9B6); }
+    #ipod-screen-frame { stroke: var(--screen-stroke, #C9CCD1); }
+    #screen-arrow      { fill: var(--screen-icon, #202B3D); }
+    #click-wheel       { fill: var(--wheel, #F9FAFA); stroke: var(--stroke, #C9CCD1); }
+    #center-button     { fill: var(--center-button, #F9FAFA); stroke: var(--stroke, #C9CCD1); }
+  </style>
+
+  <!-- 1. Background (set bg variable to transparent or fill="none" for transparent export) -->
+  <rect id="background" x="0" y="0" width="2048" height="2048" fill="none" />
+
+  <!-- 2. Upper half of iPod (exact 0.00px join with ipod_bottom_unplugged.svg at y=2048) -->
+  <g id="ipod">
+    <!-- Outer curved metal chassis & subtle top bevel rim -->
+    <path id="ipod-bezel"
+          d="M 204.5 2068 L 204.5 274 A 190 190 0 0 1 394.5 84 L 1653.5 84 A 190 190 0 0 1 1843.5 274 L 1843.5 2068 Z"
+          fill="#EEEFF1" stroke="#C9CCD1" stroke-width="13" stroke-linejoin="round" />
+
+    <!-- Subtle top bevel seam -->
+    <path id="ipod-bevel-seam"
+          d="M 204.5 256 A 148 148 0 0 1 352.5 108 L 1695.5 108 A 148 148 0 0 1 1843.5 256"
+          fill="none" stroke="#C9CCD1" stroke-width="6" />
+
+    <!-- Main front faceplate -->
+    <path id="ipod-faceplate"
+          d="M 204.5 2068 L 204.5 274 A 148 148 0 0 1 352.5 126 L 1695.5 126 A 148 148 0 0 1 1843.5 274 L 1843.5 2068 Z"
+          fill="#EEEFF1" stroke="#C9CCD1" stroke-width="7" stroke-linejoin="round" />
+
+    <!-- Crisp 13px outer chassis outline -->
+    <path id="ipod-outer-rail"
+          d="M 204.5 2068 L 204.5 274 A 190 190 0 0 1 394.5 84 L 1653.5 84 A 190 190 0 0 1 1843.5 274 L 1843.5 2068"
+          fill="none" stroke="#C9CCD1" stroke-width="13" stroke-linejoin="round" />
+
+    <!-- Retro monochrome sage LCD screen with subtle top+left inner bevel & centered up-arrow -->
+    <g id="screen-group">
+      <!-- Base bevel fill (24px top+left inner inset shadow) -->
+      <rect id="ipod-screen-bevel"
+            x="377" y="287" width="1294" height="1020" rx="76" ry="76"
+            fill="#9FAD9B" />
+      <!-- Main sage screen interior: rx=76 matches outer frame BR arc exactly (zero poke-through at any scale) -->
+      <rect id="ipod-screen"
+            x="401" y="311" width="1270" height="996" rx="76" ry="76"
+            fill="#BAC9B6" />
+      <!-- Crisp outer screen stroke -->
+      <rect id="ipod-screen-frame"
+            x="377" y="287" width="1294" height="1020" rx="76" ry="76"
+            fill="none" stroke="#C9CCD1" stroke-width="8" />
+
+      <!-- Centered upward arrow icon (matched to ref.jpg: ~37.6% w x 60.4% h, aspect ~0.81, softly rounded corners) -->
+      <path id="screen-arrow"
+            d="M 1011 505
+               Q 1024 489 1037 505
+               L 1265 775
+               Q 1278 794 1254 794
+               L 1128 794
+               L 1128 1087
+               Q 1128 1105 1110 1105
+               L 938 1105
+               Q 920 1105 920 1087
+               L 920 794
+               L 794 794
+               Q 770 794 783 775
+               Z"
+            fill="#202B3D" />
+    </g>
+
+    <!-- Click Wheel ring (exact mirror of unplugged_semantic.svg: cx=1024, cy=2048, r=512) -->
+    <circle id="click-wheel"
+            cx="1024" cy="2048" r="512"
+            fill="#F9FAFA" stroke="#C9CCD1" stroke-width="8" />
+
+    <!-- Center Select Button (exact mirror of unplugged_semantic.svg: cx=1024, cy=2048, r=178.5) -->
+    <circle id="center-button"
+            cx="1024" cy="2048" r="178.5"
+            fill="#F9FAFA" stroke="#C9CCD1" stroke-width="8" />
+  </g>
+</svg>
