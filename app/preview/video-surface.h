@@ -7,7 +7,12 @@
 #include <QPointer>
 #include <QQuickPaintedItem>
 
+#include <memory>
+#include <mutex>
+
 namespace iput::preview {
+
+struct VideoSurfaceTestAccess;
 
 class VideoSurface : public QQuickPaintedItem {
     Q_OBJECT
@@ -24,9 +29,12 @@ signals:
     void playerChanged();
 
 private:
+    friend struct VideoSurfaceTestAccess;
     void refreshFrame();
+    void publishImage(QImage image);
     QPointer<PreviewPlayer> m_player;
-    QImage m_image;
+    mutable std::mutex m_imageMutex;
+    std::shared_ptr<const QImage> m_image;
 };
 
 } // namespace iput::preview

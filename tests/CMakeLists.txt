@@ -130,6 +130,17 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-preview-570-autoplay PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
+    add_executable(tst_video_surface_handoff tst_video_surface_handoff.cpp
+        ../app/preview/video-surface.cpp)
+    set_target_properties(tst_video_surface_handoff PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_video_surface_handoff PRIVATE
+        "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
+    target_link_libraries(tst_video_surface_handoff PRIVATE iput-app-test-bridge Qt6::Test)
+    iput_add_isolated_test(NAME iput-video-surface-handoff COMMAND
+        $<TARGET_FILE:tst_video_surface_handoff>)
+    set_tests_properties(iput-video-surface-handoff PROPERTIES TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/video-surface.cpp)
     set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
     target_include_directories(tst_preview_player PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
