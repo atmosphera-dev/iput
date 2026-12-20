@@ -33,6 +33,13 @@ enum class BackgroundPhase {
     Eject
 };
 
+struct CopyProgressSnapshot {
+    QString copying;
+    QSet<QString> added;
+    QMap<QString, QVariantMap> rows;
+    bool operator==(const CopyProgressSnapshot &) const = default;
+};
+
 struct Progress {
     QString current;
     uint done = 0, total = 0;
@@ -40,9 +47,7 @@ struct Progress {
     double fraction = -1;
     QVariantMap converting;
     double conversion = -1;
-    QString copyPath;
-    CopyEvent copyEvent = CopyEvent::Copying;
-    QVariantMap copyRow;
+    std::optional<CopyProgressSnapshot> copies;
     BackgroundPhase phase = BackgroundPhase::None;
     QString folderName;
     QVariantMap observedProperties;
@@ -50,6 +55,8 @@ struct Progress {
 };
 Progress backupJobProgress(const core::BackupProgress &backup);
 Progress stagingJobProgress(const core::ScanProgress &scan);
+void applyCopyProgress(Progress &progress, const QString &path, CopyEvent event, QVariantMap row,
+                       const QString &title);
 
 QVariantMap trackRow(const QString &id, const core::TrackTags &tags, quint64 bytes,
                      quint64 duration, const QString &artwork = {});

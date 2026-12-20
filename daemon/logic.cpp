@@ -15,6 +15,12 @@
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
 
+Result queuedDeviceAdmission(qsizetype queued) {
+    if (queued >= pendingJobsPerDevice)
+        return {u"Busy"_s, u"This iPod's job queue is full"_s};
+    return {};
+}
+
 QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch) {
     if (!patch.isObject())
         return patch;

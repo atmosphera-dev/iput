@@ -23,6 +23,7 @@ class DeviceQueueTest : public QObject {
 private slots:
     void initTestCase() { qDBusRegisterMetaType<Rows>(); }
     void keepsFilesUntilSyncFinishes();
+    void rejectsExcessQueuedJobsWithBusy();
     void ejectRejectedDuringSync();
     void syncAndEjectSharesSyncAdmission();
     void syncAndEjectEjectsOnlyAfterSuccessfulSync();
@@ -525,6 +526,37 @@ void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
             QVERIFY(device.m_busy);
         }
     }
+}
+
+void DeviceQueueTest::rejectsExcessQueuedJobsWithBusy() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto bus = QDBusConnection::sessionBus();
+    QObject jobs;
+    quint64 exported = 0;
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    callbacks.addJob = [&](const QString &kind, const QDBusObjectPath &device) {
+        return new JobObject(bus, ++exported, kind, device, [] {}, &jobs);
+    };
+    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+    QVERIFY(device.exportObject());
+    device.m_syncRunning = true;
+    for (qsizetype i = 0; i < pendingJobsPerDevice; ++i)
+        QVERIFY(device.Stage({u"track"_s}).path() != u"/"_s);
+    QCOMPARE(exported, quint64(pendingJobsPerDevice));
+
+    const auto name = u"admission-test-client"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+    const auto disconnect = qScopeGuard([name] { QDBusConnection::disconnectFromBus(name); });
+    auto call = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
+                                               u"org.iput.IPut1.Device1"_s, u"Stage"_s);
+    call.setArguments({QStringList{u"one-too-many"_s}});
+    QDBusPendingCallWatcher reply(client.asyncCall(call));
+    QTRY_VERIFY(reply.isFinished());
+    QCOMPARE(reply.error().name(), u"org.iput.IPut1.Error.Busy"_s);
+    QCOMPARE(exported, quint64(pendingJobsPerDevice));
 }
 
 void DeviceQueueTest::keepsFilesUntilSyncFinishes() {

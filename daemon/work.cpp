@@ -3,6 +3,7 @@
 #include "files/media_generation.h"
 #include "files/trash.h"
 #include "media-work-gate.h"
+#include "progress-mailbox.h"
 #include "presentation.h"
 #include "sync.h"
 #include "backup/backup.h"
@@ -1221,11 +1222,6 @@ struct SubmitMessage {
     Report report;
 };
 
-struct ProgressMessage {
-    Report report;
-    Progress progress;
-};
-
 struct DoneMessage {
     Done done;
     WorkResult result;
@@ -1284,17 +1280,9 @@ void Worker::submit(QObject *context, Work work, Done done,
                                  context, std::move(work), std::move(done), std::move(cancel),
                                  std::move(report)}}]() mutable {
             auto &message = payload.acquire();
-            const auto postProgress = [context = message.context,
-                                       report = message.report](const Progress &p) {
-                if (report)
-                    QMetaObject::invokeMethod(
-                        context,
-                        [progress =
-                             Handoff<ProgressMessage>{ProgressMessage{report, p}}]() mutable {
-                            auto &progressMessage = progress.acquire();
-                            progressMessage.report(progressMessage.progress);
-                        },
-                        Qt::QueuedConnection);
+            const auto mailbox = std::make_shared<ProgressMailbox>(std::move(message.report));
+            const auto postProgress = [context = message.context, mailbox](const Progress &p) {
+                postLatestProgress(context, mailbox, p);
             };
             Progress latest;
             const auto report = [&](const Progress &progress) {
@@ -1351,6 +1339,28 @@ bool librarySourcesChanged(const LibraryBrowseCache &cached, const LibrarySnapsh
             return true;
     }
     return false;
+}
+
+void applyCopyProgress(Progress &progress, const QString &path, CopyEvent event, QVariantMap row,
+                       const QString &title) {
+    if (!progress.copies)
+        progress.copies.emplace();
+    auto &copies = *progress.copies;
+    if (event == CopyEvent::Copying) {
+        copies.copying = path;
+    } else {
+        copies.copying.clear();
+        copies.added.insert(path);
+        ++progress.done;
+    }
+    if (progress.total)
+        progress.fraction = (2.0 + double(progress.done) / progress.total) / 7.0;
+    progress.current = title;
+    if (!row.isEmpty()) {
+        row.insert(u"itemsDone"_s, progress.done);
+        row.insert(u"itemsTotal"_s, progress.total);
+        copies.rows.insert(path, std::move(row));
+    }
 }
 
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
@@ -2981,19 +2991,9 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         report(progress);
     };
     ops.copyProgress = [&](const QString &path, CopyEvent event) {
-        if (event == CopyEvent::Added)
-            ++progress.done;
-        progress.fraction = (2.0 + double(progress.done) / progress.total) / 7.0;
-        auto row = progress;
-        row.current = inputs.value(path).tags.title;
-        row.copyPath = path;
-        row.copyEvent = event;
-        row.copyRow = progressRows.value(path);
-        if (!row.copyRow.isEmpty()) {
-            row.copyRow.insert(u"itemsDone"_s, progress.done);
-            row.copyRow.insert(u"itemsTotal"_s, progress.total);
-        }
-        report(row);
+        applyCopyProgress(progress, path, event, progressRows.value(path),
+                          inputs.value(path).tags.title);
+        report(progress);
     };
     const auto result =
         executeSync(db, bound, m_guid, planToExecute, snapshot, m_previous, inputs, ops);

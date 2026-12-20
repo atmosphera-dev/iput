@@ -372,10 +372,8 @@ void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
         },
         std::move(done), job ? job->cancel : std::make_shared<std::atomic_bool>(false),
         [this, job](const Progress &p) {
-            if (p.syncPublication) {
+            if (p.syncPublication)
                 publishActions();
-                return;
-            }
             if (job)
                 job->update(p);
             updateProgress(p);
@@ -389,17 +387,15 @@ void DeviceObject::updateProgress(const Progress &progress) {
     const bool conversionChanged = m_converting != progress.converting;
     m_converting = progress.converting;
     m_conversionProgress = progress.conversion;
-    if (!progress.copyPath.isEmpty()) {
-        if (progress.copyEvent == CopyEvent::Copying) {
-            m_copying = progress.copyPath;
-        } else {
-            m_copying.clear();
-            m_added.insert(progress.copyPath);
-        }
-        m_copyRows = withConvertingTrack(std::move(m_copyRows), progress.copyRow);
+    const bool copyChanged = progress.copies && (m_copying != progress.copies->copying ||
+                                                 m_added != progress.copies->added);
+    if (copyChanged) {
+        m_copying = progress.copies->copying;
+        m_added = progress.copies->added;
+        m_copyRows = progress.copies->rows.values();
     }
     publishDisplay();
-    if (conversionChanged || !progress.copyPath.isEmpty())
+    if (conversionChanged || copyChanged)
         emit StagingChanged();
     if (conversionChanged)
         emit LibraryTargetChanged();
@@ -565,6 +561,12 @@ QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QS
     const bool queued =
         queuesBehindSync(op) && (m_syncRunning || !m_queue.isEmpty() ||
                                  (m_job && (op == Operation::CleanUp || op == Operation::Edit)));
+    if (queued) {
+        if (const auto result = queuedDeviceAdmission(m_queue.size()); !result.ok()) {
+            sendError(result);
+            return noObject();
+        }
+    }
     if (!queued) {
         if (const auto result = available(op); !result.ok()) {
             sendError(result);

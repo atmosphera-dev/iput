@@ -22,6 +22,8 @@ struct Result {
     bool ok() const { return code.isEmpty(); }
 };
 
+inline constexpr qsizetype pendingJobsPerDevice = 8;
+Result queuedDeviceAdmission(qsizetype queued);
 QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch);
 bool revisionMatches(const QString &expected, const QString &actual);
 QVariantMap changedProperties(const QVariantMap &before, const QVariantMap &after);
