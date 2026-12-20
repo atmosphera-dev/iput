@@ -46,7 +46,7 @@ OverlayDialog {
 
     Shortcut {
         sequence: "Space"
-        enabled: dialog.opened
+        enabled: dialog.opened && !controls.volumeHandlesSpace
         onActivated: dialog.player.togglePlayPause()
     }
 
@@ -164,6 +164,7 @@ OverlayDialog {
                 anchors.fill: parent
                 spacing: Theme.gap
                 PreviewControls {
+                    id: controls
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     player: dialog.player
