@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/daemon-launch.sh"
+
 cli=$1
 fake=$2
 service=org.iput.IPut1
@@ -13,40 +15,21 @@ work=$(mktemp -d --tmpdir iput-cli.XXXXXXXX)
 music=$HOME/Music
 collision="$music/"$'CLI:\tfile\\q.mp3'
 escaped_collision="$music/"'CLI:\tfile\\q.mp3'
-daemon=
-stop_fake() {
-    if [[ -n $daemon ]]; then
-        kill "$daemon" 2>/dev/null || :
-        wait "$daemon" 2>/dev/null || :
-        daemon=
-    fi
-}
 cleanup() {
     local status=$?
     if ((status != 0)); then
         printf 'Last CLI stdout/stderr:\n' >&2
         cat "$work/out" "$work/err" >&2
     fi
-    stop_fake
+    test_daemon_stop || { if ((status == 0)); then status=1; fi; }
     rm -rf -- "$work"
+    exit "$status"
 }
 trap cleanup EXIT
 
 start_fake() {
-    stop_fake
-    "$fake" "$@" &
-    daemon=$!
-    for ((i = 0; i < 100; ++i)); do
-        if dbus-send --session --print-reply --dest=org.freedesktop.DBus \
-            /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner \
-            "string:$service" >/dev/null 2>&1; then
-            return
-        fi
-        kill -0 "$daemon" 2>/dev/null || break
-        sleep 0.05
-    done
-    printf 'fake-iputd did not acquire %s\n' "$service" >&2
-    exit 1
+    # The wizard failure case deliberately rejects the folders view.
+    test_daemon_start songs "$fake" "$@"
 }
 
 run() {
@@ -67,12 +50,12 @@ handle() {
     title="$1" awk -F '\t' '$2 == ENVIRON["title"] { print $1; exit }' "$work/out"
 }
 property() {
-    dbus-send --session --print-reply --dest="$service" "$1" \
+    dbus-send --session --print-reply --dest="$test_daemon_owner" "$1" \
         org.freedesktop.DBus.Properties.Get "string:$2" "string:$3"
 }
 device_property() { property "$device_path" "$service.Device1" "$1"; }
 job_count() {
-    dbus-send --session --print-reply --dest="$service" "$root" \
+    dbus-send --session --print-reply --dest="$test_daemon_owner" "$root" \
         org.freedesktop.DBus.ObjectManager.GetManagedObjects |
         awk -v prefix="$root/jobs/" '/dict entry\(/ { key = 1; next }
              key && /object path/ && index($0, prefix) { count++ }
@@ -420,10 +403,7 @@ device_property State | grep -F 'string "ready"'
 start_fake --state syncing
 run 1 eject "$online"
 expect 'Eject is unavailable while a sync is running' err
-for ((i = 0; i < 100; ++i)); do
-    device_property State | grep -Fq 'string "ready"' && break
-    sleep 0.05
-done
+test_daemon_wait_property "$device_path" "$service.Device1" State ready
 device_property State | grep -F 'string "ready"'
 property "$root/jobs/1" "$service.Job1" State | grep -F 'string "done"'
 device_property CanEject | grep -F 'boolean true'
@@ -435,9 +415,6 @@ start_fake --state syncing
 run 0 status --verbose
 expect 'Sync: stoppable'
 run 0 stop "$online"
-for ((i = 0; i < 100; ++i)); do
-    device_property State | grep -Fq 'string "ready"' && break
-    sleep 0.05
-done
+test_daemon_wait_property "$device_path" "$service.Device1" State ready
 property "$root/jobs/1" "$service.Job1" State | grep -F 'string "cancelled"'
 device_property CanStopSync | grep -F 'boolean false'
