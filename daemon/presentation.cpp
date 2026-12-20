@@ -2,6 +2,7 @@
 #include "presentation.h"
 #include "accent-colors.h"
 #include "device/battery.h"
+#include "first-sync.h"
 #include "media/cleanup.h"
 #include "work.h"
 
@@ -12,6 +13,7 @@
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLocale>
+#include <QMetaEnum>
 #include <QUrl>
 #include <algorithm>
 
@@ -127,6 +129,46 @@ QString formatDuration(qulonglong milliseconds) {
            QString::number(seconds / 60 % 60).rightJustified(2, u'0') + u':' + tail;
 }
 
+QString formatFirstSyncTime(quint64 seconds) {
+    const auto minutes = seconds / 60 + (seconds % 60 >= 30 ? 1 : 0);
+    if (!minutes)
+        return u"less than 1 min"_s;
+    if (minutes < 60)
+        return u"about %1 min"_s.arg(minutes);
+    if (minutes % 60 == 0)
+        return u"about %1 h"_s.arg(minutes / 60);
+    return u"about %1 h %2 min"_s.arg(minutes / 60).arg(minutes % 60);
+}
+
+QVariantMap presentFirstSync(const FirstSyncEstimate &estimate) {
+    const auto count = estimate.removesOrReplaces;
+    const auto warning =
+        count == 0 ? QString{}
+        : count == 1
+            ? u"Sync now replaces or removes 1 track on the iPod; it won't be in the backup."_s
+            : u"Sync now replaces or removes %1 tracks on the iPod; they won't be in the backup."_s
+                  .arg(count);
+    const auto backup = formatFirstSyncTime(estimate.backupSeconds);
+    const auto sync = formatFirstSyncTime(estimate.syncSeconds);
+    return {
+        {u"backupBytes"_s, estimate.backupBytes},
+        {u"backupSeconds"_s, estimate.backupSeconds},
+        {u"syncBytes"_s, estimate.syncBytes},
+        {u"syncSeconds"_s, estimate.syncSeconds},
+        {u"removesOrReplaces"_s, count},
+        {u"backupText"_s, u"Back up first (%1), then sync (%2)."_s.arg(backup, sync)},
+        {u"syncText"_s, u"Sync now (%1), then back up in the background (%2)."_s.arg(sync, backup)},
+        {u"warningText"_s, warning}};
+}
+
+QString firstSyncTitle(const QString &name) {
+    return u"First sync on %1"_s.arg(name);
+}
+
+QString deviceLcdState(const QString &state, bool backingUp) {
+    return backingUp ? u"backup"_s : state;
+}
+
 QString storageHeadline(qulonglong free, qulonglong capacity) {
     return capacity ? u"%1 free of %2"_s.arg(formatSize(free), formatSize(capacity)) : QString();
 }
@@ -138,7 +180,7 @@ QString batteryText(const core::BatteryReading &reading) {
 QString batteryDetail(const core::BatteryReading &reading) {
     const auto text = batteryText(reading);
     if (text.isEmpty())
-        return {};
+        return reading.state == core::BatteryState::Charging ? u"Charging"_s : QString();
     if (reading.state == core::BatteryState::Charging)
         return u"Charging (%1)"_s.arg(text);
     if (reading.state == core::BatteryState::Charged)
@@ -147,10 +189,10 @@ QString batteryDetail(const core::BatteryReading &reading) {
 }
 
 QString batteryIconName(const core::BatteryReading &reading) {
-    if (reading.percent < 0)
-        return {};
     if (reading.state == core::BatteryState::Charging)
         return u"battery-charging"_s;
+    if (reading.percent < 0)
+        return {};
     if (reading.percent >= 80)
         return u"battery-4"_s;
     if (reading.percent >= 55)
@@ -164,20 +206,18 @@ QString batteryIconName(const core::BatteryReading &reading) {
 
 QVariantMap batteryProperties(const core::BatteryReading &reading) {
     auto state = u"unknown"_s;
-    if (reading.percent >= 0) {
-        switch (reading.state) {
-        case core::BatteryState::Unknown:
-            break;
-        case core::BatteryState::Charging:
-            state = u"charging"_s;
-            break;
-        case core::BatteryState::Charged:
-            state = u"charged"_s;
-            break;
-        case core::BatteryState::Discharging:
-            state = u"discharging"_s;
-            break;
-        }
+    switch (reading.state) {
+    case core::BatteryState::Unknown:
+        break;
+    case core::BatteryState::Charging:
+        state = u"charging"_s;
+        break;
+    case core::BatteryState::Charged:
+        state = u"charged"_s;
+        break;
+    case core::BatteryState::Discharging:
+        state = u"discharging"_s;
+        break;
     }
     return {{u"BatteryPercent"_s, reading.percent},
             {u"BatteryState"_s, state},
@@ -228,25 +268,34 @@ QVariantMap appearanceLabels() {
 
 QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     using enum BackgroundPhase;
-    const auto items = [&progress](const QString &label) {
-        return progress.total ? u"%1 (%2 of %3)"_s.arg(label).arg(progress.done).arg(progress.total)
-                              : label;
+    const auto items = [&progress](const QString &label, bool appendCurrent = true) {
+        auto text = label;
+        if (progress.total)
+            text += u" (%1 of %2)"_s.arg(progress.done).arg(progress.total);
+        else if (progress.done)
+            text += u" (%1)"_s.arg(progress.done);
+        if (progress.totalBytes)
+            text +=
+                u" (%1 of %2)"_s.arg(formatSize(progress.bytes), formatSize(progress.totalBytes));
+        else if (progress.bytes)
+            text += u" (%1)"_s.arg(formatSize(progress.bytes));
+        if (appendCurrent && !progress.current.isEmpty())
+            text += u": "_s + progress.current;
+        return text;
     };
     const auto checking = [&](const QString &label) {
         auto text = label;
         if (!progress.current.isEmpty())
             text += u": "_s + progress.current;
-        return items(text) + (shortForm ? QString() : u"..."_s);
+        return items(text, false) + (shortForm ? QString() : u"..."_s);
     };
     switch (progress.phase) {
     case Mount:
         return shortForm ? u"Mounting iPod"_s : u"Mounting iPod..."_s;
     case ReadBackupSource:
     case CopyBackup: {
-        auto text = progress.phase == CopyBackup ? u"Backing up iPod"_s : u"Reading iPod files"_s;
-        if (progress.totalBytes)
-            text +=
-                u" (%1 of %2)"_s.arg(formatSize(progress.bytes), formatSize(progress.totalBytes));
+        const auto text =
+            items(progress.phase == CopyBackup ? u"Backing up iPod"_s : u"Reading iPod files"_s);
         return shortForm ? text : text + u" -- do not unplug"_s;
     }
     case VerifyBackup:
@@ -256,12 +305,9 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     case CheckDevice:
         return checking(u"Checking iPod tracks"_s);
     case PreparePlan:
-        return shortForm ? u"Preparing sync plan"_s : u"Preparing sync plan..."_s;
+        return items(u"Preparing sync plan"_s) + (shortForm ? QString() : u"..."_s);
     case ImportDevice:
-        return progress.total ? u"Importing %1 of %2: %3"_s.arg(progress.done + 1)
-                                    .arg(progress.total)
-                                    .arg(progress.current)
-                              : u"Importing device tracks"_s;
+        return items(u"Importing device tracks"_s);
     case ScanLibrary:
         return items(u"Scanning %1"_s.arg(progress.folderName)) +
                (shortForm ? QString() : u"..."_s);
@@ -270,11 +316,65 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     case WaitingMedia:
         return shortForm ? u"Waiting for media work"_s : u"Waiting for media work..."_s;
     case Eject:
-        return shortForm ? u"Ejecting iPod"_s : u"Ejecting iPod..."_s;
+        return items(u"Ejecting iPod"_s) + (shortForm ? QString() : u"..."_s);
+    case PowerOffDevice:
+        return items(u"Powering off iPod"_s);
+    case ReadDevice:
+        return items(u"Reading iPod database"_s);
+    case StageMedia:
+        return items(u"Staging media"_s);
+    case ConvertMedia:
+        return items(u"Converting media"_s);
+    case UpdateStaging:
+        return items(u"Updating staging"_s);
+    case PrepareSync:
+        return items(u"Preparing media for sync"_s);
+    case CopyDevice:
+        return items(u"Copying media to iPod"_s);
+    case EditDevice:
+        return items(u"Updating iPod tracks and playlists"_s);
+    case PublishDevice:
+        return items(u"Publishing iPod database"_s);
+    case VerifyDevice:
+        return items(u"Checking synced iPod"_s);
+    case CleanDevice:
+        return items(u"Cleaning up iPod files"_s);
+    case RecordSync:
+        return items(u"Recording sync results"_s);
+    case ListBackupFiles:
+        return items(u"Listing backup files"_s);
+    case InspectBackupSource:
+        return items(u"Checking files for backup"_s);
+    case FindBackupBase:
+        return items(u"Checking previous backups"_s);
+    case CompareBackupBase:
+        return items(u"Checking for unchanged backup files"_s);
+    case EstimateFirstSync:
+        return items(u"Estimating the first sync"_s);
+    case PublishBackup:
+        return items(u"Saving backup"_s);
+    case CheckRestore:
+        return items(u"Checking iPod for restore"_s);
+    case CopyRestore:
+        return items(u"Restoring iPod files"_s);
+    case CleanRestore:
+        return items(u"Removing files outside the backup"_s);
+    case FinishRestore:
+        return items(u"Finishing restore"_s);
+    case ListLibraryFiles:
+        return items(u"Listing library files"_s);
+    case IndexLibrary:
+        return items(u"Saving library index"_s);
     case None:
         return {};
     }
     return {};
+}
+
+QString backgroundPhaseKey(BackgroundPhase phase) {
+    return phase == BackgroundPhase::None
+               ? QString{}
+               : QString::fromLatin1(QMetaEnum::fromType<BackgroundPhase>().valueToKey(int(phase)));
 }
 
 QString unplugWarning(const QString &runningJobKind, const Progress &progress) {

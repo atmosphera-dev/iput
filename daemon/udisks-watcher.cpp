@@ -347,9 +347,12 @@ QString mountDevice(const Disk &disk, const Attachment &live, QString *error) {
     return path;
 }
 
-EjectResult ejectDevice(const Disk &disk, const Attachment &live) {
+EjectResult ejectDevice(const Disk &disk, const Attachment &live, const ReportEject &report) {
     const auto bus = QDBusConnection::systemBus();
+    uint done = 0;
     for (auto fs = disk.mounts.cbegin(); fs != disk.mounts.cend(); ++fs) {
+        if (report)
+            report(done++, uint(disk.mounts.size()), fs.key().section(u'/', -1), false);
         if (!attachmentPresent(disk, live) || !activeSeat(disk))
             return {{u"NotConnected"_s, u"Device or active seat changed before unmount"_s}, {}};
         const auto current = get(bus, disk.owner, fs.key(), filesystemInterface, u"MountPoints"_s);
@@ -382,6 +385,8 @@ EjectResult ejectDevice(const Disk &disk, const Attachment &live) {
     if (!attachmentPresent(disk, live) || !activeSeat(disk))
         return {{u"NotConnected"_s, u"Device or active seat changed before power off"_s},
                 EjectOutcome::Unmounted};
+    if (report)
+        report(0, 0, {}, true);
     const auto reply =
         call(bus, disk.owner, disk.drive, driveInterface, u"PowerOff"_s, {noPrompt}, 30000);
     return reply.type() == QDBusMessage::ReplyMessage
