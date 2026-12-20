@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.7] - 2026-12-19
+
+Version 0.1.6 was published on GitHub, but its source build failed tests with `TMPDIR` unset in a normal AUR build tree, so it was not published to the AUR.
+
+### Fixed
+
+- Tests no longer fail in deep build directories when `TMPDIR` is unset.
+
 ## [0.1.6] - 2026-12-19
 
 Version 0.1.5 was tagged, but its source build failed tests on systems with iPut already installed, so it was not published to the AUR.
