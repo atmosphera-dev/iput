@@ -7,14 +7,12 @@ import IPut.App
 T.Switch {
     id: control
     property color surface: Theme.previewBand
+    property url glyph
     readonly property string tooltip: text + (checked ? ": On" : ": Off")
 
-    implicitWidth: implicitContentWidth + leftPadding + rightPadding
-    implicitHeight: Math.max(Theme.buttonHeight,
-        Math.max(implicitContentHeight, implicitIndicatorHeight) + topPadding + bottomPadding)
+    implicitWidth: Theme.buttonHeight
+    implicitHeight: Theme.buttonHeight
     padding: Theme.tinyGap
-    leftPadding: Theme.buttonPadding
-    rightPadding: leftPadding
     spacing: Theme.smallGap
     hoverEnabled: true
     font.family: Theme.fontFamily
@@ -24,10 +22,12 @@ T.Switch {
 
     background: Rectangle {
         radius: Theme.buttonRadius
-        color: control.enabled ? Theme.clear : Theme.disabledSurface
-        border.width: control.visualFocus ? Theme.outlineWidth : Theme.ruleWidth
+        color: !control.enabled ? Theme.disabledSurface
+            : control.checked ? AccentColors.tint(control.palette.highlight, Theme.accentTintOpacity) : Theme.clear
+        border.width: control.visualFocus || control.checked ? Theme.outlineWidth : Theme.ruleWidth
         border.color: !control.enabled ? Theme.disabledLine : control.visualFocus
-            ? AccentColors.mark(control.palette.highlight, control.surface) : Theme.quietLine
+            ? AccentColors.mark(control.palette.highlight, control.surface)
+            : control.checked ? AccentColors.mark(control.palette.highlight, control.surface) : Theme.quietLine
         Rectangle {
             anchors.fill: parent
             radius: Theme.buttonRadius
@@ -37,49 +37,15 @@ T.Switch {
         }
     }
 
-    contentItem: Text {
-        leftPadding: control.mirrored ? track.width + control.spacing : 0
-        rightPadding: control.mirrored ? 0 : track.width + control.spacing
-        verticalAlignment: Text.AlignVCenter
-        text: control.text
-        textFormat: Text.PlainText
-        font: control.font
-        color: control.enabled ? Theme.ink : Theme.disabledInk
-    }
-
-    indicator: Rectangle {
-        id: track
-        objectName: "switchTrack"
-        implicitWidth: 2 * Theme.icon
-        implicitHeight: Theme.icon
-        x: control.mirrored ? control.leftPadding : control.width - width - control.rightPadding
-        y: control.topPadding + (control.availableHeight - height) / 2
-        radius: height / 2
-        color: !control.enabled ? Theme.disabledSurface
-            : control.checked ? control.palette.highlight : Theme.free
-        border.color: !control.enabled ? Theme.disabledLine
-            : control.checked ? AccentColors.line(control.palette.highlight) : Theme.ruleStrong
-        border.width: Theme.ruleWidth
-
-        Rectangle {
-            id: knob
-            objectName: "switchKnob"
-            readonly property int inset: Theme.hairGap
-            anchors.verticalCenter: track.verticalCenter
-            x: control.checked !== control.mirrored ? track.width - width - inset : inset
-            height: track.height - 2 * inset
-            width: height
-            radius: height / 2
-            color: !control.enabled ? Theme.disabledInk
-                : control.checked ? control.palette.highlightedText : Theme.muted
-            Impl.IconImage {
-                anchors.centerIn: knob
-                width: knob.width - 2 * Theme.hairGap
-                height: width
-                source: Theme.assets + "i-player-play.svg"
-                color: !control.enabled ? Theme.disabledSurface
-                    : control.checked ? control.palette.highlight : Theme.field
-            }
+    contentItem: Item {
+        Impl.IconImage {
+            objectName: "switchGlyph"
+            anchors.centerIn: parent
+            anchors.alignWhenCentered: false
+            width: Theme.icon
+            height: width
+            source: control.glyph
+            color: control.enabled ? Theme.ink : Theme.disabledInk
         }
     }
 

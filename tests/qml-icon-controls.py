@@ -15,8 +15,6 @@ CAPTIONS = {'Text', 'Label', 'BodyText', 'PlainText', 'LabelText'}
 # A shared control may retain text for a11y without painting it. These two
 # captions are menu/dialog choice content, not command labels.
 CUSTOM_CAPTIONS = {'ChoiceDelegate.qml', 'ColorPicker.qml'}
-# The video card's existing faces are replaced by the subsequent video item.
-STAGED_TRANSITION = {'AppSwitch.qml', 'VideoPreviewDialog.qml'}
 TOKENS = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'
                     r"'(?:\\.|[^'\\])*'|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|[{}:]")
 
@@ -37,9 +35,9 @@ def violations(source, filename):
             line = source.count('\n', 0, token.start()) + 1
             if (previous == 'text' and stack[-1] in CAPTIONS
                     and any(kind in CONTROLS for kind in stack[:-1])
-                    and filename not in CUSTOM_CAPTIONS | STAGED_TRANSITION | {'ActionButton.qml'}):
+                    and filename not in CUSTOM_CAPTIONS | {'ActionButton.qml'}):
                 yield line, 'painted text in a control; move its name to the tooltip and a11y'
-            if previous == 'display' and stack[-1] in CONTROLS and filename not in STAGED_TRANSITION:
+            if previous == 'display' and stack[-1] in CONTROLS:
                 value = TOKENS.search(source, token.end())
                 if value and not value.group().endswith('.IconOnly'):
                     yield line, 'a control display override must be IconOnly'

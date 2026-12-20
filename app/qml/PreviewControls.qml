@@ -96,6 +96,7 @@ RowLayout {
         Layout.minimumHeight: Theme.buttonHeight
         Layout.maximumHeight: Theme.buttonHeight
         text: "Autoplay"
+        glyph: Theme.assets + "i-infinity.svg"
         checked: controls.player.autoplay
         onToggled: controls.player.autoplay = checked
     }
