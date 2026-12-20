@@ -13,6 +13,8 @@ QtObject {
     readonly property color railRule: "#343A46" // --rail-rule
     readonly property color railEdge: "#2E333D" // .dark .rail
     readonly property color brandOrange: "#FF5000" // iPod cable artwork
+    readonly property color connectorDefault: "#FA5000" // supplied unplugged SVG
+    readonly property color lcdInk: "#202B3D" // supplied lit LCD artwork
     readonly property color appSelected: "#2C313B" // .src.app.sel
     readonly property color deviceSelected: "#2A3B4A" // --acc-rail
     readonly property color canvas: dark ? "#0D0E12" : "#E8ECEF" // --canvas
@@ -104,8 +106,9 @@ QtObject {
     readonly property int legendGap: 21 // .legend
     readonly property int toolWidth: 132 // .band
     readonly property int diagramHeight: 226 // .diagram
-    readonly property int headerArtworkWidth: 84
     readonly property int headerArtworkHeight: 104
+    readonly property int headerDeviceSize: 200
+    readonly property int lcdRotationDuration: 1800
     readonly property int footerBodyHeight: 34
     readonly property int previewHeight: 262 // .preview .diagram
     readonly property int diagramWidthUnits: 140 // #dia-plugged viewBox

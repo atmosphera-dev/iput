@@ -6,6 +6,7 @@ set(CMAKE_AUTOMOC ON)
 qt_add_executable(iput-app main.cpp)
 set(qml_files
     qml/Main.qml qml/Sidebar.qml qml/DeviceView.qml qml/IpodDrawing.qml
+    qml/DeviceHeaderArt.qml qml/LcdContent.qml
     qml/ItemList.qml qml/ListFooterBar.qml qml/ItemRow.qml qml/LibraryView.qml qml/SettingsView.qml
     qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml qml/BrowserListView.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/DevicePicker.qml
@@ -37,11 +38,12 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
             bridge/browser-model.h bridge/browser-model.cpp bridge/draft-bridge.h bridge/draft-bridge.cpp
             bridge/chooser-bridge.h bridge/chooser-bridge.cpp bridge/settings-bridge.h bridge/settings-bridge.cpp
             bridge/accent-bridge.h bridge/accent-bridge.cpp
+            bridge/device-artwork.h bridge/device-artwork.cpp
             bridge/preview-player.h bridge/preview-player.cpp
             preview/video-surface.h preview/video-surface.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES ${artwork} assets/header-ipod-1x.png assets/header-ipod-2x.png
+     FILES ${artwork}
      assets/null-state-ipod-1x.png assets/null-state-ipod-2x.png
      assets/wordmark.png assets/wordmark@2x.png data/eoe-colors.json)
 target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/bridge" "${CMAKE_CURRENT_SOURCE_DIR}/preview" "${CMAKE_CURRENT_BINARY_DIR}")

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" width="2048" height="2048">
+  <style>
+    /* Programmatic theming in browsers/CSS engines: override :root variables.
+       Shares the exact variable names of unplugged_semantic.svg (plus screen colors).
+       Non-CSS SVG renderers read inline fill/stroke attributes directly.
+       Set bg to transparent (or remove #background) for transparent export. */
+    :root {
+      --bg:            transparent;
+      --bezel:         #EEEFF1;
+      --faceplate:     #EEEFF1;
+      --screen:        #DCE4EA;
+      --screen-stroke: #C9CCD1;
+      --wheel:         #F9FAFA;
+      --center-button: #F9FAFA;
+      --stroke:        #C9CCD1;
+    }
+    #background      { fill: var(--bg, transparent); }
+    #ipod-bezel      { fill: var(--bezel, #EEEFF1); stroke: var(--stroke, #C9CCD1); }
+    #ipod-bevel-seam { stroke: var(--stroke, #C9CCD1); }
+    #ipod-faceplate  { fill: var(--faceplate, #EEEFF1); stroke: var(--stroke, #C9CCD1); }
+    #ipod-outer-rail { stroke: var(--stroke, #C9CCD1); }
+    #ipod-screen     { fill: var(--screen, #DCE4EA); stroke: var(--screen-stroke, #C9CCD1); }
+    #click-wheel     { fill: var(--wheel, #F9FAFA); stroke: var(--stroke, #C9CCD1); }
+    #center-button   { fill: var(--center-button, #F9FAFA); stroke: var(--stroke, #C9CCD1); }
+  </style>
+
+  <!-- 1. Background (set bg variable to transparent or fill="none" for transparent export) -->
+  <rect id="background" x="0" y="0" width="2048" height="2048" fill="none" />
+
+  <!-- 2. Upper half of iPod (extends past y=2048 so bottom edge has zero closing stroke line) -->
+  <g id="ipod">
+    <!-- Outer curved metal chassis & subtle top bevel rim (x=204.5..1843.5, top y=84, R=190) -->
+    <path id="ipod-bezel"
+          d="M 204.5 2068 L 204.5 274 A 190 190 0 0 1 394.5 84 L 1653.5 84 A 190 190 0 0 1 1843.5 274 L 1843.5 2068 Z"
+          fill="#EEEFF1" stroke="#C9CCD1" stroke-width="13" stroke-linejoin="round" />
+
+    <!-- Subtle top bevel seam (slight 2.5D top-edge depth echoing unplugged_semantic.svg) -->
+    <path id="ipod-bevel-seam"
+          d="M 204.5 256 A 148 148 0 0 1 352.5 108 L 1695.5 108 A 148 148 0 0 1 1843.5 256"
+          fill="none" stroke="#C9CCD1" stroke-width="6" />
+
+    <!-- Main front faceplate (recolorable via faceplate variable) -->
+    <path id="ipod-faceplate"
+          d="M 204.5 2068 L 204.5 274 A 148 148 0 0 1 352.5 126 L 1695.5 126 A 148 148 0 0 1 1843.5 274 L 1843.5 2068 Z"
+          fill="#EEEFF1" stroke="#C9CCD1" stroke-width="7" stroke-linejoin="round" />
+
+    <!-- Crisp 13px outer chassis outline -->
+    <path id="ipod-outer-rail"
+          d="M 204.5 2068 L 204.5 274 A 190 190 0 0 1 394.5 84 L 1653.5 84 A 190 190 0 0 1 1843.5 274 L 1843.5 2068"
+          fill="none" stroke="#C9CCD1" stroke-width="13" stroke-linejoin="round" />
+
+    <!-- Rounded-rectangle LCD screen (79% body width, 1.27 aspect, centered) -->
+    <rect id="ipod-screen"
+          x="377" y="287" width="1294" height="1020" rx="76" ry="76"
+          fill="#DCE4EA" stroke="#C9CCD1" stroke-width="8" />
+
+    <!-- Click Wheel ring (exact mirror of unplugged_semantic.svg: cx=1024, cy=2048, r=512) -->
+    <circle id="click-wheel"
+            cx="1024" cy="2048" r="512"
+            fill="#F9FAFA" stroke="#C9CCD1" stroke-width="8" />
+
+    <!-- Center Select Button (exact mirror of unplugged_semantic.svg: cx=1024, cy=2048, r=178.5) -->
+    <circle id="center-button"
+            cx="1024" cy="2048" r="178.5"
+            fill="#F9FAFA" stroke="#C9CCD1" stroke-width="8" />
+  </g>
+</svg>

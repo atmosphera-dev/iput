@@ -39,40 +39,15 @@ ColumnLayout {
                 Layout.leftMargin: Theme.contentInset
                 Layout.rightMargin: Theme.contentInset
                 spacing: Theme.bandGap
-                Image {
-                    id: artwork
+                DeviceHeaderArt {
                     visible: screen.device !== null
-                    Layout.alignment: Qt.AlignTop
-                    Layout.preferredWidth: Theme.headerArtworkWidth
-                    Layout.preferredHeight: Theme.headerArtworkHeight
-                    source: Theme.assets + (Screen.devicePixelRatio >= 1.5 ? "header-ipod-2x.png" : "header-ipod-1x.png")
-                    fillMode: Image.PreserveAspectFit
-                    mipmap: false
-                    smooth: true
-
-                    readonly property string statusText: screen.device?.statusText ?? ""
-                    activeFocusOnTab: statusText !== ""
-                    Accessible.role: Accessible.Graphic
-                    Accessible.description: statusText
-                    Accessible.ignored: statusText === ""
-                    HoverHandler { id: artworkHover; enabled: artwork.statusText !== "" }
-                    AppToolTip {
-                        visible: artwork.visible && text !== "" && (artworkHover.hovered || artwork.activeFocus)
-                        text: artwork.statusText
-                    }
-
-                    Rectangle {
-                        anchors.fill: parent
-                        visible: artwork.activeFocus
-                        color: Theme.clear
-                        border.color: AccentColors.mark(artwork.palette.highlight, Theme.canvas)
-                        border.width: Theme.outlineWidth
-                        radius: Theme.buttonRadius
-                    }
+                    Layout.alignment: Qt.AlignVCenter
+                    device: screen.device
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.tinyGap
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: Theme.gap
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.gap
@@ -90,36 +65,9 @@ ColumnLayout {
                             font.letterSpacing: Theme.titleTracking
                             font.bold: true
                         }
-                        RowLayout {
-                            id: batteryBadge
-                            visible: screen.device !== null && screen.device.batteryText !== ""
-                            Layout.alignment: Qt.AlignVCenter
-                            spacing: Theme.tinyGap
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: screen.device?.batteryDetail ?? ""
-                            Accessible.ignored: !visible
-                            HoverHandler { id: batteryHover }
-                            AppToolTip {
-                                visible: batteryBadge.visible && batteryHover.hovered
-                                text: screen.device?.batteryDetail ?? ""
-                            }
-
-                            Impl.IconImage {
-                                Layout.preferredWidth: Theme.tabIcon
-                                Layout.preferredHeight: Theme.tabIcon
-                                Layout.alignment: Qt.AlignVCenter
-                                source: screen.device?.batteryIcon ? Theme.assets + "i-" + screen.device.batteryIcon + ".svg" : ""
-                                color: Theme.muted
-                                Accessible.ignored: true
-                            }
-                            Text {
-                                Layout.alignment: Qt.AlignVCenter
-                                text: screen.device?.batteryText ?? ""
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.smallSize
-                                Accessible.ignored: true
-                            }
+                        ProgressLine {
+                            Layout.preferredWidth: Theme.statusProgressWidth
+                            fraction: screen.device?.syncProgress ?? -1
                         }
                         Item { Layout.fillWidth: true; Layout.preferredWidth: Theme.zero }
                     }

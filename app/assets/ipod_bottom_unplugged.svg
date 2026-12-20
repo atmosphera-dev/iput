@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" width="2048" height="2048">
+  <style>
+    /* Programmatic theming in browsers/CSS engines: override any :root variable.
+       Non-CSS SVG renderers (MuPDF, Qt, Android, librsvg) read the inline fill/stroke
+       attributes directly — or recolor programmatically by element id:
+         background, ipod-bezel, ipod-faceplate, click-wheel, center-button,
+         dock-port-outer, dock-port-inner, arrow, connector.
+       Set --bg: transparent;
+      --bezel:         #EEEFF1;
+      --faceplate:     #EEEFF1;
+      --wheel:         #F9FAFA;
+      --center-button: #F9FAFA;
+      --stroke:        #C9CCD1;
+      --dock-bg:       #EEEFF2;
+      --dock-inner:    #C9CCD1;
+      --accent:        #FA5000;
+    }
+    #background      { fill: var(--bg, transparent); }
+    #ipod-bezel      { fill: var(--bezel, #EEEFF1); stroke: var(--stroke, #C9CCD1); }
+    #ipod-bevel-seam { stroke: var(--stroke, #C9CCD1); }
+    #ipod-faceplate  { fill: var(--faceplate, #EEEFF1); stroke: var(--stroke, #C9CCD1); }
+    #ipod-outer-rail { stroke: var(--stroke, #C9CCD1); }
+    #click-wheel     { fill: var(--wheel, #F9FAFA); stroke: var(--stroke, #C9CCD1); }
+    #center-button   { fill: var(--center-button, #F9FAFA); stroke: var(--stroke, #C9CCD1); }
+    #dock-port-outer { fill: var(--dock-bg, #EEEFF2); stroke: var(--stroke, #C9CCD1); }
+    #dock-port-inner { fill: var(--dock-inner, #C9CCD1); }
+    #arrow           { stroke: var(--accent, #FA5000); }
+    #connector       { fill: var(--accent, #FA5000); }
+  </style>
+
+  <!-- 1. Background (set bg variable: transparent or fill="none" for transparent background) -->
+  <rect id="background" x="0" y="0" width="2048" height="2048" fill="none" />
+
+  <!-- 2. iPod (starts at y=-20 above viewBox so y=0 has ZERO closing stroke line) -->
+  <g id="ipod">
+    <!-- Outer curved metal chassis & bottom bezel band (x=204.5..1843.5, bottom y=894.5, R=190) -->
+    <path id="ipod-bezel"
+          d="M 204.5 -20 L 204.5 704.5 A 190 190 0 0 0 394.5 894.5 L 1653.5 894.5 A 190 190 0 0 0 1843.5 704.5 L 1843.5 -20 Z"
+          fill="#EEEFF1" stroke="#C9CCD1" stroke-width="13" stroke-linejoin="round" />
+
+    <!-- Middle bevel seam (outer line of double contour, bottom y=810.5, R=142) -->
+    <path id="ipod-bevel-seam"
+          d="M 204.5 668.5 A 142 142 0 0 0 346.5 810.5 L 1701.5 810.5 A 142 142 0 0 0 1843.5 668.5"
+          fill="none" stroke="#C9CCD1" stroke-width="8" />
+
+    <!-- Main front faceplate (stops cleanly at y=791.5 inner contour — zero spill into dock-port band) -->
+    <path id="ipod-faceplate"
+          d="M 204.5 -20 L 204.5 665.5 A 126 126 0 0 0 330.5 791.5 L 1717.5 791.5 A 126 126 0 0 0 1843.5 665.5 L 1843.5 -20 Z"
+          fill="#EEEFF1" stroke="#C9CCD1" stroke-width="8" stroke-linejoin="round" />
+
+    <!-- Crisp 13px outer chassis side & bottom outline -->
+    <path id="ipod-outer-rail"
+          d="M 204.5 -20 L 204.5 704.5 A 190 190 0 0 0 394.5 894.5 L 1653.5 894.5 A 190 190 0 0 0 1843.5 704.5 L 1843.5 -20"
+          fill="none" stroke="#C9CCD1" stroke-width="13" stroke-linejoin="round" />
+
+    <!-- Click Wheel ring (true circle centered at (1024, 0), r=512 — zero y=0 chord stroke) -->
+    <circle id="click-wheel"
+            cx="1024" cy="0" r="512"
+            fill="#F9FAFA" stroke="#C9CCD1" stroke-width="8" />
+
+    <!-- Center Select Button (true circle centered at (1024, 0), r=178.5 — zero y=0 chord stroke) -->
+    <circle id="center-button"
+            cx="1024" cy="0" r="178.5"
+            fill="#F9FAFA" stroke="#C9CCD1" stroke-width="8" />
+
+    <!-- 30-Pin Dock Port (centered in the bottom bezel band) -->
+    <g id="dock-port">
+      <rect id="dock-port-outer"
+            x="725" y="836" width="598" height="37" rx="18.5" ry="18.5"
+            fill="#EEEFF2" stroke="#C9CCD1" stroke-width="7" />
+      <rect id="dock-port-inner"
+            x="745" y="839.5" width="558" height="21" rx="8" ry="8"
+            fill="#C9CCD1" />
+    </g>
+  </g>
+
+  <!-- 3. Upward Insertion Arrow -->
+  <g id="arrow" fill="none" stroke="#FA5000" stroke-width="33" stroke-linecap="round" stroke-linejoin="round">
+    <path id="arrow-head" d="M 957 1264 L 1024 1197 L 1091 1264" />
+    <line id="arrow-shaft" x1="1024" y1="1202" x2="1024" y2="1345" />
+  </g>
+
+  <!-- 4. 30-Pin Dock Connector + Cable (pure paths — true transparent U-notches, zero <mask>) -->
+  <g id="connector" fill="#FA5000">
+    <!-- Insert tongue: center block + left/right locking clips with side nubs -->
+    <g id="connector-tongue">
+      <rect id="connector-tongue-center" x="874" y="1528" width="300" height="89" rx="6" ry="6" />
+      <path id="connector-clip-left"
+            d="M 844 1528 L 865 1528 L 865 1617 L 844 1617 Q 840 1617 840 1613 L 840 1578 L 830 1568 Q 828 1564 830 1560 L 840 1550 L 840 1532 Q 840 1528 844 1528 Z" />
+      <path id="connector-clip-right"
+            d="M 1204 1528 L 1183 1528 L 1183 1617 L 1204 1617 Q 1208 1617 1208 1613 L 1208 1578 L 1218 1568 Q 1220 1564 1218 1560 L 1208 1550 L 1208 1532 Q 1208 1528 1204 1528 Z" />
+    </g>
+
+    <!-- Main 30-pin plug body with true geometric side release-button grooves -->
+    <g id="connector-body">
+      <path id="connector-body-main"
+            d="M 820.5 1626 L 1227.5 1626 A 14 14 0 0 1 1241.5 1640 L 1241.5 1672 L 1232 1672 Q 1218.5 1672 1218.5 1690 L 1218.5 1778 Q 1218.5 1796 1232 1796 L 1241.5 1796 L 1241.5 1828 A 14 14 0 0 1 1227.5 1842 L 820.5 1842 A 14 14 0 0 1 806.5 1828 L 806.5 1796 L 816 1796 Q 829.5 1796 829.5 1778 L 829.5 1690 Q 829.5 1672 816 1672 L 806.5 1672 L 806.5 1640 A 14 14 0 0 1 820.5 1626 Z" />
+      <path id="connector-btn-left"
+            d="M 806.5 1681 L 814 1681 Q 820.5 1681 820.5 1690 L 820.5 1778 Q 820.5 1787 814 1787 L 806.5 1787 Z" />
+      <path id="connector-btn-right"
+            d="M 1241.5 1681 L 1234 1681 Q 1227.5 1681 1227.5 1690 L 1227.5 1778 Q 1227.5 1787 1234 1787 L 1241.5 1787 Z" />
+    </g>
+
+    <!-- Strain relief collar -->
+    <rect id="connector-strain-relief" x="979" y="1851" width="90" height="89" rx="6" ry="6" />
+
+    <!-- Cable bleeding cleanly off bottom edge (extends to y=2068 so y=2048 has zero rounded cap) -->
+    <rect id="connector-cable" x="994" y="1949" width="60" height="119" rx="4" ry="4" />
+  </g>
+</svg>
