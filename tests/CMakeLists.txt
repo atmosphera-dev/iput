@@ -112,6 +112,10 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME check-preview-no-detach COMMAND
         "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach.cmake")
+    add_test(NAME check-preview-no-detach-self-test COMMAND "${CMAKE_COMMAND}"
+        "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/no-detach-fixtures"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach.cmake"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach-test.cmake")
 
     add_executable(tst_scaled_frame_bounds tst_scaled_frame_bounds.cpp)
     set_target_properties(tst_scaled_frame_bounds PROPERTIES AUTOMOC ON)
