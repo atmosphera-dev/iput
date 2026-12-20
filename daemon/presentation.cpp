@@ -247,6 +247,10 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
         return items(u"Verifying backup"_s) + (shortForm ? QString() : u"..."_s);
     case ScanStaging:
         return items(u"Checking staging files"_s) + (shortForm ? QString() : u"..."_s);
+    case CheckDevice:
+        return items(u"Checking iPod tracks"_s) + (shortForm ? QString() : u"..."_s);
+    case PreparePlan:
+        return shortForm ? u"Preparing sync plan"_s : u"Preparing sync plan..."_s;
     case ImportDevice:
         return progress.total ? u"Importing %1 of %2: %3"_s.arg(progress.done + 1)
                                     .arg(progress.total)

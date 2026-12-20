@@ -20,6 +20,9 @@ struct StagingItem {
     bool uncertain = false;   // Observed but not readable; not evidence of removal.
     QString admissionReason;
     Container container = Container::Unknown;
+    ProbeResult probe;
+
+    bool operator==(const StagingItem &) const = default;
 };
 
 struct LastSyncEntry {

@@ -16,6 +16,8 @@
 #include <QtTest>
 
 #include <limits>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace iput::core;
@@ -459,6 +461,82 @@ private slots:
         QCOMPARE(progress[0].currentItem, u"a.mp3"_s);
         QCOMPARE(progress[1].currentItem, u"b.mp3"_s);
         QVERIFY(progress.last().currentItem.isEmpty());
+    }
+
+    void scanReusesFileInspection_data() {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("unchanged") << u"unchanged"_s;
+        QTest::newRow("new mtime and same size") << u"edit"_s;
+        QTest::newRow("same mtime but new ctime") << u"ctime"_s;
+        QTest::newRow("new inode") << u"replace"_s;
+        QTest::newRow("restart") << u"restart"_s;
+    }
+
+    void scanReusesFileInspection() {
+        QFETCH(QString, change);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkdir(u"Music"_s));
+        const auto a = u"Music/a.mp3"_s, b = u"Music/b.mp3"_s;
+        const auto path = dir.filePath(a);
+        QVERIFY(writeFile(path, "first"));
+        QVERIFY(writeFile(dir.filePath(b), "other"));
+        QStringList hashed, probed, tagged;
+        const StagingMedia media{
+            .readers = {[&](const QString &file) {
+                            probed.append(file);
+                            return fakeProbe(file);
+                        },
+                        [&](const QString &file, Container container) {
+                            tagged.append(file);
+                            return fakeTags(file, container);
+                        }},
+            .fingerprint = [&](int fd, qint64 size, const FingerprintProgress &report) {
+                hashed.append(QFile::symLinkTarget(u"/proc/self/fd/%1"_s.arg(fd)));
+                return scanFingerprint(fd, size, report);
+            }};
+        auto stage = std::make_unique<StagingFolder>(dir.path(), media);
+        QVERIFY(stage->initialize(device));
+        // This is also the pre-cache state layout: only the last-sync record is present.
+        QVERIFY(stage->writeLastSync({{a, {9, sha256File(path)}}}));
+        const auto first = stage->scan();
+        QVERIFY(first && first->size() == 2);
+        QCOMPARE(first->value(a).fingerprint, sha256File(path));
+        QCOMPARE(first->value(a).durationMs, 1000);
+        QCOMPARE(probed, (QStringList{path, dir.filePath(b)}));
+        QCOMPARE(hashed, probed);
+        QCOMPARE(tagged, probed);
+        hashed.clear();
+        probed.clear();
+        tagged.clear();
+
+        const bool changed = change == u"edit" || change == u"ctime" || change == u"replace";
+        if (change == u"restart") {
+            stage.reset();
+            stage = std::make_unique<StagingFolder>(dir.path(), media);
+        } else if (change == u"replace") {
+            QVERIFY(QFile::rename(path, dir.filePath(u"old"_s)));
+            QVERIFY(writeFile(path, "after"));
+        } else if (changed) {
+            const auto native = QFile::encodeName(path);
+            struct stat old{};
+            QVERIFY(::stat(native.constData(), &old) == 0);
+            QVERIFY(writeFile(path, "after"));
+            const timespec times[] = {
+                old.st_atim,
+                {old.st_mtim.tv_sec + (change == u"edit" ? 1 : 0), old.st_mtim.tv_nsec}};
+            QVERIFY(::utimensat(AT_FDCWD, native.constData(), times, 0) == 0);
+        }
+        const auto second = stage->scan();
+        QVERIFY(second && second->size() == 2);
+        QCOMPARE(probed, changed ? QStringList{path} : QStringList{});
+        QCOMPARE(hashed, probed);
+        QCOMPARE(tagged, probed);
+        if (!changed)
+            QCOMPARE(*second, *first);
+        QCOMPARE(second->value(a).fingerprint, sha256File(path));
+        QCOMPARE(second->value(b).fingerprint, first->value(b).fingerprint);
+        QCOMPARE(stage->readLastSync()->value(a).fingerprint, first->value(a).fingerprint);
     }
 
     void uncertainMediaPathsDoNotAuthorizeRemovals_data() {

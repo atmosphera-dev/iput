@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "staging/staging_folder.h"
+#include "files/media_generation.h"
 #include "files/trash.h"
+#include "io/one-pass-io.h"
 #include "library/local_scan.h"
 #include "library/sqlite_store.h"
 #include "media/artwork.h"
@@ -16,7 +18,9 @@
 #include "staging/media_kind.h"
 #include "staging/staging_path.h"
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -107,6 +111,72 @@ QString existingItem(const QString &root, const QString &relative, QString *erro
 QString statePath(const QString &root) {
     return QDir(root).filePath(u".iput/state.db"_s);
 }
+
+// This cache is rebuildable; the authoritative last-sync record is separate.
+// Bump the table version when inspection rules or payloads change.
+class MediaScanCache {
+public:
+    MediaScanCache(const QString &root, QString scope) : m_db(statePath(root)), m_scope(scope) {
+        if (m_db.exec("CREATE TABLE IF NOT EXISTS media_scan_v1 ("
+                      "scope TEXT NOT NULL, path TEXT NOT NULL, generation TEXT NOT NULL, "
+                      "fingerprint BLOB NOT NULL, inspection BLOB, PRIMARY KEY(scope,path))")) {
+            m_read = m_db.prepare("SELECT fingerprint, inspection FROM media_scan_v1 "
+                                  "WHERE scope=? AND path=? AND generation=?");
+        }
+    }
+
+    struct Record {
+        QByteArray fingerprint, inspection;
+    };
+
+    Record lookup(const QString &path, const FileGeneration &identity) const {
+        auto *stmt = m_read.get();
+        if (!stmt)
+            return {};
+        const auto reset = qScopeGuard([stmt] { sqlite3_reset(stmt); });
+        if (!bindFile(stmt, path, identity.key()) || sqlite3_step(stmt) != SQLITE_ROW)
+            return {};
+        auto hash = SqliteStore::blob(stmt, 0);
+        if (hash.size() != 32)
+            return {};
+        return {std::move(hash), SqliteStore::blob(stmt, 1)};
+    }
+
+    void remember(const QString &path, const FileGeneration &identity, Record record) {
+        if (m_read && record.fingerprint.size() == 32)
+            m_pending.append({path, identity.key(), std::move(record)});
+    }
+
+    void save() const {
+        if (m_pending.isEmpty() || !m_db.exec("BEGIN IMMEDIATE"))
+            return;
+        auto stmt = m_db.prepare("INSERT OR REPLACE INTO media_scan_v1 VALUES(?,?,?,?,?)");
+        for (const auto &[path, generation, item] : m_pending) {
+            if (!stmt || !bindFile(stmt.get(), path, generation) ||
+                !SqliteStore::bind(stmt.get(), 4, item.fingerprint) ||
+                !SqliteStore::bind(stmt.get(), 5, item.inspection) ||
+                sqlite3_step(stmt.get()) != SQLITE_DONE)
+                return; // Closing the database rolls back a partial update.
+            sqlite3_reset(stmt.get());
+        }
+        m_db.exec("COMMIT");
+    }
+
+private:
+    bool bindFile(sqlite3_stmt *stmt, const QString &path, const QString &generation) const {
+        return SqliteStore::bind(stmt, 1, m_scope) && SqliteStore::bind(stmt, 2, path) &&
+               SqliteStore::bind(stmt, 3, generation);
+    }
+
+    const SqliteStore m_db;
+    const QString m_scope;
+    SqliteStore::Statement m_read{nullptr, sqlite3_finalize};
+    struct Entry {
+        QString path, generation;
+        Record record;
+    };
+    QList<Entry> m_pending;
+};
 
 QString devicePath(const QString &root) {
     return QDir(root).filePath(u".iput/device.json"_s);
@@ -840,6 +910,17 @@ stagingScanEntries(const QDir &dir, quint64 rootDevice, const LastSyncRecord &re
 
 } // namespace
 
+QByteArray scanFingerprint(int fd, qint64 size, const FingerprintProgress &report) {
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qint64 done = 0;
+    const bool ok = streamRange(fd, 0, size, [&](QByteArrayView chunk) {
+        hash.addData(chunk);
+        done += chunk.size();
+        return !report || report(done);
+    });
+    return ok ? hash.result() : QByteArray{};
+}
+
 std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportScan &report,
                                                    ItemOutcomes *outcomes,
                                                    StagingCoverage *coverage,
@@ -865,6 +946,12 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     const auto entries =
         stagingScanEntries(QDir(m_root), *rootDevice, *record, *mounts, observed,
                            m_media.filesystemDevice ? m_media.filesystemDevice : filesystemDevice);
+    MediaScanCache cache(m_root, u"staging"_s);
+    const auto tool = QStandardPaths::findExecutable(u"ffprobe"_s);
+    const auto toolFile = FileGeneration::read(tool);
+    const auto toolKey = m_media.readers.probe ? u"injected reader"_s
+                         : toolFile            ? tool + u':' + toolFile->key()
+                                               : QString{};
     StagingSnapshot result;
     ScanProgress progress{0, quint32(entries.size()), {}};
     for (const auto &[file, relative, kind] : entries) {
@@ -874,41 +961,92 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
             return std::nullopt;
         }
         const auto path = file.filePath();
-        const auto hash = sha256File(path);
-        if (hash.isEmpty()) {
-            const auto reason = u"Cannot read staging media for fingerprinting"_s;
+        const OpenMediaGeneration opened(path, true);
+        const auto skip = [&](const QString &reason) {
             result.insert(relative, {{}, 0, 0, true, reason, true});
             if (outcomes)
                 outcomes->skip(relative, path, file.completeBaseName(), reason);
-            ++progress.itemsDone;
+        };
+        ++progress.itemsDone;
+        if (!opened.identity) {
+            skip(u"Cannot read staging media for fingerprinting"_s);
             continue;
         }
-        std::optional<MediaError> probeError;
-        auto probed = readMediaProbe(m_media.readers, path, &probeError, process);
-        if (process.cancelled() || (probeError && probeError->kind == MediaFailure::Cancelled)) {
+        const auto size = opened.identity->size;
+        auto cached = cache.lookup(path, *opened.identity);
+        const bool newHash = cached.fingerprint.isEmpty();
+        if (newHash)
+            cached.fingerprint = m_media.fingerprint(opened.descriptor(), size,
+                                                     [&](qint64) { return !process.cancelled(); });
+        if (process.cancelled()) {
             fail(error, userReason(MediaFailure::Cancelled, MediaOperation::StagingScan));
             return std::nullopt;
         }
-        probed.inputPath = path;
-        const auto compatibility = probeError ? userReason(probeError->kind, MediaOperation::Scan)
-                                              : mediaProblem(probed, kind);
-        QString admission;
-        if (compatibility.isEmpty() || probeError) {
-            const auto tags = m_media.readers.tags(path, probed.container);
-            if (!probeError) {
-                probed.sizeBytes = file.size();
-                admission = deviceAdmission(path, probed, kind, tags ? tags->cover : QByteArray{});
-                if (admission.isEmpty() && !tags)
-                    admission = u"Cannot read staged track metadata: "_s + path;
-            } else if (tags) {
-                // ffprobe can fail on an attached picture before returning audio metadata.
-                admission = deviceArtworkAdmission(path, tags->cover);
-            }
+        if (cached.fingerprint.isEmpty()) {
+            skip(u"Cannot read staging media for fingerprinting"_s);
+            continue;
         }
-        result.insert(relative, {hash, quint64(file.size()), probed.durationMs, true,
+        const auto payload = QJsonDocument::fromJson(cached.inspection).object();
+        auto probe =
+            !toolKey.isEmpty() && payload.value(u"tool"_s).toString() == toolKey &&
+                    payload.value(u"compatibility"_s).isString() &&
+                    payload.value(u"admission"_s).isString()
+                ? detail::decodeProbeResult(payload.value(u"probe"_s).toObject(), path, size)
+                : std::nullopt;
+        const bool reusedInspection = probe.has_value();
+        QString compatibility, admission;
+        if (reusedInspection) {
+            compatibility = payload.value(u"compatibility"_s).toString();
+            admission = payload.value(u"admission"_s).toString();
+        } else {
+            std::optional<MediaError> probeError;
+            probe =
+                m_media.readers.probe
+                    ? readMediaProbe(m_media.readers, path, &probeError, process)
+                    : probeWithDefaultCache(path, opened.descriptorPath(), &probeError, process);
+            if (process.cancelled() ||
+                (probeError && probeError->kind == MediaFailure::Cancelled)) {
+                fail(error, userReason(MediaFailure::Cancelled, MediaOperation::StagingScan));
+                return std::nullopt;
+            }
+            probe->inputPath = opened.descriptorPath();
+            probe->sizeBytes = size;
+            compatibility = probeError ? userReason(probeError->kind, MediaOperation::Scan)
+                                       : mediaProblem(*probe, kind);
+            probe->inputPath = path;
+            bool tagsRead = true;
+            if (compatibility.isEmpty() || probeError) {
+                const auto tags = m_media.readers.tags(path, probe->container);
+                tagsRead = tags.has_value();
+                if (!probeError) {
+                    admission =
+                        deviceAdmission(path, *probe, kind, tags ? tags->cover : QByteArray{});
+                    if (admission.isEmpty() && !tags)
+                        admission = u"Cannot read staged track metadata: "_s + path;
+                } else if (tags) {
+                    // ffprobe can fail on an attached picture before returning audio metadata.
+                    admission = deviceArtworkAdmission(path, tags->cover);
+                }
+            }
+            // A transient probe/tag read failure must not become a permanent rejection.
+            cached.inspection.clear();
+            if (!probeError && tagsRead && !toolKey.isEmpty() && detail::reusableProbe(*probe))
+                cached.inspection =
+                    QJsonDocument(QJsonObject{{u"tool"_s, toolKey},
+                                              {u"probe"_s, detail::encodeProbeResult(*probe)},
+                                              {u"compatibility"_s, compatibility},
+                                              {u"admission"_s, admission}})
+                        .toJson(QJsonDocument::Compact);
+        }
+        if (!opened.unchanged()) {
+            skip(u"Staging media changed while scanning"_s);
+            continue;
+        }
+        result.insert(relative, {cached.fingerprint, quint64(size), probe->durationMs, true,
                                  admission.isEmpty() ? compatibility : admission, false, admission,
-                                 probed.container});
-        ++progress.itemsDone;
+                                 probe->container, std::move(*probe)});
+        if (newHash || (!reusedInspection && !cached.inspection.isEmpty()))
+            cache.remember(path, *opened.identity, std::move(cached));
     }
     if (readDevice(error) != device || filesystemDevice(m_root, rootError) != rootDevice) {
         fail(error, u"Staging directory changed while scanning"_s);
@@ -921,7 +1059,72 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
         fail(error, userReason(MediaFailure::Cancelled, MediaOperation::StagingScan));
         return std::nullopt;
     }
+    cache.save();
     return result;
+}
+
+std::optional<QHash<QString, QByteArray>>
+StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &paths,
+                                      const ReportDeviceScan &report,
+                                      const MediaProcess &process) const {
+    QHash<QString, QByteArray> fingerprints;
+    if (paths.isEmpty())
+        return fingerprints;
+    MediaScanCache cache(m_root, u"device"_s);
+    const QDir root(mount);
+    DeviceScanProgress progress{{0, quint32(paths.size()), {}}};
+    if (report)
+        report(progress);
+    QList<quint64> sizes;
+    sizes.reserve(paths.size());
+    for (const auto &path : paths) {
+        if (process.cancelled())
+            return std::nullopt;
+        const auto size = quint64(qMax<qint64>(0, QFileInfo(path).size()));
+        sizes.append(size);
+        progress.bytesTotal += size;
+    }
+    QElapsedTimer timer;
+    timer.start();
+    for (qsizetype i = 0; i < paths.size(); ++i) {
+        if (process.cancelled())
+            return std::nullopt;
+        const auto &path = paths[i];
+        const auto key = root.relativeFilePath(path);
+        progress.files.currentItem = QFileInfo(path).fileName();
+        if (report)
+            report(progress);
+        const OpenMediaGeneration opened(path, true);
+        if (opened.identity) {
+            auto record = cache.lookup(key, *opened.identity);
+            const bool miss = record.fingerprint.isEmpty();
+            if (miss)
+                record.fingerprint = m_media.fingerprint(
+                    opened.descriptor(), opened.identity->size, [&](qint64 bytes) {
+                        if (report && timer.elapsed() >= 100) {
+                            auto current = progress;
+                            current.bytesDone += qMin(sizes[i], quint64(bytes));
+                            report(current);
+                            timer.restart();
+                        }
+                        return !process.cancelled();
+                    });
+            if (!record.fingerprint.isEmpty() && opened.unchanged()) {
+                fingerprints.insert(path, record.fingerprint);
+                if (miss)
+                    cache.remember(key, *opened.identity, std::move(record));
+            }
+        }
+        ++progress.files.itemsDone;
+        progress.bytesDone += sizes[i];
+    }
+    if (process.cancelled())
+        return std::nullopt;
+    progress.files.currentItem.clear();
+    if (report)
+        report(progress);
+    cache.save();
+    return fingerprints;
 }
 
 std::optional<QList<LibraryPlaylist>>

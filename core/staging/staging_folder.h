@@ -27,6 +27,9 @@ StageAction decideStagingAction(const ProbeResult &probe, MediaKind kind);
 QString conversionRecipeId(Framing framing, VideoEncoder encoder);
 
 using CoverNormalizer = std::function<QByteArray(const QByteArray &, int, const QString &)>;
+using FingerprintProgress = std::function<bool(qint64)>; // Cumulative bytes; false cancels.
+using ScanFingerprint = std::function<QByteArray(int, qint64, const FingerprintProgress &)>;
+QByteArray scanFingerprint(int fd, qint64 size, const FingerprintProgress &report);
 
 struct StageOptions {
     QString cacheDirectory;
@@ -42,6 +45,7 @@ struct StagingMedia {
     LibraryReaders readers;
     std::function<bool(const QString &, const TrackTags &, const ArtworkIntent &)> write;
     std::function<std::optional<quint64>(const QString &, std::error_code &)> filesystemDevice;
+    ScanFingerprint fingerprint = scanFingerprint;
 };
 
 struct ScanProgress {
@@ -49,6 +53,12 @@ struct ScanProgress {
     QString currentItem;
 };
 using ReportScan = std::function<bool(const ScanProgress &)>;
+
+struct DeviceScanProgress {
+    ScanProgress files;
+    quint64 bytesDone = 0, bytesTotal = 0;
+};
+using ReportDeviceScan = std::function<void(const DeviceScanProgress &)>;
 
 using TypedFolderMounts = QMap<QString, bool>;
 
@@ -118,6 +128,9 @@ public:
                                         ItemOutcomes *outcomes = nullptr,
                                         StagingCoverage *coverage = nullptr,
                                         const MediaProcess &process = {}) const;
+    std::optional<QHash<QString, QByteArray>>
+    scanDeviceFingerprints(const QString &mount, const QStringList &paths,
+                           const ReportDeviceScan &report, const MediaProcess &process) const;
     std::optional<QList<LibraryPlaylist>>
     scanPlaylists(QString *error = nullptr, ItemOutcomes *outcomes = nullptr,
                   ItemOutcomes *entrySkips = nullptr, bool requireReadable = false,

@@ -854,8 +854,9 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
     return out;
 }
 
-void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount,
-                     const MediaProcess &process) {
+static void setVerifiedPreviewMedia(QVariantMap &row, const QString &path,
+                                    const QString &deviceMount, const MediaProcess &process,
+                                    const ProbeResult *verified) {
     const auto kind = row.value(u"kind"_s).toString();
     if ((kind != u"song"_s && kind != u"music-video"_s) || !QDir::isAbsolutePath(path))
         return;
@@ -870,13 +871,18 @@ void setPreviewMedia(QVariantMap &row, const QString &path, const QString &devic
         return;
 
     const bool video = kind == u"music-video"_s;
-    const auto probe = probeWithDefaultCache(canonical, nullptr, process);
+    const auto probe = verified ? *verified : probeWithDefaultCache(canonical, nullptr, process);
     const auto stream = selectPrimaryStream(probe, video ? StreamType::Video : StreamType::Audio);
     if (!stream || stream->codec.isEmpty() || stream->codec == u"unknown"_s)
         return;
     row.insert(u"previewPath"_s, canonical);
     if (video && stream->width > 0 && stream->height > 0)
         row.insert(u"videoResolution"_s, u"%1x%2"_s.arg(stream->width).arg(stream->height));
+}
+
+void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount,
+                     const MediaProcess &process) {
+    setVerifiedPreviewMedia(row, path, deviceMount, process, nullptr);
 }
 
 QVariantMap libraryFolderRow(const LibraryFolder &folder, uint count) {
@@ -1796,13 +1802,8 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     }
     if (const auto result = ensureStaging(request); !result.ok())
         return result;
-    const auto result = plan(
-        request, out, cancel, verified.ok(), out.firstConnect && verified.ok() ? source : QString(),
-        [&report, &cancel](const ScanProgress &p) {
-            report(stagingJobProgress(p));
-            return !cancel.load();
-        },
-        report);
+    const auto result = plan(request, out, cancel, verified.ok(),
+                             out.firstConnect && verified.ok() ? source : QString(), report);
     if (!result.ok())
         return result;
     if (!verified.ok())
@@ -1831,9 +1832,15 @@ void DeviceImportProgress::next(const QString &title) {
 
 Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                         const std::atomic_bool &cancel, bool import, const QString &backupPath,
-                        const ReportScan &report, const Report &reportImport) {
+                        const Report &report) {
     if (const auto result = checkMount(request); !result.ok())
         return result;
+    return planMountedDevice(request, out, cancel, import, backupPath, report);
+}
+
+Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &out,
+                                     const std::atomic_bool &cancel, bool import,
+                                     const QString &backupPath, const Report &report) {
     QString error;
     GpodDatabase db;
     out.databaseReadable = false;
@@ -1872,6 +1879,33 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         if (playableStagingTrack(staged) && staged.fingerprint != it->fingerprint)
             changed.insert(it->dbid);
     }
+    const auto needsFingerprint = [&](const DatabaseTrack &track) {
+        return supported(track) && track.filePresent &&
+               (!recorded.contains(track.dbid) || changed.contains(track.dbid));
+    };
+    QStringList paths;
+    for (const auto &track : tracked) {
+        if (needsFingerprint(track))
+            paths.append(track.mediaPath);
+    }
+    paths.removeDuplicates();
+    const ReportDeviceScan reportChecks =
+        report ? ReportDeviceScan([&](const DeviceScanProgress &scan) {
+            const auto &files = scan.files;
+            Progress progress{files.currentItem, files.itemsDone, files.itemsTotal, scan.bytesDone,
+                              scan.bytesTotal};
+            if (scan.bytesTotal)
+                progress.fraction = double(scan.bytesDone) / scan.bytesTotal;
+            progress.phase = BackgroundPhase::CheckDevice;
+            report(progress);
+        })
+               : ReportDeviceScan{};
+    const auto fingerprints =
+        m_staging->scanDeviceFingerprints(m_mount, paths, reportChecks, stagingMedia);
+    if (!fingerprints)
+        return cancelled();
+    if (!paths.isEmpty() && report)
+        report(Progress{.phase = BackgroundPhase::PreparePlan});
     for (auto &track : tracked) {
         if (cancel.load())
             return cancelled();
@@ -1881,9 +1915,8 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
             music += quint64(std::max<qint64>(0, track.sizeBytes));
         if (track.mediaType == quint32(MediaKind::MusicVideo))
             video += quint64(std::max<qint64>(0, track.sizeBytes));
-        if (supported(track) && track.filePresent &&
-            (!recorded.contains(track.dbid) || changed.contains(track.dbid)))
-            track.fingerprint = sha256File(track.mediaPath);
+        if (needsFingerprint(track))
+            track.fingerprint = fingerprints->value(track.mediaPath);
         m_tracks.insert(track.dbid, track);
         device.tracks.insert(track.dbid, track);
     }
@@ -1896,11 +1929,11 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         state.insert(it.key(), it.value().toString());
     if (const auto saved = m_state.save(state); !saved.ok())
         return saved;
-    if (reportImport) {
+    if (report) {
         Progress progress;
-        progress.phase = BackgroundPhase::ImportDevice;
+        progress.phase = BackgroundPhase::PreparePlan;
         progress.observedProperties = observed;
-        reportImport(progress);
+        report(progress);
     }
     m_plan = planSync(m_previous, m_snapshot, device, scan->coverage.uncertain);
     if (import) {
@@ -1940,7 +1973,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         auto imported = stringSet(m_state.value.value(u"Imported"_s));
         auto candidates = m_plan.imports;
         candidates.removeIf([this](quint64 id) { return !supported(m_tracks.value(id)); });
-        DeviceImportProgress importProgress(uint(candidates.size()), reportImport);
+        DeviceImportProgress importProgress(uint(candidates.size()), report);
         qsizetype successful = 0;
         StagingNameAllocator names(m_state.value.value(u"StagingPath"_s).toString());
         for (const auto id : candidates) {
@@ -2030,18 +2063,29 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
     out.properties.insert(u"PendingAdds"_s, uint(m_plan.adds.size()));
     out.properties.insert(u"PendingUpdates"_s, uint(m_plan.updates.size()));
     out.properties.insert(u"PendingRemoves"_s, uint(m_plan.removes.size()));
+    if (report)
+        report(Progress{.phase = BackgroundPhase::PreparePlan});
     return readStaging(out, *scan, stagingMedia);
 }
 
 std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, QString &error,
-                                                               const ReportScan &report,
+                                                               const Report &report,
                                                                bool requireReadablePlaylists,
                                                                const MediaProcess &process) {
     ItemOutcomes mediaProblems, playlistProblems, entrySkips;
     StagingScan scan;
-    auto tracks = m_staging->scan(&error, report, &mediaProblems, &scan.coverage, process);
+    auto tracks = m_staging->scan(
+        &error,
+        [&](const ScanProgress &p) {
+            if (report)
+                report(stagingJobProgress(p));
+            return !process.cancelled();
+        },
+        &mediaProblems, &scan.coverage, process);
     if (!tracks)
         return std::nullopt;
+    if (report)
+        report(Progress{.phase = BackgroundPhase::PreparePlan});
     scan.tracks = std::move(*tracks);
     scan.playlists = m_staging->scanPlaylists(&scan.playlistError, &playlistProblems, &entrySkips,
                                               requireReadablePlaylists, &scan.coverage.uncertain);
@@ -2112,7 +2156,7 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
             trackRow(it.key(), tags, it->sizeBytes, quint64(std::max<qint64>(0, it->durationMs)),
                      trackThumbnail(m_paths, absolute, tags.kind, read.cover, process));
         if (it->filePresent)
-            setPreviewMedia(row, absolute, m_mount, process);
+            setVerifiedPreviewMedia(row, absolute, m_mount, process, &it->probe);
         const bool eligible = playableStagingTrack(*it);
         const bool protectedTrack = m_previous.contains(it.key()) &&
                                     isUncertainStagingPath(it.key(), scan.coverage.uncertain);
@@ -2392,11 +2436,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         return result;
     const auto operation = request.operation;
     const auto refresh = operation == Operation::Refresh;
-    const ReportScan scanProgress = refresh ? ReportScan([&](const ScanProgress &p) {
-        report(stagingJobProgress(p));
-        return !cancel.load();
-    })
-                                            : ReportScan{};
+    const Report scanProgress = refresh ? report : Report{};
     QString error;
     Result result;
     const auto process = deviceMedia(cancel, u"Staging scan"_s);
@@ -2763,7 +2803,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     const auto bound = mount.path();
     if (bound.isEmpty())
         return {u"NotConnected"_s, u"Cannot bind sync to the iPod mount"_s};
-    if (const auto result = plan(request, out, cancel, true); !result.ok())
+    if (const auto result = plan(request, out, cancel, true, {}, report); !result.ok())
         return result;
     for (const auto &problem : m_plan.problems) {
         if (isBlockingProblem(problem.kind))
@@ -2989,7 +3029,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     // A database write can change the device even when it returns an error.
     WorkResult fresh;
     const std::atomic_bool refreshCancel{false};
-    const auto refreshed = plan(request, fresh, refreshCancel, false);
+    const auto refreshed = plan(request, fresh, refreshCancel, false, {}, report);
     out.databaseReadable = fresh.databaseReadable;
     if (fresh.problems.plan)
         out.problems.plan = std::move(fresh.problems.plan);
@@ -3311,7 +3351,7 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
                 out.problems.staging = outcomeRows(stagingProblems, u"UnreadableStagingItem"_s);
             } else {
                 const std::atomic_bool refreshCancel{false};
-                const auto refreshed = plan(request, out, refreshCancel, true);
+                const auto refreshed = plan(request, out, refreshCancel, true, {}, report);
                 if (!refreshed.ok())
                     qWarning().noquote() << refreshed.message;
             }
