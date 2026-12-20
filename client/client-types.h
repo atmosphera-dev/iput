@@ -53,7 +53,18 @@ struct BrowseTarget {
 struct BrowseQuery {
     QString parent;
     std::optional<uint> offset, limit;
+    QString folder, groupKind, groupId;
+    bool operator==(const BrowseQuery &) const = default;
 };
+
+struct BrowseRequest {
+    QString view;
+    BrowseQuery query;
+};
+
+// The selected category stays separate from the on-wire members view.
+BrowseRequest browseRequest(const QString &view, const BrowseQuery &query = {});
+QString browseGroupKind(const QString &view);
 
 struct BrowseResult {
     QList<Item> rows;

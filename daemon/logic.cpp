@@ -415,7 +415,21 @@ QString queryDeviceGuid(const QVariant &device) {
     return validGuid(guid) ? guid : QString();
 }
 
+namespace {
+bool nonemptyString(const QVariant &value) {
+    return value.metaType().id() == QMetaType::QString && !value.toString().isEmpty();
+}
+
+bool validGroupKind(const QVariant &value) {
+    return nonemptyString(value) &&
+           (value == u"album"_s || value == u"artist"_s || value == u"playlist"_s);
+}
+} // namespace
+
 bool validQuery(const QVariantMap &query, bool library) {
+    const bool folder = query.contains(u"folder"_s), group = query.contains(u"groupKind"_s);
+    if (group != query.contains(u"groupId"_s) || ((folder || group) && query.contains(u"parent"_s)))
+        return false;
     for (auto it = query.cbegin(); it != query.cend(); ++it) {
         if (it.key() == u"parent"_s && it.value().metaType().id() == QMetaType::QString)
             continue;
@@ -424,15 +438,23 @@ bool validQuery(const QVariantMap &query, bool library) {
             continue;
         if (library && it.key() == u"device"_s && !queryDeviceGuid(it.value()).isEmpty())
             continue;
+        if ((library && it.key() == u"folder"_s && nonemptyString(it.value())) ||
+            (it.key() == u"groupKind"_s && validGroupKind(it.value())) ||
+            (it.key() == u"groupId"_s && nonemptyString(it.value())))
+            continue;
         return false;
     }
     return true;
 }
 
 bool validItemRequest(const QString &view, const QVariantMap &query, bool library, bool browse) {
-    return validQuery(query, library) &&
-           (view == u"members"_s ? browse && !query.value(u"parent"_s).toString().isEmpty()
-                                 : validView(view, library));
+    const bool folder = query.contains(u"folder"_s), group = query.contains(u"groupKind"_s);
+    if (!validQuery(query, library) || (folder && (!browse || view == u"folders"_s)) ||
+        (group && (!browse || view != u"members"_s)))
+        return false;
+    if (view == u"members"_s)
+        return browse && (folder || group || !query.value(u"parent"_s).toString().isEmpty());
+    return validView(view, library);
 }
 
 Rows withLibraryTarget(Rows rows, const Rows &staged, const QString &deviceName) {
@@ -552,6 +574,51 @@ Rows selectParent(const Rows &tracks, const Rows &playlists, const QString &pare
             selected.append(row);
     }
     return selected;
+}
+
+Rows inFolder(const Rows &rows, const QString &folder) {
+    if (folder.isEmpty())
+        return rows;
+    Rows selected;
+    for (const auto &row : rows) {
+        if (row.value(u"folder"_s) == folder)
+            selected.append(row);
+    }
+    return selected;
+}
+
+Rows typedMembers(const Rows &tracks, const Rows &playlists, const QString &kind,
+                  const QString &id) {
+    if (kind.isEmpty())
+        return tracks;
+    if (kind == u"playlist"_s) {
+        for (const auto &row : playlists) {
+            if (row.value(u"id"_s) == id)
+                return orderedMembers(tracks, row.value(u"itemIds"_s).toStringList());
+        }
+        return {};
+    }
+    Rows selected;
+    for (const auto &row : tracks) {
+        if ((kind == u"album"_s && albumId(row) == id) ||
+            (kind == u"artist"_s && row.value(u"artist"_s) == id))
+            selected.append(row);
+    }
+    return selected;
+}
+
+void projectScopedPlaylist(QVariantMap &row, const Rows &tracks, const QStringList &ids) {
+    const auto members = orderedMembers(tracks, ids);
+    quint64 size = 0, duration = 0;
+    for (const auto &member : members) {
+        size += member.value(u"sizeBytes"_s).toULongLong();
+        duration += member.value(u"durationMs"_s).toULongLong();
+    }
+    row.insert(u"count"_s, uint(members.size()));
+    row.insert(u"sizeBytes"_s, size);
+    row.insert(u"durationMs"_s, duration);
+    if (members.size() != ids.size())
+        row.insert(u"partialPlaylist"_s, true);
 }
 
 QString albumGroupArtwork(const Rows &members) {
@@ -702,7 +769,17 @@ std::optional<QStringList> cleanupSelection(const Rows &tracks, const Rows &play
 Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
               const QVariantMap &query, bool library) {
     const auto parent = query.value(u"parent"_s).toString();
-    const auto selected = selectParent(tracks, playlists, parent, view == u"members"_s);
+    const auto folder = query.value(u"folder"_s).toString();
+    const auto groupKind = query.value(u"groupKind"_s).toString();
+    if (!folder.isEmpty() && std::none_of(folders.cbegin(), folders.cend(), [&](const auto &row) {
+            return row.value(u"id"_s) == folder;
+        }))
+        return {};
+    const auto scopedPlaylists = inFolder(playlists, folder);
+    const auto selected = folder.isEmpty() && groupKind.isEmpty()
+                              ? selectParent(tracks, playlists, parent, view == u"members"_s)
+                              : typedMembers(inFolder(tracks, folder), scopedPlaylists, groupKind,
+                                             query.value(u"groupId"_s).toString());
     Rows rows;
     if (view == u"folders"_s || view == u"playlists"_s) {
         QSet<QString> ids, selectedFolders;
@@ -710,7 +787,7 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
             ids.insert(row.value(u"id"_s).toString());
             selectedFolders.insert(row.value(u"folder"_s).toString());
         }
-        for (auto row : view == u"folders"_s ? folders : playlists) {
+        for (auto row : view == u"folders"_s ? folders : scopedPlaylists) {
             const auto id = row.value(u"id"_s).toString();
             const auto members = row.value(u"itemIds"_s).toStringList();
             if (!parent.isEmpty() && id != parent && row.value(u"folder"_s) != parent &&
@@ -719,7 +796,9 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
                       : std::any_of(members.cbegin(), members.cend(),
                                     [&](const auto &m) { return ids.contains(m); })))
                 continue;
-            if (!library && view == u"playlists"_s) {
+            if (!folder.isEmpty() && view == u"playlists"_s) {
+                projectScopedPlaylist(row, selected, members);
+            } else if (!library && view == u"playlists"_s) {
                 const auto ordered = orderedMembers(tracks, members);
                 row.insert(u"canCleanUp"_s,
                            std::any_of(ordered.cbegin(), ordered.cend(), [](const auto &member) {
@@ -738,7 +817,8 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
         }
     } else if (view == u"artists"_s || view == u"albums"_s)
         rows = groups(selected, view == u"artists"_s, library);
-    else if (view == u"members"_s && !parent.isEmpty())
+    else if (view == u"members"_s &&
+             (!parent.isEmpty() || !folder.isEmpty() || !groupKind.isEmpty()))
         rows = selected;
     else {
         const auto kind = view == u"songs"_s ? u"song"_s : u"music-video"_s;

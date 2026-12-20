@@ -126,6 +126,21 @@ BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summa
     return {decodeItems(unpack(QVariant::fromValue(rows)).toList()), summary};
 }
 
+BrowseRequest browseRequest(const QString &view, const BrowseQuery &query) {
+    return {query.parent.isEmpty() && query.groupKind.isEmpty() ? view : QStringLiteral("members"),
+            query};
+}
+
+QString browseGroupKind(const QString &view) {
+    if (view == "albums")
+        return QStringLiteral("album");
+    if (view == "artists")
+        return QStringLiteral("artist");
+    if (view == "playlists")
+        return QStringLiteral("playlist");
+    return {};
+}
+
 QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query) {
     QVariantMap arguments;
     if (target.surface == BrowseTarget::Surface::Library && target.device != QDBusObjectPath{})
@@ -136,6 +151,12 @@ QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query
         arguments.insert("offset", QVariant::fromValue(*query.offset));
     if (query.limit)
         arguments.insert("limit", QVariant::fromValue(*query.limit));
+    if (!query.folder.isEmpty())
+        arguments.insert("folder", query.folder);
+    if (!query.groupKind.isEmpty())
+        arguments.insert("groupKind", query.groupKind);
+    if (!query.groupId.isEmpty())
+        arguments.insert("groupId", query.groupId);
     return arguments;
 }
 

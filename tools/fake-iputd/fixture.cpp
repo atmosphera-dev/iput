@@ -1087,18 +1087,32 @@ bool FakeService::start(const QString &state) {
         m_settings.insert(u"libraryFolders"_s, QJsonArray{});
     } else if (m_cli.enabled) {
         const auto collisionPath = QDir(music).filePath(u"CLI:\tfile\\q.mp3"_s);
-        const auto add = [&](const QString &path, const QString &title, const QString &artist) {
+        const auto add = [&](const QString &path, const QString &title, const QString &artist,
+                             const QString &album, const QString &folder) {
             TrackTags tags;
             tags.title = title;
             tags.artist = tags.albumArtist = artist;
-            tags.album = title + u" album"_s;
+            tags.album = album;
             tags.kind = MediaKind::Music;
             const auto hash = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256);
             m_library.items.append({libraryItemId(hash, path), path, hash, LibraryKind::Music, tags,
-                                    30000, 1000, true, music});
+                                    30000, 1000, true, folder});
         };
-        add(collisionPath, u"CLI file title"_s, u"CLI file artist"_s);
-        add(QDir(music).filePath(u"CLI group.mp3"_s), u"CLI group title"_s, collisionPath);
+        add(collisionPath, u"CLI file title"_s, u"CLI file artist"_s, u"CLI file title album"_s,
+            music);
+        add(QDir(music).filePath(u"CLI group.mp3"_s), u"CLI group title"_s, collisionPath,
+            u"CLI group title album"_s, music);
+        const auto other = QDir::home().filePath(u"Other Music"_s);
+        auto folders = m_settings.value(u"libraryFolders"_s).toArray();
+        folders.append(QJsonObject{{u"path"_s, other}, {u"kind"_s, u"music"_s}});
+        m_settings.insert(u"libraryFolders"_s, folders);
+        applyFolderSettings();
+        add(QDir(music).filePath(u"Scoped local.mp3"_s), u"Scoped local"_s, u"Scope Band"_s,
+            u"Shared Album"_s, music);
+        add(QDir(other).filePath(u"Scoped remote.mp3"_s), u"Scoped remote"_s, u"Scope Band"_s,
+            u"Shared Album"_s, other);
+        add(QDir(other).filePath(u"Other only.mp3"_s), u"Other only"_s, u"Scope Band"_s,
+            u"Other Album"_s, other);
     }
     auto *blue = empty ? nullptr : addDevice(true);
     if (!empty && (!blue || (!wizard && !addDevice(false))))
@@ -1354,17 +1368,7 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
             folder.insert(u"unindexed"_s, true);
         }
     }
-    auto rows = itemView(tracks, lists, folders, view, query, true);
-    if (view == u"albums"_s) {
-        for (auto &row : rows) {
-            const auto track = std::find_if(tracks.cbegin(), tracks.cend(), [&](const auto &entry) {
-                return entry.value(u"album"_s) == row.value(u"title"_s) &&
-                       entry.value(u"albumArtist"_s) == row.value(u"albumArtist"_s);
-            });
-            if (track != tracks.cend())
-                row.insert(u"artwork"_s, track->value(u"artwork"_s));
-        }
-    }
+    const auto rows = itemView(tracks, lists, folders, view, query, true);
     return presentRows(rows, RowSurface::Library, m_settings.value(u"libraryFolders"_s).toArray());
 }
 

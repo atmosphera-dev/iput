@@ -114,8 +114,24 @@ void CliArgumentsTest::parseAllCommands() {
     QCOMPARE(parseArguments({"stage", "AABB", "song:first", "/music/second.mp3"}).values,
              (QStringList{"song:first", "/music/second.mp3"}));
     QVERIFY(parseArguments({"browse", "library", "playlists"}).device.isEmpty());
-    QCOMPARE(parseArguments({"browse", "AABB", "albums", "--in", "--artist"}).values,
-             (QStringList{"albums", "--artist"}));
+    const auto legacy = parseArguments({"browse", "AABB", "albums", "--in", "--artist"});
+    QCOMPARE(legacy.browse.view, QStringLiteral("members"));
+    QCOMPARE(legacy.browse.query.parent, QStringLiteral("--artist"));
+    const auto scoped = parseArguments(
+        {"browse", "library", "albums", "--folder", "/Music Box", "--in", R"(["Band","Record"])"});
+    QCOMPARE(scoped.command, Command::Browse);
+    QCOMPARE(scoped.browse.view, QStringLiteral("members"));
+    QCOMPARE(scoped.browse.query.folder, QStringLiteral("/Music Box"));
+    QCOMPARE(scoped.browse.query.groupKind, QStringLiteral("album"));
+    QCOMPARE(scoped.browse.query.groupId, QStringLiteral(R"(["Band","Record"])"));
+    QVERIFY(scoped.browse.query.parent.isEmpty());
+    const auto typed = parseArguments(
+        {"browse", "AABB", "playlists", "--group", R"(playlist:Playlists/A:\tB\\C.m3u8)"});
+    QCOMPARE(typed.command, Command::Browse);
+    QCOMPARE(typed.browse.query.groupId, QStringLiteral("Playlists/A:\tB\\C.m3u8"));
+    const auto landing = parseArguments({"browse", "library", "members", "--folder", "/Music"});
+    QCOMPARE(landing.command, Command::Browse);
+    QCOMPARE(landing.browse.view, QStringLiteral("members"));
     // Malformed operands are reported by the command with exit 1, not usage.
     QCOMPARE(parseArguments({"stage", "AABB", "first.mp3"}).command, Command::Stage);
     QCOMPARE(parseArguments({"remove", "AABB", "--bare"}).command, Command::Remove);
@@ -164,6 +180,17 @@ void CliArgumentsTest::rejectMalformedCommands() {
                                    {"plug-action", "AABB", "sync"},
                                    {"backup", ""}};
     for (const auto &entry : cases)
+        QVERIFY2(parseArguments(entry).command == Command::Invalid, qPrintable(entry.join(' ')));
+    const QList<QStringList> malformedScopes{
+        {"browse", "AABB", "albums", "--folder", "/Music"},
+        {"browse", "library", "members"},
+        {"browse", "library", "songs", "--folder", "/Music", "--in", "x"},
+        {"browse", "library", "albums", "--group", "album:x", "--in", "y"},
+        {"browse", "library", "albums", "--group", "song:x"},
+        {"browse", "library", "albums", "--group", "album:"},
+        {"browse", "library", "albums", "--group", "album:a\\q"},
+        {"browse", "library", "albums", "--folder", "/A", "--folder", "/B"}};
+    for (const auto &entry : malformedScopes)
         QVERIFY2(parseArguments(entry).command == Command::Invalid, qPrintable(entry.join(' ')));
 }
 

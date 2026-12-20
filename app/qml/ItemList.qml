@@ -22,7 +22,7 @@ ColumnLayout {
     }
 
     RowLayout {
-        visible: browser.items.inGroup
+        visible: browser.items.canBack
         Layout.fillWidth: true
         Layout.margins: Theme.rowPadding
         Layout.leftMargin: Theme.contentInset
@@ -38,7 +38,7 @@ ColumnLayout {
         }
         Text {
             Layout.fillWidth: true
-            text: browser.items.groupTitle
+            text: browser.items.pathTitle
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: Theme.ink

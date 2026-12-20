@@ -14,8 +14,8 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | # | Command | Result |
 |---:|---|---|
 | 1 | `iput library list` | Library folders: absolute folder ID, kind, state and detail. |
-| 2 | `iput browse library <view> [--in <id>]` | Library rows. |
-| 3 | `iput browse <device> <view> [--in <id>]` | Staging rows, including for disconnected devices. |
+| 2 | `iput browse library <view> [--folder <id>] [--in <id> \| --group <kind:id>]` | Library rows, optionally scoped to an exact folder ID. |
+| 3 | `iput browse <device> <view> [--in <id> \| --group <kind:id>]` | Staging rows, including for disconnected devices. |
 | 4 | `iput stage <device> <handle-or-absolute-file-path>...` | Add Library media, album/artist groups or whole playlists. Absolute paths select indexed media files. |
 | 5 | `iput remove <device> <staging-handle>...` | Remove staging rows and print `undo-token` with the token for that job. |
 | 6 | `iput undo <device> <undo-token>` | Undo that removal. |
@@ -35,8 +35,8 @@ Browse and Library lists use tab-separated columns with a header row. Every
 tab-separated field escapes backslash as `\\`, tab as `\t`, line feed as `\n`,
 and carriage return as `\r`. All other characters are unchanged. Browse's
 first column is the handle: `song:<id>`, `music-video:<id>`, `album:<id>`,
-`artist:<id>` or `playlist:<id>`. Copy it unchanged into `stage`, `remove` or
-`save` (use shell quoting to preserve backslashes). These commands decode the
+`artist:<id>` or `playlist:<id>`. Copy it unchanged into `stage`, `remove`,
+`save` or `--group` (use shell quoting to preserve backslashes). These decode the
 escapes in typed handles; an unknown or trailing escape exits 1 before any job
 starts. The ID is everything after the first colon, including any other colons
 or slashes. Other inputs use their original text: pass the decoded ID, without
@@ -44,6 +44,21 @@ the kind, to `--in` to open a group. Its members keep their original order,
 including repeats. Bare file paths are only accepted by `stage`, must be
 absolute, and are never decoded. An absolute playlist ID needs its `playlist:`
 prefix to stage the playlist rather than look for a media file at that path.
+
+Use `--folder` with the exact decoded ID from `iput library list`. With a
+folder, `--in` infers the group kind from `albums`, `artists` or `playlists`;
+`--group` explicitly selects an `album:`, `artist:` or `playlist:` handle.
+Use `members --folder` to list mixed media in that folder. Browse is read-only
+and holds no history: omit the last selector to go up. Scoping Browse does not
+scope a later `stage` command; handles still address whole objects.
+
+```sh
+iput browse library albums --folder "$HOME/Music"
+iput browse library albums --folder "$HOME/Music" --group 'album:["Band","Bella Ciao"]'
+iput browse library albums --folder "$HOME/Music" --in '["Band","Bella Ciao"]'
+iput browse library members --folder "$HOME/Music"
+iput browse "My iPod" playlists --in 'Playlists/My list.m3u8'
+```
 
 Setup keys are `meet`, `library` and `plug-in`. `next` advances the first two
 steps, `skip` is only for `library`, and `finish` is only for `plug-in`. `step`

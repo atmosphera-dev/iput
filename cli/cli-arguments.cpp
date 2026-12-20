@@ -11,6 +11,7 @@
 #include <QTextStream>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace IPut::Cli {
 IntentReply retryBrowse(const std::function<IntentReply()> &read,
@@ -84,6 +85,49 @@ Arguments setupArguments(const QString &device, const QStringList &operands) {
 
 bool canonicalChoice(Client::ChoiceKind kind, const QString &key) {
     return Client::choiceIndex(kind, key) >= 0;
+}
+
+Arguments browseArguments(const QStringList &values) {
+    using namespace Qt::StringLiterals;
+    if (values.size() < 2 || values.size() % 2 || values.first().startsWith(u"--"_s))
+        return {};
+    const bool library = values.first() == u"library"_s;
+    const auto &view = values[1];
+    const bool members = view == u"members"_s;
+    if (!members && !canonicalChoice(Client::ChoiceKind::MediaView, view))
+        return {};
+    Client::BrowseQuery query;
+    for (qsizetype i = 2; i < values.size(); i += 2) {
+        const auto &flag = values[i], &id = values[i + 1];
+        if (flag == u"--in"_s && query.parent.isEmpty() && !members) {
+            query.parent = id; // Keep legacy raw IDs, including ones that start with '--'.
+        } else if (flag == u"--folder"_s && library && query.folder.isEmpty() &&
+                   !id.startsWith(u"--"_s) && !id.contains(u'\0')) {
+            query.folder = id;
+        } else if (flag == u"--group"_s && query.groupKind.isEmpty()) {
+            const auto decoded = Client::unescapeField(id);
+            const auto handle = decoded ? Client::parseItemHandle(*decoded) : std::nullopt;
+            if (!handle || Client::browseGroupKind(Client::itemViewForKind(handle->kind)).isEmpty())
+                return {};
+            query.groupKind = handle->kind;
+            query.groupId = handle->id;
+        } else {
+            return {};
+        }
+    }
+    if (!query.parent.isEmpty() && !query.groupKind.isEmpty())
+        return {};
+    if (!query.parent.isEmpty() && !query.folder.isEmpty()) {
+        query.groupKind = Client::browseGroupKind(view);
+        if (query.groupKind.isEmpty())
+            return {};
+        query.groupId = std::exchange(query.parent, {});
+    }
+    if (members && query.folder.isEmpty() && query.groupKind.isEmpty())
+        return {};
+    Arguments result{Command::Browse, library ? QString() : values.first(), {}};
+    result.browse = Client::browseRequest(view, query);
+    return result;
 }
 
 Arguments fixMetadataArguments(const QStringList &values) {
@@ -202,14 +246,8 @@ Arguments parseArguments(const QStringList &args) {
         }
         return {};
     }
-    if (verb == "browse") {
-        if ((values.size() != 2 && values.size() != 4) || values.first().startsWith("--") ||
-            !canonicalChoice(Client::ChoiceKind::MediaView, values[1]) ||
-            (values.size() == 4 && values[2] != "--in"))
-            return {};
-        return {Command::Browse, values.first() == "library" ? QString() : values.first(),
-                values.size() == 2 ? QStringList{values[1]} : QStringList{values[1], values[3]}};
-    }
+    if (verb == "browse")
+        return browseArguments(values);
     const auto &device = values.first();
     const auto operands = values.mid(1);
     if (!device.startsWith("--")) {
