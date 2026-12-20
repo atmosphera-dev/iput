@@ -42,6 +42,10 @@ RowLayout {
             }
             PreviewControls { Layout.fillWidth: true; player: bar.player }
             ActionButton {
+                Layout.minimumWidth: Theme.buttonHeight
+                Layout.maximumWidth: Theme.buttonHeight
+                Layout.minimumHeight: Theme.buttonHeight
+                Layout.maximumHeight: Theme.buttonHeight
                 text: "Stop"
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-player-stop.svg"

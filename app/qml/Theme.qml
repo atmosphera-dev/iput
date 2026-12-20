@@ -162,11 +162,21 @@ QtObject {
     readonly property int previewButtonSize: 30
     readonly property int previewThumbSize: 12
     readonly property int previewHeadingSize: 18
+    readonly property int previewTitleLane: 23
+    readonly property int previewMetadataLane: rowSubtitleHeight + 2 * hairGap
+    readonly property int previewHeaderHeight: 2 * rowPadding + previewTitleLane + tinyGap + previewMetadataLane
+    readonly property int previewControlsHeight: buttonHeight + 2 * rowPadding
+    readonly property int previewTimeWidth: 50
+    readonly property int previewAutoplayWidth: 132
+    readonly property int previewActionWidth: 152
+    readonly property int previewBadgeMaxWidth: 160
     readonly property int previewMetaWidth: 245
     readonly property color previewButtonSurface: "#D909101B"
     readonly property color previewButtonInk: "#FFFFFF"
     readonly property color previewBand: dark ? field : canvas
-    readonly property int previewVolumeWidth: 80
+    readonly property int previewVolumeTrackHeight: 108
+    readonly property int previewVolumeArrowHeight: smallGap
+    readonly property int previewVolumeArrowWidth: 2 * previewVolumeArrowHeight
     readonly property int artRadius: 3 // .thumb, .cover
     readonly property int editorCoverSize: 82
     readonly property int rowSubtitleHeight: 19 // Subtitle lane fits the status badge

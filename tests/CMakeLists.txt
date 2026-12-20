@@ -137,6 +137,20 @@ if(IPUT_BUILD_APP)
     add_test(NAME iput-app-switch COMMAND tst_app_switch)
     set_tests_properties(iput-app-switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    foreach(unit IN ITEMS video_card_geometry volume_popup)
+        add_executable(tst_${unit} tst_${unit}.cpp ../app/preview/video-surface.cpp)
+        set_target_properties(tst_${unit} PROPERTIES AUTOMOC ON)
+        target_include_directories(tst_${unit} PRIVATE "${app_dir}/preview")
+        target_compile_definitions(tst_${unit} PRIVATE
+            IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+        target_link_libraries(tst_${unit} PRIVATE iput-app-test-bridge Qt6::Test)
+        add_dependencies(tst_${unit} iput-app)
+        string(REPLACE "_" "-" test_name "iput-${unit}")
+        add_test(NAME ${test_name} COMMAND tst_${unit})
+        set_tests_properties(${test_name} PROPERTIES TIMEOUT 30
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;SDL_AUDIODRIVER=dummy")
+    endforeach()
+
     add_test(NAME qml-is-ui-only COMMAND "${CMAKE_COMMAND}"
         "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake")
     add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"

@@ -14,7 +14,7 @@ set(qml_files
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
     qml/BackgroundProgressStrip.qml qml/NullStateView.qml qml/DeviceWizard.qml
     qml/ChoiceRadio.qml qml/VideoFramingCards.qml qml/PlugActionPicker.qml qml/AccentPicker.qml
-    qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/MetadataBadge.qml
+    qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/VolumePopup.qml qml/MetadataBadge.qml
     qml/ChoiceBox.qml qml/ChoicePopup.qml qml/ChoiceDelegate.qml qml/AppToolTip.qml qml/AppTextField.qml
     qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml qml/AppSwitch.qml
     qml/FormRow.qml qml/DevicePreviewColumn.qml qml/SyncEjectLink.qml)

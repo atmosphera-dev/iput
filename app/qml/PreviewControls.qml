@@ -7,9 +7,14 @@ import IPut.App
 RowLayout {
     id: controls
     required property PreviewPlayer player
-    spacing: Theme.largeGap
+    readonly property bool volumeHandlesSpace: volumeTrigger.activeFocus || volumePopup.visible
+    spacing: Theme.gap
 
     ActionButton {
+        Layout.minimumWidth: Theme.buttonHeight
+        Layout.maximumWidth: Theme.buttonHeight
+        Layout.minimumHeight: Theme.buttonHeight
+        Layout.maximumHeight: Theme.buttonHeight
         text: controls.player.playing ? "Pause" : "Play"
         display: AbstractButton.IconOnly
         glyph: Theme.assets + (controls.player.playing ? "i-player-pause.svg" : "i-player-play.svg")
@@ -17,17 +22,25 @@ RowLayout {
         quiet: true
         onClicked: controls.player.togglePlayPause()
     }
-    Text {
-        text: scrub.pressed ? controls.player.scrubTime(scrub.value) : controls.player.positionText
+    component TimeLabel: Text {
+        Layout.minimumWidth: Theme.previewTimeWidth
+        Layout.maximumWidth: Theme.previewTimeWidth
+        horizontalAlignment: Text.AlignRight
+        textFormat: Text.PlainText
+        maximumLineCount: 1
+        elide: Text.ElideRight
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.smallSize
+    }
+    TimeLabel {
+        text: scrub.pressed ? controls.player.scrubTime(scrub.value) : controls.player.positionText
     }
     SeekSlider {
         id: scrub
         surface: Theme.previewBand
         Layout.fillWidth: true
-        Layout.minimumWidth: Theme.measureWidth
+        Layout.minimumWidth: 0
         from: Theme.zero
         to: Math.max(1, controls.player.durationMs)
         stepSize: 1000
@@ -43,37 +56,45 @@ RowLayout {
             restoreMode: Binding.RestoreNone
         }
     }
-    Text {
+    TimeLabel {
         text: controls.player.durationText
-        color: Theme.muted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.smallSize
     }
     ActionButton {
-        readonly property bool silent: controls.player.silent
-        text: silent ? "Unmute" : "Mute"
+        id: volumeTrigger
+        objectName: "previewVolumeTrigger"
+        Layout.minimumWidth: Theme.buttonHeight
+        Layout.maximumWidth: Theme.buttonHeight
+        Layout.minimumHeight: Theme.buttonHeight
+        Layout.maximumHeight: Theme.buttonHeight
+        text: "Volume controls"
+        Accessible.description: volumePopup.visible ? "Open" : "Closed"
         enabled: controls.player.audioAvailable
-        tooltip: !enabled ? controls.player.audioUnavailableReason
-            : silent ? "Unmute" : "Volume " + Math.round(controls.player.volume * 100) + "%"
+        tooltip: volumePopup.visible ? "" : !enabled ? controls.player.audioUnavailableReason
+            : controls.player.silent ? "Muted" : "Volume " + Math.round(controls.player.volume * 100) + "%"
         display: AbstractButton.IconOnly
-        glyph: Theme.assets + (silent ? "i-volume-off.svg"
+        glyph: Theme.assets + (controls.player.volume === 0 ? "i-volume-3.svg"
+            : controls.player.silent ? "i-volume-off.svg"
             : controls.player.volume < 0.5 ? "i-volume-low.svg" : "i-volume.svg")
         quiet: true
-        onClicked: controls.player.toggleMuted()
+        onClicked: volumePopup.open()
     }
-    SeekSlider {
-        Layout.preferredWidth: Theme.previewVolumeWidth
-        surface: Theme.previewBand
-        from: 0
-        to: 1
-        stepSize: 0.05
-        snapMode: Slider.SnapAlways
-        value: controls.player.volume
-        enabled: controls.player.audioAvailable
-        Accessible.name: "Volume"
-        onMoved: controls.player.volume = value
+    VolumePopup {
+        id: volumePopup
+        trigger: volumeTrigger
+        player: controls.player
+        onClosed: {
+            if (volumeTrigger.visible && volumeTrigger.enabled)
+                volumeTrigger.forceActiveFocus(Qt.TabFocusReason)
+            else if (autoplay.visible && autoplay.enabled)
+                autoplay.forceActiveFocus(Qt.TabFocusReason)
+        }
     }
     AppSwitch {
+        id: autoplay
+        Layout.minimumWidth: Theme.previewAutoplayWidth
+        Layout.maximumWidth: Theme.previewAutoplayWidth
+        Layout.minimumHeight: Theme.buttonHeight
+        Layout.maximumHeight: Theme.buttonHeight
         text: "Autoplay"
         checked: controls.player.autoplay
         onToggled: controls.player.autoplay = checked
