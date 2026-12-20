@@ -13,6 +13,24 @@ class AccentBridgeTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void secondaryMarkWorksOnTrackAndHeader() {
+        const AccentBridge bridge;
+        const QColor track(220, 226, 231);
+        const QColor header(232, 236, 239);
+        const QColor wheel(247, 249, 251);
+        const QColor body(25, 27, 30);
+        const auto wheelMark = bridge.sharedMark(wheel, track, header);
+        QVERIFY(wheelMark != wheel);
+        QVERIFY(bridge.contrast(wheelMark, track) >= 3);
+        QVERIFY(bridge.contrast(wheelMark, header) >= 3);
+        QCOMPARE(bridge.sharedMark(body, track, header), body);
+        const QColor darkTrack(37, 41, 50);
+        const QColor darkHeader(13, 14, 18);
+        const auto bodyMark = bridge.sharedMark(body, darkTrack, darkHeader);
+        QVERIFY(bridge.contrast(bodyMark, darkTrack) >= 3);
+        QVERIFY(bridge.contrast(bodyMark, darkHeader) >= 3);
+    }
+
     void invalidColorUsesDefault() {
         const AccentBridge bridge;
         const auto invalid = QVariant::fromValue(QColor());

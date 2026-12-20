@@ -12,6 +12,7 @@ ColumnLayout {
     required property DeviceHandle device
     required property BrowserModel folders
     readonly property color videoSwatch: AccentColors.storageVideo(palette.highlight, Theme.music, Theme.free, Theme.storageVideoFallback)
+    readonly property color secondaryMark: AccentColors.sharedMark(device?.secondaryAccentColor ?? "", Theme.free, Theme.canvas)
     readonly property bool hasStorage: device !== null && device.capacityBytes > Theme.zero
     readonly property bool onboarding: device?.needsSetup ?? false
     readonly property bool loaded: onboarding ? wizard.active && wizard.status === Loader.Ready : stagingItems.loaded
@@ -43,6 +44,7 @@ ColumnLayout {
                     visible: screen.device !== null
                     Layout.alignment: Qt.AlignVCenter
                     device: screen.device
+                    connector: screen.secondaryMark
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -90,7 +92,7 @@ ColumnLayout {
                         antialiasing: true
                         readonly property real musicShare: screen.hasStorage ? screen.device.musicBytes / screen.device.capacityBytes : Theme.zero
                         readonly property real videoShare: screen.hasStorage ? screen.device.videoBytes / screen.device.capacityBytes : Theme.zero
-                        readonly property color musicColor: Theme.music
+                        readonly property color musicColor: screen.secondaryMark
                         readonly property color videoColor: screen.videoSwatch
                         readonly property color freeColor: Theme.free
                         readonly property color lineColor: Theme.storageLine
@@ -138,7 +140,7 @@ ColumnLayout {
                             }
                             Text { text: legendKey.label; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.labelSize }
                         }
-                        Key { swatch: Theme.music; label: screen.hasStorage ? "Music " + screen.device.musicText : "" }
+                        Key { swatch: screen.secondaryMark; label: screen.hasStorage ? "Music " + screen.device.musicText : "" }
                         Key { swatch: screen.videoSwatch; label: screen.hasStorage ? "Videos " + screen.device.videoText : "" }
                         Item { Layout.fillWidth: true }
                         Text {
