@@ -78,8 +78,10 @@ if(IPUT_BUILD_APP)
     add_executable(tst_app_icon tst_app_icon.cpp ../app/app-icon.h ../app/app-icon.cpp)
     set_target_properties(tst_app_icon PROPERTIES AUTOMOC ON)
     target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app" "${PROJECT_BINARY_DIR}/app")
-    target_compile_definitions(tst_app_icon PRIVATE IPUT_TEST_DESKTOP_ENTRY="${PROJECT_BINARY_DIR}/app/org.iput.IPut.desktop")
+    target_compile_definitions(tst_app_icon PRIVATE IPUT_TEST_DESKTOP_ENTRY="${PROJECT_BINARY_DIR}/app/${IPUT_APP_ID}.desktop")
     target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::Test)
+    qt_add_resources(tst_app_icon app-icons PREFIX /iput/icons BASE "${PROJECT_SOURCE_DIR}/app/icons"
+        FILES ${IPUT_APP_ICON_FILES})
     iput_add_isolated_test(NAME iput-app-icon COMMAND $<TARGET_FILE:tst_app_icon>)
 
     add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/video-surface.cpp)
@@ -127,7 +129,7 @@ if(IPUT_BUILD_APP)
         iput_add_isolated_test(NAME iput-app-cold-load-${state}
             COMMAND bash
                 "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"
-                $<TARGET_FILE:iput-app> $<TARGET_FILE:fake-iputd> --state ${state})
+                $<TARGET_FILE:iput-app> "${IPUT_APP_ID}" $<TARGET_FILE:fake-iputd> --state ${state})
         set_tests_properties(iput-app-cold-load-${state} PROPERTIES TIMEOUT 30)
     endforeach()
     set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")

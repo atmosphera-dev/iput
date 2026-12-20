@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iput-dbus-contract.h"
+#include "app-icon.h"
 #include "bridge/app-session.h"
 
 #include <QCommandLineParser>
@@ -13,6 +14,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTimer>
 
 namespace {
@@ -119,6 +121,8 @@ int main(int argc, char **argv) {
         return bus.call(call, QDBus::Block, 3000).type() == QDBusMessage::ReplyMessage ? 0 : 1;
     }
 
+    iput::app::migrateLegacyLauncher(
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
     IPut::Client::ServiceConnection connection(bus);
     AppSession session(connection);
     QQmlApplicationEngine engine;

@@ -46,8 +46,8 @@ qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_D
 target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/bridge" "${CMAKE_CURRENT_SOURCE_DIR}/preview" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(iput-app PRIVATE iput-client iput-colors iput-dbus-contract iput-playback Qt6::DBus Qt6::Quick Qt6::QuickControls2)
 
-set(icon_dir "${PROJECT_SOURCE_DIR}/data/icons")
-foreach(size IN ITEMS 16 32 48 64 128 256 512)
+set(icon_dir "${CMAKE_CURRENT_SOURCE_DIR}/icons")
+foreach(size IN ITEMS 16 24 32 48 64 128 256 512 1024)
     foreach(variant IN ITEMS plastic-light plastic-dark neon-light neon-dark drawing-light drawing-dark)
         list(APPEND app_icons "${icon_dir}/${variant}/${size}.png")
         install(FILES "${icon_dir}/${variant}/${size}.png"
@@ -59,14 +59,13 @@ foreach(size IN ITEMS 16 32 48 64 128 256 512)
         RENAME "${IPUT_APP_ID}.png")
 endforeach()
 qt_add_resources(iput-app app-icons PREFIX /iput/icons BASE "${icon_dir}" FILES ${app_icons})
-install(FILES "${icon_dir}/plastic-light/1024.png"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/iput/icons" RENAME "${IPUT_APP_ID}.png")
+set(IPUT_APP_ICON_FILES "${app_icons}" PARENT_SCOPE)
 
 set(IPUT_DESKTOP_ICON "${IPUT_APP_ID}")
-configure_file(org.iput.IPut.desktop "${IPUT_APP_ID}.desktop" @ONLY)
-file(READ org.iput.IPut.desktop iput_desktop_entry)
+configure_file("${IPUT_APP_ID}.desktop" "${IPUT_APP_ID}.desktop" @ONLY)
+file(READ "${IPUT_APP_ID}.desktop" iput_desktop_entry)
 configure_file(desktop-entry.h.in desktop-entry.h @ONLY)
-configure_file(org.iput.IPut.service "${IPUT_APP_ID}.service" @ONLY)
+configure_file("${IPUT_APP_ID}.service" "${IPUT_APP_ID}.service" @ONLY)
 install(TARGETS iput-app RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${IPUT_APP_ID}.desktop"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")

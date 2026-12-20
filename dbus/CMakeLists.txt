@@ -2,7 +2,7 @@
 include(GNUInstallDirs)
 
 set(IPUT_SERVICE_NAME "org.iput.IPut1")
-set(IPUT_APP_ID "org.iput.IPut")
+set(IPUT_APP_ID "io.github.alexindigo.IPut")
 string(REPLACE "." "/" service_path "${IPUT_SERVICE_NAME}")
 string(REPLACE "-" "_" service_path "${service_path}")
 string(REPLACE "." "/" app_path "${IPUT_APP_ID}")
