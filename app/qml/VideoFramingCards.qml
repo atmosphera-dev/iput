@@ -40,6 +40,7 @@ RowLayout {
                 ChoiceRadio {
                     Layout.alignment: Qt.AlignHCenter
                     text: frame.text
+                    glyph: Theme.assets + (frame.modelData.key === "fill" ? "i-crop.svg" : "i-aspect-ratio.svg")
                     checked: frame.checked
                     enabled: false
                     displayOnly: true

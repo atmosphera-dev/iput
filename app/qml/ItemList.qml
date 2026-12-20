@@ -30,6 +30,7 @@ ColumnLayout {
         spacing: Theme.gap
         ActionButton {
             text: "Back"
+            glyph: Theme.assets + "i-arrow-left.svg"
             quiet: true
             onClicked: {
                 browser.items.back()
@@ -53,7 +54,7 @@ ColumnLayout {
         title: browser.items.readError
         description: browser.items.empty ? "Nothing here yet." : ""
         action: title !== "" ? retryBrowse : null
-        Component { id: retryBrowse; ActionButton { text: "Retry"; onClicked: browser.items.reload() } }
+        Component { id: retryBrowse; ActionButton { text: "Retry"; glyph: Theme.assets + "i-refresh.svg"; onClicked: browser.items.reload() } }
     }
     BrowserListView {
         id: view

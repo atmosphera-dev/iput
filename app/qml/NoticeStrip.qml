@@ -49,6 +49,7 @@ Rectangle {
             ActionButton {
                 visible: strip.actionText !== ""
                 text: strip.actionText
+                glyph: Theme.assets + "i-arrow-back-up.svg"
                 surface: Theme.clear
                 foreground: strip.foreground
                 edge: strip.actionEdge

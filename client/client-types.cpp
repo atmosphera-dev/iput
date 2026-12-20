@@ -126,6 +126,29 @@ BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summa
     return {decodeItems(unpack(QVariant::fromValue(rows)).toList()), summary};
 }
 
+void presentRowMarker(Item &row, bool syncing) {
+    using namespace Qt::StringLiterals;
+    if (row.state == u"will-be-added"_s) {
+        row.markerIcon = syncing ? u"clock"_s : u"circle-plus"_s;
+        if (syncing)
+            row.marker = u"Queued"_s;
+    } else if (row.state == u"queued"_s) {
+        row.markerIcon = u"clock"_s;
+        row.marker = u"Queued"_s;
+    } else if (row.state == u"on-device"_s) {
+        row.markerIcon = u"device-tablet-check"_s;
+    } else if (row.state == u"added"_s) {
+        row.markerIcon = u"circle-check"_s;
+    } else if (row.state == u"copying"_s) {
+        row.markerIcon = u"transfer"_s;
+    } else if (row.state == u"converting"_s) {
+        row.markerIcon = u"transform"_s;
+    } else if (row.state == u"missing"_s) {
+        row.markerIcon = u"file-off"_s;
+        row.marker = u"File missing"_s;
+    }
+}
+
 BrowseRequest browseRequest(const QString &view, const BrowseQuery &query) {
     return {query.parent.isEmpty() && query.groupKind.isEmpty() ? view : QStringLiteral("members"),
             query};

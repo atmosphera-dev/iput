@@ -16,6 +16,7 @@ private slots:
     void lcdBatteryPresentation();
     void lcdMapping_data();
     void lcdMapping();
+    void rowMarkerIcons();
     void restoreHintUsesGuid();
     void syncEjectFacts();
     void displayProblemReason();
@@ -171,6 +172,28 @@ void ClientTypesTest::syncEjectFacts() {
     QVERIFY(!deviceSyncing({{"State", "ejecting"}}, sync));
     const QVariantMap restore{{"Kind", "restore"}, {"State", "running"}};
     QVERIFY(!deviceSyncing({{"State", "syncing"}}, restore));
+}
+
+void ClientTypesTest::rowMarkerIcons() {
+    const QList<QPair<QString, QString>> cases{
+        {"will-be-added", "circle-plus"}, {"queued", "clock"},
+        {"added", "circle-check"},        {"on-device", "device-tablet-check"},
+        {"copying", "transfer"},          {"converting", "transform"},
+        {"missing", "file-off"},          {"not-in-library", "folder-off"}};
+    for (const auto &[state, icon] : cases) {
+        Item row;
+        row.state = state;
+        row.markerIcon = "folder-off";
+        row.progress = 0.42;
+        presentRowMarker(row, false);
+        QCOMPARE(row.markerIcon, icon);
+        QCOMPARE(row.progress, 0.42);
+    }
+    Item waiting;
+    waiting.state = "will-be-added";
+    presentRowMarker(waiting, true);
+    QCOMPARE(waiting.marker, QStringLiteral("Queued"));
+    QCOMPARE(waiting.markerIcon, QStringLiteral("clock"));
 }
 
 void ClientTypesTest::displayProblemReason() {

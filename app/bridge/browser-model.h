@@ -257,6 +257,7 @@ private:
     EditDraft m_edit;
     SaveDraft m_save;
     QPointer<DeviceHandle> m_defaultDevice, m_device;
+    bool m_syncing = false;
     QPointer<BrowserModel> m_destinations;
     QPointer<PreviewPlayer> m_preview;
     const QUuid m_previewScope = QUuid::createUuid();
