@@ -178,11 +178,17 @@ ColumnLayout {
                         onLinkedChanged: {
                             if (activeFocus && (linked ? syncFace.focus || stopSquare.focus || ejectFace.focus
                                                       : syncAndEject.focus || stopWide.focus))
-                                linkToggle.focusToggle()
+                                handoffFocus()
                         }
                         onSyncingChanged: {
                             if (activeFocus && (syncing ? syncFace.focus || syncAndEject.focus
                                                        : stopSquare.focus || stopWide.focus))
+                                handoffFocus()
+                        }
+                        function handoffFocus() {
+                            if (linked && syncing)
+                                stopWide.forceActiveFocus(Qt.TabFocusReason)
+                            else
                                 linkToggle.focusToggle()
                         }
                         RowLayout {
@@ -204,7 +210,7 @@ ColumnLayout {
                                     display: AbstractButton.IconOnly
                                     large: true
                                     text: "Sync"
-                                    glyph: Theme.assets + "h-sync.svg"
+                                    glyph: Theme.assets + "i-refresh.svg"
                                     surface: palette.highlight
                                     foreground: headerActions.syncInk
                                     edge: AccentColors.line(palette.highlight)
@@ -228,7 +234,7 @@ ColumnLayout {
                                 display: AbstractButton.IconOnly
                                 large: true
                                 text: "Eject"
-                                glyph: Theme.assets + "h-eject.svg"
+                                glyph: Theme.assets + "i-player-eject.svg"
                                 enabled: screen.device !== null && screen.device.canEject
                                 onClicked: screen.device?.eject()
                             }
@@ -252,21 +258,20 @@ ColumnLayout {
                                     anchors.centerIn: parent
                                     spacing: Theme.smallGap
                                     Impl.IconImage {
-                                        source: Theme.assets + "h-sync.svg"
+                                        source: Theme.assets + "i-refresh.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
                                         Layout.preferredHeight: Theme.icon
                                     }
-                                    Text {
-                                        text: "+"
-                                        textFormat: Text.PlainText
+                                    Impl.IconImage {
+                                        source: Theme.assets + "i-plus.svg"
                                         color: syncAndEject.displayInk
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.bodySize
+                                        Layout.preferredWidth: Theme.markerIcon
+                                        Layout.preferredHeight: Theme.markerIcon
                                         Accessible.ignored: true
                                     }
                                     Impl.IconImage {
-                                        source: Theme.assets + "h-eject.svg"
+                                        source: Theme.assets + "i-player-eject.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
                                         Layout.preferredHeight: Theme.icon
@@ -287,6 +292,8 @@ ColumnLayout {
                         }
                         SyncEjectLink {
                             id: linkToggle
+                            objectName: "syncEjectLink"
+                            visible: !(headerActions.linked && headerActions.syncing)
                             anchors.top: parent.bottom
                             anchors.topMargin: Theme.tinyGap
                             anchors.horizontalCenter: parent.horizontalCenter

@@ -79,7 +79,7 @@ Item {
         height: Theme.linkTarget
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
-        text: link.linked ? "Unlink Sync and Eject" : "Link Sync and Eject"
+        text: link.linked ? "Unlink" : "Link Sync and Eject"
         Accessible.role: Accessible.Button
         Accessible.name: text
         Accessible.checkable: true
