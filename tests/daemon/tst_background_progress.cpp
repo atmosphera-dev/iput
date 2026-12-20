@@ -53,10 +53,12 @@ private slots:
         QTest::addColumn<QString>("kind");
         QTest::addColumn<QList<BackgroundPhase>>("phases");
         QTest::newRow("prepare") << u"prepare"_s
-                                 << QList{Mount, ReadDevice, ScanStaging, CheckDevice, PreparePlan};
+                                 << QList{Mount,       ReadDevice,  ScanStaging,
+                                          CheckDevice, PreparePlan, EstimateFirstSync};
         QTest::newRow("backup") << u"backup"_s
-                                << QList{ListBackupFiles, ReadBackupSource, CopyBackup,
-                                         ListBackupFiles, VerifyBackup,     PublishBackup};
+                                << QList{ListBackupFiles,   InspectBackupSource, FindBackupBase,
+                                         CompareBackupBase, ReadBackupSource,    CopyBackup,
+                                         ListBackupFiles,   VerifyBackup,        PublishBackup};
         QTest::newRow("sync") << u"sync"_s
                               << QList{PrepareSync,  CopyDevice,  EditDevice,   PublishDevice,
                                        VerifyDevice, CleanDevice, VerifyDevice, RecordSync};

@@ -17,8 +17,14 @@
 #include <QSet>
 
 #include <algorithm>
+#include <fcntl.h>
 #include <filesystem>
 #include <optional>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <linux/fs.h>
+#endif
 
 namespace iput::core {
 namespace {
@@ -33,6 +39,21 @@ const QString controlName = u"iPod_Control"_s;
 const QString manifestName = u"manifest.json"_s;
 const QString captureName = u"SysInfoExtended"_s;
 const QString stateName = u"iput-state.json"_s;
+// Device size and mtime per file, beside the digests; older readers ignore them.
+const QString statsKey = u"files"_s;
+// FAT stores mtimes in 2 s steps: a file rewritten right after a backup can keep its
+// mtime, so only files older than the previous backup by more than that are reused.
+constexpr qint64 racyMs = 2000;
+// Backups without recorded stats reuse files only when clearly older than the backup,
+// allowing for FAT local-time offsets.
+constexpr qint64 legacyMarginMs = 26LL * 60 * 60 * 1000;
+
+struct FileStat {
+    qint64 size = -1, mtime = -1;
+    bool operator==(const FileStat &) const = default;
+};
+using Stats = QMap<QString, FileStat>;
+using CountChunk = std::function<void(quint64)>;
 
 QByteArray encodeBackupState(const BackupState &state) {
     QJsonObject record, mounts;
@@ -220,16 +241,26 @@ bool hashBackupChunk(QCryptographicHash &hash, BackupReporter *progress, QByteAr
     return true;
 }
 
-QByteArray hashFile(const QString &path, BackupReporter *progress = nullptr) {
+QByteArray hashFile(const QString &path, BackupReporter *progress = nullptr,
+                    const CountChunk &counted = {}) {
     QCryptographicHash hash(QCryptographicHash::Sha256);
     const auto consume = [&](QByteArrayView chunk) {
+        if (counted)
+            counted(chunk.size());
         return hashBackupChunk(hash, progress, chunk);
     };
     return streamFile(path, consume) ? hash.result().toHex() : QByteArray{};
 }
 
+CountChunk countFor(const CountSourceRead &sourceRead, const QString &relative) {
+    if (!sourceRead)
+        return {};
+    return [&sourceRead, relative](quint64 bytes) { sourceRead(relative, bytes); };
+}
+
 QString makeManifest(const QString &root, const Inventory &all, Scope scope, Manifest &manifest,
-                     const BackupGuard &guard, BackupReporter *progress = nullptr) {
+                     const BackupGuard &guard, BackupReporter *progress = nullptr,
+                     const Manifest &reused = {}, const CountSourceRead &sourceRead = {}) {
     for (auto it = all.cbegin(); it != all.cend(); ++it) {
         if (!inScope(it.key(), it.value(), scope))
             continue;
@@ -238,7 +269,16 @@ QString makeManifest(const QString &root, const Inventory &all, Scope scope, Man
         const auto path = QDir(root).filePath(it.key());
         if (!it.value() && progress)
             progress->beginItem(it.key());
-        const QByteArray digest = it.value() ? QByteArray{} : hashFile(path, progress);
+        if (const auto known = reused.find(it.key()); known != reused.cend()) {
+            manifest.insert(it.key(), *known);
+            if (progress) {
+                progress->advance(QFileInfo(path).size(), false);
+                progress->endItem();
+            }
+            continue;
+        }
+        const QByteArray digest =
+            it.value() ? QByteArray{} : hashFile(path, progress, countFor(sourceRead, it.key()));
         if (!it.value() && digest.isEmpty())
             return u"Cannot hash %1 in %2"_s.arg(it.key(), root);
         manifest.insert(it.key(), digest);
@@ -256,7 +296,8 @@ QString writeBytes(const QString &path, const QByteArray &bytes) {
 }
 
 QString copyVerified(const QString &source, const QString &dest, const QByteArray &expected,
-                     const BackupGuard &guard, BackupReporter *progress = nullptr) {
+                     const BackupGuard &guard, BackupReporter *progress = nullptr,
+                     const CountChunk &counted = {}) {
     if (const auto error = check(guard); !error.isEmpty())
         return error;
     QSaveFile output(dest);
@@ -265,6 +306,8 @@ QString copyVerified(const QString &source, const QString &dest, const QByteArra
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
     const auto consume = [&](QByteArrayView chunk) {
+        if (counted)
+            counted(chunk.size());
         return hashBackupChunk(hash, progress, chunk);
     };
     if (!copyFile(source, output, consume))
@@ -292,7 +335,7 @@ QStringList manifestCopyOrder(const Manifest &manifest) {
 
 QString copyBackupEntry(const QString &source, const QString &dest, const QString &relative,
                         const QByteArray &expected, const BackupGuard &guard,
-                        BackupReporter *progress) {
+                        BackupReporter *progress, const CountChunk &counted = {}) {
     if (progress)
         progress->beginItem(relative);
     QString error;
@@ -300,16 +343,63 @@ QString copyBackupEntry(const QString &source, const QString &dest, const QStrin
         if (progress)
             progress->advance(QFileInfo(dest).size(), false);
     } else {
-        error = copyVerified(source, dest, expected, guard, progress);
+        error = copyVerified(source, dest, expected, guard, progress, counted);
     }
     if (progress && error.isEmpty())
         progress->endItem();
     return error;
 }
 
+// A reflink, else a hardlink. The new path must not exist.
+bool linkFile(const QString &from, const QString &to) {
+    const auto source = QFile::encodeName(from), target = QFile::encodeName(to);
+#ifdef FICLONE
+    if (const int in = ::open(source.constData(), O_RDONLY | O_CLOEXEC); in >= 0) {
+        const int out = ::open(target.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+        const bool cloned = out >= 0 && ::ioctl(out, FICLONE, in) == 0;
+        if (out >= 0)
+            ::close(out);
+        ::close(in);
+        if (cloned)
+            return true;
+        if (out >= 0)
+            ::unlink(target.constData());
+    }
+#endif
+    return ::link(source.constData(), target.constData()) == 0;
+}
+
+// Reuses an unchanged file from the previous backup, checked against its digest.
+// A damaged previous copy falls back to reading the device.
+QString reuseBackupEntry(const QString &previous, const QString &source, const QString &dest,
+                         const QString &relative, const QByteArray &expected,
+                         const BackupGuard &guard, BackupReporter *progress,
+                         const CountChunk &counted) {
+    if (const auto error = check(guard); !error.isEmpty())
+        return error;
+    if (progress)
+        progress->beginItem(relative);
+    QString error = linkFile(previous, dest)
+                        ? (hashFile(dest, progress) == expected ? QString{} : u"damaged"_s)
+                        : copyVerified(previous, dest, expected, guard, progress);
+    if (!error.isEmpty()) {
+        QFile::remove(dest);
+        error = copyVerified(source, dest, expected, guard, progress, counted);
+    }
+    if (progress && error.isEmpty())
+        progress->endItem();
+    return error;
+}
+
+struct PreviousBackup {
+    QString root;
+    Manifest reused;
+};
+
 QString copyManifest(const QString &from, const QString &to, const Manifest &manifest,
                      const BackupGuard &guard, const QString &preserved = {},
-                     BackupReporter *progress = nullptr) {
+                     BackupReporter *progress = nullptr, const PreviousBackup &previous = {},
+                     const CountSourceRead &sourceRead = {}) {
     // Install the DB after the files it may reference.
     for (const auto &relative : manifestCopyOrder(manifest)) {
         const auto &digest = manifest[relative];
@@ -326,8 +416,13 @@ QString copyManifest(const QString &from, const QString &to, const Manifest &man
         if (digest.isEmpty())
             continue;
         const auto source = QDir(from).filePath(relative);
+        const auto counted = countFor(sourceRead, relative);
         const auto error =
-            copyBackupEntry(source, target.filePath(), relative, digest, guard, progress);
+            previous.reused.contains(relative)
+                ? reuseBackupEntry(QDir(previous.root).filePath(relative), source,
+                                   target.filePath(), relative, digest, guard, progress, counted)
+                : copyBackupEntry(source, target.filePath(), relative, digest, guard, progress,
+                                  counted);
         if (!error.isEmpty())
             return error;
     }
@@ -417,9 +512,108 @@ QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
     return {};
 }
 
+FileStat statFile(const QString &path) {
+    const QFileInfo info(path);
+    return {info.size(), info.lastModified().toMSecsSinceEpoch()};
+}
+
+QJsonObject statsObject(const Stats &stats) {
+    QJsonObject object;
+    for (auto it = stats.cbegin(); it != stats.cend(); ++it)
+        object.insert(it.key(), QJsonObject{{u"size"_s, it->size}, {u"mtime"_s, it->mtime}});
+    return object;
+}
+
+Stats statsFromObject(const QJsonObject &object) {
+    Stats stats;
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        const auto row = it.value().toObject();
+        stats.insert(it.key(),
+                     {row.value(u"size"_s).toInteger(-1), row.value(u"mtime"_s).toInteger(-1)});
+    }
+    return stats;
+}
+
+struct BaseBackup {
+    QString root;
+    Manifest digests;
+    Stats stats; // Empty with legacy.
+    bool legacy = true;
+    qint64 created = 0;
+};
+
+// The digest to reuse for an unchanged media file, or none to read it from the device.
+std::optional<QByteArray> reusableDigest(const BaseBackup &base, const QString &relative,
+                                         const FileStat &now) {
+    const auto digest = base.digests.value(relative);
+    if (digest.isEmpty() || now.size < 0 || smallEntry(relative, false))
+        return std::nullopt;
+    const bool unchanged =
+        base.legacy ? QFileInfo(QDir(base.root).filePath(relative)).size() == now.size &&
+                          now.mtime < base.created - legacyMarginMs
+                    : base.stats.value(relative) == now && now.mtime < base.created - racyMs;
+    return unchanged ? std::optional(digest) : std::nullopt;
+}
+
+// The newest published full backup in parent with the same probe capture.
+// Published backups were verified before publication; reused files are checked again.
+std::optional<BaseBackup> findBaseBackup(const QString &parent, const QByteArray &raw,
+                                         const ReportBackup &report) {
+    BackupProgress progress{.phase = u"find-base"_s};
+    if (report)
+        report(progress);
+    const auto capture =
+        raw.isEmpty() ? QString{}
+                      : QString::fromLatin1(
+                            QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex());
+    std::optional<BaseBackup> best;
+    const auto backups = QDir(parent).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot |
+                                                    QDir::NoSymLinks | QDir::Hidden);
+    progress.itemsTotal = quint32(backups.size());
+    for (const auto &info : backups) {
+        progress.currentItem = info.fileName();
+        if (report)
+            report(progress);
+        ++progress.itemsDone;
+        const QFileInfo manifest(QDir(info.filePath()).filePath(manifestName));
+        if (info.fileName().endsWith(u".partial"_s) || !manifest.isFile() || manifest.isSymLink())
+            continue;
+        const auto created = manifest.lastModified().toMSecsSinceEpoch();
+        if (best && created <= best->created)
+            continue;
+        const auto input = readBounded(manifest.filePath(), InputBudget::backupManifest);
+        if (!input)
+            continue;
+        progress.bytesDone = progress.bytesRead += quint64(input.bytes.size());
+        if (report) {
+            auto reading = progress;
+            --reading.itemsDone;
+            report(reading);
+        }
+        const auto saved = QJsonDocument::fromJson(input.bytes).object();
+        const auto entries = saved.value(u"entries"_s).toObject();
+        if (saved.value(u"version"_s).toInt() != 1 ||
+            saved.value(u"scope"_s).toString() != u"initial"_s ||
+            entries.value(captureName).toString() != capture)
+            continue;
+        BaseBackup base{.root = info.absoluteFilePath(),
+                        .stats = statsFromObject(saved.value(statsKey).toObject()),
+                        .legacy = !saved.contains(statsKey),
+                        .created = created};
+        for (auto it = entries.begin(); it != entries.end(); ++it)
+            base.digests.insert(it.key(), it.value().toString().toLatin1());
+        best = std::move(base);
+    }
+    progress.currentItem.clear();
+    if (report)
+        report(progress);
+    return best;
+}
+
 QString createBackup(const QString &mountPoint, const QString &dest, Scope scope,
                      const QByteArray &raw, const BackupGuard &guard, const ReportBackup &report,
-                     const std::optional<BackupState> &state) {
+                     const std::optional<BackupState> &state,
+                     const CountSourceRead &sourceRead = {}) {
     if (!QDir::isAbsolutePath(mountPoint) || !QDir::isAbsolutePath(dest) ||
         mountPoint.contains(u'\0') || dest.contains(u'\0'))
         return u"Backup requires absolute mount and destination paths"_s;
@@ -438,10 +632,38 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
     Manifest manifest;
     if (const auto error = scanControl(mountPoint, all, guard, report); !error.isEmpty())
         return error;
+    Stats stats;
+    BackupProgress inspecting{.phase = u"inspect-source"_s, .itemsTotal = quint32(all.size())};
+    if (report)
+        report(inspecting);
+    for (auto it = all.cbegin(); it != all.cend(); ++it) {
+        inspecting.currentItem = it.key();
+        if (report)
+            report(inspecting);
+        ++inspecting.itemsDone;
+        if (!it.value() && inScope(it.key(), false, scope))
+            stats.insert(it.key(), statFile(QDir(mountPoint).filePath(it.key())));
+    }
+    PreviousBackup previous;
+    if (const auto base =
+            scope == Scope::Initial ? findBaseBackup(finalParent, raw, report) : std::nullopt) {
+        previous.root = base->root;
+        BackupProgress comparing{.phase = u"compare-base"_s, .itemsTotal = quint32(stats.size())};
+        if (report)
+            report(comparing);
+        for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
+            comparing.currentItem = it.key();
+            if (report)
+                report(comparing);
+            ++comparing.itemsDone;
+            if (const auto digest = reusableDigest(*base, it.key(), *it))
+                previous.reused.insert(it.key(), *digest);
+        }
+    }
     BackupReporter progress(report);
     progress.start(u"read"_s, mountPoint, all, scope);
-    if (const auto error =
-            makeManifest(mountPoint, all, scope, manifest, guard, report ? &progress : nullptr);
+    if (const auto error = makeManifest(mountPoint, all, scope, manifest, guard,
+                                        report ? &progress : nullptr, previous.reused, sourceRead);
         !error.isEmpty())
         return error;
     if (const auto error = check(guard); !error.isEmpty())
@@ -457,8 +679,8 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
     for (const auto &bytes : std::as_const(extraFiles))
         extraSizes.append(bytes.size());
     progress.start(u"copy"_s, mountPoint, all, scope, extraSizes);
-    QString error =
-        copyManifest(mountPoint, partial, manifest, guard, {}, report ? &progress : nullptr);
+    QString error = copyManifest(mountPoint, partial, manifest, guard, {},
+                                 report ? &progress : nullptr, previous, sourceRead);
     if (error.isEmpty())
         error = check(guard);
     for (auto it = extraFiles.cbegin(); error.isEmpty() && it != extraFiles.cend(); ++it) {
@@ -477,7 +699,8 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
     if (error.isEmpty()) {
         const QJsonObject saved{{u"version"_s, 1},
                                 {u"scope"_s, scope == Scope::Initial ? u"initial"_s : u"small"_s},
-                                {u"entries"_s, manifestObject(manifest)}};
+                                {u"entries"_s, manifestObject(manifest)},
+                                {statsKey, statsObject(stats)}};
         error = writeBytes(QDir(partial).filePath(manifestName), QJsonDocument(saved).toJson());
     }
     if (error.isEmpty()) {
@@ -548,9 +771,10 @@ QString createSmallBackup(const QString &mountPoint, const QString &dest, const 
 
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended, const BackupGuard &guard,
-                            const ReportBackup &progress, const std::optional<BackupState> &state) {
+                            const ReportBackup &progress, const std::optional<BackupState> &state,
+                            const CountSourceRead &sourceRead) {
     return createBackup(mountPoint, dest, Scope::Initial, rawSysInfoExtended, guard, progress,
-                        state);
+                        state, sourceRead);
 }
 
 std::optional<BackupScope> backupScope(const QString &directory) {

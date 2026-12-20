@@ -2,6 +2,7 @@
 #include "backup/backup.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -34,6 +35,31 @@ QByteArray readFile(const QDir &dir, const QString &relative) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
 }
 
+// Backdates a file, as media synced before the previous backup.
+bool age(const QDir &dir, const QString &relative, qint64 seconds) {
+    QFile file(dir.filePath(relative));
+    return file.open(QIODevice::ReadWrite) &&
+           file.setFileTime(QDateTime::currentDateTime().addSecs(-seconds),
+                            QFileDevice::FileModificationTime);
+}
+
+// Sums the media bytes read from the device per path.
+struct MediaReads {
+    QMap<QString, quint64> bytes;
+    CountSourceRead counter() {
+        return [this](const QString &relative, quint64 n) {
+            if (relative.startsWith(u"iPod_Control/Music/"_s))
+                bytes[relative] += n;
+        };
+    }
+    quint64 total() const {
+        quint64 sum = 0;
+        for (const auto n : bytes)
+            sum += n;
+        return sum;
+    }
+};
+
 } // namespace
 
 class BackupTest : public QObject {
@@ -55,7 +81,121 @@ private slots:
     void restoreSpaceFollowsCopyOrder();
     void remountStopsRestoreBeforeDatabaseAndDeletion();
     void remountStopsRestoreBeforeDeletingExtras();
+    void incrementalBackupReadsOnlyChangedMedia();
+    void legacyFullBackupServesAsBase();
 };
+
+void BackupTest::incrementalBackupReadsOnlyChangedMedia() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    QVERIFY(QDir().mkpath(temp.filePath(u"backups"_s)));
+    const QDir backups(temp.filePath(u"backups"_s));
+    const auto kept = u"iPod_Control/Music/F00/kept.mp3"_s;
+    const auto changed = u"iPod_Control/Music/F01/changed.mp3"_s;
+    const auto deleted = u"iPod_Control/Music/F02/deleted.mp3"_s;
+    QVERIFY(putFile(mount, db, "db 1"));
+    QVERIFY(putFile(mount, artwork, "artwork"));
+    QVERIFY(putFile(mount, kept, QByteArray(4096, 'k')));
+    QVERIFY(putFile(mount, changed, QByteArray(2048, 'c')));
+    QVERIFY(putFile(mount, deleted, QByteArray(1024, 'd')));
+    for (const auto &path : {kept, changed, deleted})
+        QVERIFY(age(mount, path, 3600));
+
+    MediaReads first;
+    const auto one = backups.filePath(u"1"_s);
+    QCOMPARE(createInitialBackup(mount.path(), one, "raw", {}, {}, std::nullopt, first.counter()),
+             QString{});
+    QCOMPARE(first.total(), quint64(4096 + 2048 + 1024) * 2); // Hashed, then copied.
+
+    MediaReads second;
+    const auto two = backups.filePath(u"2"_s);
+    QMap<QString, BackupProgress> progress;
+    QStringList compared;
+    const auto report = [&](const BackupProgress &p) {
+        progress.insert(p.phase, p);
+        if (p.phase == u"compare-base"_s && !p.currentItem.isEmpty())
+            compared.append(p.currentItem);
+    };
+    QCOMPARE(
+        createInitialBackup(mount.path(), two, "raw", {}, report, std::nullopt, second.counter()),
+        QString{});
+    QCOMPARE(second.total(), quint64(0));
+    QVERIFY(compared.contains(kept));
+    QVERIFY(progress.value(u"find-base"_s).bytesRead > 0);
+    QCOMPARE(progress.value(u"read"_s).bytesRead, quint64(4 + 7)); // DB and artwork only.
+    QCOMPARE(verifyBackup(two), QString{});
+    QCOMPARE(readFile(QDir(two), kept), QByteArray(4096, 'k'));
+
+    QVERIFY(putFile(mount, db, "db 2"));
+    QVERIFY(putFile(mount, changed, QByteArray(2048, 'C')));
+    QVERIFY(age(mount, changed, 1800));
+    QVERIFY(QFile::remove(mount.filePath(deleted)));
+    MediaReads third;
+    const auto three = backups.filePath(u"3"_s);
+    QCOMPARE(createInitialBackup(mount.path(), three, "raw", {}, {}, std::nullopt, third.counter()),
+             QString{});
+    QCOMPARE(third.bytes.keys(), QStringList{changed});
+    QCOMPARE(verifyBackup(three), QString{});
+    QCOMPARE(readFile(QDir(three), changed), QByteArray(2048, 'C'));
+    QCOMPARE(readFile(QDir(three), db), QByteArray("db 2"));
+    QVERIFY(!QDir(three).exists(deleted));
+    QCOMPARE(readFile(QDir(two), deleted), QByteArray(1024, 'd'));
+    QCOMPARE(readFile(QDir(two), changed), QByteArray(2048, 'c'));
+    QCOMPARE(verifyBackup(two), QString{});
+
+    QVERIFY(putFile(mount, kept, "overwritten"));
+    QVERIFY(putFile(mount, deleted, "returned"));
+    QVERIFY(QFile::remove(mount.filePath(changed)));
+    QCOMPARE(restoreBackup(three, mount.path()), QString{});
+    QCOMPARE(readFile(mount, kept), QByteArray(4096, 'k'));
+    QCOMPARE(readFile(mount, changed), QByteArray(2048, 'C'));
+    QCOMPARE(readFile(mount, db), QByteArray("db 2"));
+    QVERIFY(!mount.exists(deleted));
+}
+
+void BackupTest::legacyFullBackupServesAsBase() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s));
+    QVERIFY(QDir().mkpath(temp.filePath(u"backups"_s)));
+    const QDir backups(temp.filePath(u"backups"_s));
+    const auto old = u"iPod_Control/Music/F00/old.mp3"_s;
+    const auto recent = u"iPod_Control/Music/F01/recent.mp3"_s;
+    QVERIFY(putFile(mount, db, "db"));
+    QVERIFY(putFile(mount, old, QByteArray(4096, 'o')));
+    QVERIFY(putFile(mount, recent, QByteArray(1024, 'r')));
+    QVERIFY(age(mount, old, 3 * 86400));
+    QVERIFY(age(mount, recent, 3600));
+    const auto legacy = backups.filePath(u"legacy"_s);
+    QCOMPARE(createInitialBackup(mount.path(), legacy, "raw"), QString{});
+    // A backup written before stats were recorded.
+    QFile manifest(QDir(legacy).filePath(u"manifest.json"_s));
+    QVERIFY(manifest.open(QIODevice::ReadOnly));
+    auto saved = QJsonDocument::fromJson(manifest.readAll()).object();
+    manifest.close();
+    QVERIFY(saved.contains(u"files"_s));
+    saved.remove(u"files"_s);
+    QVERIFY(manifest.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(manifest.write(QJsonDocument(saved).toJson()) > 0);
+    manifest.close();
+    QCOMPARE(verifyBackup(legacy), QString{});
+
+    MediaReads reads;
+    const auto next = backups.filePath(u"next"_s);
+    QCOMPARE(createInitialBackup(mount.path(), next, "raw", {}, {}, std::nullopt, reads.counter()),
+             QString{});
+    QCOMPARE(reads.bytes.keys(), QStringList{recent});
+    QCOMPARE(verifyBackup(next), QString{});
+    QCOMPARE(readFile(QDir(next), old), QByteArray(4096, 'o'));
+
+    // Another device's backup is never a base.
+    MediaReads other;
+    QCOMPARE(createInitialBackup(mount.path(), backups.filePath(u"other"_s), "other raw", {}, {},
+                                 std::nullopt, other.counter()),
+             QString{});
+    QCOMPARE(other.total(), quint64(4096 + 1024) * 2);
+}
 
 void BackupTest::restorePreservesOnDeviceIdentity() {
     const QTemporaryDir temp;
@@ -167,8 +307,8 @@ void BackupTest::initialBackupProgress() {
             order.append(p.phase);
     };
     QCOMPARE(createInitialBackup(mount.path(), backup, capture, {}, report), QString());
-    QCOMPARE(order,
-             (QStringList{u"list"_s, u"read"_s, u"copy"_s, u"list"_s, u"verify"_s, u"publish"_s}));
+    QCOMPARE(order, (QStringList{u"list"_s, u"inspect-source"_s, u"find-base"_s, u"read"_s,
+                                 u"copy"_s, u"list"_s, u"verify"_s, u"publish"_s}));
     const auto assertPhase = [&](const QString &phase, quint32 files, quint64 bytes) {
         const auto updates = phases.value(phase);
         QVERIFY(!updates.isEmpty());

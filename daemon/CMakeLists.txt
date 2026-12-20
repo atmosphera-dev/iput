@@ -15,6 +15,7 @@ add_library(iput-daemon STATIC
     bus-object.cpp bus-object.h
     connect-timing.cpp connect-timing.h
     device-object.cpp device-object.h
+    first-sync.cpp first-sync.h
     job-object.cpp job-object.h
     logic.cpp logic.h
     media-work-gate.cpp media-work-gate.h

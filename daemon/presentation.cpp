@@ -2,6 +2,7 @@
 #include "presentation.h"
 #include "accent-colors.h"
 #include "device/battery.h"
+#include "first-sync.h"
 #include "media/cleanup.h"
 #include "work.h"
 
@@ -126,6 +127,46 @@ QString formatDuration(qulonglong milliseconds) {
         return QString::number(seconds / 60) + u':' + tail;
     return QString::number(seconds / 3600) + u':' +
            QString::number(seconds / 60 % 60).rightJustified(2, u'0') + u':' + tail;
+}
+
+QString formatFirstSyncTime(quint64 seconds) {
+    const auto minutes = seconds / 60 + (seconds % 60 >= 30 ? 1 : 0);
+    if (!minutes)
+        return u"less than 1 min"_s;
+    if (minutes < 60)
+        return u"about %1 min"_s.arg(minutes);
+    if (minutes % 60 == 0)
+        return u"about %1 h"_s.arg(minutes / 60);
+    return u"about %1 h %2 min"_s.arg(minutes / 60).arg(minutes % 60);
+}
+
+QVariantMap presentFirstSync(const FirstSyncEstimate &estimate) {
+    const auto count = estimate.removesOrReplaces;
+    const auto warning =
+        count == 0 ? QString{}
+        : count == 1
+            ? u"Sync now replaces or removes 1 track on the iPod; it won't be in the backup."_s
+            : u"Sync now replaces or removes %1 tracks on the iPod; they won't be in the backup."_s
+                  .arg(count);
+    const auto backup = formatFirstSyncTime(estimate.backupSeconds);
+    const auto sync = formatFirstSyncTime(estimate.syncSeconds);
+    return {
+        {u"backupBytes"_s, estimate.backupBytes},
+        {u"backupSeconds"_s, estimate.backupSeconds},
+        {u"syncBytes"_s, estimate.syncBytes},
+        {u"syncSeconds"_s, estimate.syncSeconds},
+        {u"removesOrReplaces"_s, count},
+        {u"backupText"_s, u"Back up first (%1), then sync (%2)."_s.arg(backup, sync)},
+        {u"syncText"_s, u"Sync now (%1), then back up in the background (%2)."_s.arg(sync, backup)},
+        {u"warningText"_s, warning}};
+}
+
+QString firstSyncTitle(const QString &name) {
+    return u"First sync on %1"_s.arg(name);
+}
+
+QString deviceLcdState(const QString &state, bool backingUp) {
+    return backingUp ? u"backup"_s : state;
 }
 
 QString storageHeadline(qulonglong free, qulonglong capacity) {
@@ -304,6 +345,14 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
         return items(u"Recording sync results"_s);
     case ListBackupFiles:
         return items(u"Listing backup files"_s);
+    case InspectBackupSource:
+        return items(u"Checking files for backup"_s);
+    case FindBackupBase:
+        return items(u"Checking previous backups"_s);
+    case CompareBackupBase:
+        return items(u"Checking for unchanged backup files"_s);
+    case EstimateFirstSync:
+        return items(u"Estimating the first sync"_s);
     case PublishBackup:
         return items(u"Saving backup"_s);
     case CheckRestore:
