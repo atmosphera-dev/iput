@@ -101,7 +101,8 @@ private slots:
         auto *eject = button(page, u"Eject"_s);
         auto *combined = button(page, u"Sync and eject"_s);
         auto *toggle = button(page, u"Link Sync and Eject"_s);
-        QVERIFY(sync && eject && combined && toggle);
+        const auto *bracket = page->findChild<QQuickItem *>(u"syncEjectLink"_s);
+        QVERIFY(sync && eject && combined && toggle && bracket);
         QVERIFY(sync->isEnabled() && eject->isEnabled());
         sync->forceActiveFocus(Qt::TabFocusReason);
         QCOMPARE(window.activeFocusItem(), sync);
@@ -111,6 +112,7 @@ private slots:
         QVERIFY(combined->isEnabled());
         QTRY_VERIFY(combined->hasActiveFocus() || toggle->hasActiveFocus());
         QTRY_VERIFY(combined->isVisible());
+        QVERIFY(bracket->isVisible() && toggle->isVisible());
 
         combined->forceActiveFocus(Qt::TabFocusReason);
         QCOMPARE(window.activeFocusItem(), combined);
@@ -135,6 +137,9 @@ private slots:
         QVERIFY(stopSquare);
         QTRY_VERIFY(stopSquare->isVisible());
         QVERIFY(!sync->isEnabled() && !eject->isEnabled());
+        QVERIFY(eject->isVisible() && bracket->isVisible() && toggle->isVisible());
+        QCOMPARE(stopSquare->mapRectToScene(stopSquare->boundingRect()),
+                 sync->mapRectToScene(sync->boundingRect()));
         stopSquare->forceActiveFocus(Qt::TabFocusReason);
         update(true, false, false, true, true);
         QVERIFY(!stopSquare->isEnabled());
@@ -142,9 +147,17 @@ private slots:
         QVERIFY(stopWide && stopWide != stopSquare);
         QTRY_VERIFY(toggle->hasActiveFocus() || stopWide->hasActiveFocus());
         QTRY_VERIFY(stopWide->isVisible());
+        QTRY_VERIFY(!combined->isVisible() && !eject->isVisible());
+        QVERIFY(!bracket->isVisible() && !toggle->isVisible());
+        QCOMPARE(stopWide->mapRectToScene(stopWide->boundingRect()),
+                 combined->mapRectToScene(combined->boundingRect()));
+        QVERIFY(!button(page, u"Eject"_s, true));
         update(true, false, false, true, false);
         QVERIFY(!button(page, u"Stop sync"_s, true));
         QVERIFY(stopWide->isVisible());
+        QVERIFY(!bracket->isVisible());
+        update(true);
+        QTRY_VERIFY(bracket->isVisible() && combined->isVisible() && !stopWide->isVisible());
     }
 };
 
