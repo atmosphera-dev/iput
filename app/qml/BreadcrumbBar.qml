@@ -105,6 +105,7 @@ RowLayout {
             objectName: crumb.objectName + "Menu"
             trigger: crumb
             detailed: true
+            softSelection: true
             options: crumb.options
             currentIndex: crumb.selectedIndex
             onActivated: index => crumb.picked(options[index].id)

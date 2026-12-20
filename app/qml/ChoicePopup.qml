@@ -10,6 +10,7 @@ Popup {
     required property var options // { label, enabled? }
     property int currentIndex: -1
     property bool detailed: false
+    property bool softSelection: false
     property real preferredWidth: Theme.folderTitleWidth
     signal activated(int index)
     property int keyboardIndex: -1
@@ -94,6 +95,7 @@ Popup {
             text: modelData.label
             enabled: modelData.enabled !== false
             detailed: popup.detailed
+            softSelection: popup.softSelection
             glyph: modelData.icon ? Theme.assets + "i-" + modelData.icon + ".svg" : ""
             device: modelData.device ?? null
             reason: modelData.reason ?? ""

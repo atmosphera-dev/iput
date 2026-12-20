@@ -9,11 +9,13 @@ ItemDelegate {
     id: choice
     property bool committed: false
     property bool detailed: false
+    property bool softSelection: false
     property url glyph
     property DeviceHandle device: null
     property string reason
     readonly property bool emphasized: pressed || highlighted
-    readonly property color ink: !enabled ? Theme.disabledInk : emphasized ? palette.highlightedText : Theme.ink
+    readonly property color ink: !enabled ? Theme.disabledInk
+        : emphasized && !softSelection ? palette.highlightedText : Theme.ink
     hoverEnabled: true
     focusPolicy: Qt.NoFocus
     padding: Theme.buttonPadding
@@ -28,7 +30,10 @@ ItemDelegate {
     background: Rectangle {
         radius: Theme.buttonRadius
         color: choice.detailed && !choice.enabled ? Theme.field
-            : !choice.enabled ? Theme.disabledSurface : choice.emphasized ? choice.palette.highlight
+            : !choice.enabled ? Theme.disabledSurface
+            : choice.softSelection && (choice.emphasized || choice.committed)
+                ? AccentColors.tint(choice.palette.highlight, Theme.libraryMenuTintOpacity)
+            : choice.emphasized ? choice.palette.highlight
             : choice.detailed && choice.committed ? Theme.hover
             : choice.hovered ? Theme.hover : Theme.field
     }
