@@ -20,12 +20,12 @@ Item {
 
     component Fade: NumberAnimation {
         duration: Theme.linkMotion
-        easing.type: Easing.Bezier
+        easing.type: Easing.BezierSpline
         easing.bezierCurve: Theme.linkEasing
     }
     component Tint: ColorAnimation {
         duration: Theme.linkMotion
-        easing.type: Easing.Bezier
+        easing.type: Easing.BezierSpline
         easing.bezierCurve: Theme.linkEasing
     }
     // One arm: down from fromX, then a rounded turn along bendY toward toX.

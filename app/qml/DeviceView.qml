@@ -218,7 +218,7 @@ ColumnLayout {
                             : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
                         component Crossfade: NumberAnimation {
                             duration: Theme.linkMotion
-                            easing.type: Easing.Bezier
+                            easing.type: Easing.BezierSpline
                             easing.bezierCurve: Theme.linkEasing
                         }
                         RowLayout {
