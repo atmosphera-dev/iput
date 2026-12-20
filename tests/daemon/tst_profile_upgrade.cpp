@@ -118,6 +118,7 @@ void ProfileUpgradeTest::opensReleasedProfile() {
         });
         QTRY_VERIFY(m_libraryPublications > 0);
         QCOMPARE(busProperty(bus, root, rootInterface, u"SettingsProblem"_s), QVariant(QString{}));
+        QCOMPARE(busProperty(bus, device, deviceInterface, u"Guid"_s).toString(), guid);
         QCOMPARE(busProperty(bus, device, deviceInterface, u"Name"_s).toString(),
                  u"Keepsake "_s + release);
         QCOMPARE(busProperty(bus, device, deviceInterface, u"BodyColor"_s).toString(),

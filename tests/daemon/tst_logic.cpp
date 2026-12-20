@@ -19,10 +19,22 @@
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 using namespace iput::daemon;
 using namespace iput::core;
+
+namespace {
+qsizetype rootScanCount(const QDBusConnection &bus, const QSignalSpy &jobs) {
+    return std::count_if(jobs.cbegin(), jobs.cend(), [&](const QVariantList &args) {
+        const auto path = args.first().value<QDBusObjectPath>();
+        const auto *job = qobject_cast<JobObject *>(bus.objectRegisteredAt(path.path()));
+        return job && job->property("Kind").toString() == u"scan"_s &&
+               job->property("Device").value<QDBusObjectPath>() == noObject();
+    });
+}
+} // namespace
 
 class LogicTest : public QObject {
     Q_OBJECT
@@ -864,6 +876,8 @@ void LogicTest::startsWithDamagedSettings() {
     auto bus = QDBusConnection::sessionBus();
     QVERIFY(bus.isConnected());
     Service service(paths, bus);
+    QSignalSpy publication(&service, &Service::LibraryChanged);
+    QSignalSpy jobs(&service, &Service::JobAdded);
     QVERIFY(service.start());
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
@@ -893,6 +907,8 @@ void LogicTest::startsWithDamagedSettings() {
     QVERIFY(read(path) != damaged);
     QCOMPARE(read(path), read(copy));
     QCOMPARE(read(preservedPath), damaged);
+    QTRY_VERIFY(!publication.isEmpty());
+    QCOMPARE(rootScanCount(bus, jobs), 0);
 }
 
 void LogicTest::keepsLastGoodAfterFlushFailure() {
@@ -1391,7 +1407,7 @@ void LogicTest::reconcilesLibraryBeforeFirstSnapshot() {
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
     QTRY_VERIFY(!snapshots.isEmpty() && !snapshots.last().isEmpty());
-    QCOMPARE(jobs.size(), 1);
+    QCOMPARE(rootScanCount(bus, jobs), 1);
     QVERIFY(snapshots.first().isEmpty());
     QCOMPARE(snapshots.last().size(), 1);
     QCOMPARE(snapshots.last().first().value(u"title"_s).toString(), u"Original"_s);
@@ -1465,6 +1481,8 @@ void LogicTest::saveSurvivesConcurrentScan() {
     const auto save = device->SaveToLibrary({track}, library);
     auto *job = qobject_cast<JobObject *>(bus.objectRegisteredAt(save.path()));
     QVERIFY(job);
+    QCOMPARE(job->property("Kind").toString(), u"save-to-library"_s);
+    QCOMPARE(job->property("Device").value<QDBusObjectPath>(), device->path());
     QTRY_COMPARE(job->property("State").toString(), u"done"_s);
     const auto indexed = LibraryIndex(paths.library(), {}, {}, true).items();
     QVERIFY(indexed && indexed->size() == (rejectIndex ? 0 : 1));
@@ -1480,6 +1498,8 @@ void LogicTest::saveSurvivesConcurrentScan() {
     continuation.release();
     auto *scanJob = qobject_cast<JobObject *>(bus.objectRegisteredAt(scan.path()));
     QVERIFY(scanJob);
+    QCOMPARE(scanJob->property("Kind").toString(), u"scan"_s);
+    QCOMPARE(scanJob->property("Device").value<QDBusObjectPath>(), noObject());
     QTRY_COMPARE(scanJob->property("State").toString(), u"done"_s);
     QVERIFY(QFile::exists(published));
     QCOMPARE(service.ListLibrary(u"songs"_s, {}).size(), rejectIndex ? 0 : 1);
@@ -1586,6 +1606,8 @@ void LogicTest::snapshotBrowseWhileWorkersBlocked() {
     const auto jobPath = qvariant_cast<QDBusObjectPath>(stage.reply().arguments().first()).path();
     auto *job = qobject_cast<JobObject *>(bus.objectRegisteredAt(jobPath));
     QVERIFY(job);
+    QCOMPARE(job->property("Kind").toString(), u"stage"_s);
+    QCOMPARE(job->property("Device").value<QDBusObjectPath>(), QDBusObjectPath(device));
     QDBusPendingCallWatcher rootProperties(call(second, root, props, u"GetAll"_s, {rootIf}));
     QDBusPendingCallWatcher deviceProperties(call(second, device, props, u"GetAll"_s, {deviceIf}));
     QDBusPendingCallWatcher cached(call(second, root, rootIf, browse, page));
@@ -1607,6 +1629,8 @@ void LogicTest::snapshotBrowseWhileWorkersBlocked() {
     QVERIFY(scanPath != noObject());
     auto *scan = qobject_cast<JobObject *>(bus.objectRegisteredAt(scanPath.path()));
     QVERIFY(scan);
+    QCOMPARE(scan->property("Kind").toString(), u"scan"_s);
+    QCOMPARE(scan->property("Device").value<QDBusObjectPath>(), noObject());
     QTRY_COMPARE(indexVisits.load(), 3);
     QDBusPendingCallWatcher duringFailure(call(second, root, rootIf, browse, page));
     QTRY_VERIFY(duringFailure.isFinished());
