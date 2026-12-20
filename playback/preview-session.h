@@ -11,6 +11,8 @@
 
 namespace iput::preview {
 
+class WorkerSupervisor;
+
 class PreviewSession : public QObject {
     Q_OBJECT
 
@@ -87,6 +89,7 @@ private:
     void startEntry(int index);
     void navigateTo(int index);
     void startPlayback(bool play);
+    void tryStartWorker();
     void setPlaying(bool play);
     void applySnapshot();
     void startWatch();
@@ -100,7 +103,9 @@ private:
     int m_index = -1;
     OpenMediaFile m_openMedia;
     std::shared_ptr<PreviewAudio> m_audio = std::make_shared<PreviewAudio>();
+    std::unique_ptr<WorkerSupervisor> m_supervisor;
     std::unique_ptr<PreviewWorker> m_worker;
+    bool m_pendingStart = false;
     std::shared_ptr<std::atomic<bool>> m_watchCancelled;
     QTimer m_updates;
     PlaybackRequest m_request;

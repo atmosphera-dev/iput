@@ -61,7 +61,9 @@ public:
     std::optional<PlaybackSnapshot> takeSnapshot();
 
 private:
+    friend class WorkerSupervisor;
     struct State;
+    void cancel();
     static void run(std::shared_ptr<State> state, OpenMediaFile openMedia,
                     std::weak_ptr<PreviewAudio> output);
 

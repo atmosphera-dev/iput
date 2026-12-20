@@ -652,13 +652,17 @@ PreviewWorker::PreviewWorker(PlaybackRequest request, OpenMediaFile openMedia,
       m_thread(run, m_state, std::move(openMedia), std::weak_ptr(output)) {}
 
 PreviewWorker::~PreviewWorker() {
+    cancel();
+    if (m_thread.joinable())
+        m_thread.join();
+}
+
+void PreviewWorker::cancel() {
     {
         const std::scoped_lock lock(m_state->mutex);
         m_state->cancelled = true;
     }
     m_state->changed.notify_one();
-    // Only the thread's state may outlive the handle, never the GUI session.
-    m_thread.detach();
 }
 
 void PreviewWorker::request(const PlaybackRequest &request) {
