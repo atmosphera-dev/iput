@@ -11,7 +11,6 @@ ColumnLayout {
     required property DeviceHandle defaultDevice
     required property BrowserModel folders
     readonly property DeviceHandle targetDevice: libraryItems.device
-    readonly property color accent: targetDevice && targetDevice.accentColor ? targetDevice.accentColor : Theme.sky
     spacing: Theme.zero
 
     BrowserModel {
@@ -100,6 +99,7 @@ ColumnLayout {
         visible: screen.folders.showLibraryBrowser
         Layout.fillWidth: true
         selected: libraryItems.view
+        inkUnderline: true
         offlineVideos: videos.offline
         onPicked: key => libraryItems.selectView(key)
     }
@@ -120,7 +120,6 @@ ColumnLayout {
         Layout.fillHeight: true
         items: libraryItems
         preview: screen.preview
-        accent: screen.accent
         summaryRight: libraryItems.sortedByArtist ? "Sorted by artist" : ""
     }
     Item { visible: !screen.folders.showLibraryBrowser; Layout.fillHeight: true }

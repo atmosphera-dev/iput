@@ -91,11 +91,12 @@ if(IPUT_BUILD_APP)
         "${app_bridge}/draft-bridge.cpp" "${app_bridge}/draft-bridge.h"
         "${app_bridge}/chooser-bridge.cpp" "${app_bridge}/chooser-bridge.h"
         "${app_bridge}/settings-bridge.cpp" "${app_bridge}/settings-bridge.h"
+        "${app_bridge}/accent-bridge.cpp" "${app_bridge}/accent-bridge.h"
         "${app_bridge}/preview-player.h" "${app_bridge}/preview-player.cpp"
         "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
     set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
     target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
-    target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick)
+    target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick PRIVATE iput-colors)
 
     if(DBUS_RUN_SESSION)
         add_executable(tst_portal_chooser tst_portal_chooser.cpp)
@@ -130,6 +131,12 @@ if(IPUT_BUILD_APP)
         "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-checker-fixtures"
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only-test.cmake")
+    add_test(NAME qml-highlight-source COMMAND "${CMAKE_COMMAND}"
+        "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source.cmake")
+    add_test(NAME qml-highlight-source-checker COMMAND "${CMAKE_COMMAND}"
+        "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-highlight-fixtures"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source.cmake"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source-test.cmake")
 endif()
 
 add_subdirectory(media)

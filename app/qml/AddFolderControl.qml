@@ -17,9 +17,9 @@ RowLayout {
 
     ActionButton {
         text: "Add folder..."
-        surface: Theme.sky
-        foreground: Theme.skyInk
-        edge: Theme.accentLine
+        surface: palette.highlight
+        foreground: palette.highlightedText
+        edge: AccentColors.line(palette.highlight)
         font.bold: true
         enabled: chooser.canChoose
         onClicked: chooser.choose()

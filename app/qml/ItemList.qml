@@ -9,7 +9,6 @@ ColumnLayout {
     id: browser
     required property BrowserModel items
     required property PreviewPlayer preview
-    property color accent: Theme.sky
     property string summaryRight: items.device?.connectionState === "syncing" ? "" : items.device?.planSummary ?? ""
     property alias footerActions: footer.actions
     property alias notices: noticeStack.data
@@ -91,7 +90,6 @@ ColumnLayout {
                 Layout.fillWidth: true
                 entry: listRow.rowInfo
                 actions: listRow.rowActions
-                accent: browser.accent
                 library: browser.items.library
                 addText: browser.items.device?.addText ?? ""
                 highlighted: view.currentIndex === listRow.index && view.activeFocus

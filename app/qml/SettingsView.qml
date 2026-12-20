@@ -11,9 +11,8 @@ ColumnLayout {
     required property BrowserModel folders
     required property AppIcon appIcon
     readonly property DeviceHandle device: settings.device
-    readonly property color bodyColor: device && device.bodyColor ? device.bodyColor : Theme.sky
+    readonly property color bodyColor: device && device.bodyColor ? device.bodyColor : Theme.defaultBody
     readonly property color wheelColor: device && device.wheelColor ? device.wheelColor : Theme.wheel
-    readonly property color accent: device && device.accentColor ? device.accentColor : bodyColor
     spacing: Theme.zero
 
     function showLibraryFolders() { settings.selectDevice(null) }
@@ -106,7 +105,7 @@ ColumnLayout {
                     mini: true
                     Layout.preferredWidth: Theme.tabMiniWidth
                     Layout.preferredHeight: Theme.tabMiniHeight
-                    bodyColor: section.sourceDevice && section.sourceDevice.bodyColor ? section.sourceDevice.bodyColor : Theme.sky
+                    bodyColor: section.sourceDevice && section.sourceDevice.bodyColor ? section.sourceDevice.bodyColor : Theme.defaultBody
                     wheelColor: section.sourceDevice && section.sourceDevice.wheelColor ? section.sourceDevice.wheelColor : Theme.wheel
                 }
                 Impl.IconImage {
@@ -121,13 +120,13 @@ ColumnLayout {
             background: Rectangle {
                 color: Theme.clear
                 border.width: section.visualFocus ? Theme.ruleWidth : Theme.zero
-                border.color: Theme.orange
+                border.color: AccentColors.mark(section.palette.highlight, Theme.page)
                 Rectangle {
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: Theme.tabBar
-                    color: section.sourceDevice ? screen.accent : Theme.ink
+                    color: AccentColors.mark(section.palette.highlight, Theme.page)
                     visible: section.selected
                 }
             }
@@ -204,7 +203,7 @@ ColumnLayout {
                     controls: ColorPicker {
                         device: screen.device
                         part: "body"; title: screen.device?.appearanceLabels.body ?? ""; defaultName: "iPut Sky"
-                        defaultColor: Theme.sky; value: screen.bodyColor
+                        defaultColor: Theme.defaultBody; value: screen.bodyColor
                     }
                 }
                 FormRow {
@@ -254,7 +253,7 @@ ColumnLayout {
                 Layout.rightMargin: Theme.contentInset
                 bodyColor: screen.bodyColor
                 wheelColor: screen.wheelColor
-                accentColor: screen.accent
+                accentColor: screen.device?.accentColor || screen.bodyColor
             }
         }
     }

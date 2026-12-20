@@ -50,6 +50,9 @@ Qt Test if building tests. The install still includes the daemon, CLI and
 D-Bus interfaces. The planned AUR variants are `iput-cli`, `iput-cli-bin` and
 `iput-cli-git`; the existing `iput` recipe builds the full app.
 
+UI highlights use the inherited `palette.highlight` and `palette.highlightedText`.
+Shared accent and contrast math lives in `colors/`.
+
 ## Packaging
 
 In the Arch project VM, install `base-devel` first. Then run this as your

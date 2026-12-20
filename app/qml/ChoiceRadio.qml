@@ -21,7 +21,8 @@ RadioButton {
         radius: Theme.tabIcon
         color: Theme.clear
         border.width: Theme.ruleWidth
-        border.color: radio.visualFocus ? Theme.orange : radio.checked ? Theme.ink : Theme.ruleStrong
+        border.color: radio.visualFocus ? AccentColors.mark(radio.palette.highlight, Theme.page)
+            : radio.checked ? Theme.ink : Theme.ruleStrong
         Rectangle {
             anchors.centerIn: parent
             width: Theme.summaryBottom

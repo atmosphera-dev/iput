@@ -52,7 +52,7 @@ RowLayout {
                     color: Theme.clear
                     visible: option.selected || option.visualFocus
                     border.width: Theme.outlineWidth
-                    border.color: option.visualFocus ? Theme.orange : Theme.ink
+                    border.color: option.visualFocus ? AccentColors.mark(option.palette.highlight, Theme.page) : Theme.ink
                 }
             }
             Text {

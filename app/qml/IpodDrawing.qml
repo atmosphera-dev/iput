@@ -5,10 +5,10 @@ import IPut.App
 
 Item {
     id: drawing
-    property color bodyColor: Theme.sky
+    property color bodyColor: Theme.defaultBody
     property color wheelColor: Theme.wheel
     property color accentColor: bodyColor
-    property color edgeColor: bodyColor === Theme.sky ? Theme.podEdge : Theme.podDarkEdge
+    property color edgeColor: bodyColor === Theme.defaultBody ? Theme.podEdge : Theme.podDarkEdge
     property bool mini: false
     property string connection: "ready"
     property real progress: Theme.zero
@@ -40,7 +40,7 @@ Item {
         anchors.fill: parent
         visible: drawing.activeFocus
         color: Theme.clear
-        border.color: Theme.orange
+        border.color: AccentColors.mark(drawing.palette.highlight, Theme.page)
         border.width: Theme.outlineWidth
         radius: Theme.buttonRadius
     }
@@ -120,9 +120,9 @@ Item {
                 visible: drawing.plugged && !drawing.syncing
                 Fill { fillColor: Theme.menuGlyph; geometry: "M20 30.7h24q1 0 1 1v.8q0 1-1 1H20q-1 0-1-1v-.8q0-1 1-1zM20 40.7h36q1 0 1 1v.8q0 1-1 1H20q-1 0-1-1v-.8q0-1 1-1zM20 60.7h20q1 0 1 1v.8q0 1-1 1H20q-1 0-1-1v-.8q0-1 1-1zM20 70.7h28q1 0 1 1v.8q0 1-1 1H20q-1 0-1-1v-.8q0-1 1-1z" }
                 Fill { fillColor: drawing.accentColor; geometry: "M15 47h90v10H15z" }
-                Fill { fillColor: Theme.accentLightInk; geometry: "M20 50.7h32q1 0 1 1v.8q0 1-1 1H20q-1 0-1-1v-.8q0-1 1-1z" }
+                Fill { fillColor: Theme.podMenuHighlightInk; geometry: "M20 50.7h32q1 0 1 1v.8q0 1-1 1H20q-1 0-1-1v-.8q0-1 1-1z" }
                 ShapePath {
-                    fillColor: Theme.clear; strokeColor: Theme.accentLightInk; strokeWidth: 1.1
+                    fillColor: Theme.clear; strokeColor: Theme.podMenuHighlightInk; strokeWidth: 1.1
                     PathSvg { path: "M98.5 49.8l2.2 2.2-2.2 2.2" }
                 }
             }
@@ -158,15 +158,15 @@ Item {
             visible: !drawing.mini && drawing.plugged
             Fill { fillColor: Theme.ink; geometry: "M54.5 207a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-3 0v-13a1.5 1.5 0 0 1 1.5-1.5zM85.5 207a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-3 0v-13a1.5 1.5 0 0 1 1.5-1.5zM59 200.5h22a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4H59a4 4 0 0 1-4-4v-22a4 4 0 0 1 4-4zM66 230.5h8V262h-8z" }
             ShapePath {
-                fillColor: Theme.clear; strokeColor: Theme.orange; strokeWidth: 2.6
+                fillColor: Theme.clear; strokeColor: Theme.brandOrange; strokeWidth: 2.6
                 PathSvg { path: "M70 224v-15M64.5 214.5L70 209l5.5 5.5" }
             }
         }
         Shape {
             visible: !drawing.mini && drawing.syncing
-            Fill { fillColor: Theme.orange; geometry: "M68.5 235h3q1 0 1 1v4q0 1-1 1h-3q-1 0-1-1v-4q0-1 1-1z" }
-            Fill { fillColor: Qt.alpha(Theme.orange, 0.6); geometry: "M68.5 245h3q1 0 1 1v4q0 1-1 1h-3q-1 0-1-1v-4q0-1 1-1z" }
-            Fill { fillColor: Qt.alpha(Theme.orange, 0.3); geometry: "M68.5 255h3q1 0 1 1v4q0 1-1 1h-3q-1 0-1-1v-4q0-1 1-1z" }
+            Fill { fillColor: Theme.brandOrange; geometry: "M68.5 235h3q1 0 1 1v4q0 1-1 1h-3q-1 0-1-1v-4q0-1 1-1z" }
+            Fill { fillColor: AccentColors.tint(Theme.brandOrange, 0.6); geometry: "M68.5 245h3q1 0 1 1v4q0 1-1 1h-3q-1 0-1-1v-4q0-1 1-1z" }
+            Fill { fillColor: AccentColors.tint(Theme.brandOrange, 0.3); geometry: "M68.5 255h3q1 0 1 1v4q0 1-1 1h-3q-1 0-1-1v-4q0-1 1-1z" }
         }
         Shape {
             visible: !drawing.mini && !drawing.plugged
@@ -180,7 +180,7 @@ Item {
                 PathSvg { path: "M61 228h18a1 1 0 0 1 1 1v6H60v-6a1 1 0 0 1 1-1zM59 235h22a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4H59a4 4 0 0 1-4-4v-16a4 4 0 0 1 4-4zM66 259h8v8h-8z" }
             }
             ShapePath {
-                fillColor: Theme.clear; strokeColor: Theme.orange; strokeWidth: 2.4
+                fillColor: Theme.clear; strokeColor: Theme.brandOrange; strokeWidth: 2.4
                 PathSvg { path: "M70 254v-12M65 246.5l5-5 5 5" }
             }
         }

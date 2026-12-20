@@ -9,7 +9,6 @@ FocusScope {
     id: row
     required property browserRow entry
     required property browserActions actions
-    required property color accent
     required property bool highlighted
     property bool library: false
     property bool previewActive: false
@@ -44,14 +43,14 @@ FocusScope {
     }
     Rectangle {
         anchors.fill: parent
-        color: row.previewPlaying ? Theme.previewHighlight : Theme.hover
+        color: row.previewPlaying ? AccentColors.tint(row.palette.highlight, Theme.playingTintOpacity) : Theme.hover
         radius: Theme.rowRadius
         visible: hover.hovered || row.previewPlaying
     }
     Rectangle {
         anchors.fill: parent
         color: Theme.clear
-        border.color: Theme.accentRing
+        border.color: AccentColors.mark(row.palette.highlight, Theme.page)
         border.width: Theme.outlineWidth
         radius: Theme.rowRadius
         visible: row.highlighted || row.activeFocus
@@ -61,7 +60,7 @@ FocusScope {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: Theme.tabBar
-        color: Theme.orange
+        color: AccentColors.mark(row.palette.highlight, Theme.page)
         radius: width / 2
         visible: row.previewActive
     }
@@ -200,7 +199,8 @@ FocusScope {
                 implicitWidth: marker.implicitWidth + Theme.rowPadding * 2
                 implicitHeight: Theme.markerHeight
                 radius: Theme.markerRadius
-                color: row.entry.state === "will-be-added" ? Qt.alpha(row.accent, Theme.accentTintOpacity) : Theme.clear
+                color: row.entry.state === "will-be-added"
+                    ? AccentColors.tint(row.palette.highlight, Theme.accentTintOpacity) : Theme.clear
                 border.width: row.entry.state === "will-be-removed" || row.entry.state === "not-in-library" ? Theme.ruleWidth : Theme.zero
                 border.color: Theme.ruleStrong
                 RowLayout {
@@ -228,7 +228,6 @@ FocusScope {
                     ProgressLine {
                         Layout.preferredWidth: Theme.measureWidth
                         fraction: row.entry.progress
-                        accent: row.accent
                     }
                 }
             }

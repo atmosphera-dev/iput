@@ -26,6 +26,7 @@ RowLayout {
     }
     SeekSlider {
         id: scrub
+        surface: Theme.previewBand
         Layout.fillWidth: true
         Layout.minimumWidth: Theme.measureWidth
         from: Theme.zero
@@ -63,7 +64,7 @@ RowLayout {
     }
     SeekSlider {
         Layout.preferredWidth: Theme.previewVolumeWidth
-        fill: Theme.muted
+        surface: Theme.previewBand
         from: 0
         to: 1
         stepSize: 0.05

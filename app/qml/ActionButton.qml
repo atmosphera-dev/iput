@@ -38,7 +38,9 @@ T.Button {
         radius: Theme.buttonRadius
         border.width: control.visualFocus || control.keyboardCurrent || control.checked ? Theme.outlineWidth : Theme.ruleWidth
         border.color: !control.enabled ? Theme.disabledLine
-            : control.visualFocus || control.keyboardCurrent ? Theme.orange : control.checked ? Theme.ink : control.edge
+            : control.visualFocus || control.keyboardCurrent
+                ? AccentColors.mark(control.palette.highlight, control.surface.a ? control.surface : Theme.page)
+                : control.checked ? Theme.ink : control.edge
         Rectangle {
             anchors.fill: parent
             radius: Theme.buttonRadius

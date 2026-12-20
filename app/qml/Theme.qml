@@ -12,7 +12,7 @@ QtObject {
     readonly property color railMuted: "#A9B1BC" // --rail-ink2
     readonly property color railRule: "#343A46" // --rail-rule
     readonly property color railEdge: "#2E333D" // .dark .rail
-    readonly property color orange: "#FF5000" // --orange
+    readonly property color brandOrange: "#FF5000" // iPod cable artwork
     readonly property color appSelected: "#2C313B" // .src.app.sel
     readonly property color deviceSelected: "#2A3B4A" // --acc-rail
     readonly property color canvas: dark ? "#0D0E12" : "#E8ECEF" // --canvas
@@ -33,16 +33,16 @@ QtObject {
     readonly property color free: dark ? "#252932" : "#DCE2E7" // --free
     readonly property color storageLine: dark ? "#576171" : "#9DA8B3"
     readonly property color storageVideoFallback: dark ? "#4F637A" : "#7599B5"
-    readonly property color sky: "#79C6EE" // --acc, --ipod-body
+    readonly property color defaultBody: "#79C6EE" // --ipod-body
     readonly property color wheel: "#F7F9FB" // --ipod-wheel
+    // These three legacy tokens are still used by the Autoplay switch.
+    readonly property color sky: "#79C6EE"
     readonly property color skyInk: "#0B2433" // --on-acc
     readonly property color accentLine: "#5DAED7" // --acc-line
-    readonly property color accentRing: "#3885AA" // --acc-ring
-    readonly property color accentDarkInk: "#000000" // contrast fallback to --on-acc
-    readonly property color accentLightInk: "#FFFFFF" // contrast fallback to --on-acc
+    readonly property color podMenuHighlightInk: "#FFFFFF" // iPod screen artwork
     readonly property real accentTintOpacity: dark ? 0.17 : 0.24 // --acc-tint
+    readonly property real playingTintOpacity: dark ? 0.14 : 0.07
     readonly property color linkIdle: muted // Sync + Eject link: icon and bracket, unlinked
-    readonly property color linkActive: dark ? sky : accentRing // Sync + Eject link: linked
     readonly property color linkHover: field // Sync + Eject link: toggle hover fill
     readonly property real linkIdleOpacity: 0.76 // unlinked icon at rest
     readonly property real linkArmsIdleOpacity: 0.34 // bracket, unlinked
@@ -167,7 +167,6 @@ QtObject {
     readonly property int previewThumbSize: 12
     readonly property int previewHeadingSize: 18
     readonly property int previewMetaWidth: 245
-    readonly property color previewHighlight: dark ? "#33231F" : "#FBEEE7"
     readonly property color previewButtonSurface: "#D909101B"
     readonly property color previewButtonInk: "#FFFFFF"
     readonly property color previewBand: dark ? field : canvas

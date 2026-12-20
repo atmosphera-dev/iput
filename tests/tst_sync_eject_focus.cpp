@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app-session.h"
+#include "accent-bridge.h"
 #include "browser-model.h"
 #include "chooser-bridge.h"
 #include "device-handle.h"
@@ -53,10 +54,11 @@ class SyncEjectFocusTest : public QObject {
     Q_OBJECT
 private slots:
     void switchesInteractionAndHandsOffFocus() {
-        qmlRegisterTypesAndRevisions<AppSession, BrowserModel, BrowserActions, BrowserRow,
-                                     ChooserBridge, ChooserControl, ChoiceCatalog, ColorSelection,
-                                     DeviceHandle, EditDraft, SaveDraft, PreviewPlayer, SetupWizard,
-                                     iput::preview::VideoSurface>("IPut.App", 1);
+        qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
+                                     BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
+                                     ColorSelection, DeviceHandle, EditDraft, SaveDraft,
+                                     PreviewPlayer, SetupWizard, iput::preview::VideoSurface>(
+            "IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
         IPut::Client::ServiceConnection connection(QDBusConnection::sessionBus());
         AppSession session(connection);
