@@ -351,8 +351,8 @@ DeviceRequest DeviceObject::request(Operation operation, const QStringList &ids,
     applySettings();
     DeviceRequest out{operation, m_disk,  m_live, m_settings.value, m_callbacks.appSettings(),
                       ids,       argument};
-    if (m_callbacks.libraryFolders)
-        out.libraryFolders = m_callbacks.libraryFolders();
+    if (m_callbacks.libraryStagingRoots)
+        out.libraryStagingRoots = m_callbacks.libraryStagingRoots();
     return out;
 }
 

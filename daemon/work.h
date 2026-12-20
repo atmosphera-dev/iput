@@ -134,12 +134,12 @@ struct DeviceRequest {
     QStringList ids;
     QString argument;
     std::optional<EditFields> edit;
-    std::optional<QSet<QString>> libraryFolders;
+    std::optional<QStringList> libraryStagingRoots;
     std::function<bool()> beginSyncPublication;
 };
 
-using IndexSavedFile =
-    std::function<std::optional<core::LibraryItem>(const QString &, const QString &, QString *)>;
+using IndexSavedFile = std::function<std::optional<core::LibraryItem>(
+    const QString &, const QString &, const DeviceRequest &, QString *)>;
 
 using Report = std::function<void(const Progress &)>;
 
@@ -255,11 +255,15 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                           const QString &onlyFolder = {}, core::LibraryReaders readers = {},
                           const QStringList &stagingRoots = {},
                           const core::LibraryWrite &write = {}, bool reconcile = false);
+core::LibraryFolderKinds configuredLibraryFolders(const QJsonObject &settings);
 WorkResult refreshLibraryAvailability(const Paths &paths, const core::LibraryReaders &readers,
+                                      const QJsonObject &settings, const QStringList &stagingRoots,
                                       const Rows &cached, const std::atomic_bool &cancel,
                                       const Report &report);
 WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &folder,
-                                         const std::atomic_bool &cancel, const Report &report);
+                                         const std::atomic_bool &cancel, const Report &report,
+                                         const QJsonObject &settings = {},
+                                         const QStringList &stagingRoots = {});
 std::optional<QList<core::LibraryItem>> resolveStageItems(const QList<core::LibraryItem> &items,
                                                           const QStringList &ids, bool paths);
 bool validStagePaths(const QStringList &paths);

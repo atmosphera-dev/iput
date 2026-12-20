@@ -2,6 +2,7 @@
 #pragma once
 
 #include "library/m3u8.h"
+#include "library/library_policy.h"
 #include "model/item_outcome.h"
 #include "media/tag_writer.h"
 #include "media/process_runner.h"
@@ -11,10 +12,6 @@
 #include <QStringList>
 
 namespace iput::core {
-
-enum class LibraryKind { Music = 1, Movie = 2, MusicVideo = 32 };
-// Values 2 and 32 preserve the meaning of the existing SQLite video_kind column.
-enum class FolderKind { Music = 1, Movies = 2, All = 32, MusicVideos = 33 };
 
 std::optional<FolderKind> parseFolderKind(const QString &key);
 QString folderKindKey(FolderKind kind);
@@ -26,7 +23,8 @@ struct LibraryFolder {
     bool available = false;
     bool incomplete = false;
     uint issueCount = 0;
-    bool scanComplete = false;
+    QString scanPolicyKey;
+    bool covered = false;
 };
 
 struct LibraryItem {
@@ -39,6 +37,7 @@ struct LibraryItem {
     qint64 sizeBytes = 0;
     bool available = false;
     QString folder;
+    bool unverified = false;
 };
 
 struct LibraryPlaylist {
@@ -46,6 +45,7 @@ struct LibraryPlaylist {
     PlaylistReadResult content;
     bool available = false;
     QString folder;
+    bool unverified = false;
 };
 
 struct LibraryReaders {
@@ -85,7 +85,9 @@ using LibraryWrite = std::function<bool(const std::function<bool()> &)>;
 class LibraryIndex {
 public:
     explicit LibraryIndex(const QString &dbPath, LibraryReaders readers = {},
-                          MediaProcess media = {}, bool readOnly = false);
+                          MediaProcess media = {}, bool readOnly = false,
+                          const QStringList &excluded = {},
+                          std::optional<LibraryFolderKinds> configured = {});
 
     // True also for a successfully recorded offline folder; matching old items remain visible.
     bool scanFolder(const QString &path, FolderKind kind, QString *error = nullptr,
@@ -106,6 +108,8 @@ private:
     LibraryReaders m_readers;
     MediaProcess m_media;
     bool m_readOnly;
+    LibraryPolicy m_policy;
+    std::optional<LibraryFolderKinds> m_configured;
 };
 
 } // namespace iput::core
