@@ -3,7 +3,9 @@
 #include "preview-worker.h"
 #include "worker-supervisor.h"
 
+#include <QCoreApplication>
 #include <QFile>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QtTest>
 
@@ -60,6 +62,7 @@ class WorkerSupervisorTest : public QObject {
 private slots:
     void capsDrainingAndJoinsBeforeFinished();
     void blockedWorkerDoesNotStarveHealthy();
+    void failureReleasesGateBeforeJoin();
 };
 
 void WorkerSupervisorTest::capsDrainingAndJoinsBeforeFinished() {
@@ -73,6 +76,9 @@ void WorkerSupervisorTest::capsDrainingAndJoinsBeforeFinished() {
     workers[2] = blockedWorker(gate, audio, 3);
     workers[3] = blockedWorker(gate, audio, 4);
     QVERIFY(gate->waitEntered(4));
+    if (qEnvironmentVariableIsSet("IPUT_WORKER_SUPERVISOR_DELIBERATE_FAILURE")) {
+        QFAIL("deliberate failure after gate entry");
+    }
     QVERIFY(supervisor.retire(workers[0]));
     QVERIFY(!workers[0]);
     QCOMPARE(supervisor.draining(), size_t(1));
@@ -108,6 +114,9 @@ void WorkerSupervisorTest::blockedWorkerDoesNotStarveHealthy() {
     QVERIFY(blockedGate->waitEntered(1));
     QVERIFY(firstGate->waitEntered(1));
     QVERIFY(secondGate->waitEntered(1));
+    if (qEnvironmentVariableIsSet("IPUT_WORKER_SUPERVISOR_DELIBERATE_FAILURE")) {
+        QFAIL("deliberate failure after gate entry");
+    }
     QVERIFY(supervisor.retire(workers[0]));
     QCOMPARE(supervisor.draining(), size_t(1));
     QVERIFY(supervisor.retire(workers[1]));
@@ -122,6 +131,31 @@ void WorkerSupervisorTest::blockedWorkerDoesNotStarveHealthy() {
     QTRY_COMPARE(supervisor.draining(), size_t(0));
     supervisor.stop(audio);
     QTRY_VERIFY(supervisor.finished());
+}
+
+void WorkerSupervisorTest::failureReleasesGateBeforeJoin() {
+    for (const auto &name :
+         {u"capsDrainingAndJoinsBeforeFinished"_s, u"blockedWorkerDoesNotStarveHealthy"_s}) {
+        QProcess child;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"IPUT_WORKER_SUPERVISOR_DELIBERATE_FAILURE"_s, u"1"_s);
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(), {name});
+        if (!child.waitForFinished(30000)) {
+            child.kill();
+            child.waitForFinished();
+            QFAIL(qPrintable(u"%1 hung while cleaning up a failed assertion"_s.arg(name)));
+        }
+        const QByteArray output = child.readAllStandardOutput() + child.readAllStandardError();
+        QVERIFY2(child.exitStatus() == QProcess::NormalExit,
+                 qPrintable(u"%1 crashed: %2"_s.arg(name, QString::fromLocal8Bit(output))));
+        QVERIFY2(child.exitCode() != 0,
+                 qPrintable(u"%1 did not hit the deliberate failure: %2"_s.arg(
+                     name, QString::fromLocal8Bit(output))));
+        QVERIFY2(output.contains("deliberate failure after gate entry"),
+                 qPrintable(u"%1 failed before gate entry: %2"_s.arg(
+                     name, QString::fromLocal8Bit(output))));
+    }
 }
 
 QTEST_MAIN(WorkerSupervisorTest)
