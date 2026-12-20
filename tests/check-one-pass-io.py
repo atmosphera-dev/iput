@@ -14,15 +14,7 @@ LEGACY_READS = {
     # Installed desktop/SVG metadata and bundled Qt resources, not library media.
     "app/app-icon.cpp": {"current": 1, "input": 1, "file": 1, "desktop": 1},
     "app/bridge/device-artwork.cpp": {"file": 1},
-    "core/backup/backup.cpp": {"file": 2, "stateFile": 1},
-    "core/device/device_identity.cpp": {"file": 1},
-    "core/device/gpod_database.cpp": {"file": 2},
-    "core/library/library_index.cpp": {"file": 1, "playlist": 1},
-    "core/media/conversion_cache.cpp": {"sidecar": 1},
     "core/media/frame_art.cpp": {"file": 1},
-    "core/staging/staging_folder.cpp": {"file": 3, "original": 1},
-    "daemon/logic.cpp": {"file": 1},
-    "daemon/settings.cpp": {"file": 1},
 }
 
 WHOLE_FILE = re.compile(r"\b(?:[A-Za-z_]\w*\s*(?:\.|->|::)\s*)?\breadAll\s*\(\s*\)"
@@ -66,6 +58,8 @@ def loop_spans(code):
 
 
 def loop_violations(path, code):
+    if path == "core/io/bounded-read.cpp":
+        return
     headers = HEADER_READS.get(path, set())
     rejected = set()
     for start, end in loop_spans(code):
@@ -104,8 +98,8 @@ def self_test():
     assert len(list(violations("core/media/new.cpp", "return media.readAll();"))) == 1
     assert len(list(violations("daemon/new.h", "std :: ifstream input(path);"))) == 1
     legacy = "return file.readAll();"
-    assert not list(violations("daemon/settings.cpp", legacy))
-    assert len(list(violations("daemon/settings.cpp", legacy + "\n" + legacy))) == 1
+    assert not list(violations("core/media/frame_art.cpp", legacy))
+    assert len(list(violations("core/media/frame_art.cpp", legacy + "\n" + legacy))) == 1
     samples = (
         "while (start < end) { const auto b = file.read(qMin(end - start, chunk)); }",
         "for (auto n = ::pread(fd, buf, count, start); n > 0; n = 0) {}",

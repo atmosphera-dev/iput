@@ -73,6 +73,10 @@ PlaylistEntryEvidence playlistIssueEvidence(PlaylistIssueKind issue) {
                : PlaylistEntryEvidence::Unsupported;
 }
 
+BoundedRead readPlaylistBytes(const QString &path) {
+    return readBounded(path, InputBudget::playlist);
+}
+
 PlaylistReadResult parseM3u8(const QByteArray &utf8, const QString &playlistDirectory) {
     PlaylistReadResult result;
     if (!playlistDirectory.startsWith(u'/') || playlistDirectory.contains(u'\0')) {

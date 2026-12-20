@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings.h"
 #include "folder-kind-compat.h"
+#include "io/bounded-read.h"
 #include "presentation.h"
 
 #include <QCryptographicHash>
@@ -97,7 +98,20 @@ struct SettingsRead {
     QByteArray bytes;
     QJsonObject object;
     QString error;
+    bool tooLarge = false;
 };
+
+static qsizetype settingsBudget(SettingsFile type) {
+    switch (type) {
+    case SettingsFile::DevicePreferences:
+        return core::InputBudget::devicePreferences;
+    case SettingsFile::AppSettings:
+        return core::InputBudget::appSettings;
+    case SettingsFile::DeviceState:
+        return core::InputBudget::deviceState;
+    }
+    Q_UNREACHABLE();
+}
 
 static SettingsRead readSettings(const QString &path, SettingsFile type) {
     const QFileInfo info(path);
@@ -105,12 +119,11 @@ static SettingsRead readSettings(const QString &path, SettingsFile type) {
         return {.absent = true};
     if (info.isSymLink() || !info.isFile())
         return {.error = u"Not a regular settings file"_s};
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return {.error = file.errorString()};
-    auto bytes = file.readAll();
-    if (file.error() != QFileDevice::NoError)
-        return {.error = file.errorString()};
+    auto input = core::readBounded(path, settingsBudget(type));
+    if (!input)
+        return {.error = input.message,
+                .tooLarge = input.error == core::BoundedReadError::TooLarge};
+    auto &bytes = input.bytes;
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(bytes, &error);
     auto object = document.object();
@@ -176,6 +189,11 @@ void clearStateRecovery(QJsonObject &state) {
 
 Result Settings::load() {
     const auto primary = readSettings(m_path, m_file);
+    if (primary.tooLarge) {
+        m_canReplace = false;
+        m_problem = primary.error;
+        return {u"TooLarge"_s, primary.error};
+    }
     if (primary.error.isEmpty()) {
         value = primary.object;
         revision = digest(primary.absent ? QByteArray("absent") : primary.bytes);
@@ -224,6 +242,8 @@ void Settings::updateLastGood(const QByteArray &bytes) {
 Result Settings::replace(const QJsonObject &next, const QByteArray &bytes) {
     if (!m_canReplace)
         return {u"Failed"_s, u"Cannot replace unpreserved settings: %1"_s.arg(m_path)};
+    if (bytes.size() > settingsBudget(m_file))
+        return {u"TooLarge"_s, u"Settings exceed the %1-byte limit"_s.arg(settingsBudget(m_file))};
     if (const auto written = writeSettingsBytes(m_path, bytes); !written.ok())
         return written;
     value = next;

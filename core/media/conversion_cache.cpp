@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/conversion_cache.h"
+#include "io/bounded-read.h"
 #include "io/one-pass-io.h"
 
 #include <QCryptographicHash>
@@ -22,7 +23,6 @@ namespace iput::core {
 namespace {
 
 using namespace Qt::StringLiterals;
-constexpr qsizetype maxRecordBytes = 65536;
 
 bool unchanged(const struct stat &a, const struct stat &b) {
     return a.st_size == b.st_size && a.st_mtim.tv_sec == b.st_mtim.tv_sec &&
@@ -87,12 +87,13 @@ static QJsonObject derivativeRecord(const QString &output, const QByteArray &sou
 
 static bool validDerivative(const QString &media, const QString &record, const QByteArray &source,
                             const QString &recipe, const DerivativeFingerprint &fingerprint) {
-    QFile sidecar(record);
     if (QFileInfo(media).isSymLink() || QFileInfo(record).isSymLink() ||
-        !QFileInfo(record).isFile() || !sidecar.open(QIODevice::ReadOnly) ||
-        sidecar.size() > maxRecordBytes)
+        !QFileInfo(record).isFile())
         return false;
-    const auto saved = QJsonDocument::fromJson(sidecar.readAll()).object();
+    const auto input = readBounded(record, InputBudget::derivativeRecord);
+    if (!input)
+        return false;
+    const auto saved = QJsonDocument::fromJson(input.bytes).object();
     return !saved.isEmpty() && saved == derivativeRecord(media, source, recipe, fingerprint);
 }
 
@@ -156,7 +157,7 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
         if (sidecar.isEmpty())
             return fail(u"Cannot fingerprint the converted media"_s);
         const auto bytes = QJsonDocument(sidecar).toJson(QJsonDocument::Compact);
-        if (bytes.size() > maxRecordBytes)
+        if (bytes.size() > InputBudget::derivativeRecord)
             return fail(u"Conversion cache record is too large"_s);
         if (cancelled())
             return fail(u"Conversion cancelled"_s);

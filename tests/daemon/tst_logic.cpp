@@ -58,6 +58,7 @@ private slots:
     void patchOtherTypes();
     void revisions();
     void settingsRoundTrip();
+    void oversizedSettingsAreNotReplaced();
     void startsWithDamagedSettings_data();
     void startsWithDamagedSettings();
     void keepsLastGoodAfterFlushFailure();
@@ -867,6 +868,23 @@ void LogicTest::settingsRoundTrip() {
     QCOMPARE(repo.update(current, u"{}"_s, validDeviceSettings).code, u"Failed"_s);
     QVERIFY(edited.open(QIODevice::ReadOnly));
     QCOMPARE(edited.readAll(), QByteArray("{broken"));
+}
+
+void LogicTest::oversizedSettingsAreNotReplaced() {
+    const QTemporaryDir dir;
+    const auto path = dir.filePath(u"settings.json"_s);
+    Settings settings(path, SettingsFile::DevicePreferences);
+    const QJsonObject large{{u"name"_s, QString(512 * 1024, u'x')}};
+    QCOMPARE(settings.save(large).code, u"TooLarge"_s);
+    QVERIFY(!QFile::exists(path));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const auto size = 512 * 1024;
+    QVERIFY(file.resize(size));
+    file.close();
+    QCOMPARE(settings.load().code, u"TooLarge"_s);
+    QVERIFY(!settings.save({{u"name"_s, u"would replace"_s}}).ok());
+    QCOMPARE(QFileInfo(path).size(), size);
 }
 
 void LogicTest::startsWithDamagedSettings_data() {

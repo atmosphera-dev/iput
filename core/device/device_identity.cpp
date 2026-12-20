@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/device_identity.h"
+#include "io/bounded-read.h"
 
 #include <QDir>
 #include <QFile>
@@ -162,11 +163,10 @@ std::optional<QByteArray> existingBytes(const QString &path) {
         return std::nullopt;
     if (!info.exists())
         return QByteArray{};
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return std::nullopt;
-    const QByteArray bytes = file.readAll();
-    return file.error() == QFileDevice::NoError ? std::optional{bytes} : std::nullopt;
+    const auto limit = info.fileName() == u"SysInfoExtended"_s ? InputBudget::sysInfoExtended
+                                                               : InputBudget::sysInfo;
+    auto input = readBounded(path, limit);
+    return input ? std::optional{std::move(input.bytes)} : std::nullopt;
 }
 
 QString identityDirectory(const QString &mountPoint) {

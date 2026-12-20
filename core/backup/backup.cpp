@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "backup/backup.h"
+#include "io/bounded-read.h"
 #include "io/one-pass-io.h"
 #include "staging/media_kind.h"
 
@@ -338,11 +339,13 @@ QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
                      std::optional<BackupState> *state = nullptr) {
     const QFileInfo root(dest);
     const QFileInfo manifestInfo(QDir(dest).filePath(manifestName));
-    QFile file(manifestInfo.filePath());
     if (!root.isAbsolute() || !root.isDir() || root.isSymLink() || !manifestInfo.isFile() ||
-        manifestInfo.isSymLink() || !file.open(QIODevice::ReadOnly))
+        manifestInfo.isSymLink())
         return u"Cannot open backup manifest in %1"_s.arg(dest);
-    const auto saved = QJsonDocument::fromJson(file.readAll()).object();
+    const auto input = readBounded(manifestInfo.filePath(), InputBudget::backupManifest);
+    if (!input)
+        return u"Cannot read backup manifest in %1: %2"_s.arg(dest, input.message);
+    const auto saved = QJsonDocument::fromJson(input.bytes).object();
     const auto mode = saved.value(u"scope"_s).toString();
     if (saved.value(u"version"_s).toInt() != 1 || (mode != u"initial"_s && mode != u"small"_s))
         return u"Invalid backup manifest in %1"_s.arg(dest);
@@ -381,14 +384,14 @@ QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
         if (const auto error = check(guard); !error.isEmpty())
             return error;
         progress.beginItem(stateName);
-        QFile stateFile(sidecar.filePath());
-        if (!sidecar.isSymLink() && sidecar.isFile() && stateFile.open(QIODevice::ReadOnly)) {
-            const auto bytes = stateFile.readAll();
-            if (stateFile.error() == QFileDevice::NoError)
-                snapshot = decodeBackupState(bytes);
-            manifest.insert(stateName,
-                            QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
-            progress.advance(bytes.size());
+        if (!sidecar.isSymLink() && sidecar.isFile()) {
+            const auto input = readBounded(sidecar.filePath(), InputBudget::backupState);
+            if (!input)
+                return u"Backup %1: %2"_s.arg(root.fileName(), input.message);
+            snapshot = decodeBackupState(input.bytes);
+            const auto digest = QCryptographicHash::hash(input.bytes, QCryptographicHash::Sha256);
+            manifest.insert(stateName, digest.toHex());
+            progress.advance(input.bytes.size());
         }
         if (!snapshot)
             return u"Backup %1 has an unreadable iput-state.json"_s.arg(root.fileName());
@@ -535,10 +538,12 @@ QString createInitialBackup(const QString &mountPoint, const QString &dest,
 
 std::optional<BackupScope> backupScope(const QString &directory) {
     const QFileInfo manifest(QDir(directory).filePath(manifestName));
-    QFile file(manifest.filePath());
-    if (!manifest.isFile() || manifest.isSymLink() || !file.open(QIODevice::ReadOnly))
+    if (!manifest.isFile() || manifest.isSymLink())
         return std::nullopt;
-    const auto doc = QJsonDocument::fromJson(file.readAll()).object();
+    const auto input = readBounded(manifest.filePath(), InputBudget::backupManifest);
+    if (!input)
+        return std::nullopt;
+    const auto doc = QJsonDocument::fromJson(input.bytes).object();
     if (doc.value(u"version"_s).toInt() != 1)
         return std::nullopt;
     const auto scope = doc.value(u"scope"_s).toString();
