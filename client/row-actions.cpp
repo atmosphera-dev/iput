@@ -7,6 +7,17 @@ using namespace Qt::StringLiterals;
 
 namespace IPut::Client {
 
+bool LibraryUndoRequests::complete(quint64 id, const OperationOutcome &outcome) {
+    const auto previous = m_token;
+    if (m_trash.remove(id) && !outcome.undoToken.isEmpty())
+        m_token = outcome.undoToken;
+    const auto undo = m_undo.take(id);
+    if (!undo.isEmpty() && undo == m_token && outcome.state == u"done"_s &&
+        outcome.skippedCount == 0)
+        m_token.clear();
+    return previous != m_token;
+}
+
 bool opensGroup(const Item &row) {
     return row.kind == u"album"_s || row.kind == u"artist"_s || row.kind == u"playlist"_s ||
            row.kind == u"folder"_s;
@@ -20,8 +31,7 @@ RowActions describeRow(const Item &row, bool library, bool ready, bool target, b
     const bool showEdit = row.canEdit;
     const bool showSave = !library && row.save;
     const bool showRemove = library ? row.canRemove : row.remove;
-    const bool showCleanup =
-        library ? row.canFix && row.needsFix && !opensGroup(row) : row.canCleanUp;
+    const bool showCleanup = library ? row.canFix && row.needsFix : row.canCleanUp;
     result.add = {showAdd, showAdd && !row.stageIds.isEmpty()};
     result.undo = {showUndo, showUndo && target && !row.undoToken.isEmpty()};
     result.edit = {showEdit, showEdit && (library ? ready : target)};

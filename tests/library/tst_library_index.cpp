@@ -54,6 +54,56 @@ class LibraryIndexTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void exclusionSurvivesDanglingAlias() {
+        const QTemporaryDir dir;
+        const auto physical = dir.filePath(u"physical"_s);
+        const auto alias = dir.filePath(u"alias"_s);
+        QVERIFY(QDir().mkpath(physical));
+        QVERIFY(QFile::link(physical, alias));
+        QVERIFY(writeFile(QDir(physical).filePath(u"song.mp3"_s), "original"));
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(alias, FolderKind::Music));
+        const auto rows = index.items();
+        QVERIFY(rows && rows->size() == 1);
+        QVERIFY(index.excludeItem(rows->first()));
+        QVERIFY(QDir(dir.path()).rename(u"physical"_s, u"away"_s));
+        QVERIFY(QFileInfo(alias).isSymLink() && !QFileInfo(alias).exists());
+        QCOMPARE(libraryCanonicalPath(rows->first().path), QDir(physical).filePath(u"song.mp3"_s));
+        QVERIFY(index.items()->isEmpty());
+        QVERIFY(QDir(dir.path()).rename(u"away"_s, u"physical"_s));
+        QVERIFY(index.scanFolder(alias, FolderKind::Music));
+        QVERIFY(index.items()->isEmpty());
+    }
+
+    void editRefreshesSymlinkSpellingsAndCollapsesIds() {
+        const QTemporaryDir dir;
+        const auto physical = dir.filePath(u"physical"_s);
+        const auto alias = dir.filePath(u"alias"_s);
+        QVERIFY(QDir().mkpath(physical));
+        QVERIFY(QFile::link(physical, alias));
+        const auto song = QDir(physical).filePath(u"song.mp3"_s);
+        QVERIFY(writeFile(song, "A"));
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(physical, FolderKind::Music));
+        QVERIFY(index.scanFolder(alias, FolderKind::Music));
+        const auto a = index.items();
+        QVERIFY(a && a->size() == 2);
+        QVERIFY(writeFile(song, "B"));
+        QVERIFY(index.reindexEditedFile(a->last()));
+        const auto b = index.items();
+        QVERIFY(b && b->size() == 2);
+        QVERIFY(writeFile(song, "C"));
+        QVERIFY(index.reindexEditedFile(b->first()));
+        const auto c = index.items();
+        QVERIFY(c && c->size() == 2);
+        const auto redirects = index.editedIds();
+        for (qsizetype i = 0; i < c->size(); ++i) {
+            QCOMPARE(c->at(i).contentHash, sha256File(song));
+            QCOMPARE(redirects.value(a->at(i).id), c->at(i).id);
+            QCOMPARE(redirects.value(b->at(i).id), c->at(i).id);
+        }
+    }
+
     void editReindexesOverlappingRoots() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

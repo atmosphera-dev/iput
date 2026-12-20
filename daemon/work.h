@@ -274,7 +274,8 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
 WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
                                 const core::LibraryReaders &readers, const QStringList &staging,
                                 LibraryFileAction action, QStringList items,
-                                const std::atomic_bool &cancel, const Report &report);
+                                const std::atomic_bool &cancel, const Report &report,
+                                Settings::Flush journalFlush = {});
 WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &folder,
                                          const std::atomic_bool &cancel, const Report &report,
                                          const QJsonObject &settings = {},

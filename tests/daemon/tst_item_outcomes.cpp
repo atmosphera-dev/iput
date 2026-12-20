@@ -46,6 +46,87 @@ class ItemOutcomesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void successiveLibraryEditLinksReuseTheStageCopy() {
+        const QTemporaryDir dir;
+        const auto paths = pathsFor(dir);
+        const auto root = dir.filePath(u"library"_s);
+        QVERIFY(QDir().mkpath(root));
+        const auto media = QDir(root).filePath(u"Track.mp3"_s);
+        QVERIFY(song(media, u"Version one"_s, 300));
+        const LibraryIndex index(paths.library());
+        QVERIFY(index.scanFolder(root, FolderKind::Music));
+        const auto a = index.items()->first();
+        DeviceWork worker(paths, guid);
+        DeviceRequest stage{Operation::Stage};
+        stage.ids = {a.id};
+        const auto initial = worker.run(stage, {}, [](const Progress &) {});
+        QVERIFY2(initial.result.ok(), qPrintable(initial.result.message));
+        QCOMPARE(initial.tracks.size(), 1);
+        const auto stagedId = initial.tracks.first().value(u"id"_s).toString();
+        const auto stagedRoot = initial.properties.value(u"StagingPath"_s).toString();
+        const auto stagedBytes = readFile(QDir(stagedRoot).filePath(stagedId));
+        QVERIFY(!stagedBytes.isEmpty());
+
+        QVERIFY(QFile::remove(media) && song(media, u"Version two"_s, 300));
+        const auto b = index.reindexEditedFile(a);
+        QVERIFY(b);
+        QVERIFY(QFile::remove(media) && song(media, u"Version three"_s, 300));
+        const auto c = index.reindexEditedFile(*b);
+        QVERIFY(c);
+        Settings persisted(paths.deviceState(guid));
+        QVERIFY(persisted.load().ok());
+        QVERIFY(persisted.value.value(u"LibraryLinks"_s).toObject().contains(a.id));
+        stage.ids = {c->id};
+        const auto repeated = worker.run(stage, {}, [](const Progress &) {});
+        QVERIFY2(repeated.result.ok(), qPrintable(repeated.result.message));
+        QCOMPARE(repeated.tracks.size(), 1);
+        QCOMPARE(repeated.tracks.first().value(u"id"_s).toString(), stagedId);
+        QCOMPARE(readFile(QDir(stagedRoot).filePath(stagedId)), stagedBytes);
+        QVERIFY(persisted.load().ok());
+        const auto links = persisted.value.value(u"LibraryLinks"_s).toObject();
+        QCOMPARE(links.keys(), QStringList{c->id});
+        QCOMPARE(links.value(c->id).toObject().value(u"path"_s).toString(), stagedId);
+    }
+
+    void failedTrashJournalDoesNotAdvertiseUndo() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const auto music = dir.filePath(u"library"_s);
+        QVERIFY(QDir().mkpath(music));
+        const auto media = QDir(music).filePath(u"known.mp3"_s);
+        QVERIFY(song(media, u"Known"_s, 300));
+        const auto original = readFile(media);
+        const LibraryIndex index(paths.library());
+        QVERIFY(index.scanFolder(music, FolderKind::Music));
+        const auto rows = index.items();
+        QVERIFY(rows && rows->size() == 1);
+        const QJsonObject settings{
+            {u"libraryFolders"_s,
+             QJsonArray{QJsonObject{{u"path"_s, music}, {u"kind"_s, u"music"_s}}}}};
+        bool fault = false;
+        const auto out = runLibraryFileAction(
+            paths, settings, {}, {}, LibraryFileAction::Trash, {rows->first().id}, {},
+            [](const Progress &) {},
+            [&](const QString &) {
+                fault = !QFileInfo::exists(media) && writeFile(media, "replacement");
+                return Result{u"Failed"_s, u"injected flush failure"_s};
+            });
+        QVERIFY(fault);
+        QVERIFY(!out.result.ok());
+        QVERIFY(out.undo.isEmpty());
+        QCOMPARE(readFile(media), QByteArray("replacement"));
+        const auto trash =
+            QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+                 u"/Trash/files"_s);
+        const auto names = trash.entryList({u"known*"_s}, QDir::Files);
+        QCOMPARE(names.size(), 1);
+        const auto retained = trash.filePath(names.first());
+        QCOMPARE(readFile(retained), original);
+        QVERIFY(out.result.message.contains(retained));
+        QVERIFY(!out.result.message.contains(u"injected flush failure"_s));
+    }
+
     void cancelRefreshAndTrashAtBoundaries() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

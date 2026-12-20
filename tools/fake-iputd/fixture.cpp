@@ -1334,7 +1334,8 @@ QDBusObjectPath FakeService::FixLibraryMetadata(const QString &, const QStringLi
     return noObject();
 }
 
-QVariantMap FakeService::GetLibraryFixCounts(const QVariantMap &) {
+QVariantMap FakeService::GetLibraryFixCounts(const QVariantMap &context) {
+    libraryFixCountQueries.append(context);
     return {{u"view"_s, 0u}, {u"all"_s, 0u}};
 }
 

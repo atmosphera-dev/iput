@@ -24,7 +24,6 @@ BrowserModel::BrowserModel(QObject *parent)
     connect(&m_browser, &Browser::rowsChanged, this, [this] {
         endResetModel();
         syncPreviewContext(true);
-        refreshLibraryFixCounts();
     });
     connect(&m_session.connection(), &ServiceConnection::intentFinished, this,
             [this](quint64 id, const QVariant &reply, const QString &error, const QString &) {
@@ -42,15 +41,11 @@ BrowserModel::BrowserModel(QObject *parent)
             });
     connect(&m_session.connection(), &ServiceConnection::operationFinished, this,
             [this](quint64 id, const OperationOutcome &outcome, const QString &) {
-                if (m_trashRequest && id == m_trashRequest) {
-                    m_trashRequest = 0;
-                    if (!outcome.undoToken.isEmpty()) {
-                        m_libraryUndo = outcome.undoToken;
-                        emit undoMessageChanged();
-                    }
-                }
+                if (m_libraryUndo.complete(id, outcome))
+                    emit undoMessageChanged();
             });
     connect(&m_browser, &Browser::changed, this, [this] {
+        refreshLibraryFixCounts();
         syncPreviewContext();
         m_edit.revalidate();
         m_save.revalidate();
@@ -180,7 +175,7 @@ QString BrowserModel::readError() const {
 
 QString BrowserModel::undoMessage() const {
     if (library())
-        return m_libraryUndo.isEmpty() ? QString{} : u"Moved to Trash"_s;
+        return m_libraryUndo.token().isEmpty() ? QString{} : u"Moved to Trash"_s;
     return m_device && !m_undo.token(library(), m_device->undoToken()).isEmpty()
                ? m_device->undoText()
                : QString();
@@ -467,8 +462,9 @@ void BrowserModel::act(Action action, int index, const QString &id) {
             m_session.watchIntent(connection.fixLibraryMetadata(intent->scope, intent->ids),
                                   u"Fix Metadata"_s);
         else if (action == Trash) {
-            m_trashRequest = connection.trashLibraryItems(intent->ids);
-            m_session.watchIntent(m_trashRequest, u"Move to Trash"_s);
+            const auto request = connection.trashLibraryItems(intent->ids);
+            m_libraryUndo.trashStarted(request);
+            m_session.watchIntent(request, u"Move to Trash"_s);
         }
         return;
     }
@@ -497,9 +493,11 @@ void BrowserModel::act(Action action, int index, const QString &id) {
 
 void BrowserModel::undo() {
     if (library()) {
-        if (!m_libraryUndo.isEmpty())
-            m_session.watchIntent(m_session.connection().undoLibraryTrash(m_libraryUndo),
-                                  u"Undo Trash"_s);
+        if (!m_libraryUndo.token().isEmpty()) {
+            const auto request = m_session.connection().undoLibraryTrash(m_libraryUndo.token());
+            m_libraryUndo.undoStarted(request);
+            m_session.watchIntent(request, u"Undo Trash"_s);
+        }
         return;
     }
     if (!m_device)
@@ -510,7 +508,7 @@ void BrowserModel::undo() {
 
 void BrowserModel::dismissUndo() {
     if (library()) {
-        m_libraryUndo.clear();
+        m_libraryUndo.dismiss();
         emit undoMessageChanged();
         return;
     }

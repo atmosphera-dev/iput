@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ffmpeg_fixture.h"
+#include "files/trash.h"
 #include "media/music_video.h"
 #include "media/artwork.h"
 #include "media/device_admission.h"
@@ -54,6 +55,42 @@ QByteArray id3Frame(const QByteArray &id, const QByteArray &data) {
     return id + syncSafeSize(data.size()) + QByteArray(2, '\0') + data;
 }
 
+QByteArray mp4Box(const QByteArray &type, const QByteArray &payload) {
+    QByteArray size(4, '\0');
+    qToBigEndian<quint32>(payload.size() + 8, size.data());
+    return size + type + payload;
+}
+
+bool stripMp4UserData(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    qint64 start = 0;
+    for (; start < file.size();) {
+        const auto movie = readMp4Box(file, start, file.size());
+        if (!movie)
+            return false;
+        if (movie->type == "moov" && movie->end == file.size()) {
+            auto data = fileBytes(path);
+            for (qint64 pos = movie->payload; pos < movie->end;) {
+                const auto box = readMp4Box(file, pos, movie->end);
+                if (!box)
+                    return false;
+                if (box->type == "udta") {
+                    data.remove(pos, box->end - pos);
+                    qToBigEndian<quint32>(data.size() - start, data.data() + start);
+                    file.close();
+                    return writeFixture(path, data);
+                }
+                pos = box->end;
+            }
+            return true;
+        }
+        start = movie->end;
+    }
+    return false;
+}
+
 bool addDuplicateMp4Atom(const QString &path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
@@ -96,6 +133,71 @@ class TagWriterTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void id3VersionIsPartOfPreservation() {
+        const QTemporaryDir dir;
+        const auto v3 = dir.filePath(u"v3.mp3"_s);
+        const auto v4 = dir.filePath(u"v4.mp3"_s);
+        // Small frame sizes use the same wire bytes in v3 and v4.
+        const auto frames = id3Frame("TALB", QByteArray("\0album", 6));
+        const auto trailer = syncSafeSize(frames.size()) + frames + "audio";
+        QVERIFY(writeFixture(v3, QByteArray("ID3\x03\0\0", 6) + trailer));
+        QVERIFY(writeFixture(v4, QByteArray("ID3\x04\0\0", 6) + trailer));
+        QVERIFY(preservationDiff(v3, v3, Container::Mp3, {"TIT2"}));
+        QVERIFY(!preservationDiff(v3, v4, Container::Mp3, {"TIT2"}));
+    }
+
+    void addingFirstMp4Metadata() {
+        const QTemporaryDir dir;
+        const auto video = dir.filePath(u"untagged.mp4"_s);
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"color=black:s=96x64:d=0.2"_s,
+                                     u"-c:v"_s, u"libx264"_s, video},
+                                    error),
+                 error.constData());
+        QVERIFY(stripMp4UserData(video));
+        const auto before = dir.filePath(u"before.mp4"_s);
+        QVERIFY(QFile::copy(video, before));
+        const auto tags = readTags(video);
+        QVERIFY(tags && tags->tags.title.isEmpty());
+        QVERIFY(!patchMediaTags(video, sha256File(video), {.title = u"first title"_s}));
+        QVERIFY(preservationDiff(before, video, Container::Mp4, {"\251nam"}));
+        QCOMPARE(readTags(video)->tags.title, u"first title"_s);
+    }
+
+    void verifiesRelocatedMp4Chunks() {
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(u"source.mp4"_s);
+        const auto edit = dir.filePath(u"edited.mp4"_s);
+        const auto corruption = dir.filePath(u"corrupt.mp4"_s);
+        const auto clip = [](int padding, int badOffset, bool wide) {
+            const auto pad = padding ? mp4Box("free", QByteArray(padding, '\0')) : QByteArray{};
+            const auto media = mp4Box("mdat", "AAAABBBBCCCC");
+            QByteArray table(8 + (wide ? 16 : 8), '\0');
+            qToBigEndian<quint32>(2, table.data() + 4);
+            const quint64 offset = pad.size() + 8;
+            if (wide) {
+                qToBigEndian<quint64>(offset, table.data() + 8);
+                qToBigEndian<quint64>(offset + 4 + badOffset, table.data() + 16);
+            } else {
+                qToBigEndian<quint32>(offset, table.data() + 8);
+                qToBigEndian<quint32>(offset + 4 + badOffset, table.data() + 12);
+            }
+            return pad + media +
+                   mp4Box("moov",
+                          mp4Box("trak",
+                                 mp4Box("mdia",
+                                        mp4Box("minf", mp4Box("stbl", mp4Box(wide ? "co64" : "stco",
+                                                                             table))))));
+        };
+        for (const bool wide : {false, true}) {
+            QVERIFY(writeFixture(source, clip(0, 0, wide)));
+            QVERIFY(writeFixture(edit, clip(39, 0, wide)));
+            QVERIFY(writeFixture(corruption, clip(39, 4, wide)));
+            QVERIFY(preservationDiff(source, edit, Container::Mp4, {"\251nam"}));
+            QVERIFY(!preservationDiff(source, corruption, Container::Mp4, {"\251nam"}));
+        }
+    }
+
     void preservingMp3PatchAndFault() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -127,7 +229,17 @@ private slots:
         const auto fault = ::fork();
         QVERIFY(fault >= 0);
         if (fault == 0) {
-            patchMediaTags(path, sha256File(path), {.title = u"interrupted"_s}, []() -> bool {
+            patchMediaTags(path, sha256File(path), {.title = u"interrupted"_s}, [&]() -> bool {
+                const auto names =
+                    QDir(dir.path()).entryList({u".iput-edit-*"_s}, QDir::Files | QDir::Hidden);
+                if (names.size() != 1 || fileBytes(path) != initial)
+                    ::_exit(2);
+                const auto pending = dir.filePath(names.first());
+                const auto tags = readTags(pending, Container::Mp3);
+                if (!tags || tags->tags.title != u"interrupted"_s ||
+                    !preservationDiff(path, pending, Container::Mp3, {"TIT2"}) ||
+                    !writeFixture(dir.filePath(u"verified-before-publish"_s), "verified"))
+                    ::_exit(3);
                 ::_exit(42); // Process dies after the verified write, before publication.
             });
             ::_exit(1);
@@ -136,7 +248,22 @@ private slots:
         QCOMPARE(::waitpid(fault, &status, 0), fault);
         QVERIFY(WIFEXITED(status));
         QCOMPARE(WEXITSTATUS(status), 42);
+        QCOMPARE(fileBytes(dir.filePath(u"verified-before-publish"_s)), QByteArray("verified"));
         QCOMPARE(fileBytes(path), initial);
+
+        const auto displaced = dir.filePath(u"external-original.mp3"_s);
+        const auto replacement = QByteArray("unrelated replacement");
+        bool swapped = false;
+        const auto conflict =
+            patchMediaTags(path, sha256File(path), {.title = u"never published"_s}, [&] {
+                swapped = QFile::rename(path, displaced) && writeFixture(path, replacement);
+                return swapped;
+            });
+        QVERIFY(swapped && conflict);
+        QCOMPARE(conflict->kind, MediaFailure::VerifyFailed);
+        QCOMPARE(fileBytes(path), replacement);
+        QCOMPARE(fileBytes(displaced), initial);
+        QVERIFY(QFile::remove(path) && QFile::rename(displaced, path));
 
         const auto failure = patchMediaTags(path, sha256File(path), {.title = u"changed"_s});
         QVERIFY(!failure);
@@ -148,6 +275,43 @@ private slots:
         QCOMPARE(tags->tags.albumArtists, (QStringList{u"Album one"_s, u"Album two"_s}));
         QCOMPARE(tags->tags.sortTitle, u"sort title"_s);
         QCOMPARE(tags->cover, cover);
+    }
+
+    void checkedTrashAndUndo() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto target = dir.filePath(u"original.mp3"_s);
+        const auto parked = dir.filePath(u"parked.mp3"_s);
+        QVERIFY(writeFixture(target, "known original"));
+        const auto hash = sha256File(target);
+        QString trash;
+        QByteArray movedHash;
+        bool swapped = false;
+        const auto refused = trashVerifiedFile(target, hash, trash, movedHash, [&] {
+            swapped = QFile::rename(target, parked) && writeFixture(target, "replacement");
+        });
+        QVERIFY(swapped && refused);
+        QCOMPARE(refused->kind, MediaFailure::VerifyFailed);
+        QCOMPARE(fileBytes(target), QByteArray("replacement"));
+        QCOMPARE(sha256File(parked), hash);
+        QVERIFY(!QFileInfo::exists(trash));
+        QVERIFY(QFile::remove(target) && QFile::rename(parked, target));
+        QVERIFY(!trashVerifiedFile(target, hash, trash, movedHash));
+        QCOMPARE(movedHash, hash);
+        QVERIFY(!QFileInfo::exists(target));
+
+        swapped = false;
+        const auto undo = restoreVerifiedTrashFile(trash, target, hash, [&] {
+            swapped = QFile::rename(trash, parked) && writeFixture(trash, "replacement in Trash");
+        });
+        QVERIFY(swapped && undo);
+        QCOMPARE(undo->kind, MediaFailure::VerifyFailed);
+        QVERIFY(!QFileInfo::exists(target));
+        QCOMPARE(fileBytes(trash), QByteArray("replacement in Trash"));
+        QVERIFY(QFile::remove(trash) && QFile::rename(parked, trash));
+        QVERIFY(!restoreVerifiedTrashFile(trash, target, hash));
+        QCOMPARE(sha256File(target), hash);
+        QVERIFY(!QFileInfo::exists(trash));
     }
 
     void preservingMp4PatchAndDuplicateRejection() {

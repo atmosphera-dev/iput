@@ -105,6 +105,7 @@ public:
     std::optional<LibraryItem> indexFile(const QString &folder, const QString &path,
                                          QString *error = nullptr) const;
     bool excludeItem(const LibraryItem &item, QString *error = nullptr) const;
+    bool excludePlaylist(const LibraryPlaylist &playlist, QString *error = nullptr) const;
     std::optional<LibraryItem> restoreItem(const QString &path, QString *error = nullptr) const;
     // Reindex all verified occurrences of an edited path in one library write.
     std::optional<LibraryItem> reindexEditedFile(const LibraryItem &previous,

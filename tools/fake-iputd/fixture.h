@@ -128,6 +128,7 @@ public:
     QDBusObjectPath FixLibraryMetadata(const QString &scope, const QStringList &ids,
                                        const QVariantMap &context);
     QVariantMap GetLibraryFixCounts(const QVariantMap &context);
+    QList<QVariantMap> libraryFixCountQueries;
 
 signals:
     void SettingsChanged(const QString &revision);

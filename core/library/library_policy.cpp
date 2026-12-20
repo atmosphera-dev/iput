@@ -22,10 +22,16 @@ bool atOrBelow(const QString &path, const QString &root) {
 QString libraryCanonicalPath(const QString &path) {
     QString prefix = QDir::cleanPath(path);
     QStringList suffix;
+    QSet<QString> seenLinks;
     while (true) {
         const QFileInfo info(prefix);
         if (const auto canonical = info.canonicalFilePath(); !canonical.isEmpty())
             return QDir::cleanPath(QDir(canonical).filePath(suffix.join(u'/')));
+        if (info.isSymLink() && !seenLinks.contains(prefix)) {
+            seenLinks.insert(prefix);
+            prefix = info.symLinkTarget();
+            continue;
+        }
         const auto parent = info.absolutePath();
         if (parent == prefix)
             return QDir::cleanPath(path);

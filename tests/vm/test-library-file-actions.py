@@ -30,12 +30,16 @@ def job(daemon, method, *args, **outcome):
     return finish_job(daemon, call(daemon, method, *args), **outcome)
 
 
+def make_audio_sample(destination):
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=duration=0.2", destination], check=True, timeout=30)
+
+
 def test_exclusions(executable):
     folder = Path.home() / "Library"
     folder.mkdir()
     track = folder / "original.mp3"
-    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-                    "sine=duration=0.2", track], check=True, timeout=30)
+    make_audio_sample(track)
     original = track.read_bytes()
     with launch_daemon([executable], os.environ) as daemon:
         job(daemon, "AddLibraryFolder", "ss", str(folder), "music")
@@ -123,14 +127,24 @@ def run_cli(cli, *args, expected=0):
     return proc.stdout
 
 
+def verify_secondary_accent(daemon, cli, body, wheel):
+    for choice, primary, secondary in (("body", body, wheel), ("wheel", wheel, body)):
+        run_cli(cli, "accent", GUID, choice)
+        actual = tuple(daemon.property(DEVICE, DEVICE_IFACE, key)
+                       for key in ("Accent", "AccentColor", "SecondaryAccentColor"))
+        assert actual == (choice, primary, secondary), actual
+        print(f"secondary accent: {choice}, primary {primary}, secondary {secondary}")
+
+
 def test_save(executable, cli):
     library = Path.home() / "Library"
     original = library / "original.mp3"
     staging = Path.home() / "Staging"
     (staging / "Music").mkdir(parents=True)
     write_json(staging / ".iput/device.json", dict(guid=GUID, serial="", model=""))
+    body, wheel = "#123456", "#654321"
     write_json(Path(os.environ["XDG_CONFIG_HOME"]) / f"iput/devices/{GUID}.json",
-               dict(name="Save Test", setupCompleted=True))
+               dict(name="Save Test", setupCompleted=True, bodyColor=body, wheelColor=wheel))
     state = Path(os.environ["XDG_DATA_HOME"]) / f"iput/devices/{GUID}.json"
     write_json(state, dict(StagingPath=str(staging)))
     with launch_daemon([executable], os.environ) as daemon:
@@ -171,6 +185,7 @@ def test_save(executable, cli):
                  lambda rows: any(row["id"] == "Music/Second import.mp3" for row in rows))
         run_cli(cli, "save", GUID, str(library), "song:Music/Second import.mp3")
         assert len(list(library.rglob("*.mp3"))) == len(before) + 2
+        verify_secondary_accent(daemon, cli, body, wheel)
 
 
 def test_edit_and_fix(executable):
@@ -253,6 +268,36 @@ def test_cli(executable, cli):
         assert track.read_bytes() == before
 
 
+def test_group_actions(executable):
+    with launch_daemon([executable], os.environ) as daemon:
+        for view in ("albums", "artists", "playlists"):
+            folder = Path.home() / ("Group-" + view)
+            folder.mkdir()
+            track = folder / "member.mp3"
+            make_fix_fixture(track)
+            playlist = folder / "List.m3u8"
+            playlist.write_text("member.mp3\n")
+            job(daemon, "AddLibraryFolder", "ss", str(folder), "music")
+            groups = lambda: unpack(daemon.call(ROOT, SERVICE, "BrowseLibrary", "sa{sv}",
+                                                view, "1", "folder", "s", str(folder))[0])
+            [group] = groups()
+            assert group["needsFix"] and group["canRemove"], group
+            fixed = job(daemon, "FixLibraryMetadata", "sasa{sv}", "items", "1", group["id"], "0")
+            assert fixed["ItemsDone"] >= 1, fixed
+            [member] = [item for item in songs(daemon) if item["path"] == str(track)]
+            assert member["title"] == "Sing"
+            [updated] = groups()
+            expected = str(playlist) if view == "playlists" else member["id"]
+            assert updated["memberIds"] == [expected], updated
+            job(daemon, "RemoveLibraryItems", "as", "1", expected)
+            assert not groups()
+            assert track.is_file() and playlist.is_file()
+            if view == "playlists":
+                assert any(item["path"] == str(track) for item in songs(daemon))
+                job(daemon, "RestoreLibraryItems", "as", "1", expected)
+                assert groups()
+
+
 if __name__ == "__main__":
     test_exclusions(sys.argv[1])
     test_trash(sys.argv[1])
@@ -261,3 +306,4 @@ if __name__ == "__main__":
     test_save(*sys.argv[1:])
     test_edit_and_fix(sys.argv[1])
     test_cli(*sys.argv[1:])
+    test_group_actions(sys.argv[1])

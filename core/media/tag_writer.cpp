@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/tag_writer.h"
 #include "files/media_generation.h"
+#include "files/rename.h"
 #include "media/compatibility.h"
 #include "media/conversion_cache.h"
 #include "media/music_video.h"
@@ -604,7 +605,7 @@ std::optional<MediaError> patchMediaTags(const QString &path, const QByteArray &
     const QFileInfo info(path);
     if (!info.isAbsolute() || info.isSymLink() || !info.isWritable() || path.contains(u'\0'))
         return MediaError{MediaFailure::Io, {}};
-    const OpenMediaGeneration original(path);
+    const OpenMediaGeneration original(path, true);
     const auto source = original.descriptorPath();
     if (!original.identity || expectedHash.isEmpty() || sha256File(source) != expectedHash)
         return MediaError{MediaFailure::VerifyFailed, {}};
@@ -623,16 +624,30 @@ std::optional<MediaError> patchMediaTags(const QString &path, const QByteArray &
     if (!pending.open(QIODevice::ReadOnly) || !pending.setPermissions(info.permissions()) ||
         ::fsync(pending.handle()) != 0)
         return MediaError{MediaFailure::Io, {}};
-    const auto read = readTags(temp.fileName(), container);
+    const OpenMediaGeneration verifiedCopy(temp.fileName(), true);
+    if (!verifiedCopy.identity)
+        return MediaError{MediaFailure::VerifyFailed, {}};
+    const auto pendingSource = verifiedCopy.descriptorPath();
+    const auto read = readTags(pendingSource, container);
     if (!read || !patchMatches(*read, patch) ||
-        !preservationDiff(source, temp.fileName(), container, intended))
+        !preservationDiff(source, pendingSource, container, intended))
         return MediaError{MediaFailure::MetadataNotPreservable, {}};
+    if (!original.unchanged() || !verifiedCopy.unchanged())
+        return MediaError{MediaFailure::VerifyFailed, {}};
     if (beforePublish && !beforePublish())
         return MediaError{MediaFailure::Cancelled, {}};
-    if (!original.unchanged() || QFileInfo(path).isSymLink())
-        return MediaError{MediaFailure::VerifyFailed, {}};
-    if (::rename(native.constData(), QFile::encodeName(path).constData()) != 0)
+    if (!exchangeFiles(temp.fileName(), path))
         return MediaError{MediaFailure::Io, {}};
+    if (sha256File(source) != expectedHash || !original.matchesMovedPath(temp.fileName()) ||
+        !verifiedCopy.matchesMovedPath(path)) {
+        // Exchange keeps the displaced file intact. Never delete it when it
+        // cannot be returned without displacing an unrelated replacement.
+        if (!verifiedCopy.matchesMovedPath(path) || !exchangeFiles(temp.fileName(), path)) {
+            temp.setAutoRemove(false);
+            return MediaError{MediaFailure::VerifyFailed, {}, temp.fileName()};
+        }
+        return MediaError{MediaFailure::VerifyFailed, {}};
+    }
     return std::nullopt;
 }
 

@@ -145,6 +145,8 @@ Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVari
                         {u"state"_s, list.available ? u"none"_s : u"offline"_s}};
         if (library) {
             row.insert(u"available"_s, list.available);
+            row.insert(u"canRemove"_s, true);
+            row.insert(u"memberIds"_s, QStringList{list.path});
             if (list.available)
                 row.insert(u"stageMembers"_s, stageMembers);
             row.insert(u"folder"_s, list.folder);
@@ -571,8 +573,8 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
                 qWarning().noquote() << "Library metadata:" << failure->diagnostic;
             if (failure->kind == MediaFailure::MetadataNotPreservable)
                 resultCode = u"MetadataNotPreservable"_s;
-            failures.skip(id, item->path, item->tags.title,
-                          userReason(failure->kind, MediaOperation::Inspect), {},
+            failures.skip(id, failure->recoveryPath.isEmpty() ? item->path : failure->recoveryPath,
+                          item->tags.title, userReason(failure->kind, MediaOperation::Inspect), {},
                           mediaFailureKey(failure->kind));
         } else {
             ++successful;
@@ -627,23 +629,23 @@ std::optional<MediaError> trashLibraryItem(const LibraryItem &item, const Librar
                                            QJsonArray &batch) {
     if (!item.available || item.unverified || QFileInfo(item.path).isSymLink())
         return MediaError{MediaFailure::Unreadable, {}};
-    const OpenMediaGeneration original(item.path);
     const auto canonical = libraryCanonicalPath(item.path);
-    if (item.contentHash.isEmpty() || sha256File(original.descriptorPath()) != item.contentHash ||
-        !original.unchanged())
-        return MediaError{MediaFailure::VerifyFailed, {}};
-    LibraryTrashEntry entry{item.path, canonical, item.folder, {}, item.contentHash};
-    if (const auto failure = moveFileToTrash(item.path, entry.trash))
+    LibraryTrashEntry entry{item.path, canonical, item.folder, {}, {}};
+    if (const auto failure =
+            trashVerifiedFile(item.path, item.contentHash, entry.trash, entry.hash))
         return failure;
-    batch.append(trashEntryJson(entry));
-    if (const auto saved = saveTrashBatch(journal, token, batch); !saved.ok()) {
-        if (const auto rollback = restoreTrashedFile(entry.trash, entry.path)) {
+    auto candidate = batch;
+    candidate.append(trashEntryJson(entry));
+    if (const auto saved = saveTrashBatch(journal, token, candidate); !saved.ok()) {
+        if (const auto rollback = restoreVerifiedTrashFile(entry.trash, entry.path, entry.hash)) {
             qWarning().noquote() << "Library Trash rollback:" << rollback->diagnostic;
-        } else {
-            batch.removeLast();
+            return MediaError{MediaFailure::Io, saved.message,
+                              rollback->recoveryPath.isEmpty() ? entry.trash
+                                                               : rollback->recoveryPath};
         }
         return MediaError{MediaFailure::Io, saved.message};
     }
+    batch = std::move(candidate);
     QString error;
     if (!index.excludeItem(item, &error))
         return MediaError{MediaFailure::Io, error};
@@ -676,9 +678,7 @@ std::optional<MediaError> restoreLibraryTrashEntry(const LibraryTrashEntry &entr
     // A durable token may outlive a successful rename if the daemon died before
     // indexing or consuming it. Never overwrite; accept only the same bytes.
     if (source.exists()) {
-        if (source.isSymLink() || sha256File(entry.trash) != entry.hash)
-            return MediaError{MediaFailure::VerifyFailed, {}};
-        if (const auto failed = restoreTrashedFile(entry.trash, entry.path))
+        if (const auto failed = restoreVerifiedTrashFile(entry.trash, entry.path, entry.hash))
             return failed;
     } else if (QFileInfo(entry.path).isSymLink() || sha256File(entry.path) != entry.hash) {
         return MediaError{MediaFailure::Unreadable, {}};
@@ -713,7 +713,8 @@ WorkResult undoLibraryTrash(const Paths &paths, const QJsonObject &settings,
         if (const auto error = restoreLibraryTrashEntry(entry, index, snapshot)) {
             if (!error->diagnostic.isEmpty())
                 qWarning().noquote() << "Library Undo:" << error->diagnostic;
-            failures.skip({}, entry.path, {}, userReason(error->kind, MediaOperation::Inspect), {},
+            failures.skip({}, error->recoveryPath.isEmpty() ? entry.path : error->recoveryPath, {},
+                          userReason(error->kind, MediaOperation::Inspect), {},
                           mediaFailureKey(error->kind));
             remaining.append(value);
         } else {
@@ -741,7 +742,8 @@ WorkResult undoLibraryTrash(const Paths &paths, const QJsonObject &settings,
 WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
                                 const LibraryReaders &readers, const QStringList &staging,
                                 LibraryFileAction action, QStringList items,
-                                const std::atomic_bool &cancel, const Report &report) {
+                                const std::atomic_bool &cancel, const Report &report,
+                                Settings::Flush journalFlush) {
     WorkResult out;
     const auto process = deviceMedia(cancel, u"Library file action"_s);
     const LibraryIndex index(paths.library(), readers, process, false, staging,
@@ -753,7 +755,8 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
         out.result = failed(userReason(MediaFailure::Io, MediaOperation::Scan));
         return out;
     }
-    Settings journal(QDir(paths.data).filePath(u"library-trash.json"_s), SettingsFile::DeviceState);
+    Settings journal(QDir(paths.data).filePath(u"library-trash.json"_s), SettingsFile::DeviceState,
+                     std::move(journalFlush));
     const bool trash = action == LibraryFileAction::Trash;
     if (trash || action == LibraryFileAction::UndoTrash) {
         if (const auto loaded = journal.load(); !loaded.ok()) {
@@ -776,6 +779,7 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
         const LibraryItem *item = nullptr;
         bool changed = false;
         auto failure = MediaFailure::Unreadable;
+        QString recoveryPath;
         detail.clear();
         if (action == LibraryFileAction::Restore) {
             changed = index.restoreItem(value, &detail).has_value();
@@ -788,12 +792,19 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
                     if (const auto error = trashLibraryItem(*item, index, journal, token, batch)) {
                         failure = error->kind;
                         detail = error->diagnostic;
+                        recoveryPath = error->recoveryPath;
                     } else {
                         changed = true;
                     }
                 } else {
                     changed = index.excludeItem(*item, &detail);
                 }
+            } else if (!trash) {
+                const auto playlist =
+                    std::find_if(snapshot->playlists.cbegin(), snapshot->playlists.cend(),
+                                 [&](const auto &entry) { return entry.path == value; });
+                if (playlist != snapshot->playlists.cend())
+                    changed = index.excludePlaylist(*playlist, &detail);
             }
         }
         if (changed) {
@@ -803,7 +814,11 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
                 qWarning().noquote() << "Library file action:" << detail;
             if (!trash && !detail.isEmpty())
                 failure = MediaFailure::Io;
-            failures.skip(value, item ? item->path : QString{}, item ? item->tags.title : value,
+            failures.skip(value,
+                          !recoveryPath.isEmpty() ? recoveryPath
+                          : item                  ? item->path
+                                                  : QString{},
+                          item ? item->tags.title : value,
                           userReason(failure, MediaOperation::Scan), {}, mediaFailureKey(failure));
         }
         report({item ? item->tags.title : value, ++done, uint(items.size())});

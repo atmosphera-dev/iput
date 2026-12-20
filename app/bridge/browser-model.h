@@ -264,8 +264,8 @@ private:
     AppSession &m_session;
     IPut::Client::Browser m_browser;
     IPut::Client::UndoBanner m_undo;
-    QString m_libraryUndo;
-    quint64 m_trashRequest = 0, m_countsRequest = 0;
+    IPut::Client::LibraryUndoRequests m_libraryUndo;
+    quint64 m_countsRequest = 0;
     uint m_fixView = 0, m_fixAll = 0;
     EditDraft m_edit;
     SaveDraft m_save;

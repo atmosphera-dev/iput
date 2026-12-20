@@ -2,6 +2,7 @@
 #pragma once
 
 #include "client-types.h"
+#include <QSet>
 
 namespace IPut::Client {
 
@@ -20,6 +21,20 @@ struct RowActions {
 struct RowIntent {
     QStringList ids;
     QString token, scope, label;
+};
+
+class LibraryUndoRequests {
+public:
+    const QString &token() const { return m_token; }
+    void trashStarted(quint64 id) { m_trash.insert(id); }
+    void undoStarted(quint64 id) { m_undo.insert(id, m_token); }
+    bool complete(quint64 id, const OperationOutcome &outcome);
+    void dismiss() { m_token.clear(); }
+
+private:
+    QString m_token;
+    QSet<quint64> m_trash;
+    QHash<quint64, QString> m_undo;
 };
 
 bool opensGroup(const Item &row);

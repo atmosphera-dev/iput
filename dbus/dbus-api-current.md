@@ -33,12 +33,12 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Method | `ListLibrary` | `sa{sv}` | `aa{sv}` | view, query -> rows |
 | Method | `BrowseLibrary` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
 | Method | `RescanLibrary` | `-` | `o` | scan job |
-| Method | `RemoveLibraryItems` | `as` | `o` | Track IDs -> remove-library-items job; hide without deleting |
+| Method | `RemoveLibraryItems` | `as` | `o` | Track IDs or indexed playlist paths -> remove-library-items job; hide without deleting |
 | Method | `RestoreLibraryItems` | `as` | `o` | Absolute paths -> restore-library-items job; restore excluded matching files |
 | Method | `TrashLibraryItems` | `as` | `o` | Track IDs -> trash-library-items job; `UndoToken` covers successfully moved files |
 | Method | `UndoLibraryTrash` | `s` | `o` | Persistent undo token -> undo-library-trash job; never overwrites |
 | Method | `EditLibraryItem` | `sa{sv}` | `o` | Track ID and patch -> edit-library-item job |
-| Method | `FixLibraryMetadata` | `sasa{sv}` | `o` | `items`, `view`, or `all`; track IDs and Browse context -> fix-library-metadata job |
+| Method | `FixLibraryMetadata` | `sasa{sv}` | `o` | `items` with track or group IDs, `view` with Browse context, or `all` -> fix-library-metadata job |
 | Method | `GetLibraryFixCounts` | `a{sv}` | `a{sv}` | Browse context -> `view` and `all` unsigned counts |
 | Signal | `SettingsChanged` | `s` | - | new settings revision |
 | Signal | `LibraryChanged` | `-` | - | Invalidate both neutral and target-specific library views |
@@ -265,9 +265,9 @@ album IDs encode album artist and album as a compact JSON array.
 | songs | `song` | `title`, `artist`, `album`, `albumArtist`, `artwork` (s); `trackNumber`, `discNumber` (u); `durationMs`, `sizeBytes` (t); `available` (b) in library, `reason` (s) in library or for incompatible staging media; `itemsDone`, `itemsTotal` (u) during transfer/conversion when known |
 | music-videos | `music-video` | Same as songs |
 | members | `song`, `music-video` | The same track keys; mixed media in the selected group's order |
-| artists | `artist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) and when available `stageIds` (as) in library; `memberIds` (as) in staging |
+| artists | `artist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t), `memberIds` (as); `available` (b) and when available `stageIds` (as) in library |
 | albums | `album` | Same as artists, plus `albumArtist` (s) |
-| playlists | `playlist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) in library; `memberIds` (as), `pendingAdds`, `skippedCount` (u) in staging |
+| playlists | `playlist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t), `memberIds` (as); `available` (b) in library; `pendingAdds`, `skippedCount` (u) in staging |
 | folders | `folder` | `title`, `path`, `displayPath`, `openLabel`, `folderKind`, `kindLabel`, `videoKind` (legacy video classification), `reason`, `detail` (s), `available` (b), `count` (u) |
 
 Library songs, music videos and playlists include the indexed absolute `path`
@@ -292,9 +292,11 @@ incomplete folder is reachable and publishes its `issueCount` (`u`). Targeted li
 can carry `deviceName` (s); their on-device marker reads `On iPod`. Folder
 `displayPath` uses `~` for the home directory; use `path` for filesystem actions.
 Addable leaf library rows carry `stageIds` (as).
-Use `memberIds` as the argument to Unstage when removing a staging group:
-album/artist groups contain distinct removable media paths, and playlists
-contain only their own `.m3u8` path. To browse group members use the group's
+Use `memberIds` as the argument to `RemoveLibraryItems` for library groups and
+to `Unstage` for staging groups. Albums and artists carry their track IDs;
+playlists carry only their own path, so removing the playlist leaves its tracks
+alone. Fix Metadata instead uses the group's `id` and operates on its tracks.
+To browse group members use the group's
 `kind` and `id` as `groupKind` and `groupId` (or its `id` as legacy `parent`),
 not `memberIds`. Group size and duration sum
 member totals; playlist occurrences contribute individually. `skippedCount`

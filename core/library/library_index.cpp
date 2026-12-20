@@ -9,6 +9,7 @@
 #include "media/probe_cache.h"
 
 #include <QDir>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -803,7 +804,9 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                 return fail(error, db.error());
         }
         for (const auto &[itemPath, content] : playlists) {
-            if (!putPlaylist(db, folder, itemPath, content, *stamp, *start))
+            const auto hash = QCryptographicHash::hash(content, QCryptographicHash::Sha256);
+            if (policy.admits(itemPath, folder, kind, {}, hash, *hidden) &&
+                !putPlaylist(db, folder, itemPath, content, *stamp, *start))
                 return fail(error, db.error());
         }
         if (!db.exec("COMMIT"))
@@ -918,6 +921,26 @@ bool LibraryIndex::excludeItem(const LibraryItem &item, QString *error) const {
            fail(error, db.error());
 }
 
+bool LibraryIndex::excludePlaylist(const LibraryPlaylist &playlist, QString *error) const {
+    const SqliteStore db(m_dbPath);
+    if (!initialize(db, error) || !db.exec("BEGIN IMMEDIATE"))
+        return fail(error, db.error());
+    QByteArray hash;
+    {
+        auto row = db.prepare("SELECT content FROM playlists WHERE folder=? AND path=?");
+        if (!row || !SqliteStore::bind(row.get(), 1, playlist.folder) ||
+            !SqliteStore::bind(row.get(), 2, playlist.path) ||
+            sqlite3_step(row.get()) != SQLITE_ROW)
+            return fail(error, u"The library playlist no longer exists"_s);
+        hash =
+            QCryptographicHash::hash(SqliteStore::blob(row.get(), 0), QCryptographicHash::Sha256);
+    }
+    return (writeExclusion(db, "INSERT OR IGNORE INTO library_exclusions VALUES(?,?)",
+                           libraryCanonicalPath(playlist.path), hash) &&
+            db.exec("COMMIT")) ||
+           fail(error, db.error());
+}
+
 std::optional<LibraryItem> LibraryIndex::restoreItem(const QString &path, QString *error) const {
     if (path.contains(u'\0') || !QDir::isAbsolutePath(path) || !QFileInfo(path).isFile()) {
         fail(error, u"Expected an existing library file"_s);
@@ -936,6 +959,30 @@ std::optional<LibraryItem> LibraryIndex::restoreItem(const QString &path, QStrin
                 ? file
                 : QDir(root.path).filePath(QDir(canonicalRoot).relativeFilePath(file));
         if (m_policy.admits(candidate, root.path, root.kind)) {
+            const auto suffix = QFileInfo(candidate).suffix().toLower();
+            if (suffix == u"m3u"_s || suffix == u"m3u8"_s) {
+                QFile file(candidate);
+                if (!file.open(QIODevice::ReadOnly))
+                    continue;
+                const auto bytes = file.readAll();
+                const auto list = parseM3u8(bytes, QFileInfo(candidate).absolutePath());
+                if (file.error() != QFileDevice::NoError || !isLocalPlaylist(list))
+                    continue;
+                const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+                const SqliteStore db(m_dbPath);
+                if (!db.exec("BEGIN IMMEDIATE"))
+                    continue;
+                const auto hidden = readExclusions(db);
+                const auto stamp = generation(db, true);
+                const auto canonical = libraryCanonicalPath(candidate);
+                if (!hidden || !hidden->contains({canonical, hash}) || !stamp ||
+                    !writeExclusion(db, "DELETE FROM library_exclusions WHERE path=? AND hash=?",
+                                    canonical, hash) ||
+                    !putPlaylist(db, root.path, candidate, bytes, *stamp, *stamp) ||
+                    !db.exec("COMMIT"))
+                    continue;
+                return LibraryItem{.id = candidate, .path = candidate, .contentHash = hash};
+            }
             if (auto item = indexFile(root.path, candidate, error, true))
                 return item;
         }
@@ -953,30 +1000,34 @@ std::optional<LibraryItem> LibraryIndex::reindexEditedFile(const LibraryItem &pr
         return std::nullopt;
     }
     QList<LibraryItem> updated;
+    QStringList priorIds;
+    const auto canonical = libraryCanonicalPath(previous.path);
     {
-        auto rows = db.prepare("SELECT folders.path, folders.video_kind, folders.volume_root "
+        auto rows = db.prepare("SELECT folders.path, folders.video_kind, folders.volume_root, "
+                               "items.path, items.id "
                                "FROM items JOIN folders ON folders.path=items.folder "
-                               "WHERE items.id=? AND items.path=? AND items.hash=?");
-        if (!rows || !SqliteStore::bind(rows.get(), 1, previous.id) ||
-            !SqliteStore::bind(rows.get(), 2, previous.path) ||
-            !SqliteStore::bind(rows.get(), 3, previous.contentHash)) {
+                               "WHERE items.hash=?");
+        if (!rows || !SqliteStore::bind(rows.get(), 1, previous.contentHash)) {
             fail(error, db.error());
             return std::nullopt;
         }
         int rc;
         while ((rc = sqlite3_step(rows.get())) == SQLITE_ROW) {
             const auto folder = SqliteStore::text(rows.get(), 0);
+            const auto spelling = SqliteStore::text(rows.get(), 3);
+            if (libraryCanonicalPath(spelling) != canonical)
+                continue;
             if (m_configured && !m_configured->contains(folder))
                 continue;
             const auto kind = m_configured
                                   ? m_configured->value(folder)
                                   : static_cast<FolderKind>(sqlite3_column_int(rows.get(), 1));
             if (!online(folder, SqliteStore::text(rows.get(), 2)) ||
-                !m_policy.admits(previous.path, folder, kind))
+                !m_policy.admits(spelling, folder, kind))
                 continue;
-            auto inspection = inspectItem(previous.path, kind, m_readers, m_media);
+            auto inspection = inspectItem(spelling, kind, m_readers, m_media);
             if (inspection.error || !inspection.item ||
-                !m_policy.admits(previous.path, folder, kind, inspection.item->kind)) {
+                !m_policy.admits(spelling, folder, kind, inspection.item->kind)) {
                 fail(error, inspection.error
                                 ? scanIssueReason(inspectionFailureKey(*inspection.error),
                                                   ScanIssueKind::Unreadable)
@@ -985,6 +1036,7 @@ std::optional<LibraryItem> LibraryIndex::reindexEditedFile(const LibraryItem &pr
             }
             inspection.item->folder = folder;
             updated.append(std::move(*inspection.item));
+            priorIds.append(SqliteStore::text(rows.get(), 4));
         }
         if (rc != SQLITE_DONE) {
             fail(error, db.error());
@@ -992,20 +1044,24 @@ std::optional<LibraryItem> LibraryIndex::reindexEditedFile(const LibraryItem &pr
         }
     }
     const auto edited = std::find_if(updated.cbegin(), updated.cend(), [&](const auto &item) {
-        return item.folder == previous.folder;
+        const auto slot = &item - updated.constData();
+        return item.folder == previous.folder && item.path == previous.path &&
+               priorIds.at(slot) == previous.id;
     });
     if (edited == updated.cend() ||
         std::any_of(updated.cbegin(), updated.cend(),
-                    [&](const auto &item) { return item.id != edited->id; })) {
+                    [&](const auto &item) { return item.contentHash != edited->contentHash; })) {
         fail(error, u"The edited library item changed while reindexing"_s);
         return std::nullopt;
     }
     const auto stamp = generation(db, true);
-    if (!stamp ||
-        !std::all_of(
-            updated.cbegin(), updated.cend(),
-            [&](const auto &item) { return putItem(db, item.folder, item, *stamp, *stamp); }) ||
-        !recordEditedId(db, previous.id, edited->id) || !db.exec("COMMIT")) {
+    bool saved = stamp.has_value();
+    for (qsizetype i = 0; saved && i < updated.size(); ++i) {
+        const auto &item = updated.at(i);
+        saved = putItem(db, item.folder, item, *stamp, *stamp) &&
+                recordEditedId(db, priorIds.at(i), item.id);
+    }
+    if (!saved || !db.exec("COMMIT")) {
         fail(error, db.error());
         return std::nullopt;
     }
@@ -1138,6 +1194,11 @@ std::optional<QList<LibraryPlaylist>> readPlaylists(const SqliteStore &db,
                                                     const QHash<QString, LibraryFolder> &folders,
                                                     const LibraryPolicy &policy,
                                                     SourceStatuses &sources, QString *error) {
+    const auto hidden = readExclusions(db);
+    if (!hidden) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
     auto stmt = db.prepare(
         "SELECT path, content, folder, NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i "
         "WHERE i.folder=playlists.folder AND i.uncertain AND (i.path=playlists.path "
@@ -1161,6 +1222,9 @@ std::optional<QList<LibraryPlaylist>> readPlaylists(const SqliteStore &db,
         if (duplicate && (result.last().available || !available))
             continue;
         const auto content = SqliteStore::blob(stmt.get(), 1);
+        const auto hash = QCryptographicHash::hash(content, QCryptographicHash::Sha256);
+        if (hidden->contains({libraryCanonicalPath(path), hash}))
+            continue;
         LibraryPlaylist row{path,       parseM3u8(content, QFileInfo(path).absolutePath()),
                             available,  folderPath,
                             unverified, status};

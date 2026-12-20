@@ -684,6 +684,8 @@ Rows groups(const Rows &tracks, bool artists, bool library) {
             auto ids = entry.value(u"stageIds"_s).toStringList();
             ids.append(row.value(u"id"_s).toString());
             entry.insert(u"stageIds"_s, ids);
+            entry.insert(u"memberIds"_s, ids);
+            entry.insert(u"canRemove"_s, true);
             entry.insert(u"available"_s, available);
             const auto state = row.value(u"state"_s).toString();
             if (state == u"on-device"_s || state == u"will-be-added"_s)
@@ -909,6 +911,17 @@ std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &p
         itemView(tracks, playlists, folders, view.toString(), context, true, &result);
     } else if ((scope == u"all"_s && ids.isEmpty() && context.isEmpty()) ||
                (scope == u"items"_s && !ids.isEmpty() && context.isEmpty())) {
+        if (scope == u"items"_s) {
+            for (const auto &id : ids) {
+                if (std::any_of(tracks.cbegin(), tracks.cend(),
+                                [&](const auto &row) { return row.value(u"id"_s) == id; }))
+                    continue;
+                for (const auto &kind : {u"album"_s, u"artist"_s, u"playlist"_s}) {
+                    const QVariantMap group{{u"groupKind"_s, kind}, {u"groupId"_s, id}};
+                    itemView(tracks, playlists, folders, u"members"_s, group, true, &result);
+                }
+            }
+        }
         for (const auto &row : tracks) {
             const auto id = row.value(u"id"_s).toString();
             if (row.value(u"needsFix"_s).toBool() && (scope == u"all"_s || ids.contains(id)))
