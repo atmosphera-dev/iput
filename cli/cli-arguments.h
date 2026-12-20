@@ -36,6 +36,7 @@ enum class Command {
     FixMetadata,
     Edit,
     Backup,
+    BackupPolicy,
     Prepare,
     ListBackups,
     Restore,
@@ -64,6 +65,7 @@ struct Arguments {
     int setupStep = -1;
     Client::BrowseRequest browse = {};
     bool paths = false;
+    QString firstSyncChoice = {};
 };
 
 enum class DeviceMatch { Found, NotFound, Ambiguous };
@@ -87,6 +89,7 @@ bool stageBatchCanContinue(const Client::JobResult &result);
 int mixedStageExitCode(const Client::JobResult &items, const Client::JobResult &paths);
 QString jobErrorLine(const QString &path, const Client::JobResult &result);
 QStringList backupLines(const QVariantList &rows);
+QStringList firstSyncPromptLines(const QString &title, const QVariantMap &choice);
 
 struct IntentReply {
     QVariant result;

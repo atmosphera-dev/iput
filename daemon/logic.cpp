@@ -426,12 +426,13 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     } else if (prepare == PrepareMode::Resume) {
         if (!facts.databaseReadable && facts.backupVerified)
             recovery = u"restore"_s;
-        else if (!facts.backupVerified || !facts.importComplete || !problems.imports.isEmpty() ||
-                 hasUnreadableStagingItems(problems.staging))
+        else if ((!facts.backupVerified && !facts.firstSyncPlan) || !facts.importComplete ||
+                 !problems.imports.isEmpty() || hasUnreadableStagingItems(problems.staging))
             recovery = u"retry-prepare"_s;
     }
-    return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
-                recoveryState && !facts.needsSetup && !facts.requiresRestore && !recovered,
+    return {mounted && (facts.backupVerified || facts.firstSyncPlan) && facts.importComplete &&
+                facts.databaseReadable && recoveryState && !facts.needsSetup &&
+                !facts.requiresRestore && !recovered,
             !busy,
             mounted,
             mounted && (!recovered || facts.recoveredStateCheckFailed),

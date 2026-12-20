@@ -34,6 +34,11 @@ QString discoveryText(bool available);
 
 QString formatSize(qulonglong bytes);
 QString formatDuration(qulonglong milliseconds);
+QString formatFirstSyncTime(quint64 seconds);
+struct FirstSyncEstimate;
+QVariantMap presentFirstSync(const FirstSyncEstimate &estimate);
+QString firstSyncTitle(const QString &name);
+QString deviceLcdState(const QString &state, bool backingUp);
 QString storageHeadline(qulonglong free, qulonglong capacity);
 QString batteryText(const core::BatteryReading &reading);
 QString batteryDetail(const core::BatteryReading &reading);

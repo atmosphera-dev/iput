@@ -52,7 +52,8 @@ QString cleanTitle(const QString &rawTitle, const QString &artist);
 bool isYouTubeCategoryGenre(QStringView genre, bool fromYouTube = false);
 enum class CleanupSurface { Staging, Library };
 CleanupProposal cleanTrackTags(const CleanupInput &input,
-                               CleanupSurface surface = CleanupSurface::Staging);
+                               CleanupSurface surface = CleanupSurface::Staging,
+                               std::optional<bool> hasUsableCover = {});
 bool isDummyCoverDigest(QByteArrayView sha256);
 bool isDummyCoverHash(QByteArrayView bytes);
 QByteArray normalizeCoverArt(const QByteArray &bytes, int maxDim, const QString &workDir);

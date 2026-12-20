@@ -221,9 +221,15 @@ QString publishMediaCopy(const QString &partial, const QString &final, const QSt
     }
 }
 
-bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize) {
+bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize,
+                    const std::function<void(quint64)> &progress) {
     QFile out;
-    return out.open(fd, QIODevice::WriteOnly) && copyFile(source, out) &&
+    const auto report = [&](QByteArrayView chunk) {
+        if (progress)
+            progress(quint64(chunk.size()));
+        return true;
+    };
+    return out.open(fd, QIODevice::WriteOnly) && copyFile(source, out, report) &&
            out.size() == expectedSize && ::fsync(fd) == 0;
 }
 
@@ -276,7 +282,7 @@ QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &mus
     }
     bool moved = false;
     auto cleanup = qScopeGuard([&] { QFile::remove(moved ? final : partial); });
-    const bool copied = writeMediaCopy(source, fd, expectedSize);
+    const bool copied = writeMediaCopy(source, fd, expectedSize, journal.copiedBytes);
     if (::close(fd) != 0 || !copied)
         return u"Cannot copy media to %1"_s.arg(partial);
     if (const auto error = publishMediaCopy(partial, final, mount, journal); !error.isEmpty())
@@ -441,6 +447,14 @@ struct GpodDatabase::State {
 
 GpodDatabase::GpodDatabase() = default;
 GpodDatabase::~GpodDatabase() = default;
+
+QString classicDatabasePath(const QString &mountPoint) {
+    const auto mount = QFile::encodeName(mountPoint);
+    if (!pathOf(itdb_get_itunescdb_path(mount.constData())).isEmpty())
+        return {};
+    const auto path = pathOf(itdb_get_itunesdb_path(mount.constData()));
+    return plainFile(QFileInfo(path)) ? path : QString{};
+}
 
 QString GpodDatabase::open(const QString &mountPoint, DatabaseMode mode,
                            const QString &expectedGuid) {

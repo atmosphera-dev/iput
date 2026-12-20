@@ -7,6 +7,9 @@
 
 namespace iput::core {
 
+// Cache only the supported uncompressed Classic layout.
+QString classicDatabasePath(const QString &mount);
+
 QString databaseBackupMediaError(const QString &backup, const QString &mount);
 
 struct DeviceVerification;

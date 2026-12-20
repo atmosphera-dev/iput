@@ -255,6 +255,15 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME iput-app-switch COMMAND $<TARGET_FILE:tst_app_switch>)
     set_tests_properties(iput-app-switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    add_executable(tst_app_tooltip tst_app_tooltip.cpp)
+    set_target_properties(tst_app_tooltip PROPERTIES AUTOMOC ON)
+    target_compile_definitions(tst_app_tooltip PRIVATE
+        IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+    target_link_libraries(tst_app_tooltip PRIVATE iput-app-test-bridge Qt6::Test)
+    add_dependencies(tst_app_tooltip iput-app)
+    iput_add_isolated_test(NAME iput-app-tooltip COMMAND $<TARGET_FILE:tst_app_tooltip>)
+    set_tests_properties(iput-app-tooltip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     foreach(unit IN ITEMS video_card_geometry volume_popup)
         add_executable(tst_${unit} tst_${unit}.cpp ../app/preview/video-surface.cpp)
         set_target_properties(tst_${unit} PROPERTIES AUTOMOC ON)
@@ -295,7 +304,7 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-preview-autoplay-soak PROPERTIES TIMEOUT 300
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
-    foreach(unit IN ITEMS accent_bridge app_switch av_buffers av_owners preview_570_autoplay
+    foreach(unit IN ITEMS accent_bridge app_switch app_tooltip av_buffers av_owners preview_570_autoplay
             preview_autoplay_soak preview_player scaled_frame_bounds sync_eject_focus
             video_card_geometry video_surface_handoff volume_popup worker_supervisor)
         target_link_libraries(tst_${unit} PRIVATE iput-qml-warning-test)

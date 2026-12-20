@@ -18,6 +18,7 @@ struct DatabaseTrack : DeviceTrack {
     qint64 durationMs = 0;
     qint64 sizeBytes = 0;
     bool hasArtwork = false;
+    QString generation; // Current generation on the mounted device (planning only).
 };
 
 struct DatabasePlaylist {
@@ -53,6 +54,7 @@ struct MediaCopyJournal {
     std::function<QString(const QString &)> rejectedPartial;
     // Returns errno on failure; empty selects the production no-replace publisher.
     std::function<int(const QString &, const QString &)> publish;
+    std::function<void(quint64)> copiedBytes;
 };
 
 class DeviceDatabase {

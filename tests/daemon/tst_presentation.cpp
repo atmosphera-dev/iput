@@ -65,6 +65,14 @@ private slots:
         QVERIFY(batteryDetail({}).isEmpty());
         QVERIFY(batteryIconName({}).isEmpty());
         QCOMPARE(batteryIconName({100, BatteryState::Charging}), u"battery-charging"_s);
+        // Charging without a capacity reading.
+        const iput::core::BatteryReading charging{-1, BatteryState::Charging};
+        QVERIFY(batteryText(charging).isEmpty());
+        QCOMPARE(batteryDetail(charging), u"Charging"_s);
+        QCOMPARE(batteryIconName(charging), u"battery-charging"_s);
+        QCOMPARE(batteryProperties(charging).value(u"BatteryPercent"_s), -1);
+        QCOMPARE(batteryProperties(charging).value(u"BatteryState"_s), u"charging"_s);
+        QVERIFY(batteryDetail({-1, BatteryState::Discharging}).isEmpty());
         for (const auto &[threshold, below, at] : {std::tuple{10, u"battery"_s, u"battery-1"_s},
                                                    {30, u"battery-1"_s, u"battery-2"_s},
                                                    {55, u"battery-2"_s, u"battery-3"_s},
@@ -317,17 +325,18 @@ private slots:
         QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Refresh), true),
                  u"Checking staging files"_s);
         QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Backup)),
-                 u"Reading iPod files -- do not unplug"_s);
+                 u"Listing backup files"_s);
         const auto copy =
             backupJobProgress({u"copy"_s, 120, 341, 4200000000ULL, 14600000000ULL, {}});
         const auto status = formatBackgroundProgress(copy);
-        QCOMPARE(status, u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
-        QCOMPARE(formatBackgroundProgress(copy, true), u"Backing up iPod (4.2 GB of 14.6 GB)"_s);
+        QCOMPARE(status, u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QCOMPARE(formatBackgroundProgress(copy, true),
+                 u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB)"_s);
         QCOMPARE(deviceStatus(u"first-connect"_s, 120, 341, false, status), status);
         QCOMPARE(formatBackgroundProgress(backupJobProgress({u"verify"_s, 120, 341})),
                  u"Verifying backup (120 of 341)..."_s);
-        QCOMPARE(formatBackgroundProgress(stagingJobProgress({42, 337})),
-                 u"Checking staging files (42 of 337)..."_s);
+        QCOMPARE(formatBackgroundProgress(stagingJobProgress({42, 337, u"clip.m4v"_s})),
+                 u"Checking staging files: clip.m4v (42 of 337)..."_s);
         QVERIFY(formatBackgroundProgress({}).isEmpty());
     }
 

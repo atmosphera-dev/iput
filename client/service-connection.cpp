@@ -9,6 +9,7 @@
 #include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusVariant>
 #include <QTimer>
 #include <memory>
 #include <type_traits>
@@ -665,6 +666,37 @@ quint64 ServiceConnection::invoke(const QString &path, Call call) {
     return id;
 }
 
+quint64 ServiceConnection::readFirstSyncChoice(const QString &path) {
+    const auto id = ++m_nextIntent;
+    m_intents.insert(id, false);
+    if (!ready() || !m_snapshot.devices.contains(path)) {
+        QTimer::singleShot(0, this, [this, id] {
+            finish(id, {}, iput::dbus::Unavailable, "The iPut object is not available.");
+        });
+        return id;
+    }
+    const auto epoch = m_generation;
+    auto request = QDBusMessage::createMethodCall(m_owner, path, Properties, "Get");
+    request << IPutDEVICEProxy::staticInterfaceName() << QStringLiteral("FirstSyncChoice");
+    m_intents[id] = true;
+    watch(m_bus.asyncCall(request, TimeoutMs), [this, id, epoch](const QDBusMessage &message) {
+        if (epoch != m_generation)
+            return;
+        const QDBusPendingReply<QDBusVariant> reply(message);
+        if (reply.isError()) {
+            finish(id, {}, reply.error().name(), reply.error().message());
+            return;
+        }
+        const auto choice = unpack(reply.value().variant()).toMap();
+        if (choice.isEmpty())
+            finish(id, {}, iput::dbus::InvalidReply,
+                   "The first sync choice is no longer available.");
+        else
+            finish(id, choice);
+    });
+    return id;
+}
+
 quint64 ServiceConnection::getSettings() {
     return invoke<IPutROOTProxy>(Root, [](auto &proxy) { return proxy.GetSettings(); });
 }
@@ -791,6 +823,16 @@ quint64 ServiceConnection::sync(const QString &device) {
 
 quint64 ServiceConnection::syncAndEject(const QString &device) {
     return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.SyncAndEject(); });
+}
+
+quint64 ServiceConnection::chooseFirstSync(const QString &device, const QString &choice) {
+    return invoke<IPutDEVICEProxy>(device,
+                                   [&](auto &proxy) { return proxy.ChooseFirstSync(choice); });
+}
+
+quint64 ServiceConnection::setBackupPolicy(const QString &device, const QString &policy) {
+    return invoke<IPutDEVICEProxy>(device,
+                                   [&](auto &proxy) { return proxy.SetBackupPolicy(policy); });
 }
 
 quint64 ServiceConnection::stopSync(const QString &device) {

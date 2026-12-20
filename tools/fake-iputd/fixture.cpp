@@ -161,6 +161,17 @@ static QString fixtureGuid(bool blue, const QString &state) {
     return QString::fromLatin1(wizard ? WizardGuid : blue ? BlueGuid : TestGuid);
 }
 
+std::optional<BatteryReading> parseBatteryOption(const QString &value) {
+    if (value == u"unknown"_s)
+        return BatteryReading{};
+    if (value == u"charging"_s)
+        return BatteryReading{-1, BatteryState::Charging};
+    const auto reading = parsePowerSupplyValues(value.toLatin1(), "Discharging");
+    if (reading.percent < 0)
+        return std::nullopt;
+    return reading;
+}
+
 FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool blue,
                        const QString &state)
     : BusObject(bus, QString::fromLatin1(iput::dbus::Devices) + fixtureGuid(blue, state),
@@ -306,8 +317,7 @@ void FakeDevice::updateDisplay() {
     const auto state = deviceStateName(m_state);
     const bool attached =
         m_state != DeviceState::Disconnected && m_state != DeviceState::SafeToUnplug;
-    publish(batteryProperties(attached ? BatteryReading{82, BatteryState::Charging}
-                                       : BatteryReading{}));
+    publish(batteryProperties(attached ? m_service->battery() : BatteryReading{}));
     const auto active = m_active ? m_active->path() : noObject();
     const uint done = m_active ? m_active->property("ItemsDone").toUInt() : 0;
     const uint total = m_active ? m_active->property("ItemsTotal").toUInt() : 0;
@@ -691,6 +701,15 @@ QDBusObjectPath FakeDevice::Sync() {
 
 QDBusObjectPath FakeDevice::SyncAndEject() {
     return startSync(true);
+}
+
+QDBusObjectPath FakeDevice::ChooseFirstSync(const QString &) {
+    unsupported();
+    return noObject();
+}
+
+void FakeDevice::SetBackupPolicy(const QString &) {
+    unsupported();
 }
 
 QDBusObjectPath FakeDevice::startSync(bool ejectAfter) {
