@@ -2,6 +2,10 @@
 iPut is an iPod sync tool for music and music videos, starting with the iPod Classic 7th generation.
 Build inside the project VM; see [DEVELOPMENT.md](DEVELOPMENT.md).
 
+To build only the daemon and command line, configure with `-DIPUT_BUILD_APP=OFF`.
+The planned Arch AUR packages for this configuration are `iput-cli` (source
+release), `iput-cli-bin` (prebuilt release) and `iput-cli-git` (Git checkout).
+
 ## Command line
 
 Use `iput devices` to find a device GUID, or use its exact name. Quote names,

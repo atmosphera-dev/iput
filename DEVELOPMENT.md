@@ -33,6 +33,22 @@ scripts/run-ci-local
 `scripts/run-ci-local` builds and runs the tests itself. For a filtered test
 run, pass one CTest regular expression to `scripts/run-tests`.
 
+### Daemon and CLI only
+
+The desktop app builds by default. To omit it, use a separate build directory:
+
+```sh
+cmake -S . -B build-cli -G Ninja -DIPUT_BUILD_APP=OFF
+cmake --build build-cli
+ctest --test-dir build-cli --output-on-failure
+```
+
+This configuration does not require Qt Qml, Qt Quick, libav development files
+or SDL2. Keep `ffmpeg` and `ffprobe` for the daemon's media operations, and
+Qt Test if building tests. The install still includes the daemon, CLI and
+D-Bus interfaces. The planned AUR variants are `iput-cli`, `iput-cli-bin` and
+`iput-cli-git`; the existing `iput` recipe builds the full app.
+
 ## Packaging
 
 In the Arch project VM, install `base-devel` first. Then run this as your
