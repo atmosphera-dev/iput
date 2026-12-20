@@ -63,10 +63,10 @@ install(FILES "${icon_dir}/plastic-light/1024.png"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/iput/icons" RENAME "${IPUT_APP_ID}.png")
 
 set(IPUT_DESKTOP_ICON "${IPUT_APP_ID}")
-configure_file(org.iput.IPut.desktop "${IPUT_APP_ID}.desktop" @ONLY)
-file(READ org.iput.IPut.desktop iput_desktop_entry)
+configure_file("${IPUT_APP_ID}.desktop" "${IPUT_APP_ID}.desktop" @ONLY)
+file(READ "${IPUT_APP_ID}.desktop" iput_desktop_entry)
 configure_file(desktop-entry.h.in desktop-entry.h @ONLY)
-configure_file(org.iput.IPut.service "${IPUT_APP_ID}.service" @ONLY)
+configure_file("${IPUT_APP_ID}.service" "${IPUT_APP_ID}.service" @ONLY)
 install(TARGETS iput-app RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${IPUT_APP_ID}.desktop"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")

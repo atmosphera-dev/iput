@@ -62,6 +62,9 @@ Shared accent and contrast math lives in `colors/`.
 
 ## Packaging
 
+The desktop application ID is `io.github.alexindigo.IPut`. The daemon's D-Bus
+API remains `org.iput.IPut1`.
+
 In the Arch project VM, install `base-devel` first. Then run this as your
 regular user from the repository root in the VM's disk-backed workspace:
 

@@ -14,6 +14,7 @@ QString launcherIconPath(const QString &dataHome, const QString &appId, int size
 QString variantIconName(const QString &appId, const QString &style, Qt::ColorScheme scheme);
 QString userDesktopEntryPath(const QString &dataHome, const QString &appId);
 QByteArray renderDesktopEntry(const QString &appId, const QString &iconName);
+void migrateLegacyLauncher(const QString &dataHome);
 
 enum class IconFileUpdate { Unchanged, Updated, Failed };
 IconFileUpdate updateUserDesktopEntry(const QString &dataHome, const QString &appId,

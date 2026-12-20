@@ -95,12 +95,14 @@ QByteArray renderDesktopEntry(const QString &appId, const QString &iconName) {
         .replace("@IPUT_DESKTOP_ICON@", (iconName.isEmpty() ? appId : iconName).toUtf8());
 }
 
-static QByteArray updateDesktopIcon(const QByteArray &current, const QString &appId,
-                                    const QString &iconName) {
-    // Keep line endings, comments, localized keys and other groups as written.
-    auto lines = current.split('\n');
-    bool desktopEntry = false;
+struct DesktopEntryFields {
     qsizetype icon = -1;
+    bool managed = false;
+};
+
+static DesktopEntryFields desktopEntryFields(const QList<QByteArray> &lines) {
+    bool desktopEntry = false;
+    DesktopEntryFields fields;
     for (qsizetype i = 0; i < lines.size(); ++i) {
         const auto line = lines.at(i).trimmed();
         if (line.startsWith('[') && line.endsWith(']')) {
@@ -115,10 +117,20 @@ static QByteArray updateDesktopIcon(const QByteArray &current, const QString &ap
             continue;
         const auto key = line.first(equals).trimmed();
         if (key == "X-IPut-Managed" && line.sliced(equals + 1).trimmed() == "true")
-            return renderDesktopEntry(appId, iconName);
+            fields.managed = true;
         if (key == "Icon")
-            icon = i;
+            fields.icon = i;
     }
+    return fields;
+}
+
+static QByteArray updateDesktopIcon(const QByteArray &current, const QString &appId,
+                                    const QString &iconName) {
+    // Keep line endings, comments, localized keys and other groups as written.
+    auto lines = current.split('\n');
+    const auto [icon, managed] = desktopEntryFields(lines);
+    if (managed)
+        return renderDesktopEntry(appId, iconName);
     if (icon < 0)
         return current;
     const auto &original = lines.at(icon);
@@ -142,6 +154,44 @@ IconFileUpdate updateUserDesktopEntry(const QString &dataHome, const QString &ap
     if (file.error() != QFileDevice::NoError)
         return IconFileUpdate::Failed;
     return updateFile(updateDesktopIcon(current, appId, iconName), path);
+}
+
+void migrateLegacyLauncher(const QString &dataHome) {
+    if (dataHome.isEmpty())
+        return;
+    const auto legacyAppId = u"org.iput.IPut"_s;
+    const auto path = userDesktopEntryPath(dataHome, legacyAppId);
+    const QFileInfo entry(path);
+    if (entry.exists() || entry.isSymLink()) {
+        QFile desktop(path);
+        if (!entry.isSymLink() && entry.isFile() && desktop.open(QIODevice::ReadOnly)) {
+            const auto fields = desktopEntryFields(desktop.readAll().split('\n'));
+            if (desktop.error() == QFileDevice::NoError && fields.managed) {
+                if (!desktop.remove())
+                    qWarning().noquote() << "Could not remove the legacy desktop entry:" << path;
+            } else {
+                qInfo().noquote() << "Leaving the unmanaged legacy desktop entry:" << path;
+            }
+        } else {
+            qInfo().noquote() << "Leaving the unreadable or non-regular legacy desktop entry:"
+                              << path;
+        }
+    }
+
+    const QDir hicolor(dataHome + u"/icons/hicolor"_s);
+    for (const auto &size :
+         hicolor.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+        const QDir apps(hicolor.filePath(size + u"/apps"_s));
+        if (QFileInfo(apps.path()).isSymLink())
+            continue;
+        for (const auto &icon :
+             apps.entryList({legacyAppId + u"*.png"_s},
+                            QDir::Files | QDir::NoSymLinks | QDir::CaseSensitive)) {
+            if (!QFile::remove(apps.filePath(icon)))
+                qWarning().noquote()
+                    << "Could not remove the legacy launcher icon:" << apps.filePath(icon);
+        }
+    }
 }
 
 AppIcon::AppIcon(QObject *parent) : QObject(parent) {

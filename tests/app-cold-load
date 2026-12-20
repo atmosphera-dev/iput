@@ -3,7 +3,8 @@
 set -euo pipefail
 
 app=$1
-shift
+app_id=$2
+shift 2
 log="$XDG_RUNTIME_DIR/app.log"
 "$@" &
 daemon=$!
@@ -41,11 +42,11 @@ if grep -Fq 'Binding loop detected' "$log"; then
 fi
 for size in 16 32 48 64 128 256 512; do
     cmp "$(dirname "$0")/../data/icons/plastic-light/$size.png" \
-        "$XDG_DATA_HOME/icons/hicolor/${size}x${size}/apps/org.iput.IPut.png"
+        "$XDG_DATA_HOME/icons/hicolor/${size}x${size}/apps/$app_id.png"
 done
 
 if [[ ${IPUT_CHECK_LIVE_ICON:-} == 1 ]]; then
-    actual="$XDG_DATA_HOME/icons/hicolor/64x64/apps/org.iput.IPut.png"
+    actual="$XDG_DATA_HOME/icons/hicolor/64x64/apps/$app_id.png"
     rm -- "$actual"
     QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 "$app" &
     running_app=$!
