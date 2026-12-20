@@ -94,12 +94,20 @@ void raceSwsScale() {
 void raceQtQueued(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     volatile int shared = 0;
+    std::atomic<int> ready{0};
     std::atomic<bool> stop{false};
     std::atomic<int> sink{0};
     std::thread writer([&] {
+        ready.fetch_add(1);
+        while (ready.load() < 2) {
+        }
+        shared = shared + 1;
         while (!stop.load(std::memory_order_acquire))
             shared = shared + 1;
     });
+    ready.fetch_add(1);
+    while (ready.load() < 2) {
+    }
     QMetaObject::invokeMethod(
         &app,
         [&] {
@@ -129,8 +137,7 @@ bool sdlAudio() {
     };
     wanted.userdata = &callbacks;
     SDL_AudioSpec obtained{};
-    const SDL_AudioDeviceID device =
-        SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
+    const SDL_AudioDeviceID device = SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
     if (!device) {
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return false;
