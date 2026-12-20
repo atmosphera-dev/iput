@@ -5,7 +5,7 @@
 
 namespace IPut::Client {
 
-enum class RowAction { None, Open, Add, Undo, Edit, Save, Remove, CleanUp };
+enum class RowAction { None, Open, Add, Undo, Edit, Save, Remove, CleanUp, Trash };
 
 struct ActionState {
     bool visible = false;
@@ -14,7 +14,7 @@ struct ActionState {
 
 struct RowActions {
     bool open = false;
-    ActionState add, undo, edit, save, remove, cleanUp;
+    ActionState add, undo, edit, save, remove, cleanUp, trash;
 };
 
 struct RowIntent {

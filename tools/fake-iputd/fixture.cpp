@@ -1323,6 +1323,21 @@ QDBusObjectPath FakeService::UndoLibraryTrash(const QString &) {
     return noObject();
 }
 
+QDBusObjectPath FakeService::EditLibraryItem(const QString &, const QVariantMap &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QDBusObjectPath FakeService::FixLibraryMetadata(const QString &, const QStringList &,
+                                                const QVariantMap &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QVariantMap FakeService::GetLibraryFixCounts(const QVariantMap &) {
+    return {{u"view"_s, 0u}, {u"all"_s, 0u}};
+}
+
 QDBusObjectPath FakeService::scanLibrary(const QString &pendingFolder) {
     auto *job = startJob(u"scan"_s, noObject());
     if (!job) {

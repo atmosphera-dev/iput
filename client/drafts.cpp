@@ -14,7 +14,7 @@ namespace {
 template <typename Eligible>
 const Item *findDraftRow(const Browser &browser, quint64 context, const QString &id,
                          Eligible eligible) {
-    if (browser.context() != context || browser.library() || !browser.hasTarget())
+    if (browser.context() != context || (!browser.library() && !browser.hasTarget()))
         return nullptr;
     const auto &rows = browser.rows();
     const auto found = std::find_if(rows.cbegin(), rows.cend(),
@@ -34,6 +34,7 @@ bool EditDraft::begin(const Browser &browser, qsizetype index, const QString &id
                      .edit.enabled)
         return false;
     m_context = browser.context();
+    m_library = browser.library();
     m_initial = *row;
     m_title = row->title;
     m_artist = row->artist;
@@ -121,8 +122,12 @@ QVariantMap EditDraft::changes() const {
     QVariantMap fields;
     if (m_title != initial().title)
         fields.insert(u"title"_s, m_title);
-    if (m_artist != initial().artist)
-        fields.insert(u"artist"_s, m_artist);
+    if (m_artist != initial().artist) {
+        if (m_library)
+            fields.insert(u"artist"_s, m_artist.isEmpty() ? QStringList{} : QStringList{m_artist});
+        else
+            fields.insert(u"artist"_s, m_artist);
+    }
     if (initial().showTrackNumber) {
         if (m_album != initial().album)
             fields.insert(u"album"_s, m_album);

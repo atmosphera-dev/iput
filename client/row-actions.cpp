@@ -17,17 +17,20 @@ RowActions describeRow(const Item &row, bool library, bool ready, bool target, b
     result.open = ready && opensGroup(row);
     const bool showAdd = library && target && row.add;
     const bool showUndo = !library && row.canUndo;
-    const bool showEdit = !library && row.canEdit;
+    const bool showEdit = row.canEdit;
     const bool showSave = !library && row.save;
-    const bool showRemove = !library && row.remove;
-    const bool showCleanup = !library && row.canCleanUp;
+    const bool showRemove = library ? row.canRemove : row.remove;
+    const bool showCleanup =
+        library ? row.canFix && row.needsFix && !opensGroup(row) : row.canCleanUp;
     result.add = {showAdd, showAdd && !row.stageIds.isEmpty()};
     result.undo = {showUndo, showUndo && target && !row.undoToken.isEmpty()};
-    result.edit = {showEdit, showEdit && target};
+    result.edit = {showEdit, showEdit && (library ? ready : target)};
     result.save = {showSave, showSave && target && destination};
-    result.remove = {showRemove, showRemove && target && row.kind != u"folder"_s &&
+    result.remove = {showRemove, showRemove && (library ? ready : target) &&
+                                     row.kind != u"folder"_s &&
                                      (!opensGroup(row) || !row.memberIds.isEmpty())};
-    result.cleanUp = {showCleanup, showCleanup && target};
+    result.cleanUp = {showCleanup, showCleanup && (library ? ready : target)};
+    result.trash = {library && row.canTrash, library && row.canTrash && ready};
     return result;
 }
 
@@ -62,6 +65,10 @@ std::optional<RowIntent> rowIntent(RowAction action, const Item &row, const RowA
     case RowAction::Undo:
         if (actions.undo.enabled)
             return RowIntent{.token = row.undoToken, .label = row.undoLabel};
+        break;
+    case RowAction::Trash:
+        if (actions.trash.enabled)
+            return RowIntent{.ids = {row.id}};
         break;
     case RowAction::CleanUp:
         if (actions.cleanUp.enabled)

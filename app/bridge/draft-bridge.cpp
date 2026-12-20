@@ -48,8 +48,12 @@ void EditDraft::chooseCover(const QString &path) {
 void EditDraft::submit() {
     if (!active())
         return;
-    if (const auto submission = m_draft.submit(m_model.browser()); submission && m_model.device())
-        m_model.device()->editItem(submission->id, submission->fields, submission->label);
+    if (const auto submission = m_draft.submit(m_model.browser())) {
+        if (m_model.library())
+            m_model.submitLibraryEdit(submission->id, submission->fields, submission->label);
+        else if (m_model.device())
+            m_model.device()->editItem(submission->id, submission->fields, submission->label);
+    }
     update(true);
 }
 

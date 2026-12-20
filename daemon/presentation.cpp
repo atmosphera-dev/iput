@@ -427,6 +427,20 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     const auto artwork = row.value(u"artwork"_s).toString();
     result.insert(u"image"_s,
                   artwork.isEmpty() ? QString() : QUrl::fromLocalFile(artwork).toString());
+    if (surface == RowSurface::Library) {
+        const bool editable = row.value(u"canEdit"_s).toBool();
+        result.insert(u"editLabel"_s, editable ? u"Edit..."_s : QString{});
+        result.insert(u"cleanUpLabel"_s,
+                      row.value(u"canFix"_s).toBool() ? u"Fix Metadata"_s : QString{});
+        if (editable) {
+            result.insert(u"editDialogTitle"_s,
+                          kind == u"song"_s ? u"Edit song"_s : u"Edit music video"_s);
+            result.insert(u"showTrackNumber"_s, true);
+            result.insert(u"unsetTrackLabel"_s, u"Not set"_s);
+            result.insert(u"emptyCoverLabel"_s, u"No cover yet"_s);
+            result.insert(u"chooseCoverLabel"_s, u"Choose cover..."_s);
+        }
+    }
     if (surface == RowSurface::Staging) {
         const bool canClean = row.value(u"canCleanUp"_s).toBool();
         const bool canEdit = row.value(u"canEdit"_s).toBool();

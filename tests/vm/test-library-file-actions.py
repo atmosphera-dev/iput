@@ -8,7 +8,7 @@ import subprocess
 import sys
 from runpy import run_path
 
-from daemon_launch import ROOT, SERVICE, launch_daemon
+from daemon_launch import DBusError, ROOT, SERVICE, checked_output, launch_daemon
 
 fixture = run_path(str(Path(__file__).with_name("test-durable-problems.py")))
 finish_job, unpack, wait_for = (fixture[name] for name in ("finish_job", "unpack", "wait_for"))
@@ -96,6 +96,27 @@ def write_json(path, value):
     path.write_text(json.dumps(value))
 
 
+def syncsafe(size):
+    return bytes((size >> offset) & 127 for offset in (21, 14, 7, 0))
+
+
+def tag_mp3(path, title, artist, album):
+    # Write ID3v2.4 entries without FFmpeg's trailing NUL; TagLib strips that
+    # NUL when it saves untouched frames, and the preserving writer rejects it.
+    frames = b""
+    for key, text in ((b"TIT2", title), (b"TPE1", artist), (b"TALB", album)):
+        payload = b"\0" + text.encode("latin1")
+        frames += key + syncsafe(len(payload)) + b"\0\0" + payload
+    path.write_bytes(b"ID3\x04\0\0" + syncsafe(len(frames)) + frames + path.read_bytes())
+
+
+def make_fix_fixture(destination):
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=530:duration=0.2", "-id3v2_version", "0", destination],
+                   check=True, timeout=30)
+    tag_mp3(destination, "Artist - Sing", "Artist", "Album")
+
+
 def test_save(executable):
     library = Path.home() / "Library"
     original = library / "original.mp3"
@@ -108,9 +129,16 @@ def test_save(executable):
     write_json(state, dict(StagingPath=str(staging)))
     with launch_daemon([executable], os.environ) as daemon:
         [row] = [item for item in songs(daemon) if item["path"] == str(original)]
-        wait_for(lambda: daemon.property(DEVICE, DEVICE_IFACE, "ActiveJob"),
-                 lambda active: active == "/")
-        [path] = daemon.call(DEVICE, DEVICE_IFACE, "Stage", "as", "1", row["id"])
+        def stage_when_ready():
+            try:
+                return daemon.call(DEVICE, DEVICE_IFACE, "Stage", "as", "1", row["id"])
+            except DBusError as error:
+                # Startup staging refresh is briefly busy before ActiveJob is published.
+                if "This iPod already has work in progress" not in str(error):
+                    raise
+                return None
+
+        [path] = wait_for(stage_when_ready, bool)
         finish_job(daemon, path)
         [staged] = json.loads(state.read_text())["LibraryLinks"].values()
         before = {path: path.read_bytes() for path in library.rglob("*.mp3")}
@@ -130,9 +158,55 @@ def test_save(executable):
         assert len(list(library.rglob("*.mp3"))) == len(before) + 1
 
 
+def test_edit_and_fix(executable):
+    library = Path.home() / "First"
+    library.mkdir()
+    second = Path.home() / "Other"
+    second.mkdir()
+    paths = [library / "first.mp3", second / "second.mp3"]
+    for path in paths:
+        make_fix_fixture(path)
+    with launch_daemon([executable], os.environ) as daemon:
+        original_folder = Path.home() / "Library"
+        candidate = original_folder / "original.mp3"
+        before = candidate.read_bytes()
+        [row] = [item for item in songs(daemon) if item["path"] == str(candidate)]
+        rejection = job(daemon, "EditLibraryItem", "sa{sv}", row["id"], "1", "title", "s",
+                        "Rejected edit", state="failed", skipped=1)
+        assert rejection["ErrorCode"] == "MetadataNotPreservable" and candidate.read_bytes() == before
+        checked_output(("gdbus", "call", "--session", "--dest", daemon.owner,
+                        "--object-path", ROOT, "--method", f"{SERVICE}.RemoveLibraryFolder",
+                        str(original_folder)), os.environ)
+        wait_for(lambda: songs(daemon), lambda rows: not any(row["path"].startswith(str(original_folder) + "/") for row in rows))
+        job(daemon, "AddLibraryFolder", "ss", str(library), "music")
+        job(daemon, "AddLibraryFolder", "ss", str(second), "music")
+        rows = {row["path"]: row for row in songs(daemon)}
+        first = rows[str(paths[0])]
+        context = ["3", "view", "s", "songs",
+                   "folder", "s", str(library), "contentType", "s", "music"]
+        counts = call(daemon, "GetLibraryFixCounts", "a{sv}", *context)
+        assert counts["view"] == 1 and counts["all"] >= 2, counts
+        result = job(daemon, "FixLibraryMetadata", "sasa{sv}", "view", "0", *context)
+        assert result["ItemsDone"] == counts["view"], result
+        rows = {row["path"]: row for row in songs(daemon)}
+        assert rows[str(paths[0])]["title"] == "Sing"
+        assert rows[str(paths[1])]["title"] == "Artist - Sing"
+        assert rows[str(paths[0])]["id"] != first["id"]
+        count = call(daemon, "GetLibraryFixCounts", "a{sv}", "0")["all"]
+        result = job(daemon, "FixLibraryMetadata", "sasa{sv}", "all", "0", "0")
+        assert result["ItemsDone"] == count, result
+        row = next(row for row in songs(daemon) if row["path"] == str(paths[0]))
+        job(daemon, "EditLibraryItem", "sa{sv}", row["id"], "2", "title", "s", "Change title",
+            "artist", "as", "2", "One", "Two")
+        row = next(row for row in songs(daemon) if row["path"] == str(paths[0]))
+        assert row["title"] == "Change title" and row["artists"] == ["One", "Two"]
+        assert row["album"] == "Album"
+
+
 if __name__ == "__main__":
     test_exclusions(sys.argv[1])
     test_trash(sys.argv[1])
     if root := os.environ.get("IPUT_TEST_TRASHLESS_VOLUME"):
         test_trashless_volume(sys.argv[1], root)
     test_save(sys.argv[1])
+    test_edit_and_fix(sys.argv[1])

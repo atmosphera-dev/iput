@@ -221,7 +221,7 @@ static QStringList cleanCredits(const QStringList &credits, const ArtistAliases 
     return result;
 }
 
-CleanupProposal cleanTrackTags(const CleanupInput &input) {
+CleanupProposal cleanTrackTags(const CleanupInput &input, CleanupSurface surface) {
     CleanupProposal result;
     auto &tags = result.tags;
     tags = input.tags;
@@ -243,12 +243,14 @@ CleanupProposal cleanTrackTags(const CleanupInput &input) {
     tags.genre = stripTransportChars(tags.genre);
     if (isYouTubeCategoryGenre(tags.genre, tags.fromYouTube))
         tags.genre.clear();
-    tags.sortArtist.clear();
-    tags.sortTitle.clear();
-    tags.sortAlbum.clear();
-    tags.sortAlbumArtist.clear();
-    if (tags.kind == MediaKind::MusicVideo)
-        tags = applyMusicVideoRules(tags);
+    if (surface == CleanupSurface::Staging) {
+        tags.sortArtist.clear();
+        tags.sortTitle.clear();
+        tags.sortAlbum.clear();
+        tags.sortAlbumArtist.clear();
+        if (tags.kind == MediaKind::MusicVideo)
+            tags = applyMusicVideoRules(tags);
+    }
 
     static const QMap<QString, QString TrackTags::*> textFields{
         {u"title"_s, &TrackTags::title},
@@ -270,7 +272,7 @@ CleanupProposal cleanTrackTags(const CleanupInput &input) {
         result.changedFields.append(u"trackNumber"_s);
     if (tags.compilation != input.tags.compilation)
         result.changedFields.append(u"compilation"_s);
-    if (isDummyCoverHash(input.cover)) {
+    if (surface == CleanupSurface::Staging && isDummyCoverHash(input.cover)) {
         result.changedFields.append(u"cover"_s);
         result.warnings.append(u"Placeholder cover removed"_s);
     } else {

@@ -109,6 +109,7 @@ public:
     // Reindex all verified occurrences of an edited path in one library write.
     std::optional<LibraryItem> reindexEditedFile(const LibraryItem &previous,
                                                  QString *error = nullptr) const;
+    QMap<QString, QString> editedIds() const;
     std::optional<QList<LibraryFolder>> folders(QString *error = nullptr) const;
     std::optional<QList<LibraryItem>> items(QString *error = nullptr) const;
     std::optional<QList<LibraryPlaylist>> playlists(QString *error = nullptr) const;

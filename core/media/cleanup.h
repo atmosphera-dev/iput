@@ -50,7 +50,9 @@ QString cleanArtist(const QString &rawArtist, const ArtistAliases &aliases,
                     QStringList *warnings = nullptr);
 QString cleanTitle(const QString &rawTitle, const QString &artist);
 bool isYouTubeCategoryGenre(QStringView genre, bool fromYouTube = false);
-CleanupProposal cleanTrackTags(const CleanupInput &input);
+enum class CleanupSurface { Staging, Library };
+CleanupProposal cleanTrackTags(const CleanupInput &input,
+                               CleanupSurface surface = CleanupSurface::Staging);
 bool isDummyCoverDigest(QByteArrayView sha256);
 bool isDummyCoverHash(QByteArrayView bytes);
 QByteArray normalizeCoverArt(const QByteArray &bytes, int maxDim, const QString &workDir);

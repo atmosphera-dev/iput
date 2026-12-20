@@ -51,6 +51,8 @@ constexpr auto schema = R"sql(
     CREATE TABLE IF NOT EXISTS index_clock (generation INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS library_exclusions (
         path TEXT NOT NULL, hash BLOB NOT NULL, PRIMARY KEY(path, hash));
+    CREATE TABLE IF NOT EXISTS library_edit_ids (
+        old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL);
     INSERT INTO index_clock SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM index_clock);
 )sql";
 
@@ -80,6 +82,22 @@ bool writeExclusion(const SqliteStore &db, const char *sql, const QString &path,
     auto query = db.prepare(sql);
     return query && SqliteStore::bind(query.get(), 1, path) &&
            SqliteStore::bind(query.get(), 2, hash) && sqlite3_step(query.get()) == SQLITE_DONE;
+}
+
+bool recordEditedId(const SqliteStore &db, const QString &before, const QString &after) {
+    if (before == after)
+        return true;
+    auto remove = db.prepare("DELETE FROM library_edit_ids WHERE old_id=?");
+    if (!remove || !SqliteStore::bind(remove.get(), 1, after) ||
+        sqlite3_step(remove.get()) != SQLITE_DONE)
+        return false;
+    auto redirects = db.prepare("UPDATE library_edit_ids SET new_id=? WHERE new_id=?");
+    auto edge = db.prepare("INSERT OR REPLACE INTO library_edit_ids VALUES(?,?)");
+    return redirects && SqliteStore::bind(redirects.get(), 1, after) &&
+           SqliteStore::bind(redirects.get(), 2, before) &&
+           sqlite3_step(redirects.get()) == SQLITE_DONE && edge &&
+           SqliteStore::bind(edge.get(), 1, before) && SqliteStore::bind(edge.get(), 2, after) &&
+           sqlite3_step(edge.get()) == SQLITE_DONE;
 }
 
 std::optional<bool> hasColumn(const SqliteStore &db, const char *columns, QStringView name) {
@@ -987,13 +1005,23 @@ std::optional<LibraryItem> LibraryIndex::reindexEditedFile(const LibraryItem &pr
         !std::all_of(
             updated.cbegin(), updated.cend(),
             [&](const auto &item) { return putItem(db, item.folder, item, *stamp, *stamp); }) ||
-        !db.exec("COMMIT")) {
+        !recordEditedId(db, previous.id, edited->id) || !db.exec("COMMIT")) {
         fail(error, db.error());
         return std::nullopt;
     }
     // Library playlists persist local paths; the next snapshot projects those
     // same ordered entries against the new item ID without rewriting any m3u.
     return *edited;
+}
+
+QMap<QString, QString> LibraryIndex::editedIds() const {
+    const SqliteStore db(m_dbPath, true);
+    auto query = db.prepare("SELECT old_id,new_id FROM library_edit_ids");
+    QMap<QString, QString> result;
+    int rc = SQLITE_ERROR;
+    while (query && (rc = sqlite3_step(query.get())) == SQLITE_ROW)
+        result.insert(SqliteStore::text(query.get(), 0), SqliteStore::text(query.get(), 1));
+    return rc == SQLITE_DONE ? result : QMap<QString, QString>{};
 }
 
 namespace {

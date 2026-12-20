@@ -141,6 +141,9 @@ Rows withSyncRows(Rows rows, const QString &copying, const QSet<QString> &added)
 QString stagingGroupState(const Rows &members, const QString &fallback);
 bool playableStagingTrack(const core::StagingItem &track);
 Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
-              const QVariantMap &query, bool library = false);
+              const QVariantMap &query, bool library = false, QStringList *fixIds = nullptr);
+std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &playlists,
+                                               const Rows &folders, const QString &scope,
+                                               const QStringList &ids, QVariantMap context);
 
 } // namespace iput::daemon

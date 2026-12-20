@@ -37,6 +37,9 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Method | `RestoreLibraryItems` | `as` | `o` | Absolute paths -> restore-library-items job; restore excluded matching files |
 | Method | `TrashLibraryItems` | `as` | `o` | Track IDs -> trash-library-items job; `UndoToken` covers successfully moved files |
 | Method | `UndoLibraryTrash` | `s` | `o` | Persistent undo token -> undo-library-trash job; never overwrites |
+| Method | `EditLibraryItem` | `sa{sv}` | `o` | Track ID and patch -> edit-library-item job |
+| Method | `FixLibraryMetadata` | `sasa{sv}` | `o` | `items`, `view`, or `all`; track IDs and Browse context -> fix-library-metadata job |
+| Method | `GetLibraryFixCounts` | `a{sv}` | `a{sv}` | Browse context -> `view` and `all` unsigned counts |
 | Signal | `SettingsChanged` | `s` | - | new settings revision |
 | Signal | `LibraryChanged` | `-` | - | Invalidate both neutral and target-specific library views |
 | Signal | `DeviceAdded` | `o` | - | device path |
@@ -59,6 +62,12 @@ Old `videoKind` settings retain their original meaning: `music-videos` maps to
 `all`, and `movies` still indexes music and classifies video as movies. Add returns
 after saving the folder and invalidating folder views; it need not wait for
 indexed media. The folder can show `Scanning...` while its job is running.
+
+Library metadata view context adds `view` to the normal Browse query. Fix uses
+the full Browse scope, not paging, and deduplicates track IDs. Edit accepts
+`title`, `album`, `coverPath` (s), `artist`, `albumArtist` (as), `trackNumber`,
+and `discNumber` (u). Omitted fields are preserved. Library rows expose
+`canEdit`, `canFix`, `canRemove`, `canTrash`, and `needsFix` (b).
 
 ## org.iput.IPut1.Device1
 

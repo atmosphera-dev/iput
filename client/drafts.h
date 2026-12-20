@@ -41,6 +41,7 @@ public:
 private:
     const Item *liveRow(const Browser &browser) const;
     quint64 m_context = 0;
+    bool m_library = false;
     std::optional<Item> m_initial;
     QString m_title, m_artist, m_album, m_coverPath;
     int m_track = 0;

@@ -796,6 +796,51 @@ QDBusObjectPath Service::libraryFileJob(const QString &kind, const QStringList &
         sendError({u"InvalidArgument"_s, u"At least one library item is required"_s});
         return noObject();
     }
+    return startLibraryJob(kind, [paths = m_paths, settings = m_settings.value,
+                                  readers = m_libraryReaders, staging = stagingLocations().keys(),
+                                  action, items](const auto &cancel, const auto &report) {
+        return runLibraryFileAction(paths, settings, readers, staging, action, items, cancel,
+                                    report);
+    });
+}
+
+QDBusObjectPath Service::EditLibraryItem(const QString &id, const QVariantMap &fields) {
+    if (id.isEmpty() || fields.isEmpty()) {
+        sendError({u"InvalidArgument"_s, u"Expected a library track and edit fields"_s});
+        return noObject();
+    }
+    return libraryMetadataJob(u"edit-library-item"_s, {.editId = id, .fields = fields});
+}
+
+QDBusObjectPath Service::FixLibraryMetadata(const QString &scope, const QStringList &ids,
+                                            const QVariantMap &context) {
+    return libraryMetadataJob(u"fix-library-metadata"_s,
+                              {.scope = scope, .ids = ids, .context = context});
+}
+
+QVariantMap Service::GetLibraryFixCounts(const QVariantMap &context) {
+    activity();
+    if (calledFromDBus())
+        checkLibraryAvailability();
+    const auto all = libraryFixSelection(m_tracks, m_playlists, m_folders, u"all"_s, {}, {});
+    const auto view = libraryFixSelection(m_tracks, m_playlists, m_folders, u"view"_s, {}, context);
+    if (!view && !context.isEmpty()) {
+        sendError({u"InvalidArgument"_s, u"Invalid library metadata view"_s});
+        return {};
+    }
+    return {{u"all"_s, uint(all->size())}, {u"view"_s, view ? uint(view->size()) : 0u}};
+}
+
+QDBusObjectPath Service::libraryMetadataJob(const QString &kind, LibraryMetadataRequest request) {
+    activity();
+    return startLibraryJob(kind, [paths = m_paths, settings = m_settings.value,
+                                  readers = m_libraryReaders, staging = stagingLocations().keys(),
+                                  request](const auto &cancel, const auto &report) {
+        return runLibraryMetadataAction(paths, settings, readers, staging, request, cancel, report);
+    });
+}
+
+QDBusObjectPath Service::startLibraryJob(const QString &kind, Work work) {
     if (m_libraryBusy) {
         sendError({u"Busy"_s, u"The library already has work in progress"_s});
         return noObject();
@@ -808,16 +853,14 @@ QDBusObjectPath Service::libraryFileJob(const QString &kind, const QStringList &
     m_libraryBusy = true;
     job->start();
     m_library->submit(
-        this,
-        [paths = m_paths, settings = m_settings.value, readers = m_libraryReaders,
-         staging = stagingLocations().keys(), action,
-         items](const auto &cancel, const auto &report) {
-            return runLibraryFileAction(paths, settings, readers, staging, action, items, cancel,
-                                        report);
-        },
+        this, std::move(work),
         [this, job](WorkResult out) {
             m_libraryBusy = false;
             applyLibrary(out);
+            if (out.libraryLinksChanged) {
+                for (auto *device : std::as_const(m_devices))
+                    device->scheduleStagingRefresh();
+            }
             if (!out.undo.isEmpty())
                 job->setUndoToken(out.undo);
             finishJob(job, out.result);
