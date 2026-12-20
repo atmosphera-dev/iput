@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" width="2048" height="2048">
+  <style>
+    /* Programmatic theming: override any :root CSS variable in browsers/CSS engines,
+       or edit inline fill attributes directly by element id (background, ipod-body,
+       ipod-screen-border, ipod-screen, click-wheel, center-button).
+       Set bg variable to transparent (or remove #background) for transparent export. */
+    :root {
+      --bg:            transparent;
+      --body:          #F8F8F8;
+      --screen-border: #91A6B2;
+      --screen:        #A5BCC8;
+      --wheel:         #DADBDF;
+      --center-button: #F8F8F8;
+    }
+    #background         { fill: var(--bg, transparent); }
+    #ipod-body          { fill: var(--body, #F8F8F8); }
+    #ipod-screen-border { fill: var(--screen-border, #91A6B2); }
+    #ipod-screen        { fill: var(--screen, #A5BCC8); }
+    #click-wheel        { fill: var(--wheel, #DADBDF); }
+    #center-button      { fill: var(--center-button, #F8F8F8); }
+  </style>
+
+  <!-- Background (set bg variable to transparent or fill="none" for transparent export) -->
+  <rect id="background" x="0" y="0" width="2048" height="2048" fill="none" />
+
+  <!-- iPod Classic (exact full_body.jpg geometry without connector, centered at 1024x1024) -->
+  <g id="ipod">
+    <!-- Body (818 x 1382, corner radius 77) -->
+    <rect id="ipod-body" x="615" y="333" width="818" height="1382" rx="77" ry="77" fill="#F8F8F8" />
+
+    <!-- Screen outer bezel (650 x 513, 17px border, rx 39) -->
+    <rect id="ipod-screen-border" x="699" y="435" width="650" height="513" rx="39" ry="39" fill="#91A6B2" />
+
+    <!-- Screen LCD interior (616 x 479, rx 22) -->
+    <rect id="ipod-screen" x="716" y="452" width="616" height="479" rx="22" ry="22" fill="#A5BCC8" />
+
+    <!-- Click wheel disc (r=260.5) -->
+    <circle id="click-wheel" cx="1024" cy="1318" r="260.5" fill="#DADBDF" />
+
+    <!-- Center select button (r=95.5) -->
+    <circle id="center-button" cx="1024" cy="1318" r="95.5" fill="#F8F8F8" />
+  </g>
+</svg>
