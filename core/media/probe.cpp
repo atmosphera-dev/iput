@@ -594,7 +594,7 @@ ProbeResult runProbe(const QString &path, QString *error, const MediaProcess &me
     std::optional<MediaError> failure;
     auto result = probeMedia(path, failure, media, purpose);
     if (error)
-        *error = failure ? failure->diagnostic : QString{};
+        *error = failure ? userReason(failure->kind, MediaOperation::Inspect) : QString{};
     return result;
 }
 

@@ -53,6 +53,7 @@ std::optional<FrameSample> sampleFrame(const ProbeResult &source, const ProbeStr
     const auto result = media.run(request);
     if (!result.ok()) {
         error = processFailure(result, request, MediaFailure::ArtworkFailed);
+        media.logFailure(source.inputPath, error);
         stop = error.kind == MediaFailure::Cancelled || error.kind == MediaFailure::MissingTool;
         return std::nullopt;
     }
@@ -207,8 +208,8 @@ std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QStr
                                            const MediaProcess &media, QString *error) {
     std::optional<MediaError> failure;
     auto frame = readFrameArt(source, workDir, media, failure);
-    if (error && failure && !failure->diagnostic.isEmpty())
-        *error = failure->diagnostic;
+    if (error && failure)
+        *error = userReason(failure->kind, MediaOperation::Artwork);
     return frame;
 }
 

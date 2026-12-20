@@ -172,20 +172,20 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.finishJob = [this](auto *job, const auto &result) { finishJob(job, result); };
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };
     callbacks.libraryStagingRoots = [this] { return stagingLocations().keys(); };
-    callbacks.indexSavedFile =
-        [writer = m_library.get(), db = m_paths.library(),
-         readers = m_libraryReaders](const QString &folder, const QString &path,
-                                     const DeviceRequest &request, QString *error) {
-            std::optional<core::LibraryItem> item;
-            writer->invoke([&] {
-                item = core::LibraryIndex(db, readers, {}, false,
-                                          request.libraryStagingRoots.value_or(QStringList{}),
-                                          configuredLibraryFolders(request.appSettings))
-                           .indexFile(folder, path, error);
-                return item.has_value();
-            });
-            return item;
-        };
+    callbacks.indexSavedFile = [writer = m_library.get(), db = m_paths.library(),
+                                readers = m_libraryReaders](
+                                   const QString &folder, const QString &path,
+                                   const DeviceRequest &request, QString *error) {
+        std::optional<core::LibraryItem> item;
+        writer->invoke([&] {
+            item = core::LibraryIndex(db, readers, {.report = mediaDiagnostics(u"Save index"_s)},
+                                      false, request.libraryStagingRoots.value_or(QStringList{}),
+                                      configuredLibraryFolders(request.appSettings))
+                       .indexFile(folder, path, error);
+            return item.has_value();
+        });
+        return item;
+    };
     auto *device =
         new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this, m_libraryReaders);
     device->setDiscoveryAvailable(m_watcher.available());

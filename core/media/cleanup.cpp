@@ -379,6 +379,7 @@ QByteArray normalizeCoverArtWithProcess(const QByteArray &bytes, int maxDim, con
     const auto result = media.run(request);
     if (!result.ok()) {
         error = processFailure(result, request, MediaFailure::ArtworkFailed);
+        media.logFailure(source, *error);
         return {};
     }
     const auto &jpeg = result.out;

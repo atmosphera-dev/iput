@@ -67,10 +67,13 @@ private:
 };
 
 struct MediaProcess {
+    using DiagnosticSink = std::function<void(const QString &item, const MediaError &)>;
     const std::atomic_bool *cancel = nullptr;
     const ProcessRunner *runner = nullptr;
+    DiagnosticSink report;
     bool cancelled() const;
     ProcessResult run(ProcessRequest request) const;
+    void logFailure(const QString &item, const MediaError &error) const;
 };
 
 QString mediaToolVersion(const QString &tool, const std::atomic_bool *cancel = nullptr);

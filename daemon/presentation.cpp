@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QSet>
 #include <QDateTime>
+#include <QDebug>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLocale>
@@ -16,6 +17,13 @@
 
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
+
+core::MediaProcess::DiagnosticSink mediaDiagnostics(const QString &operation,
+                                                    const QString &itemId) {
+    return [operation, itemId](const QString &path, const core::MediaError &error) {
+        qWarning().noquote() << operation << (itemId.isEmpty() ? path : itemId) << error.diagnostic;
+    };
+}
 
 Rows uncertainStagingRows(const QList<core::SyncProblem> &problems) {
     Rows rows;

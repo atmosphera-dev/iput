@@ -104,20 +104,26 @@ void DeviceQueueTest::recoveryMatchesProblemCategories() {
     const auto path = u"/media/ipod/bad.mp3"_s;
     Settings state(paths.deviceState(guid));
     QJsonObject next;
-    storeImportSkips(next, {{42, {u"42"_s, path, u"Broken"_s, u"Cannot read"_s, u"Artist"_s}}});
+    next.insert(u"ImportSkipped"_s,
+                QJsonArray{QJsonObject{{u"id"_s, u"42"_s},
+                                       {u"path"_s, path},
+                                       {u"title"_s, u"Broken"_s},
+                                       {u"artist"_s, u"Artist"_s},
+                                       {u"reason"_s, u"IPUT-STDERR-MARKER-legacy-device"_s}}});
     QVERIFY(state.save(next).ok());
     DeviceCallbacks callbacks;
     callbacks.finishJob = [](JobObject *, const Result &) {};
     const QDBusConnection bus(u"recovery-facts"_s);
     DeviceObject device(bus, paths, guid, callbacks, nullptr);
     JobObject job(bus, 1, u"backup"_s, device.path(), [] {}, nullptr);
-    const QVariantMap import{{u"code"_s, u"ImportSkipped"_s},
-                             {u"count"_s, 1u},
-                             {u"items"_s, QStringList{u"42"_s}},
-                             {u"title"_s, u"Broken / Artist"_s},
-                             {u"path"_s, path},
-                             {u"reason"_s, u"Cannot read"_s},
-                             {u"detail"_s, u"Broken / Artist: Cannot read"_s}};
+    const QVariantMap import{
+        {u"code"_s, u"ImportSkipped"_s},
+        {u"count"_s, 1u},
+        {u"items"_s, QStringList{u"42"_s}},
+        {u"title"_s, u"Broken / Artist"_s},
+        {u"path"_s, path},
+        {u"reason"_s, u"Could not read this track during preparation"_s},
+        {u"detail"_s, u"Broken / Artist: Could not read this track during preparation"_s}};
     const QVariantMap unreadable{{u"code"_s, u"UnreadableStagingItem"_s}};
     const QVariantMap playlist{{u"code"_s, u"PlaylistEntrySkipped"_s}};
     QCOMPARE(device.property("Problems").value<Rows>(), Rows{import});

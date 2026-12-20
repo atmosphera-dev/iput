@@ -38,10 +38,32 @@ QString userReason(MediaFailure failure, MediaOperation operation) {
         return u"Cannot identify a readable MP3 or AAC/M4A container"_s;
     if (operation == MediaOperation::Prepare && failure == MediaFailure::Unreadable)
         return u"Could not read this track during preparation"_s;
+    if (operation == MediaOperation::StagingScan && failure == MediaFailure::Cancelled)
+        return u"Staging scan cancelled"_s;
+    if (operation == MediaOperation::Artwork && failure == MediaFailure::ArtworkFailed)
+        return u"Cannot normalize cover art"_s;
     for (const auto &entry : entries)
         if (entry.kind == failure)
             return entry.reason.toString();
     return u"Could not process this media file"_s;
+}
+
+QString userReason(ScanIssueKind failure, MediaOperation operation) {
+    switch (failure) {
+    case ScanIssueKind::UnsupportedAudio:
+        return u"Unsupported audio format"_s;
+    case ScanIssueKind::Directory:
+        return u"Could not read this folder"_s;
+    case ScanIssueKind::PlaylistEntry:
+        return u"Unsupported playlist entry"_s;
+    case ScanIssueKind::MediaOpen:
+        return u"Cannot open media file"_s;
+    case ScanIssueKind::MediaChanged:
+        return u"File changed during scan"_s;
+    case ScanIssueKind::Unreadable:
+        return userReason(MediaFailure::Unreadable, operation);
+    }
+    return userReason(MediaFailure::Unreadable, operation);
 }
 
 QString mediaFailureKey(MediaFailure failure) {
@@ -56,6 +78,28 @@ std::optional<MediaFailure> mediaFailureFromKey(QStringView key) {
         if (entry.key == key)
             return entry.kind;
     return std::nullopt;
+}
+
+QString importFailureKey(MediaFailure kind, bool music) {
+    if (music && kind == MediaFailure::Unreadable)
+        return u"music-unreadable"_s;
+    if (music && kind == MediaFailure::UnsupportedContainer)
+        return u"music-unknown-container"_s;
+    return mediaFailureKey(kind);
+}
+
+QString importFailureReason(QStringView key) {
+    if (key == u"music-unreadable")
+        return userReason(MediaFailure::Unreadable, MediaOperation::ImportMusic);
+    if (key == u"music-unknown-container")
+        return userReason(MediaFailure::UnsupportedContainer, MediaOperation::ImportMusic);
+    if (key == u"fingerprint-unreadable")
+        return u"Cannot read device media for fingerprinting"_s;
+    if (key == u"fingerprint-changed")
+        return u"Device media fingerprint changed"_s;
+    const auto kind = mediaFailureFromKey(key);
+    return userReason(kind.value_or(MediaFailure::Unreadable),
+                      kind ? MediaOperation::Inspect : MediaOperation::Prepare);
 }
 
 } // namespace iput::core

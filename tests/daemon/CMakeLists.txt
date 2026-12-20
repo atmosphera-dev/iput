@@ -55,3 +55,8 @@ set_target_properties(tst_fake_iputd PROPERTIES AUTOMOC ON)
 target_link_libraries(tst_fake_iputd PRIVATE iput-fake-fixture Qt6::Test)
 iput_add_isolated_test(NAME iput-fake-iputd COMMAND
     $<TARGET_FILE:tst_fake_iputd>)
+
+iput_add_isolated_test(NAME iput-media-failure-reasons COMMAND
+    $<TARGET_FILE:Python3::Interpreter> -B
+    "${PROJECT_SOURCE_DIR}/tests/vm/test-media-failure-reasons.py"
+    $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)

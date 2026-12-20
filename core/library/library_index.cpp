@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include <utility>
+#include <variant>
 
 namespace iput::core {
 namespace {
@@ -57,19 +58,24 @@ bool fail(QString *error, const QString &detail) {
     return false;
 }
 
+std::optional<bool> hasColumn(const SqliteStore &db, const char *columns, QStringView name) {
+    auto rows = db.prepare(columns);
+    if (!rows)
+        return std::nullopt;
+    int rc;
+    while ((rc = sqlite3_step(rows.get())) == SQLITE_ROW)
+        if (SqliteStore::text(rows.get(), 1) == name)
+            return true;
+    return rc == SQLITE_DONE ? std::optional(false) : std::nullopt;
+}
+
 bool ensureColumn(const SqliteStore &db, const char *columns, const QString &name,
                   const char *alter, bool *added = nullptr) {
-    {
-        auto rows = db.prepare(columns);
-        if (!rows)
-            return false;
-        int rc;
-        while ((rc = sqlite3_step(rows.get())) == SQLITE_ROW)
-            if (SqliteStore::text(rows.get(), 1) == name)
-                return true;
-        if (rc != SQLITE_DONE)
-            return false;
-    }
+    const auto exists = hasColumn(db, columns, name);
+    if (!exists)
+        return false;
+    if (*exists)
+        return true;
     if (added)
         *added = true;
     return db.exec(alter);
@@ -97,6 +103,8 @@ bool initialize(const SqliteStore &db, QString *error) {
             ensureColumn(db, "PRAGMA table_info(scan_issues)", u"generation"_s,
                          "ALTER TABLE scan_issues ADD COLUMN generation INTEGER NOT NULL DEFAULT 0",
                          &issueGenerationAdded) &&
+            ensureColumn(db, "PRAGMA table_info(scan_issues)", u"kind"_s,
+                         "ALTER TABLE scan_issues ADD COLUMN kind TEXT NOT NULL DEFAULT ''") &&
             (!issueGenerationAdded ||
              db.exec("UPDATE scan_issues SET generation=(SELECT generation FROM index_clock)")) &&
             db.exec("COMMIT")) ||
@@ -198,30 +206,77 @@ std::optional<LibraryItem> inspectGeneration(const QString &path, const QString 
     return item;
 }
 
+using InspectionFailure = std::variant<MediaError, ScanIssueKind>;
+
 struct ItemInspection {
     ProbeResult probe;
     std::optional<LibraryItem> item;
-    QString error;
+    std::optional<InspectionFailure> error;
 };
+
+ScanIssueKind scanClassification(bool uncertain, bool walk, bool unsupported) {
+    return walk          ? ScanIssueKind::Directory
+           : unsupported ? ScanIssueKind::UnsupportedAudio
+           : uncertain   ? ScanIssueKind::Unreadable
+                         : ScanIssueKind::PlaylistEntry;
+}
+
+QString scanIssueKey(ScanIssueKind classification) {
+    switch (classification) {
+    case ScanIssueKind::Directory:
+        return u"directory"_s;
+    case ScanIssueKind::UnsupportedAudio:
+        return u"unsupported-audio"_s;
+    case ScanIssueKind::PlaylistEntry:
+        return u"playlist-entry"_s;
+    case ScanIssueKind::MediaOpen:
+        return u"media-open"_s;
+    case ScanIssueKind::MediaChanged:
+        return u"media-changed"_s;
+    case ScanIssueKind::Unreadable:
+        return u"unreadable"_s;
+    }
+    return {};
+}
+
+QString scanIssueReason(QStringView key, ScanIssueKind classification) {
+    if (const auto media = mediaFailureFromKey(key))
+        return userReason(*media, MediaOperation::Scan);
+    for (auto kind :
+         {ScanIssueKind::Directory, ScanIssueKind::UnsupportedAudio, ScanIssueKind::PlaylistEntry,
+          ScanIssueKind::MediaOpen, ScanIssueKind::MediaChanged})
+        if (key == scanIssueKey(kind))
+            return userReason(kind, MediaOperation::Scan);
+    return userReason(classification, MediaOperation::Scan);
+}
+
+QString inspectionFailureKey(const InspectionFailure &failure) {
+    if (const auto media = std::get_if<MediaError>(&failure))
+        return mediaFailureKey(media->kind);
+    return scanIssueKey(std::get<ScanIssueKind>(failure));
+}
 
 ItemInspection inspectItem(const QString &path, FolderKind kind, const LibraryReaders &readers,
                            const MediaProcess &media) {
     for (int attempt = 0; attempt < 2; ++attempt) {
         OpenMediaGeneration generation(path);
         if (!generation.identity)
-            return {{}, {}, attempt ? u"File changed during scan"_s : u"Cannot open media file"_s};
+            return {{}, {}, attempt ? ScanIssueKind::MediaChanged : ScanIssueKind::MediaOpen};
         const auto descriptor = generation.descriptorPath();
         ItemInspection inspected;
+        std::optional<MediaError> probeError;
         inspected.probe = readers.probe
                               ? readers.probe(path)
-                              : probeWithDefaultCache(path, descriptor, &inspected.error, media);
-        if (inspected.error.isEmpty() && !media.cancelled())
+                              : probeWithDefaultCache(path, descriptor, &probeError, media);
+        if (probeError)
+            inspected.error = std::move(*probeError);
+        if (!inspected.error && !media.cancelled())
             inspected.item = inspectGeneration(path, descriptor, generation.identity->size, kind,
                                                readers, inspected.probe);
         if (generation.unchanged() || media.cancelled())
             return inspected;
     }
-    return {{}, {}, u"File changed during scan"_s};
+    return {{}, {}, ScanIssueKind::MediaChanged};
 }
 
 bool putItem(const SqliteStore &db, const QString &folder, const LibraryItem &item, qint64 stamp,
@@ -375,11 +430,11 @@ bool folderAllowsLibraryKind(FolderKind folder, LibraryKind item) {
     return classifyLibraryMedia(media, folder) == item;
 }
 
-ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path, QString *error,
-                           const MediaProcess &media) {
+ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path,
+                           std::optional<MediaError> *error, const MediaProcess &media) {
     if (readers.probe && !media.cancelled()) {
         if (error)
-            error->clear();
+            error->reset();
         return readers.probe(path);
     }
     return probeWithDefaultCache(path, error, media);
@@ -395,6 +450,10 @@ bool unsupportedLibraryAudioSuffix(const QString &suffix) {
     const auto ext = suffix.toLower();
     return ext == u"flac"_s || ext == u"ogg"_s || ext == u"opus"_s || ext == u"wma"_s ||
            ext == u"m4p"_s;
+}
+
+QString libraryScanIssueReason(QStringView key) {
+    return scanIssueReason(key, ScanIssueKind::Unreadable);
 }
 
 bool LibraryIndex::prepare(QString *error) const {
@@ -542,9 +601,14 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     if (!online(folder, previousVolume))
         return mutate(offline);
     if (!m_readers.probe && !m_media.runner &&
-        QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())
-        return fail(error, ProcessResult{ProcessStatus::MissingExecutable}.diagnostic(
-                               {.tool = u"ffprobe"_s, .step = u"library scan"_s, .file = folder}));
+        QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty()) {
+        auto failure =
+            processFailure({ProcessStatus::MissingExecutable},
+                           {.tool = u"ffprobe"_s, .step = u"library scan"_s, .file = folder},
+                           MediaFailure::Unreadable);
+        m_media.logFailure(folder, failure);
+        return fail(error, userReason(failure.kind, MediaOperation::Scan));
+    }
     ItemOutcomes walks, unreadable, skipped, unsupported;
     QSet<QString> listed;
     const auto policy = excludedRoots.isEmpty() ? m_policy : LibraryPolicy(excludedRoots);
@@ -598,8 +662,10 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
             const auto &probe = inspection.probe;
             if (m_media.cancelled())
                 return fail(error, u"Library scan cancelled"_s);
-            if (!inspection.error.isEmpty()) {
-                unreadable.skip(file, file, info.completeBaseName(), inspection.error);
+            if (inspection.error) {
+                const auto key = inspectionFailureKey(*inspection.error);
+                unreadable.skip(file, file, info.completeBaseName(),
+                                scanIssueReason(key, ScanIssueKind::Unreadable), {}, key);
             } else if (inspection.item &&
                        policy.admits(file, folder, kind, inspection.item->kind)) {
                 indexed.append(*inspection.item);
@@ -624,6 +690,17 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     if (!online(folder, volume.rootPath()))
         return mutate(offline);
 
+    const auto assignKinds = [](ItemOutcomes &items, ScanIssueKind classification) {
+        const auto key = scanIssueKey(classification);
+        for (auto &item : items.skipped)
+            if (item.reasonKind.isEmpty())
+                item.reasonKind = key;
+    };
+    assignKinds(walks, ScanIssueKind::Directory);
+    assignKinds(unreadable, ScanIssueKind::Unreadable);
+    assignKinds(skipped, ScanIssueKind::PlaylistEntry);
+    assignKinds(unsupported, ScanIssueKind::UnsupportedAudio);
+
     const auto commit = [&] {
         const SqliteStore db(m_dbPath);
         if (!db.exec("BEGIN IMMEDIATE"))
@@ -643,7 +720,9 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
         const auto saveIssues = [&](const ItemOutcomes &items, bool uncertain, bool walk,
                                     bool format) {
             for (const auto &item : items.skipped) {
-                auto stmt = db.prepare("INSERT INTO scan_issues VALUES(?, ?, ?, ?, ?, ?, ?)");
+                auto stmt = db.prepare(
+                    "INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
+                    "generation,kind) VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
                 if (!stmt || !SqliteStore::bind(stmt.get(), 1, folder) ||
                     !SqliteStore::bind(stmt.get(), 2, item.path) ||
                     !SqliteStore::bind(stmt.get(), 3, item.reason) ||
@@ -651,6 +730,7 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                     !SqliteStore::bind(stmt.get(), 5, qint64(walk)) ||
                     !SqliteStore::bind(stmt.get(), 6, qint64(format)) ||
                     !SqliteStore::bind(stmt.get(), 7, *start) ||
+                    !SqliteStore::bind(stmt.get(), 8, item.reasonKind) ||
                     sqlite3_step(stmt.get()) != SQLITE_DONE)
                     return false;
             }
@@ -736,8 +816,9 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
         return std::nullopt;
     }
     auto inspection = inspectItem(file, kind, m_readers, m_media);
-    if (!inspection.error.isEmpty()) {
-        fail(error, inspection.error);
+    if (inspection.error) {
+        fail(error,
+             scanIssueReason(inspectionFailureKey(*inspection.error), ScanIssueKind::Unreadable));
         return std::nullopt;
     }
     auto item = std::move(inspection.item);
@@ -948,8 +1029,15 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
     auto lists = items ? readPlaylists(db, foldersById, m_policy, sources, error) : std::nullopt;
     if (!lists)
         return std::nullopt;
-    auto stmt = db.prepare(
-        "SELECT folder, path, reason, unsupported FROM scan_issues ORDER BY folder, path, reason");
+    const auto hasKind = hasColumn(db, "PRAGMA table_info(scan_issues)", u"kind");
+    if (!hasKind) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
+    auto stmt = db.prepare(*hasKind ? "SELECT folder,path,kind,uncertain,walk,unsupported FROM "
+                                      "scan_issues ORDER BY folder,path,reason"
+                                    : "SELECT folder,path,'',uncertain,walk,unsupported FROM "
+                                      "scan_issues ORDER BY folder,path,reason");
     ItemOutcomes outcomes;
     QSet<QString> unsupportedPaths;
     int rc = SQLITE_ERROR;
@@ -957,9 +1045,14 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
         if (!foldersById.contains(SqliteStore::text(stmt.get(), 0)))
             continue;
         const auto path = SqliteStore::text(stmt.get(), 1);
+        const auto unsupported = sqlite3_column_int(stmt.get(), 5) != 0;
+        const auto classification =
+            scanClassification(sqlite3_column_int(stmt.get(), 3) != 0,
+                               sqlite3_column_int(stmt.get(), 4) != 0, unsupported);
+        const auto kind = SqliteStore::text(stmt.get(), 2);
         outcomes.skip(path, path, QFileInfo(path).completeBaseName(),
-                      SqliteStore::text(stmt.get(), 2));
-        if (sqlite3_column_int(stmt.get(), 3) != 0)
+                      scanIssueReason(kind, classification), {}, kind);
+        if (unsupported)
             unsupportedPaths.insert(path);
     }
     if (rc != SQLITE_DONE) {

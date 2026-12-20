@@ -28,10 +28,30 @@ struct MediaError {
     QString diagnostic; // For logging only, not a user reason.
 };
 
-enum class MediaOperation { Inspect, ImportMusic, Prepare, Scan, Convert, Artwork, Tags };
+enum class MediaOperation {
+    Inspect,
+    ImportMusic,
+    Prepare,
+    Scan,
+    StagingScan,
+    Convert,
+    Artwork,
+    Tags
+};
+enum class ScanIssueKind {
+    Unreadable,
+    UnsupportedAudio,
+    Directory,
+    PlaylistEntry,
+    MediaOpen,
+    MediaChanged
+};
 
 QString userReason(MediaFailure failure, MediaOperation operation);
+QString userReason(ScanIssueKind failure, MediaOperation operation);
 QString mediaFailureKey(MediaFailure failure);
 std::optional<MediaFailure> mediaFailureFromKey(QStringView key);
+QString importFailureKey(MediaFailure kind, bool music);
+QString importFailureReason(QStringView key);
 
 } // namespace iput::core
