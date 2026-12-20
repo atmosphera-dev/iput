@@ -62,6 +62,9 @@ private:
 };
 
 bool stateRecovered(const QJsonObject &state);
+QString bootIdentity();
+bool claimPlugAction(Settings &journal, const QString &boot, quint64 attachment,
+                     core::PlugAction action);
 Rows stateRecoveryRows(const QJsonObject &state);
 void clearStateRecovery(QJsonObject &state);
 bool absolutePath(const QString &path);

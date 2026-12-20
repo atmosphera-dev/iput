@@ -8,6 +8,7 @@
 
 #include <QDBusPendingCallWatcher>
 #include <QDBusMetaType>
+#include <QDBusVirtualObject>
 #include <QFile>
 #include <QPointer>
 #include <QScopeGuard>
@@ -25,6 +26,7 @@ private slots:
     void initTestCase() { qDBusRegisterMetaType<Rows>(); }
     void keepsFilesUntilSyncFinishes();
     void rejectsExcessQueuedJobsWithBusy();
+    void suppressesDuplicateOpenAfterRestart();
     void ejectRejectedDuringSync();
     void syncAndEjectSharesSyncAdmission();
     void syncAndEjectEjectsOnlyAfterSuccessfulSync();
@@ -555,6 +557,48 @@ void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
             QVERIFY(device.m_busy);
         }
     }
+}
+
+class PlugApp final : public QDBusVirtualObject {
+public:
+    QString introspect(const QString &) const override { return {}; }
+    bool handleMessage(const QDBusMessage &message, const QDBusConnection &bus) override {
+        if (message.member() != u"ActivateAction"_s)
+            return false;
+        actions.append(message.arguments().at(0).toString());
+        return bus.send(message.createReply());
+    }
+    QStringList actions;
+};
+
+void DeviceQueueTest::suppressesDuplicateOpenAfterRestart() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    auto bus = QDBusConnection::sessionBus();
+    const auto app = QString::fromLatin1(dbus::App);
+    const auto appPath = QString::fromLatin1(dbus::AppPath);
+    PlugApp appObject;
+    QVERIFY(bus.registerService(app));
+    const auto releaseName = qScopeGuard([&] { bus.unregisterService(app); });
+    QVERIFY(bus.registerVirtualObject(appPath, &appObject));
+    const auto releaseObject = qScopeGuard([&] { bus.unregisterObject(appPath); });
+    DeviceCallbacks callbacks;
+    callbacks.releaseSessionProbe = [](DeviceObject *) { return true; };
+    callbacks.attachmentIsPresent = [](const Disk &, const Attachment &) { return true; };
+    const auto check = [&](quint64 sequence) {
+        DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+        device.m_disk.sequence = sequence;
+        device.m_live = std::make_shared<std::atomic_bool>(true);
+        device.m_waitForGui = true;
+        device.sessionChecked(device.m_live, WorkResult{.graphical = true});
+    };
+    check(7);
+    QTRY_COMPARE(appObject.actions.size(), 1);
+    check(7);
+    check(8);
+    QTRY_COMPARE(appObject.actions.size(), 2);
+    QCoreApplication::processEvents();
+    QCOMPARE(appObject.actions, (QStringList{u"show-device"_s, u"show-device"_s}));
 }
 
 void DeviceQueueTest::rejectsExcessQueuedJobsWithBusy() {

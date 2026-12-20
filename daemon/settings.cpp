@@ -169,6 +169,28 @@ static QString recoveryProblem(const QString &path, const QString &error, bool l
     return u"iPut could not read %1 (%2). %3 and %4."_s.arg(path, error, source, preservation);
 }
 
+QString bootIdentity() {
+    const auto boot = core::readBounded(u"/proc/sys/kernel/random/boot_id"_s, 64);
+    return boot ? QString::fromLatin1(boot.bytes.trimmed()) : QString{};
+}
+
+bool claimPlugAction(Settings &journal, const QString &boot, quint64 attachment,
+                     core::PlugAction action) {
+    if (boot.isEmpty() || !attachment || action == core::PlugAction::DoNothing ||
+        !journal.load().ok())
+        return false;
+    const auto sequence = QString::number(attachment);
+    const auto key = action == core::PlugAction::OpenIPut ? u"opened"_s : u"synced"_s;
+    auto next = journal.value;
+    if (next.value(u"boot"_s).toString() != boot ||
+        next.value(u"attachment"_s).toString() != sequence)
+        next = {{u"boot"_s, boot}, {u"attachment"_s, sequence}};
+    if (next.value(key).toBool())
+        return false;
+    next.insert(key, true);
+    return journal.saveDurable(next).ok();
+}
+
 bool stateRecovered(const QJsonObject &state) {
     return state.value(u"StateRecovered"_s).toBool();
 }

@@ -11,12 +11,12 @@ import subprocess
 import sys
 import tempfile
 
-from daemon_launch import ROOT, SERVICE, checked_output, launch_daemon
+from daemon_launch import DEVICE_INTERFACE, JOB_INTERFACE, ROOT, SERVICE, checked_output, launch_daemon
 
 fixture = run_path(str(Path(__file__).with_name("test-durable-problems.py")))
 properties, unpack, wait_for = (fixture[name] for name in ("properties", "unpack", "wait_for"))
-JOB_IFACE = SERVICE + ".Job1"
-DEVICE_IFACE = SERVICE + ".Device1"
+JOB_IFACE = JOB_INTERFACE
+DEVICE_IFACE = DEVICE_INTERFACE
 
 
 def write_json(path, content):

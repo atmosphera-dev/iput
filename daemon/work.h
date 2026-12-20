@@ -97,6 +97,7 @@ struct WorkResult {
     bool graphical = false;
     uint summaryRemovals = 0;
     QString undo;
+    std::optional<std::pair<QString, QString>> unstageUndoDisplay;
     QString publicationNotice;
     QStringList pendingLibraryScans;
     QByteArray stagingStamp;
@@ -231,7 +232,6 @@ private:
                                            const core::MediaProcess &process = {});
     Result readStaging(WorkResult &out, const StagingScan &scan,
                        const core::MediaProcess &process = {});
-    QString undoForPath(const QString &path) const;
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
 
     Paths m_paths;
@@ -240,11 +240,6 @@ private:
     QString m_guid;
     Settings m_state;
     std::unique_ptr<core::StagingFolder> m_staging;
-    struct TrashOperation {
-        QString token;
-        QMap<QString, QUuid> files;
-    };
-    QList<TrashOperation> m_undo;
     QByteArray m_raw;
     QString m_mount;
     quint64 m_mountId = 0;

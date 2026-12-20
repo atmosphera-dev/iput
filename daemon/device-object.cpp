@@ -81,8 +81,9 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
                 QString::fromLatin1(dbus::DeviceInterface), parent),
       m_guid(guid), m_callbacks(std::move(callbacks)), m_paths(paths),
       m_settings(paths.deviceSettings(guid)),
-      m_work(std::make_shared<DeviceWork>(paths, guid, std::move(readers),
-                                          m_callbacks.indexSavedFile)),
+      m_plugJournal(QDir(paths.data).filePath(u"plug-actions/"_s + guid + u".json"_s)),
+      m_boot(bootIdentity()), m_work(std::make_shared<DeviceWork>(paths, guid, std::move(readers),
+                                                                  m_callbacks.indexSavedFile)),
       m_mediaGate(std::move(mediaGate)) {
     new DeviceAdaptor(this);
     Settings state(paths.deviceState(guid), SettingsFile::DeviceState);
@@ -259,8 +260,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
         m_seatReady = false;
         m_autoSyncOnAttachment = !property("NeedsSetup").toBool() &&
                                  property("PlugAction").toString() == u"sync-eject"_s;
-        m_waitForGui =
-            property("PlugAction").toString() == u"open"_s && disk.sequence != m_openedSequence;
+        m_waitForGui = property("PlugAction").toString() == u"open"_s;
         publish({{u"HasInitialBackup"_s, false}});
         changeState(DeviceEvent::Attach);
     }
@@ -402,6 +402,10 @@ void DeviceObject::updateProgress(const Progress &progress) {
 }
 
 void DeviceObject::apply(WorkResult &out) {
+    if (out.unstageUndoDisplay && out.unstageUndoDisplay->first != m_undoToken) {
+        m_undoToken = out.unstageUndoDisplay->first;
+        m_removedTitle = out.unstageUndoDisplay->second;
+    }
     if (out.stagingChanged)
         m_summaryRemovals = out.summaryRemovals;
     applyProblems(out.problems, out.properties);
@@ -448,11 +452,11 @@ void DeviceObject::sessionChecked(const Attachment &live, const WorkResult &out)
     if (m_waitForGui && m_disk.sequence != 0 &&
         shouldOpenAppImmediately(core::PlugAction::OpenIPut,
                                  out.graphical && property("PlugAction").toString() == u"open"_s,
-                                 m_openedSequence == m_disk.sequence) &&
-        attachmentPresent(m_disk, live)) {
+                                 false) &&
+        m_callbacks.attachmentIsPresent(m_disk, live)) {
         m_waitForGui = false;
-        m_openedSequence = m_disk.sequence;
-        activateApp(m_guid, this);
+        if (claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::OpenIPut))
+            activateApp(m_guid, this);
     }
     m_seatReady = out.active;
     if (!startPrepareIfReady() && std::exchange(m_loadStaging, false))
@@ -768,16 +772,15 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
 }
 
 void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {
-    if (!m_autoSyncOnAttachment || !m_live || m_disk.sequence == 0 ||
-        m_disk.sequence == m_actedSequence)
+    if (!m_autoSyncOnAttachment || !m_live || m_disk.sequence == 0)
         return;
     if (property("PlugAction").toString() != u"sync-eject"_s ||
         !property("HasInitialBackup").toBool() || !out.hasPlan())
         return;
     const auto behavior = plannedPlugBehavior(core::PlugAction::SyncAndEject, false,
                                               m_problems.plan, out.firstConnect);
-    m_actedSequence = m_disk.sequence;
-    if (behavior == core::PlugBehavior::SyncThenEject)
+    if (claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::SyncAndEject) &&
+        behavior == core::PlugBehavior::SyncThenEject)
         job(Operation::Sync, {}, {}, true);
 }
 

@@ -60,6 +60,7 @@ private slots:
     void revisions();
     void settingsRoundTrip();
     void oversizedSettingsAreNotReplaced();
+    void persistsBootScopedPlugClaims();
     void startsWithDamagedSettings_data();
     void startsWithDamagedSettings();
     void keepsLastGoodAfterFlushFailure();
@@ -869,6 +870,23 @@ void LogicTest::settingsRoundTrip() {
     QCOMPARE(repo.update(current, u"{}"_s, validDeviceSettings).code, u"Failed"_s);
     QVERIFY(edited.open(QIODevice::ReadOnly));
     QCOMPARE(edited.readAll(), QByteArray("{broken"));
+}
+
+void LogicTest::persistsBootScopedPlugClaims() {
+    const QTemporaryDir dir;
+    const auto path = dir.filePath(u"plug.json"_s);
+    using enum iput::core::PlugAction;
+    QVERIFY(!bootIdentity().isEmpty());
+    Settings first(path);
+    QVERIFY(!claimPlugAction(first, {}, 12, OpenIPut));
+    QVERIFY(!claimPlugAction(first, u"one"_s, 0, OpenIPut));
+    QVERIFY(claimPlugAction(first, u"one"_s, 12, OpenIPut));
+    Settings resumed(path);
+    QVERIFY(!claimPlugAction(resumed, u"one"_s, 12, OpenIPut));
+    QVERIFY(claimPlugAction(resumed, u"one"_s, 12, SyncAndEject));
+    QVERIFY(!claimPlugAction(resumed, u"one"_s, 12, SyncAndEject));
+    QVERIFY(claimPlugAction(resumed, u"one"_s, 13, OpenIPut));
+    QVERIFY(claimPlugAction(resumed, u"two"_s, 13, OpenIPut));
 }
 
 void LogicTest::oversizedSettingsAreNotReplaced() {
