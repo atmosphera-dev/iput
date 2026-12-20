@@ -463,6 +463,48 @@ private slots:
         QVERIFY(progress.last().currentItem.isEmpty());
     }
 
+    void lazyFingerprintIsComputedOnlyWhenRequested() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkdir(u"Music"_s));
+        const auto path = u"Music/a.mp3"_s;
+        QVERIFY(writeFile(dir.filePath(path), "song"));
+        int inspections = 0, bytesRead = 0;
+        const StagingMedia media{
+            .readers = {[&](const QString &file) {
+                            ++inspections;
+                            return fakeProbe(file);
+                        },
+                        fakeTags},
+            .fingerprint = [&](int fd, qint64 size, const FingerprintProgress &) {
+                return scanFingerprint(fd, size, [&](qint64 bytes) {
+                    bytesRead += int(bytes);
+                    return true;
+                });
+            }};
+        const StagingFolder stage(dir.path(), media);
+        QVERIFY(stage.initialize(device));
+        const auto never = [](const QString &, qint64) { return false; };
+        auto scan = [&] { return stage.scan(nullptr, {}, nullptr, nullptr, {}, never); };
+        auto first = scan();
+        QVERIFY(first && first->value(path).fingerprint.isEmpty());
+        QCOMPARE(inspections, 1);
+        QCOMPARE(bytesRead, 0);
+        QVERIFY(writeFile(dir.filePath(path), "edit"));
+        auto changed = scan();
+        QVERIFY(changed && changed->value(path).fingerprint.isEmpty());
+        QCOMPARE(inspections, 2);
+        QCOMPARE(bytesRead, 0);
+        QVERIFY(stage.fillFingerprints(*changed, {path}, {}));
+        QCOMPARE(bytesRead, 4);
+        StagingFolder restarted(dir.path(), media);
+        const auto warm = restarted.scan(nullptr, {}, nullptr, nullptr, {}, never);
+        QVERIFY(warm);
+        QCOMPARE(*warm, *changed);
+        QCOMPARE(inspections, 2);
+        QCOMPARE(bytesRead, 4);
+    }
+
     void scanReusesFileInspection_data() {
         QTest::addColumn<QString>("change");
         QTest::newRow("unchanged") << u"unchanged"_s;

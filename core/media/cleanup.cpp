@@ -221,7 +221,8 @@ static QStringList cleanCredits(const QStringList &credits, const ArtistAliases 
     return result;
 }
 
-CleanupProposal cleanTrackTags(const CleanupInput &input, CleanupSurface surface) {
+CleanupProposal cleanTrackTags(const CleanupInput &input, CleanupSurface surface,
+                               std::optional<bool> hasUsableCover) {
     CleanupProposal result;
     auto &tags = result.tags;
     tags = input.tags;
@@ -296,7 +297,7 @@ CleanupProposal cleanTrackTags(const CleanupInput &input, CleanupSurface surface
             result.infoIssues.append(InfoIssue::SuspiciousArtist);
         }
     }
-    if (coverFormat(result.cover) == CoverFormat::Unknown) {
+    if (!hasUsableCover.value_or(coverFormat(result.cover) != CoverFormat::Unknown)) {
         reasons.append(u"Missing cover art"_s);
         result.infoIssues.append(InfoIssue::Cover);
     }

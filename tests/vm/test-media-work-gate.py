@@ -15,8 +15,6 @@ from daemon_launch import DEVICE_INTERFACE, JOB_INTERFACE, ROOT, SERVICE, checke
 
 fixture = run_path(str(Path(__file__).with_name("test-durable-problems.py")))
 properties, unpack, wait_for = (fixture[name] for name in ("properties", "unpack", "wait_for"))
-JOB_IFACE = JOB_INTERFACE
-DEVICE_IFACE = DEVICE_INTERFACE
 
 
 def write_json(path, content):
@@ -71,7 +69,7 @@ def indexed_videos(daemon):
 
 
 def cancel_job(owner, path, env):
-    checked_output(("busctl", "--user", "--auto-start=no", "call", owner, path, JOB_IFACE,
+    checked_output(("busctl", "--user", "--auto-start=no", "call", owner, path, JOB_INTERFACE,
                     "Cancel"), env)
 
 
@@ -97,23 +95,23 @@ def run(program, root):
     with launch_daemon([program], env) as daemon:
         wait_for(lambda: indexed_videos(daemon), lambda rows: len(rows) == 2)
         for device in devices:
-            wait_for(lambda: properties(daemon, device, DEVICE_IFACE),
+            wait_for(lambda: properties(daemon, device, DEVICE_INTERFACE),
                      lambda p: p["ActiveJob"] == "/")
 
         def stage(index):
-            [job] = daemon.call(devices[index], DEVICE_IFACE, "StagePaths", "as", "1",
+            [job] = daemon.call(devices[index], DEVICE_INTERFACE, "StagePaths", "as", "1",
                                 str(videos[index]))
             return job
 
         def finish(job):
-            return wait_for(lambda: properties(daemon, job, JOB_IFACE),
+            return wait_for(lambda: properties(daemon, job, JOB_INTERFACE),
                             lambda p: p["State"] in ("done", "failed", "cancelled"))
 
         first = stage(0)
         try:
             assert wait_for(events.read_text, lambda text: "start first\n" in text) == "start first\n"
             second = stage(1)
-            wait_for(lambda: properties(daemon, second, JOB_IFACE),
+            wait_for(lambda: properties(daemon, second, JOB_INTERFACE),
                      lambda p: p["ProgressText"].startswith("Waiting for media work"))
             cancel_job(daemon.owner, second, env)
             cancelled = finish(second)

@@ -3,6 +3,7 @@
 
 #include "model/item_outcome.h"
 
+#include "device/device_database.h"
 #include "library/library_index.h"
 #include "media/cleanup.h"
 #include "media/converter.h"
@@ -46,6 +47,7 @@ struct StagingMedia {
     std::function<bool(const QString &, const TrackTags &, const ArtworkIntent &)> write;
     std::function<std::optional<quint64>(const QString &, std::error_code &)> filesystemDevice;
     ScanFingerprint fingerprint = scanFingerprint;
+    QString artworkCache;
 };
 
 struct ScanProgress {
@@ -53,12 +55,20 @@ struct ScanProgress {
     QString currentItem;
 };
 using ReportScan = std::function<bool(const ScanProgress &)>;
+using NeedStagingFingerprint = std::function<bool(const QString &, qint64)>;
 
 struct DeviceScanProgress {
     ScanProgress files;
     quint64 bytesDone = 0, bytesTotal = 0;
 };
 using ReportDeviceScan = std::function<void(const DeviceScanProgress &)>;
+
+struct DeviceCatalog {
+    QString generation;
+    QList<DatabaseTrack> tracks;
+    QList<DatabasePlaylist> playlists;
+    bool dirty = true;
+};
 
 using TypedFolderMounts = QMap<QString, bool>;
 
@@ -127,14 +137,22 @@ public:
     std::optional<StagingSnapshot> scan(QString *error = nullptr, const ReportScan &progress = {},
                                         ItemOutcomes *outcomes = nullptr,
                                         StagingCoverage *coverage = nullptr,
-                                        const MediaProcess &process = {}) const;
+                                        const MediaProcess &process = {},
+                                        const NeedStagingFingerprint &needsHash = {}) const;
+    bool fillFingerprints(StagingSnapshot &snapshot, const QStringList &paths,
+                          const MediaProcess &process) const;
     std::optional<QHash<QString, QByteArray>>
     scanDeviceFingerprints(const QString &mount, const QStringList &paths,
                            const ReportDeviceScan &report, const MediaProcess &process) const;
+    std::optional<DeviceCatalog> readDeviceCatalog(const QString &mount) const;
+    void saveDeviceCatalog(const QString &mount, const DeviceCatalog &catalog) const;
+    QString deviceTrackThumbnail(const QString &path, MediaKind kind,
+                                 const MediaProcess &process) const;
     std::optional<QList<LibraryPlaylist>>
     scanPlaylists(QString *error = nullptr, ItemOutcomes *outcomes = nullptr,
                   ItemOutcomes *entrySkips = nullptr, bool requireReadable = false,
-                  UncertainStagingRegions *regions = nullptr) const;
+                  UncertainStagingRegions *regions = nullptr,
+                  const QSet<QString> &linkedPaths = {}) const;
     std::optional<QString> stagePlaylist(const QString &name, const QStringList &members,
                                          const QString &replace = {},
                                          QString *error = nullptr) const;
