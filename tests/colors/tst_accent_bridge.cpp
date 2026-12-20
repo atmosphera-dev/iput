@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "accent-bridge.h"
+#include "qml-warning-test.h"
 #include "accent-colors.h"
 
 #include <QQmlComponent>
@@ -9,7 +10,7 @@
 
 namespace Colors = IPut::Colors;
 
-class AccentBridgeTest : public QObject {
+class AccentBridgeTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:

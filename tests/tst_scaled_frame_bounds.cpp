@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "av-buffers.h"
+#include "qml-warning-test.h"
 
 #include <QCoreApplication>
 #include <QProcess>
@@ -114,7 +115,7 @@ void runOldLayoutProbe() {
 
 } // namespace
 
-class ScaledFrameBoundsTest : public QObject {
+class ScaledFrameBoundsTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:

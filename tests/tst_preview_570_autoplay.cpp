@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/ffmpeg_fixture.h"
+#include "qml-warning-test.h"
 #include "preview-session.h"
 
 #include <QSignalSpy>
@@ -27,7 +28,7 @@ bool makeMedia(const QStringList &args) {
 }
 } // namespace
 
-class Preview570AutoplayTest : public QObject {
+class Preview570AutoplayTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:

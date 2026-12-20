@@ -8,6 +8,7 @@
 #include "fixture.h"
 #include "iput-dbus-contract.h"
 #include "preview-player.h"
+#include "qml-warning-test.h"
 #include "settings-bridge.h"
 #include "video-surface.h"
 
@@ -176,13 +177,15 @@ struct DeviceViewFixture {
 };
 } // namespace
 
-class SyncEjectFocusTest : public QObject {
+class SyncEjectFocusTest : public iput::test::QmlWarningTest {
     Q_OBJECT
     QUrl m_openedFolder;
 
 private slots:
     void captureFileOpen(const QUrl &url) { m_openedFolder = url; }
-    void initTestCase() {
+
+private:
+    void setUpTestCase() override {
         qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
                                      BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
                                      ColorSelection, DeviceArtwork, DeviceHandle, DeviceListModel,
@@ -191,6 +194,7 @@ private slots:
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
+private slots:
     void libraryMenusRestoreFocusAndPickRegistryViews() {
         DeviceViewFixture test;
         test.folders.setLibrary(true);

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "av-owners.h"
+#include "qml-warning-test.h"
 
 #include <QtTest>
 
 using namespace iput::preview;
 
-class AvOwnersTest : public QObject {
+class AvOwnersTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:

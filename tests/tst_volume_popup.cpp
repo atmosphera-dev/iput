@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/ffmpeg_fixture.h"
+#include "qml-warning-test.h"
 #include "preview-window-fixture.h"
 
 #include <QAccessible>
@@ -18,12 +19,13 @@ void turnWheel(QQuickWindow *window, QPointF point, int delta) {
 }
 } // namespace
 
-class VolumePopupTest : public QObject {
+class VolumePopupTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
-private slots:
-    void initTestCase() { PreviewWindow::registerTypes(); }
+private:
+    void setUpTestCase() override { PreviewWindow::registerTypes(); }
 
+private slots:
     void volumeControls_data() {
         QTest::addColumn<bool>("video");
         QTest::newRow("video") << true;
