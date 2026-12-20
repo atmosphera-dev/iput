@@ -78,6 +78,7 @@ private slots:
     void stagingDictionaryAndProgress();
     void paths();
     void mixedMembers();
+    void typedScope();
     void stagingStampTracksExternalEdits();
     void staleLibraryAvailability();
     void cleanupRequestsAndGroups();
@@ -1719,6 +1720,84 @@ void LogicTest::mixedMembers() {
     const auto stagingLists = itemView(tracks, lists, {}, u"playlists"_s, {});
     QCOMPARE(stagingLists.first().value(u"memberIds"_s).toStringList(), QStringList{listId});
     QCOMPARE(stagingLists.first().value(u"state"_s).toString(), u"copying"_s);
+}
+
+void LogicTest::typedScope() {
+    const auto music = u"/Music"_s;
+    const auto other = u"/Music-other"_s;
+    const auto albumId = u"[\"Band\",\"Shared\"]"_s;
+    const auto band = u"Band"_s;
+    const auto track = [&](const QString &id, const QString &folder, const QString &artist) {
+        TrackTags tags;
+        tags.artist = artist;
+        tags.albumArtist = band;
+        tags.album = u"Shared"_s;
+        auto row = trackRow(id, tags, 12, 1000);
+        row.insert(u"folder"_s, folder);
+        return row;
+    };
+    const auto first = u"first"_s, second = u"second"_s, outside = u"outside"_s;
+    Rows tracks{track(first, music, band), track(second, music, u"Guest"_s),
+                track(outside, other, band)};
+    const Rows folders{{{u"id"_s, music}}, {{u"id"_s, other}}};
+    const auto playlist = [](const QString &id, const QString &folder, const QStringList &ids) {
+        return QVariantMap{{u"id"_s, id},           {u"kind"_s, u"playlist"_s},
+                           {u"state"_s, u"none"_s}, {u"folder"_s, folder},
+                           {u"itemIds"_s, ids},     {u"stageMembers"_s, ids}};
+    };
+    const auto local = u"local"_s;
+    const Rows lists{playlist(albumId, music, {second, outside, first, second}),
+                     playlist(local, music, {first, first}), playlist(band, other, {first})};
+    const auto scope = [&](const QString &kind, const QString &id) {
+        return QVariantMap{{u"folder"_s, music}, {u"groupKind"_s, kind}, {u"groupId"_s, id}};
+    };
+    const auto members = u"members"_s, albums = u"albums"_s, playlists = u"playlists"_s;
+    const QVariantMap folder{{u"folder"_s, music}};
+    const auto browse = [&](const QString &view, const QVariantMap &query) {
+        return itemView(tracks, lists, folders, view, query, true);
+    };
+    const auto aggregate = browse(albums, folder);
+    QCOMPARE(aggregate.size(), 1);
+    QCOMPARE(aggregate.first().value(u"id"_s).toString(), albumId);
+    QCOMPARE(aggregate.first().value(u"count"_s).toUInt(), 2u);
+    QCOMPARE(aggregate.first().value(u"stageIds"_s).toStringList(), (QStringList{first, second}));
+    const auto landing = browse(members, folder);
+    QCOMPARE(landing.size(), 2);
+    QCOMPARE(browse(members, scope(u"album"_s, albumId)), landing);
+    QCOMPARE(browse(members, scope(u"artist"_s, band)), Rows{landing.first()});
+    QCOMPARE(browse(members, scope(u"playlist"_s, albumId)),
+             (Rows{landing.last(), landing.first(), landing.last()}));
+    auto page = scope(u"playlist"_s, albumId);
+    page.insert(u"offset"_s, 1u);
+    page.insert(u"limit"_s, 1u);
+    QCOMPARE(browse(members, page), Rows{landing.first()});
+    QVERIFY(browse(members, scope(u"playlist"_s, band)).isEmpty());
+    QVERIFY(browse(members, scope(u"album"_s, u"unknown"_s)).isEmpty());
+    QVERIFY(browse(albums, {{u"folder"_s, u"/Musi"_s}}).isEmpty());
+    QVERIFY(itemView(tracks, lists, {}, albums, folder, true).isEmpty());
+    const auto rows = browse(playlists, folder);
+    QCOMPARE(rows.size(), 2);
+    const auto partial = presentRow(rows.first(), RowSurface::Library);
+    QCOMPARE(partial.value(u"id"_s).toString(), albumId);
+    QCOMPARE(partial.value(u"count"_s).toUInt(), 3u);
+    QCOMPARE(partial.value(u"sizeBytes"_s).toULongLong(), 36ULL);
+    QCOMPARE(partial.value(u"durationMs"_s).toULongLong(), 3000ULL);
+    QVERIFY(!partial.value(u"add"_s).toBool());
+    QVERIFY(!partial.contains(u"stageIds"_s));
+    const auto complete = presentRow(rows.last(), RowSurface::Library);
+    QCOMPARE(complete.value(u"count"_s).toUInt(), 2u);
+    QVERIFY(complete.value(u"add"_s).toBool());
+    QCOMPARE(complete.value(u"stageIds"_s).toStringList(), QStringList{local});
+    QVERIFY(
+        presentRow(browse(playlists, {}).first(), RowSurface::Library).value(u"add"_s).toBool());
+    const auto legacy = browse(members, {{u"parent"_s, albumId}});
+    QCOMPARE(legacy.size(), 4);
+    QCOMPARE(legacy.at(1).value(u"id"_s).toString(), outside);
+    tracks[0].insert(u"available"_s, false);
+    tracks[0].insert(u"state"_s, u"offline"_s);
+    const auto offline = browse(albums, folder).first();
+    QCOMPARE(offline.value(u"state"_s).toString(), u"offline"_s);
+    QVERIFY(!offline.contains(u"stageIds"_s));
 }
 
 void LogicTest::stagingStampTracksExternalEdits() {

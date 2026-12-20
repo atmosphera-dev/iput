@@ -53,6 +53,8 @@ struct BrowseTarget {
 struct BrowseQuery {
     QString parent;
     std::optional<uint> offset, limit;
+    QString folder, groupKind, groupId;
+    bool operator==(const BrowseQuery &) const = default;
 };
 
 struct BrowseResult {
