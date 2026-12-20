@@ -65,6 +65,46 @@ private slots:
             QCOMPARE(actual, it.value());
         }
     }
+
+    void typedBrowseArguments() {
+        using iput::daemon::validItemRequest;
+        const auto folder = u"/Music"_s;
+        const auto album = u"[\"Band\",\"Shared\"]"_s;
+        BrowseQuery query;
+        query.folder = folder;
+        query.groupKind = u"album"_s;
+        query.groupId = album;
+        const auto arguments = browseArguments({BrowseTarget::Surface::Library, device}, query);
+        QCOMPARE(arguments, (QVariantMap{{u"folder"_s, folder},
+                                         {u"groupKind"_s, u"album"_s},
+                                         {u"groupId"_s, album},
+                                         {u"device"_s, QVariant::fromValue(device)}}));
+        const auto members = u"members"_s;
+        QVERIFY(validItemRequest(members, arguments, true, true));
+        const QVariantMap scoped{{u"folder"_s, folder}};
+        QVERIFY(validItemRequest(members, scoped, true, true));
+        QVERIFY(validItemRequest(u"albums"_s, scoped, true, true));
+        QVERIFY(!validItemRequest(u"albums"_s, scoped, true, false));
+        QVERIFY(!validItemRequest(u"folders"_s, scoped, true, true));
+        QVERIFY(!validItemRequest(members, scoped, false, true));
+        const QVariantMap group{{u"groupKind"_s, u"artist"_s}, {u"groupId"_s, u"Band"_s}};
+        QVERIFY(validItemRequest(members, group, false, true));
+        QVERIFY(!validItemRequest(u"artists"_s, group, false, true));
+        QVERIFY(!validItemRequest(members, group, false, false));
+        const QList<QVariantMap> malformed{
+            {{u"folder"_s, QString{}}},
+            {{u"folder"_s, 1u}},
+            {{u"groupKind"_s, u"album"_s}},
+            {{u"groupId"_s, album}},
+            {{u"groupKind"_s, u"song"_s}, {u"groupId"_s, album}},
+            {{u"groupKind"_s, 1u}, {u"groupId"_s, album}},
+            {{u"groupKind"_s, u"album"_s}, {u"groupId"_s, 1u}},
+            {{u"groupKind"_s, u"album"_s}, {u"groupId"_s, QString{}}},
+            {{u"folder"_s, folder}, {u"parent"_s, QString{}}},
+            {{u"groupKind"_s, u"album"_s}, {u"groupId"_s, album}, {u"parent"_s, parentId}}};
+        for (const auto &invalid : malformed)
+            QVERIFY(!validItemRequest(members, invalid, true, true));
+    }
 };
 
 QTEST_APPLESS_MAIN(BrowseContractTest)

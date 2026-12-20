@@ -393,8 +393,10 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     result.insert(u"videoResolution"_s, kind == u"music-video"_s
                                             ? row.value(u"videoResolution"_s).toString()
                                             : QString());
-    result.insert(u"add"_s, state == u"none"_s);
-    if (state == u"none"_s && !result.contains(u"stageIds"_s) && !row.contains(u"memberIds"_s))
+    const bool partialPlaylist = result.take(u"partialPlaylist"_s).toBool();
+    const bool add = state == u"none"_s && !partialPlaylist;
+    result.insert(u"add"_s, add);
+    if (add && !result.contains(u"stageIds"_s) && !row.contains(u"memberIds"_s))
         result.insert(u"stageIds"_s, QStringList{row.value(u"id"_s).toString()});
     result.insert(u"save"_s, state == u"not-in-library"_s);
     result.insert(u"remove"_s, state == u"none"_s || state == u"not-in-library"_s ||

@@ -210,11 +210,29 @@ supports `folders`. Query keys: `parent` (`s`, a playlist, artist, album or
 library folder ID), `offset` (`u`), `limit` (`u`), and, in the library only,
 `device` (`o` Device1 path or `s` GUID). Unknown query keys and malformed
 targets are invalid. A syntactically valid but unknown device returns
-`NotFound`. Only BrowseLibrary and BrowseStaging also accept `members`; it
-requires a nonempty `parent` and returns the group's media rows without
-filtering by media kind. `parent` filters before paging; playlist drill-down
-keeps playlist order and duplicate occurrences, including for `members`. Browse's
-second reply value is the summary of the actual page (empty for an empty page).
+`NotFound`. Only BrowseLibrary and BrowseStaging accept `members`; it requires
+a selector and returns media rows without filtering by media kind. Legacy
+`parent` filtering on Browse and List is unchanged, including playlist order
+and duplicate occurrences.
+
+Browse accepts these additional selectors, with no change to the D-Bus signature:
+
+| Selector | Where | Meaning |
+|---|---|---|
+| `folder` (`s`) | BrowseLibrary, except `folders` | Exact indexed folder ID, not a path prefix. With `members` alone it selects mixed media. |
+| `groupKind` and `groupId` (both `s`) | `members` on either Browse method | `album`, `artist` or `playlist`, and its exact ID. With a folder, only members in that folder are returned. |
+
+The new keys require nonempty strings; group keys must occur as a pair. They
+cannot be combined with `parent` or used on List methods. Unknown valid IDs
+return an empty result. Folder-scoped playlist lists contain only playlists
+whose own indexed folder is the scope. A typed playlist group from another
+folder returns an empty result, even if it references tracks in the scope.
+Counts and members reflect only the intersection with the scoped tracks, in
+authored order and including repeats. If a scoped playlist omits indexed
+members outside the folder, it does not offer whole-playlist Add. Album and
+artist aggregates include only scoped tracks. Paging happens after selection;
+Browse's second reply value is the summary of the actual page (empty for an
+empty page).
 
 All rows have `id` (`s`) and `kind` (`s`). Library track IDs are derived from
 absolute path and content hash; library playlist and folder IDs are absolute
@@ -249,7 +267,8 @@ Addable leaf library rows carry `stageIds` (as).
 Use `memberIds` as the argument to Unstage when removing a staging group:
 album/artist groups contain distinct removable media paths, and playlists
 contain only their own `.m3u8` path. To browse group members use the group's
-`id` as the query's `parent`, not `memberIds`. Group size and duration sum
+`kind` and `id` as `groupKind` and `groupId` (or its `id` as legacy `parent`),
+not `memberIds`. Group size and duration sum
 member totals; playlist occurrences contribute individually. `skippedCount`
 counts unresolved or incompatible staging playlist entries, not pending writes.
 
