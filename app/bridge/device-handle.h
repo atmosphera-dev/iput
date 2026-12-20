@@ -138,7 +138,7 @@ public:
     IPUT_DEVICE_STRING(videoFraming, "VideoFraming")
     IPUT_DEVICE_STRING(recoveryAction, "RecoveryAction")
 #undef IPUT_DEVICE_STRING
-    QString batteryDetail() const { return m_lcd.battery.detail; }
+    QString batteryDetail() const { return m_lcd.detail; }
     QString lcdArtwork() const { return m_lcd.artwork; }
     QString lcdIcon() const { return m_lcd.icon; }
     QString lcdText() const { return m_lcd.text; }

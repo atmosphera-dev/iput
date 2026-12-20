@@ -16,15 +16,21 @@ QByteArray readAttribute(const QString &path) {
 }
 } // namespace
 
-BatteryReading parsePowerSupplyValues(QByteArrayView capacityText, QByteArrayView statusText) {
+namespace {
+int parseCapacity(QByteArrayView capacityText) {
     const auto capacity = capacityText.trimmed();
     if (capacity.empty() ||
         !std::all_of(capacity.begin(), capacity.end(), [](char c) { return c >= '0' && c <= '9'; }))
-        return {};
+        return -1;
     bool ok = false;
     const int percent = capacity.toInt(&ok);
-    if (!ok || percent > 100)
-        return {};
+    return ok && percent <= 100 ? percent : -1;
+}
+} // namespace
+
+// The status stands on its own: a supply may report charging without a capacity.
+BatteryReading parsePowerSupplyValues(QByteArrayView capacityText, QByteArrayView statusText) {
+    const int percent = parseCapacity(capacityText);
     const auto status = statusText.trimmed();
     if (status == "Charging")
         return {percent, BatteryState::Charging};

@@ -61,6 +61,14 @@ private slots:
         QVERIFY(batteryDetail({}).isEmpty());
         QVERIFY(batteryIconName({}).isEmpty());
         QCOMPARE(batteryIconName({100, BatteryState::Charging}), u"battery-charging"_s);
+        // Charging without a capacity reading.
+        const iput::core::BatteryReading charging{-1, BatteryState::Charging};
+        QVERIFY(batteryText(charging).isEmpty());
+        QCOMPARE(batteryDetail(charging), u"Charging"_s);
+        QCOMPARE(batteryIconName(charging), u"battery-charging"_s);
+        QCOMPARE(batteryProperties(charging).value(u"BatteryPercent"_s), -1);
+        QCOMPARE(batteryProperties(charging).value(u"BatteryState"_s), u"charging"_s);
+        QVERIFY(batteryDetail({-1, BatteryState::Discharging}).isEmpty());
         for (const auto &[threshold, below, at] : {std::tuple{10, u"battery"_s, u"battery-1"_s},
                                                    {30, u"battery-1"_s, u"battery-2"_s},
                                                    {55, u"battery-2"_s, u"battery-3"_s},
