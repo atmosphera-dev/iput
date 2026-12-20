@@ -188,6 +188,7 @@ Eject; `SyncAndEject` is available whether or not it is set.
 | Property | `UndoToken` | `s` | - | Successful Unstage token; otherwise empty |
 | Property | `Progress` | `d` | - | 0..1; -1 means unknown |
 | Property | `ProgressText` | `s` | - | Readable state and progress, including the current background phase |
+| Property | `Phase` | `s` | - | Diagnostic background phase name, or empty when none is active |
 | Property | `CurrentItem` | `s` | - | Current item title, when available |
 | Property | `ItemsDone` | `u` | - | Items completed |
 | Property | `ItemsTotal` | `u` | - | Total items; 0 when unknown |

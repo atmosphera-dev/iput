@@ -282,15 +282,17 @@ void LogicTest::backgroundProgressProperties() {
     QCOMPARE(job.property("BytesTotal").toULongLong(), 8000);
     QCOMPARE(job.property("CurrentItem").toString(), u"song.mp3"_s);
     QCOMPARE(job.property("ProgressText").toString(),
-             u"Backing up iPod (4 KB of 8 KB) -- do not unplug"_s);
+             u"Backing up iPod (1 of 4) (4 KB of 8 KB): song.mp3 -- do not unplug"_s);
     job.update(backupJobProgress({u"verify"_s, 3, 4, 4999, 8000, u"ArtworkDB"_s}));
     QCOMPARE(job.property("Progress").toDouble(), 0.75);
-    QCOMPARE(job.property("ProgressText").toString(), u"Verifying backup (3 of 4)..."_s);
+    QCOMPARE(job.property("ProgressText").toString(),
+             u"Verifying backup (3 of 4) (5 KB of 8 KB): ArtworkDB..."_s);
     job.update(stagingJobProgress({2, 5, u"clip.m4v"_s}));
     QCOMPARE(job.property("ItemsDone").toUInt(), 2);
     QCOMPARE(job.property("ItemsTotal").toUInt(), 5);
     QCOMPARE(job.property("BytesTotal").toULongLong(), 0);
-    QCOMPARE(job.property("ProgressText").toString(), u"Checking staging files (2 of 5)..."_s);
+    QCOMPARE(job.property("ProgressText").toString(),
+             u"Checking staging files (2 of 5): clip.m4v..."_s);
     job.finish({});
     QVERIFY(job.property("ProgressText").toString().startsWith(u"done"_s));
 }

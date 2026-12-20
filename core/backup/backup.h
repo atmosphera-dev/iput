@@ -20,6 +20,7 @@ struct BackupProgress {
     quint32 itemsDone = 0, itemsTotal = 0;
     quint64 bytesDone = 0, bytesTotal = 0;
     QString currentItem;
+    quint64 bytesRead = 0;
 };
 // Counters are per phase: reading the source, copying, or verifying the backup.
 using ReportBackup = std::function<void(const BackupProgress &)>;
@@ -33,7 +34,8 @@ struct BackupState {
 // Empty string means success. Serialize these operations with sync on the same mount.
 QString createSmallBackup(const QString &mountPoint, const QString &dest,
                           const BackupGuard &guard = {},
-                          const std::optional<BackupState> &state = std::nullopt);
+                          const std::optional<BackupState> &state = std::nullopt,
+                          const ReportBackup &progress = {});
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended = {},
                             const BackupGuard &guard = {}, const ReportBackup &progress = {},
@@ -43,12 +45,13 @@ std::optional<BackupScope> backupScope(const QString &directory);
 QString backupScopeName(BackupScope scope);
 QString verifyBackup(const QString &dest, const BackupGuard &guard = {},
                      BackupScope *verifiedScope = nullptr,
-                     std::optional<BackupState> *state = nullptr);
+                     std::optional<BackupState> *state = nullptr,
+                     const ReportBackup &progress = {});
 using BackupSizes = QMap<QString, qint64>; // -1 denotes a directory.
 QString verifyInitialBackup(const QString &dest, const BackupGuard &guard = {},
                             BackupSizes *sizes = nullptr, const ReportBackup &progress = {});
 QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
-                                const BackupGuard &guard = {});
+                                const BackupGuard &guard = {}, const ReportBackup &progress = {});
 
 // The caller confirms the target device and obtains authorization to replace its data.
 // Recovery capture beside iPod_Control is verified but never installed by restore.
@@ -60,6 +63,7 @@ QString restoreBackup(const QString &backup, const QString &mountPoint,
                       const BackupGuard &preflight = {}, bool preserveIdentity = false,
                       std::optional<BackupScope> requiredScope = std::nullopt,
                       std::optional<BackupState> *state = nullptr,
-                      const RestoreAvailableBytes &availableBytes = {});
+                      const RestoreAvailableBytes &availableBytes = {},
+                      const ReportBackup &progress = {});
 
 } // namespace iput::core

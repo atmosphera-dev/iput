@@ -373,6 +373,10 @@ private slots:
         QString error;
         QVERIFY2(index.scanFolder(folder, FolderKind::Music, &error,
                                   [&](const auto &progress) {
+                                      if (progress.activity !=
+                                              LibraryScanProgress::Activity::Read ||
+                                          progress.bytesDone)
+                                          return true;
                                       if (progress.itemsDone == 0)
                                           return QFile::remove(newer) && QFile::remove(older);
                                       if (progress.currentItem.isEmpty()) {
@@ -560,10 +564,16 @@ private slots:
         const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
         for (const auto kind : {FolderKind::Music, FolderKind::MusicVideos, FolderKind::All}) {
             QList<LibraryScanProgress> progress;
+            QList<LibraryScanProgress::Activity> order;
             QVERIFY(index.scanFolder(folder, kind, nullptr, [&](const auto &update) {
-                progress.append(update);
+                if (order.isEmpty() || order.last() != update.activity)
+                    order.append(update.activity);
+                if (update.activity == LibraryScanProgress::Activity::Read && !update.bytesDone)
+                    progress.append(update);
                 return true;
             }));
+            using enum LibraryScanProgress::Activity;
+            QCOMPARE(order, (QList{List, Read, Write}));
             const auto snapshot = index.snapshot();
             QVERIFY(snapshot);
             QCOMPARE(snapshot->folders.front().kind, kind);

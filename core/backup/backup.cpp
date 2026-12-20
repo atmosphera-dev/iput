@@ -107,7 +107,10 @@ bool smallEntry(const QString &relative, bool directory) {
     return lower.startsWith(prefix) && auxiliary.contains(lower.mid(prefix.size()));
 }
 
-QString scanControl(const QString &root, Inventory &files, const BackupGuard &guard) {
+QString scanControl(const QString &root, Inventory &files, const BackupGuard &guard,
+                    const ReportBackup &report = {}, const QString &phase = u"list"_s) {
+    if (report)
+        report({.phase = phase});
     if (const auto error = check(guard); !error.isEmpty())
         return error;
     const QFileInfo control(QDir(root).filePath(controlName));
@@ -129,6 +132,8 @@ QString scanControl(const QString &root, Inventory &files, const BackupGuard &gu
             return u"Unsupported, inaccessible or ambiguous backup path: %1"_s.arg(path);
         folded.insert(path.toCaseFolded());
         files.insert(path, fs::is_directory(status));
+        if (report)
+            report({phase, quint32(files.size()), 0, 0, 0, path});
     }
     return error ? u"Cannot enumerate iPod_Control in %1: %2"_s.arg(
                        root, QString::fromLocal8Bit(error.message().c_str()))
@@ -171,9 +176,11 @@ public:
             publish();
     }
 
-    void advance(quint64 bytes) {
+    void advance(quint64 bytes, bool read = true) {
         if (!m_report)
             return;
+        if (read)
+            m_progress.bytesRead += bytes;
         m_progress.bytesDone += qMin(bytes, m_progress.bytesTotal - m_progress.bytesDone);
         if (m_progress.bytesDone - m_publishedBytes >= 1024 * 1024 &&
             (m_publishedBytes == 0 || m_timer.elapsed() >= 100))
@@ -291,7 +298,7 @@ QString copyBackupEntry(const QString &source, const QString &dest, const QStrin
     QString error;
     if (!entryNeedsCopy(dest, relative, expected)) {
         if (progress)
-            progress->advance(QFileInfo(dest).size());
+            progress->advance(QFileInfo(dest).size(), false);
     } else {
         error = copyVerified(source, dest, expected, guard, progress);
     }
@@ -352,7 +359,7 @@ QString loadVerified(const QString &dest, Scope &scope, Manifest &manifest,
     scope = mode == u"initial"_s ? Scope::Initial : Scope::Small;
 
     Inventory all;
-    if (const auto error = scanControl(dest, all, guard); !error.isEmpty())
+    if (const auto error = scanControl(dest, all, guard, report); !error.isEmpty())
         return error;
     const QFileInfo capture(QDir(dest).filePath(captureName));
     const bool hasCapture = capture.exists() || capture.isSymLink();
@@ -429,7 +436,7 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
 
     Inventory all;
     Manifest manifest;
-    if (const auto error = scanControl(mountPoint, all, guard); !error.isEmpty())
+    if (const auto error = scanControl(mountPoint, all, guard, report); !error.isEmpty())
         return error;
     BackupReporter progress(report);
     progress.start(u"read"_s, mountPoint, all, scope);
@@ -459,7 +466,7 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
         error = writeBytes(QDir(partial).filePath(it.key()), it.value());
         if (!error.isEmpty())
             break;
-        progress.advance(it.value().size());
+        progress.advance(it.value().size(), false);
         progress.endItem();
         manifest.insert(it.key(),
                         QCryptographicHash::hash(it.value(), QCryptographicHash::Sha256).toHex());
@@ -480,6 +487,8 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
     }
     if (error.isEmpty())
         error = check(guard);
+    if (error.isEmpty() && report)
+        report({.phase = u"publish"_s});
     if (error.isEmpty() && !QDir().rename(partial, final.filePath()))
         error = u"Cannot publish backup at %1"_s.arg(dest);
     // Keep a failed workspace visibly partial. Never remove a user's earlier backup.
@@ -507,7 +516,12 @@ QString checkRestorePaths(const Inventory &present, const Manifest &expected) {
 }
 
 QString removeExtras(const QString &mount, const Inventory &present, Scope scope,
-                     const Manifest &expected, const BackupGuard &guard) {
+                     const Manifest &expected, const BackupGuard &guard,
+                     const ReportBackup &report) {
+    const auto phase = u"clean-restore"_s;
+    if (report)
+        report({.phase = phase});
+    quint32 done = 0;
     // Reverse lexical order visits children before parents. Never recursively delete.
     for (auto it = present.cend(); it != present.cbegin();) {
         --it;
@@ -515,9 +529,12 @@ QString removeExtras(const QString &mount, const Inventory &present, Scope scope
             continue;
         if (const auto error = check(guard); !error.isEmpty())
             return error;
+        if (report)
+            report({phase, done, 0, 0, 0, it.key()});
         const auto file = QDir(mount).filePath(it.key());
         if (!(it.value() ? QDir().rmdir(file) : QFile::remove(file)))
             return u"Cannot remove entry not in backup: %1"_s.arg(file);
+        ++done;
     }
     return {};
 }
@@ -525,8 +542,8 @@ QString removeExtras(const QString &mount, const Inventory &present, Scope scope
 } // namespace
 
 QString createSmallBackup(const QString &mountPoint, const QString &dest, const BackupGuard &guard,
-                          const std::optional<BackupState> &state) {
-    return createBackup(mountPoint, dest, Scope::Small, {}, guard, {}, state);
+                          const std::optional<BackupState> &state, const ReportBackup &progress) {
+    return createBackup(mountPoint, dest, Scope::Small, {}, guard, progress, state);
 }
 
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
@@ -559,10 +576,10 @@ QString backupScopeName(BackupScope scope) {
 }
 
 QString verifyBackup(const QString &dest, const BackupGuard &guard, BackupScope *verifiedScope,
-                     std::optional<BackupState> *state) {
+                     std::optional<BackupState> *state, const ReportBackup &progress) {
     Scope scope;
     Manifest manifest;
-    const auto error = loadVerified(dest, scope, manifest, guard, {}, state);
+    const auto error = loadVerified(dest, scope, manifest, guard, progress, state);
     if (error.isEmpty() && verifiedScope)
         *verifiedScope = scope == Scope::Initial ? BackupScope::Full : BackupScope::Database;
     return error;
@@ -587,28 +604,42 @@ QString verifyInitialBackup(const QString &dest, const BackupGuard &guard, Backu
 }
 
 QString checkInitialBackupSizes(const QString &dest, const BackupSizes &sizes,
-                                const BackupGuard &guard) {
+                                const BackupGuard &guard, const ReportBackup &report) {
     const QFileInfo root(dest), manifest(QDir(dest).filePath(manifestName));
     if (sizes.isEmpty() || !root.isDir() || root.isSymLink() || !manifest.isFile() ||
         manifest.isSymLink())
         return u"Verified backup manifest is unavailable"_s;
+    BackupProgress progress{u"verify"_s, 0, quint32(sizes.size())};
+    if (report)
+        report(progress);
     for (auto it = sizes.cbegin(); it != sizes.cend(); ++it) {
         if (const auto error = check(guard); !error.isEmpty())
             return error;
+        progress.currentItem = it.key();
+        if (report)
+            report(progress);
         const QFileInfo entry(QDir(dest).filePath(it.key()));
         if (entry.isSymLink() ||
             (it.value() < 0 ? !entry.isDir() : !entry.isFile() || entry.size() != it.value()))
             return u"Verified backup entry is missing or changed size: %1"_s.arg(it.key());
+        ++progress.itemsDone;
     }
     return check(guard);
 }
 static QString checkRestoreSpace(const QDir &source, const QDir &mount, const Manifest &expected,
                                  const Inventory &present, const QString &preserved,
-                                 quint64 available, const BackupGuard &preflight) {
+                                 quint64 available, const BackupGuard &preflight,
+                                 const ReportBackup &report) {
     auto space = available;
-    for (const auto &relative : manifestCopyOrder(expected)) {
+    const auto order = manifestCopyOrder(expected);
+    BackupProgress progress{u"check-restore"_s, 0, quint32(order.size())};
+    for (const auto &relative : order) {
         if (const auto error = check(preflight); !error.isEmpty())
             return error;
+        progress.currentItem = relative;
+        if (report)
+            report(progress);
+        ++progress.itemsDone;
         const auto &digest = expected[relative];
         if (digest.isEmpty() || relative == preserved)
             continue;
@@ -632,7 +663,7 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
                       const BackupGuard &beginCommit, const BackupGuard &preflight,
                       bool preserveIdentity, std::optional<BackupScope> requiredScope,
                       std::optional<BackupState> *state,
-                      const RestoreAvailableBytes &availableBytes) {
+                      const RestoreAvailableBytes &availableBytes, const ReportBackup &report) {
     if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0'))
         return u"Restore requires an absolute mount path"_s;
     const auto mount = QFileInfo(mountPoint).canonicalFilePath();
@@ -642,7 +673,7 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
     Scope scope;
     Manifest expected;
     std::optional<BackupState> snapshot;
-    if (const auto error = loadVerified(backup, scope, expected, preflight, {}, &snapshot);
+    if (const auto error = loadVerified(backup, scope, expected, preflight, report, &snapshot);
         !error.isEmpty())
         return error;
     if (requiredScope &&
@@ -652,7 +683,8 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
     expected.remove(stateName);
 
     Inventory present;
-    if (const auto error = scanControl(mountPoint, present, guard); !error.isEmpty())
+    if (const auto error = scanControl(mountPoint, present, guard, report, u"check-restore"_s);
+        !error.isEmpty())
         return error;
     if (const auto error = checkRestorePaths(present, expected); !error.isEmpty())
         return error;
@@ -669,24 +701,34 @@ QString restoreBackup(const QString &backup, const QString &mountPoint, const Ba
         if (free < 0)
             return u"Cannot determine free space for iPod restore"_s;
         if (const auto error = checkRestoreSpace(QDir(source), QDir(mountPoint), expected, present,
-                                                 preserved, quint64(free), preflight);
+                                                 preserved, quint64(free), preflight, report);
             !error.isEmpty())
             return error;
     }
     if (const auto error = check(beginCommit); !error.isEmpty())
         return error;
-    if (const auto error = copyManifest(source, mountPoint, expected, guard, preserved);
+    Inventory sourceFiles;
+    for (auto it = expected.cbegin(); it != expected.cend(); ++it)
+        if (it.key() != preserved)
+            sourceFiles.insert(it.key(), it.value().isEmpty());
+    BackupReporter progress(report);
+    progress.start(u"copy-restore"_s, source, sourceFiles, scope);
+    if (const auto error = copyManifest(source, mountPoint, expected, guard, preserved,
+                                        report ? &progress : nullptr);
         !error.isEmpty())
         return error;
-    if (const auto error = removeExtras(mountPoint, present, scope, expected, guard);
+    if (const auto error = removeExtras(mountPoint, present, scope, expected, guard, report);
         !error.isEmpty())
         return error;
 
     Inventory restored;
     Manifest actual;
-    if (const auto error = scanControl(mountPoint, restored, guard); !error.isEmpty())
+    if (const auto error = scanControl(mountPoint, restored, guard, report, u"finish-restore"_s);
+        !error.isEmpty())
         return error;
-    if (const auto error = makeManifest(mountPoint, restored, scope, actual, guard);
+    progress.start(u"finish-restore"_s, mountPoint, restored, scope);
+    if (const auto error =
+            makeManifest(mountPoint, restored, scope, actual, guard, report ? &progress : nullptr);
         !error.isEmpty())
         return error;
     if (actual != expected)

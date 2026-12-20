@@ -118,8 +118,9 @@ private slots:
         const auto initial = jobProperties(service, active);
         QCOMPARE(initial.value(u"Kind"_s).toString(), u"backup"_s);
         QCOMPARE(initial.value(u"Progress"_s).toDouble(), 4.2 / 14.6);
-        QCOMPARE(device->property("StatusText").toString(),
-                 u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QCOMPARE(
+            device->property("StatusText").toString(),
+            u"Backing up iPod (98 of 341) (4.2 GB of 14.6 GB): VID_0427.m4v -- do not unplug"_s);
         QCOMPARE(device->property("UnplugWarning"), QVariant(QString()));
         QTRY_VERIFY(jobProperties(service, active).value(u"BytesDone"_s).toULongLong() >
                     4200000000ULL);

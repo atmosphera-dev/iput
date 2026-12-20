@@ -157,9 +157,11 @@ private slots:
         DeviceRequest remove{Operation::Unstage};
         remove.ids = ids;
         const auto trash = worker.run(remove, cancel, [&](const Progress &p) {
-            moved = p.current;
-            QCOMPARE(p.done, 1u);
-            cancel.store(true);
+            if (p.phase == BackgroundPhase::UpdateStaging && !p.current.isEmpty()) {
+                moved = p.current;
+                QCOMPARE(p.done, 1u);
+                cancel.store(true);
+            }
         });
         QCOMPARE(trash.result.code, u"Cancelled"_s);
         QVERIFY(trash.result.message.contains(u"moving 1 item"_s));

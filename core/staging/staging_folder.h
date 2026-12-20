@@ -36,6 +36,8 @@ struct StageOptions {
     ArtistAliases artistAliases;
     CoverNormalizer coverNormalizer = normalizeCoverArt;
     MediaProcess::DiagnosticSink reportDiagnostic;
+    std::function<void()> conversionEnded;
+    std::function<void(quint64, quint64)> fileProgress;
 };
 
 struct StagingMedia {

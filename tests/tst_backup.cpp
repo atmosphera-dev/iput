@@ -160,9 +160,15 @@ void BackupTest::initialBackupProgress() {
     QVERIFY(putFile(mount, artwork, {}));
     const auto backup = temp.filePath(u"backup"_s);
     QMap<QString, QList<BackupProgress>> phases;
-    const ReportBackup report = [&phases](const BackupProgress &p) { phases[p.phase].append(p); };
+    QStringList order;
+    const ReportBackup report = [&](const BackupProgress &p) {
+        phases[p.phase].append(p);
+        if (order.isEmpty() || order.last() != p.phase)
+            order.append(p.phase);
+    };
     QCOMPARE(createInitialBackup(mount.path(), backup, capture, {}, report), QString());
-    QCOMPARE(phases.keys(), (QStringList{u"copy"_s, u"read"_s, u"verify"_s}));
+    QCOMPARE(order,
+             (QStringList{u"list"_s, u"read"_s, u"copy"_s, u"list"_s, u"verify"_s, u"publish"_s}));
     const auto assertPhase = [&](const QString &phase, quint32 files, quint64 bytes) {
         const auto updates = phases.value(phase);
         QVERIFY(!updates.isEmpty());
@@ -189,9 +195,10 @@ void BackupTest::initialBackupProgress() {
     const auto bytes = song.size() + 2 + capture.size();
     assertPhase(u"copy"_s, 4, bytes);
     assertPhase(u"verify"_s, 4, bytes);
+    QCOMPARE(phases[u"copy"_s].last().bytesRead, quint64(song.size() + 2));
     phases.clear();
     QCOMPARE(verifyInitialBackup(backup, {}, nullptr, report), QString());
-    QCOMPARE(phases.keys(), QStringList{u"verify"_s});
+    QCOMPARE(phases.keys(), (QStringList{u"list"_s, u"verify"_s}));
     assertPhase(u"verify"_s, 4, bytes);
 }
 

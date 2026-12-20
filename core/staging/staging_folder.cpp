@@ -1051,6 +1051,12 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         return std::nullopt;
     }
     const auto source = absolute(item.path);
+    const auto byteProgress = [&](const QString &file) -> ReportReadBytes {
+        if (!options.fileProgress)
+            return {};
+        return [&, total = quint64(qMax<qint64>(0, QFileInfo(file).size())), done = quint64(0)](
+                   quint64 chunk) mutable { options.fileProgress(done += chunk, total); };
+    };
     const MediaProcess process{options.conversion.cancel, options.conversion.runner,
                                options.reportDiagnostic};
     std::optional<MediaError> probeError;
@@ -1060,7 +1066,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         return std::nullopt;
     }
     probe.inputPath = source;
-    const auto hash = sha256File(source);
+    const auto hash = sha256FileProgress(source, byteProgress(source));
     if (hash.isEmpty() || hash != item.contentHash) {
         fail(error, u"Source changed since the library scan; rescan before staging"_s);
         return std::nullopt;
@@ -1111,7 +1117,9 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
     }
     const auto path = work.filePath(u"media."_s + QFileInfo(destination).suffix());
     if (action == StageAction::Copy) {
-        if (reflinkOrCopy(source, path) == CopyResult::Failed || sha256File(path) != hash) {
+        if (reflinkOrCopy(source, path, false, nullptr, byteProgress(source)) ==
+                CopyResult::Failed ||
+            sha256FileProgress(path, byteProgress(path)) != hash) {
             fail(error, u"Cannot copy the verified source"_s);
             return std::nullopt;
         }
@@ -1120,12 +1128,14 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
             options.converting(relative->relative);
         if (!convertToWork(probe, hash, path, options, error))
             return std::nullopt;
+        if (options.conversionEnded)
+            options.conversionEnded();
     }
     const ArtworkIntent artwork{cover.isEmpty() ? ArtworkIntent::Remove : ArtworkIntent::Replace,
                                 cover};
     if (!writeAndVerify(path, tags, artwork, m_media, error, process))
         return std::nullopt;
-    if (isCancelled(options) || sha256File(source) != hash) {
+    if (isCancelled(options) || sha256FileProgress(source, byteProgress(source)) != hash) {
         fail(error, u"Staging cancelled or source changed"_s);
         return std::nullopt;
     }
@@ -1140,7 +1150,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         relative->finish(false);
         if (!refreshPublishConflict(names, relative->relative, failure))
             return std::nullopt;
-        if (sha256File(source) != hash) {
+        if (sha256FileProgress(source, byteProgress(source)) != hash) {
             fail(error, u"Source changed since the library scan; rescan before staging"_s);
             return std::nullopt;
         }

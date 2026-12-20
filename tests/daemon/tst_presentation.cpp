@@ -313,12 +313,13 @@ private slots:
         QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Refresh), true),
                  u"Checking staging files"_s);
         QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Backup)),
-                 u"Reading iPod files -- do not unplug"_s);
+                 u"Listing backup files"_s);
         const auto copy =
             backupJobProgress({u"copy"_s, 120, 341, 4200000000ULL, 14600000000ULL, {}});
         const auto status = formatBackgroundProgress(copy);
-        QCOMPARE(status, u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
-        QCOMPARE(formatBackgroundProgress(copy, true), u"Backing up iPod (4.2 GB of 14.6 GB)"_s);
+        QCOMPARE(status, u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QCOMPARE(formatBackgroundProgress(copy, true),
+                 u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB)"_s);
         QCOMPARE(deviceStatus(u"first-connect"_s, 120, 341, false, status), status);
         QCOMPARE(formatBackgroundProgress(backupJobProgress({u"verify"_s, 120, 341})),
                  u"Verifying backup (120 of 341)..."_s);

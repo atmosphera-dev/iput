@@ -53,6 +53,7 @@ struct MediaCopyJournal {
     std::function<QString(const QString &)> rejectedPartial;
     // Returns errno on failure; empty selects the production no-replace publisher.
     std::function<int(const QString &, const QString &)> publish;
+    std::function<void(quint64)> copiedBytes;
 };
 
 class DeviceDatabase {

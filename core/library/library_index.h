@@ -79,8 +79,11 @@ bool unsupportedLibraryAudioSuffix(const QString &suffix);
 QString libraryScanIssueReason(QStringView key);
 
 struct LibraryScanProgress {
+    enum class Activity { Read, List, Write };
     uint itemsDone = 0, itemsTotal = 0;
     QString currentItem;
+    quint64 bytesDone = 0, bytesTotal = 0;
+    Activity activity = Activity::Read;
 };
 // False stops the scan before publishing a partial index.
 using LibraryScanReport = std::function<bool(const LibraryScanProgress &)>;
