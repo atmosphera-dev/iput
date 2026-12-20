@@ -27,6 +27,8 @@ private slots:
     void keepsFilesUntilSyncFinishes();
     void rejectsExcessQueuedJobsWithBusy();
     void suppressesDuplicateOpenAfterRestart();
+    void activityFencesIdleExit_data();
+    void activityFencesIdleExit();
     void ejectRejectedDuringSync();
     void syncAndEjectSharesSyncAdmission();
     void syncAndEjectEjectsOnlyAfterSuccessfulSync();
@@ -557,6 +559,48 @@ void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
             QVERIFY(device.m_busy);
         }
     }
+}
+
+void DeviceQueueTest::activityFencesIdleExit_data() {
+    QTest::addColumn<bool>("plug");
+    QTest::newRow("request") << false;
+    QTest::newRow("plug") << true;
+}
+
+void DeviceQueueTest::activityFencesIdleExit() {
+    QFETCH(bool, plug);
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto bus = QDBusConnection::sessionBus();
+    Service service(paths, bus);
+    QVERIFY(service.exportObject());
+    std::function<void()> continueExit;
+    int exits = 0;
+    service.m_exitDaemon = [&] { ++exits; };
+    service.m_exitFence = [&](auto done) { continueExit = std::move(done); };
+    service.m_graceElapsed = service.m_confirmed = true;
+    service.beginIdleExit();
+    QVERIFY(continueExit);
+
+    if (plug) {
+        Disk disk;
+        disk.guid = u"000A27000000F00D"_s;
+        disk.sequence = 8;
+        emit service.m_watcher.inventory({disk});
+        QCOMPARE(service.m_attached, 1);
+    } else {
+        const auto name = u"idle-exit-client"_s;
+        const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+        const auto disconnect = qScopeGuard([name] { QDBusConnection::disconnectFromBus(name); });
+        auto message = QDBusMessage::createMethodCall(bus.baseService(), dbus::Root, dbus::Service,
+                                                      u"GetSettings"_s);
+        QDBusPendingCallWatcher reply(client.asyncCall(message));
+        QTRY_VERIFY(reply.isFinished());
+        QVERIFY2(!reply.isError(), qPrintable(reply.error().message()));
+    }
+    continueExit();
+    QCOMPARE(exits, 0);
+    QVERIFY(!service.m_exitPending);
 }
 
 class PlugApp final : public QDBusVirtualObject {
