@@ -17,3 +17,13 @@ if(status STREQUAL "0" OR NOT error MATCHES "org[.]freedesktop[.]DBus[.]Error[.]
     message(FATAL_ERROR "Expected ServiceUnknown for ${service}, got (${status}):\n${reply}${error}")
 endif()
 message(STATUS "${service}: ${error}")
+
+execute_process(COMMAND dbus-send --system --print-reply --dest=org.freedesktop.DBus
+    /org/freedesktop/DBus org.freedesktop.DBus.ListNames
+    RESULT_VARIABLE status OUTPUT_VARIABLE names ERROR_VARIABLE error)
+if(NOT status STREQUAL "0" OR names MATCHES "org[.]freedesktop[.]UDisks2")
+    message(FATAL_ERROR "Expected a private system bus: ${status}\n${names}${error}")
+endif()
+if("$ENV{DBUS_SESSION_BUS_ADDRESS}" STREQUAL "$ENV{DBUS_SYSTEM_BUS_ADDRESS}")
+    message(FATAL_ERROR "The private system and session buses must be distinct")
+endif()

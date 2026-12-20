@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+build_dir=$1
+shift
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$script_dir/test-bus-daemon"
+
+cleanup() {
+    if [[ -n $system_pid ]]; then
+        kill "$system_pid" 2>/dev/null || :
+        wait "$system_pid" 2>/dev/null || :
+    fi
+    if [[ $socket_dir != "$work" && -n $socket_dir ]]; then
+        rm -rf -- "$socket_dir"
+    fi
+    rm -rf -- "$work"
+}
+
+create_socket_dir() {
+    local fallback
+    if ! socket_path_too_long "$work"; then
+        socket_dir=$work
+        return
+    fi
+    # Keep the original short-path fallback for deep packaging builds, but
+    # prefer the build root over the system default when it fits.
+    fallback=$build_dir
+    if socket_path_too_long "$fallback/iput-b.XXXXXXXX"; then
+        fallback=$(default_bus_base)
+    fi
+    if socket_path_too_long "$fallback/iput-b.XXXXXXXX"; then
+        printf 'No short D-Bus test socket directory under %q\n' "$fallback" >&2
+        return 1
+    fi
+    socket_dir=$(mktemp -d -- "$fallback/iput-b.XXXXXXXX")
+}
+
+start_system_bus() {
+    local address
+    address=$(socket_address "$socket_dir")
+    coproc dbus-daemon --nofork --nopidfile --print-address=1 \
+        --config-file="$script_dir/test-system-bus.conf" --address="$address"
+    system_pid=${COPROC_PID:-}
+    if [[ ! -v COPROC[0] ]] || ! IFS= read -r -t 10 -u "${COPROC[0]}" DBUS_SYSTEM_BUS_ADDRESS; then
+        printf 'Could not start the private D-Bus system bus\n' >&2
+        return 1
+    fi
+    export DBUS_SYSTEM_BUS_ADDRESS
+}
+
+base=$(cd -- "${TMPDIR:-$build_dir}" && pwd -P)
+work=$(mktemp -d -- "$base/iput-test.XXXXXXXX")
+socket_dir= system_pid=
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+export HOME=$work/home XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/data
+export XDG_CACHE_HOME=$work/cache XDG_STATE_HOME=$work/state XDG_RUNTIME_DIR=$work/runtime
+# Keep system data such as the MIME database available, without inheriting
+# user overrides of the system search paths.
+unset XDG_CONFIG_DIRS XDG_DATA_DIRS
+export TMPDIR=$work/tmp
+mkdir -m 700 -- "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" \
+    "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
+create_socket_dir
+export IPUT_TEST_BUS_SOCKET_DIR=$socket_dir
+start_system_bus
+"$@"

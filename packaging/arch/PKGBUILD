@@ -32,7 +32,7 @@ build() {
 
 check() {
     cd "$srcdir"
-    ctest --test-dir build --output-on-failure
+    ctest --test-dir build --output-on-failure -LE real-device
 }
 
 package() {

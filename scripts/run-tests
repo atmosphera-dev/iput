@@ -14,7 +14,7 @@ if [[ ! -f "$BUILD_DIR/CTestTestfile.cmake" ]]; then
     exit 2
 fi
 
-args=(--test-dir "$BUILD_DIR" --output-on-failure --no-tests=error)
+args=(--test-dir "$BUILD_DIR" --output-on-failure -LE real-device --no-tests=error)
 if [[ $# -eq 1 ]]; then
     args+=(-R "$1")
 fi

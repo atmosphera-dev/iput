@@ -403,12 +403,14 @@ void DeviceQueueTest::sessionProbeHold() {
 
     QSemaphore release;
     std::atomic_bool entered = false, completed = false;
+    QString probedGuid;
     Service service(paths, bus);
     QVERIFY(client.registerService(appName));
     QTRY_VERIFY(service.m_appOpen);
     QPointer<DeviceObject> device = service.addDevice(guid);
     QVERIFY(device);
-    device->m_callbacks.probeSession = [&](const Disk &, const Attachment &, bool) {
+    device->m_callbacks.probeSession = [&](const Disk &request, const Attachment &, bool) {
+        probedGuid = request.guid;
         entered.store(true);
         release.tryAcquire(1, 10000); // Unblock a broken retirement on the test's failure path.
         completed.store(true);
@@ -421,6 +423,7 @@ void DeviceQueueTest::sessionProbeHold() {
     disk.sequence = 1;
     service.updateInventory({disk});
     QTRY_VERIFY(entered.load());
+    QCOMPARE(probedGuid, guid);
     QCOMPARE(service.m_pendingCalls, 1);
     const auto live = device->m_live;
 
