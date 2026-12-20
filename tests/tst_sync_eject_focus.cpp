@@ -49,22 +49,58 @@ QQuickItem *button(QQuickItem *item, const QString &label, bool enabledOnly = fa
     }
     return nullptr;
 }
+
+struct DeviceViewFixture {
+    DeviceViewFixture() {
+        engine.addImportPath(IPUT_QML_BUILD);
+        engine.addUrlInterceptor(&files);
+        window.resize(1000, 680);
+    }
+
+    IPut::Client::ServiceConnection connection{QDBusConnection::sessionBus()};
+    AppSession session{connection};
+    DeviceHandle device{session, u"/org/iput/IPut1/devices/000A270021000001"_s, 1};
+    PreviewPlayer player;
+    BrowserModel folders;
+    AppFiles files;
+    QQmlEngine engine;
+    QQuickWindow window;
+    std::unique_ptr<QObject> view;
+    QQuickItem *page = nullptr;
+
+    void show() {
+        QQmlComponent component(&engine, u"IPut.App"_s, u"DeviceView"_s);
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        view.reset(
+            component.createWithInitialProperties({{u"device"_s, QVariant::fromValue(&device)},
+                                                   {u"preview"_s, QVariant::fromValue(&player)},
+                                                   {u"folders"_s, QVariant::fromValue(&folders)}}));
+        page = qobject_cast<QQuickItem *>(view.get());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        page->setParentItem(window.contentItem());
+        page->setSize(window.size());
+        window.show();
+        window.requestActivate();
+        QTRY_VERIFY(window.isActive());
+    }
+};
 } // namespace
 
 class SyncEjectFocusTest : public QObject {
     Q_OBJECT
 private slots:
-    void switchesInteractionAndHandsOffFocus() {
+    void initTestCase() {
         qmlRegisterTypesAndRevisions<
             AccentBridge, AppSession, BrowserModel, BrowserActions, BrowserRow, ChooserBridge,
             ChooserControl, ChoiceCatalog, ColorSelection, DeviceArtwork, DeviceHandle, EditDraft,
             SaveDraft, PreviewPlayer, SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
-        IPut::Client::ServiceConnection connection(QDBusConnection::sessionBus());
-        AppSession session(connection);
-        DeviceHandle device(session, u"/org/iput/IPut1/devices/000A270021000001"_s, 1);
-        PreviewPlayer player;
-        BrowserModel folders;
+    }
+
+    void switchesInteractionAndHandsOffFocus() {
+        DeviceViewFixture fixture;
+        auto &device = fixture.device;
+        auto &window = fixture.window;
         const auto update = [&](bool linked, bool canSync = true, bool canEject = true,
                                 bool syncing = false, bool canStop = false) {
             device.update({{u"Guid"_s, u"000A270021000001"_s},
@@ -77,25 +113,9 @@ private slots:
         };
         update(false);
 
-        AppFiles files;
-        QQmlEngine engine;
-        engine.addImportPath(IPUT_QML_BUILD);
-        engine.addUrlInterceptor(&files);
-        QQuickWindow window;
-        window.resize(1000, 680);
-        QQmlComponent component(&engine, u"IPut.App"_s, u"DeviceView"_s);
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        std::unique_ptr<QObject> view(
-            component.createWithInitialProperties({{u"device"_s, QVariant::fromValue(&device)},
-                                                   {u"preview"_s, QVariant::fromValue(&player)},
-                                                   {u"folders"_s, QVariant::fromValue(&folders)}}));
-        auto *page = qobject_cast<QQuickItem *>(view.get());
-        QVERIFY2(page, qPrintable(component.errorString()));
-        page->setParentItem(window.contentItem());
-        page->setSize(window.size());
-        window.show();
-        window.requestActivate();
-        QTRY_VERIFY(window.isActive());
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *page = fixture.page;
 
         auto *sync = button(page, u"Sync"_s);
         auto *eject = button(page, u"Eject"_s);
@@ -158,6 +178,75 @@ private slots:
         QVERIFY(!bracket->isVisible());
         update(true);
         QTRY_VERIFY(bracket->isVisible() && combined->isVisible() && !stopWide->isVisible());
+    }
+
+    void keepsHeaderTitleAndProgressAdjacent() {
+        constexpr int normalWidth = 1400;
+        constexpr int narrowWidth = 1024;
+        const auto shortName = u"Orange iPod"_s;
+        const auto longName = u"Orange iPod with a deliberately long device name"_s;
+        DeviceViewFixture fixture;
+        const auto resize = [&](int width) {
+            fixture.window.resize(width, 680);
+            fixture.page->setSize(fixture.window.size());
+        };
+        const auto update = [&](const QString &name, bool running) {
+            fixture.device.update({{u"Guid"_s, u"000A270021000001"_s},
+                                   {u"Name"_s, name},
+                                   {u"State"_s, running ? u"syncing"_s : u"ready"_s},
+                                   {u"CanSync"_s, !running},
+                                   {u"CanStopSync"_s, running}},
+                                  running ? QVariantMap{{u"Kind"_s, u"sync"_s},
+                                                        {u"State"_s, u"running"_s},
+                                                        {u"Progress"_s, 0.5}}
+                                          : QVariantMap{});
+        };
+        update(shortName, false);
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        const auto *title = fixture.page->findChild<QQuickItem *>(u"deviceHeaderTitle"_s);
+        const auto *progress = fixture.page->findChild<QQuickItem *>(u"deviceHeaderProgress"_s);
+        QVERIFY(title && progress);
+        const auto truncated = [&] { return title->property("truncated").toBool(); };
+        const auto textFits = [&] {
+            return title->width() >= title->implicitWidth() && !truncated();
+        };
+        const auto *sync = button(fixture.page, u"Sync"_s);
+        QVERIFY(sync);
+        const auto slot = [](const QQuickItem *item) {
+            return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        };
+        const auto gap = [&] { return slot(progress).left() - slot(title).right(); };
+        const auto checkRunningGeometry = [&] {
+            QTRY_VERIFY(progress->isVisible());
+            QTRY_COMPARE(progress->width(), 160.0);
+            QTRY_COMPARE(gap(), title->parentItem()->property("spacing").toReal());
+            QVERIFY(qAbs(slot(title).center().y() - slot(progress).center().y()) <= 0.5);
+            QVERIFY(title->mapRectToScene(title->boundingRect()).right() <= slot(progress).left());
+            QVERIFY(slot(progress).right() <= slot(sync).left());
+        };
+
+        for (const int width : {normalWidth, narrowWidth}) {
+            resize(width);
+            update(shortName, false);
+            QTRY_VERIFY(!progress->isVisible());
+            QCOMPARE(title->property("text").toString(), shortName);
+            QTRY_VERIFY(textFits());
+            update(shortName, true);
+            QTRY_VERIFY(progress->isVisible());
+            QTRY_VERIFY(textFits());
+            checkRunningGeometry();
+            QVERIFY(!QTest::currentTestFailed());
+        }
+
+        update(longName, true);
+        QCOMPARE(title->property("text").toString(), longName);
+        QTRY_VERIFY(truncated());
+        checkRunningGeometry();
+        QVERIFY(!QTest::currentTestFailed());
+        resize(normalWidth);
+        QTRY_VERIFY(textFits());
+        checkRunningGeometry();
     }
 };
 

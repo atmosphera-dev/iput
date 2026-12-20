@@ -54,9 +54,12 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.gap
                         Text {
+                            objectName: "deviceHeaderTitle"
+                            readonly property real naturalWidth: Math.ceil(implicitWidth)
                             Layout.fillWidth: true
                             Layout.minimumWidth: Theme.zero
-                            Layout.maximumWidth: implicitWidth
+                            Layout.preferredWidth: naturalWidth
+                            Layout.maximumWidth: naturalWidth
                             Layout.alignment: Qt.AlignVCenter
                             text: screen.onboarding ? screen.device.suggestedName : screen.device?.name ?? "On this iPod"
                             textFormat: Text.PlainText
@@ -68,6 +71,7 @@ ColumnLayout {
                             font.bold: true
                         }
                         ProgressLine {
+                            objectName: "deviceHeaderProgress"
                             Layout.preferredWidth: Theme.statusProgressWidth
                             fraction: screen.device?.syncProgress ?? -1
                         }
