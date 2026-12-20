@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -20,6 +21,7 @@ class AppIconTest : public QObject {
 
 private slots:
     void resourcePath();
+    void packagedResources();
     void launcherPath();
     void variantName();
     void desktopEntry();
@@ -43,7 +45,22 @@ void AppIconTest::resourcePath() {
     QCOMPARE(iconResourcePath(u"drawing"_s, Qt::ColorScheme::Dark, 512),
              u":/iput/icons/drawing-dark/512.png"_s);
     QVERIFY(iconResourcePath(u"../invalid"_s, Qt::ColorScheme::Dark, 64).isEmpty());
-    QVERIFY(iconResourcePath(u"plastic"_s, Qt::ColorScheme::Light, 1024).isEmpty());
+    QVERIFY(iconResourcePath(u"plastic"_s, Qt::ColorScheme::Light, 96).isEmpty());
+}
+
+void AppIconTest::packagedResources() {
+    constexpr std::array sizes{16, 24, 32, 48, 64, 128, 256, 512, 1024};
+    QCOMPARE(iconSizes, sizes);
+    for (const auto &style : {u"plastic"_s, u"neon"_s, u"drawing"_s}) {
+        for (const auto scheme : {Qt::ColorScheme::Light, Qt::ColorScheme::Dark}) {
+            for (const auto size : sizes) {
+                const auto path = iconResourcePath(style, scheme, size);
+                const QImage image(path);
+                QVERIFY2(!image.isNull(), qPrintable(path));
+                QCOMPARE(image.size(), QSize(size, size));
+            }
+        }
+    }
 }
 
 void AppIconTest::launcherPath() {

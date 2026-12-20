@@ -64,6 +64,9 @@ Shared accent and contrast math lives in `colors/`.
 
 The desktop application ID is `io.github.alexindigo.IPut`. The daemon's D-Bus
 API remains `org.iput.IPut1`.
+Full packages take the launcher and the hicolor icons from CMake's install tree.
+The neutral icon is Plastic Light; at runtime Plastic is the default style and
+the icon follows the desktop color scheme.
 
 In the Arch project VM, install `base-devel` first. Then run this as your
 regular user from the repository root in the VM's disk-backed workspace:

@@ -8,9 +8,9 @@
 
 namespace iput::app {
 
-inline constexpr std::array iconSizes{16, 32, 48, 64, 128, 256, 512};
+inline constexpr std::array iconSizes{16, 24, 32, 48, 64, 128, 256, 512, 1024};
 QString iconResourcePath(const QString &style, Qt::ColorScheme scheme, int size);
-QString launcherIconPath(const QString &dataHome, const QString &appId, int size);
+QString launcherIconPath(const QString &dataHome, const QString &iconName, int size);
 QString variantIconName(const QString &appId, const QString &style, Qt::ColorScheme scheme);
 QString userDesktopEntryPath(const QString &dataHome, const QString &appId);
 QByteArray renderDesktopEntry(const QString &appId, const QString &iconName);

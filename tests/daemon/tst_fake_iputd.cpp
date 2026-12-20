@@ -476,7 +476,7 @@ private slots:
         QVERIFY(find(videos(), dirtyTitle).isEmpty());
         QCOMPARE(device->property("PendingUpdates").toUInt(), 1u);
 
-        const auto cover = QFINDTESTDATA("../../data/icons/plastic-light/64.png");
+        const auto cover = QFINDTESTDATA("../../app/icons/plastic-light/64.png");
         QVERIFY(!cover.isEmpty());
         const auto artist = u"Canonical Artist"_s;
         const auto oldArtist = cleaned.value(u"artist"_s).toString();

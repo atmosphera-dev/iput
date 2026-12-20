@@ -37,6 +37,7 @@ check() {
 
 package() {
     cd "$srcdir"
+    # The same CMake install tree supplies the desktop entry and all icon variants.
     DESTDIR="$pkgdir" cmake --install build
     # CMake owns the license install rule for both direct and packaged builds.
     test -f "$pkgdir/usr/share/licenses/iput/LICENSE"

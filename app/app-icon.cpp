@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStyleHints>
@@ -60,6 +61,9 @@ void touchHicolor(const QString &dataHome) {
                                      std::filesystem::file_time_type::clock::now(), error);
     if (error)
         qWarning().noquote() << "Could not update the hicolor directory timestamp:" << path;
+    const auto cacheUpdater = QStandardPaths::findExecutable(u"gtk-update-icon-cache"_s);
+    if (!cacheUpdater.isEmpty())
+        QProcess::startDetached(cacheUpdater, {u"-f"_s, u"-t"_s, path});
 }
 
 void broadcastIconChanged(const QString &name) {
@@ -77,8 +81,8 @@ QString iconResourcePath(const QString &style, Qt::ColorScheme scheme, int size)
     return u":/iput/icons/%1/%2.png"_s.arg(set).arg(size);
 }
 
-QString launcherIconPath(const QString &dataHome, const QString &appId, int size) {
-    return u"%1/icons/hicolor/%2x%2/apps/%3.png"_s.arg(dataHome, QString::number(size), appId);
+QString launcherIconPath(const QString &dataHome, const QString &iconName, int size) {
+    return u"%1/icons/hicolor/%2x%2/apps/%3.png"_s.arg(dataHome, QString::number(size), iconName);
 }
 
 QString variantIconName(const QString &appId, const QString &style, Qt::ColorScheme scheme) {
@@ -223,27 +227,36 @@ void AppIcon::updateIcons() {
     const auto appId = QString::fromLatin1(iput::dbus::App);
     const auto dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     const auto iconName = variantIconName(appId, m_style, scheme);
-    bool changed = false;
-    if (!dataHome.isEmpty()) {
-        const auto result = updateUserDesktopEntry(dataHome, appId, iconName);
-        if (result == IconFileUpdate::Failed)
-            qWarning().noquote() << "Could not update the desktop entry:"
-                                 << userDesktopEntryPath(dataHome, appId);
-        changed = result == IconFileUpdate::Updated;
-    }
+    auto systemDataDirs = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    systemDataDirs.removeAll(dataHome);
+    bool iconsChanged = false;
     QIcon windowIcon;
     for (const auto size : iconSizes) {
         const auto path = iconResourcePath(m_style, scheme, size);
         windowIcon.addFile(path, QSize(size, size));
-        if (!dataHome.isEmpty()) {
-            const auto result = updateLauncherIcon(path, launcherIconPath(dataHome, appId, size));
-            if (result == IconFileUpdate::Failed)
-                qWarning().noquote() << "Could not update the launcher icon:" << path;
-            changed |= result == IconFileUpdate::Updated;
-        }
+        if (dataHome.isEmpty() || std::ranges::any_of(systemDataDirs, [&](const auto &dir) {
+                const QFileInfo installed(launcherIconPath(dir, iconName, size));
+                return installed.isFile() && installed.isReadable();
+            }))
+            continue;
+        const auto destination = launcherIconPath(dataHome, iconName, size);
+        const auto result = updateLauncherIcon(path, destination);
+        if (result == IconFileUpdate::Failed)
+            qWarning().noquote() << "Could not update the launcher icon:" << destination;
+        iconsChanged |= result == IconFileUpdate::Updated;
     }
-    if (changed) {
+    if (iconsChanged)
         touchHicolor(dataHome);
+    bool desktopChanged = false;
+    if (!dataHome.isEmpty()) {
+        // Make local fallback icons available before publishing their name.
+        const auto result = updateUserDesktopEntry(dataHome, appId, iconName);
+        if (result == IconFileUpdate::Failed)
+            qWarning().noquote() << "Could not update the desktop entry:"
+                                 << userDesktopEntryPath(dataHome, appId);
+        desktopChanged = result == IconFileUpdate::Updated;
+    }
+    if (iconsChanged || desktopChanged) {
         broadcastIconChanged(appId);
         broadcastIconChanged(iconName);
     }

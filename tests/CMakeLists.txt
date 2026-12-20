@@ -80,6 +80,8 @@ if(IPUT_BUILD_APP)
     target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app" "${PROJECT_BINARY_DIR}/app")
     target_compile_definitions(tst_app_icon PRIVATE IPUT_TEST_DESKTOP_ENTRY="${PROJECT_BINARY_DIR}/app/${IPUT_APP_ID}.desktop")
     target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::Test)
+    qt_add_resources(tst_app_icon app-icons PREFIX /iput/icons BASE "${PROJECT_SOURCE_DIR}/app/icons"
+        FILES ${IPUT_APP_ICON_FILES})
     iput_add_isolated_test(NAME iput-app-icon COMMAND $<TARGET_FILE:tst_app_icon>)
 
     add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/video-surface.cpp)
