@@ -151,7 +151,8 @@ void LibraryUpgradeTest::removedRootIssuesStayOutOfLibraryProblems() {
     const auto addIssue = [&](const QString &folder, const QString &path) {
         const SqliteStore db(paths.library());
         auto stmt =
-            db.prepare("INSERT INTO scan_issues VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
+            db.prepare("INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
+                       "generation) VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
         return stmt && SqliteStore::bind(stmt.get(), 1, folder) &&
                SqliteStore::bind(stmt.get(), 2, path) && sqlite3_step(stmt.get()) == SQLITE_DONE;
     };
@@ -174,17 +175,17 @@ void LibraryUpgradeTest::removedRootIssuesStayOutOfLibraryProblems() {
     QVERIFY(Settings(paths.config + u"/settings.json"_s).save(settings).ok());
     auto bus = QDBusConnection::sessionBus();
     // Model an old writer that left an orphan issue after startup reconciliation.
-    Service service(
-        paths, bus, {.beginSnapshot = [&](QString *) {
-            const SqliteStore db(paths.library());
-            if (!db.exec("PRAGMA foreign_keys=OFF"))
-                return false;
-            auto stmt = db.prepare(
-                "INSERT INTO scan_issues VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
-            return stmt && SqliteStore::bind(stmt.get(), 1, old) &&
-                   SqliteStore::bind(stmt.get(), 2, staleIssue) &&
-                   sqlite3_step(stmt.get()) == SQLITE_DONE;
-        }});
+    Service service(paths, bus, {.beginSnapshot = [&](QString *) {
+                        const SqliteStore db(paths.library());
+                        if (!db.exec("PRAGMA foreign_keys=OFF"))
+                            return false;
+                        auto stmt = db.prepare(
+                            "INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
+                            "generation) VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
+                        return stmt && SqliteStore::bind(stmt.get(), 1, old) &&
+                               SqliteStore::bind(stmt.get(), 2, staleIssue) &&
+                               sqlite3_step(stmt.get()) == SQLITE_DONE;
+                    }});
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
     QVERIFY(service.start());

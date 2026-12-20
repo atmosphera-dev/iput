@@ -35,6 +35,7 @@ struct StageOptions {
     std::function<void(const QString &relativePath)> converting;
     ArtistAliases artistAliases;
     CoverNormalizer coverNormalizer = normalizeCoverArt;
+    MediaProcess::DiagnosticSink reportDiagnostic;
 };
 
 struct StagingMedia {
@@ -154,7 +155,8 @@ public:
     std::optional<QString> importDeviceTrack(const QString &sourcePath, TrackTags tags,
                                              bool sourceIsBackup, QString *error = nullptr,
                                              StagingNameAllocator *batch = nullptr,
-                                             const MediaProcess &process = {}) const;
+                                             const MediaProcess &process = {},
+                                             QString *failureKind = nullptr) const;
 
 private:
     bool storeLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,

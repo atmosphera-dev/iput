@@ -211,6 +211,11 @@ ProcessResult MediaProcess::run(ProcessRequest request) const {
     return runner ? runner->run(request) : ProcessRunner{}.run(request);
 }
 
+void MediaProcess::logFailure(const QString &item, const MediaError &error) const {
+    if (report && !error.diagnostic.isEmpty())
+        report(item, error);
+}
+
 QString mediaToolVersion(const QString &tool, const std::atomic_bool *cancel) {
     const auto cancelled = [&] { return cancel && cancel->load(); };
     if (cancelled())

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "model/item_outcome.h"
+#include "media/process_runner.h"
 #include "logic.h"
 
 #include <QStringList>
@@ -15,6 +16,8 @@ struct BatteryReading;
 
 namespace iput::daemon {
 
+core::MediaProcess::DiagnosticSink mediaDiagnostics(const QString &operation,
+                                                    const QString &itemId = {});
 Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code);
 Rows uncertainStagingRows(const QList<core::SyncProblem> &problems);
 enum class OutcomeDetailDestination { Problems, Message };

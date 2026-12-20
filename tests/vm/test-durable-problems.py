@@ -8,10 +8,12 @@ copy of the original iPod_Control, and restoration/unmount on all exits.
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+import uuid
 from contextlib import contextmanager
 from functools import partial
 
@@ -93,7 +95,8 @@ def check(daemon, label, rows, recovery):
 
 @contextmanager
 def logged_daemon(executable, log):
-    with log.open("w") as output, launch_daemon([executable], os.environ, output=output) as daemon:
+    env = dict(os.environ, QT_FORCE_STDERR_LOGGING="1")
+    with log.open("w") as output, launch_daemon([executable], env, output=output) as daemon:
         yield daemon
 
 
@@ -102,6 +105,26 @@ def checked_media_paths(music_root, *media_paths):
     resolved = tuple(path.resolve(strict=True) for path in media_paths)
     assert all(path.is_relative_to(music_root) and path.is_file() for path in resolved)
     return resolved
+
+
+def install_probe_marker(root):
+    """Fail only for the two deliberately corrupt fixture tracks, including backup copies."""
+    marker = "IPUT-STDERR-MARKER-" + str(uuid.uuid4())
+    real = shutil.which("ffprobe")
+    assert real
+    directory = root / "marker-tools"
+    directory.mkdir()
+    probe = directory / "ffprobe"
+    probe.write_text(f"""#!/bin/bash
+if cmp -s -- "${{!#}}" {shlex.quote(str(root / 'bad.mp3'))}; then
+    printf '%s\\n' {shlex.quote(marker)} >&2
+    exit 1
+fi
+exec {shlex.quote(real)} "$@"
+""")
+    probe.chmod(0o700)
+    os.environ["PATH"] = f"{directory}:{os.environ['PATH']}"
+    return marker
 
 
 def run(executable, root):
@@ -118,7 +141,8 @@ def run(executable, root):
         media = Path(path)
         artist = "Fixture Artist"
         name = f"{title} / {artist}"
-        stored = dict(id=track_id, path=path, title=title, artist=artist, reason=REASON)
+        stored = dict(id=track_id, path=path, title=title, artist=artist, reason=REASON,
+                      kind="music-unreadable")
         row = dict(code="ImportSkipped", count=1, items=[track_id], title=name,
                    path=path, reason=REASON, detail=f"{name}: {REASON}")
         return media, stored, row
@@ -133,11 +157,20 @@ def run(executable, root):
     stored, skipped = list(stored), list(skipped)
     state_path = Path(os.environ["XDG_DATA_HOME"]) / "iput/devices" / f"{GUID}.json"
     state = lambda: json.loads(state_path.read_text())
+    marker = install_probe_marker(root)
 
-    with logged_daemon(executable, root / "evidence/daemon-first.log") as daemon:
+    first_log = root / "evidence/daemon-first.log"
+    with logged_daemon(executable, first_log) as daemon:
         first_pid = daemon.pid
         p = wait_for_idle(daemon)
         check(daemon, "automatic Prepare", skipped, "retry-prepare")
+        for row in skipped:
+            assert any("Prepare " + row["items"][0] in line and marker in line
+                       for line in first_log.read_text().splitlines()), first_log.read_text()
+        assert marker not in state_path.read_text()
+        for path in job_paths(daemon):
+            assert marker not in json.dumps(properties(daemon, path, JOB_IFACE))
+        print("marker guard: Prepare rows, persisted JSON, job messages and daemon log passed", flush=True)
         staging = Path(p["StagingPath"])
         denied = staging / "Music/New unreadable.mp3"
         shutil.copyfile(root / "repair.mp3", denied)

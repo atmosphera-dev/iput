@@ -201,7 +201,7 @@ ProbeResult cachedProbe(const QString &dbPath, const QString &filePath,
     return cachedProbeForGeneration(dbPath, filePath, filePath, probeFn, u"injected reader"_s);
 }
 
-ProbeResult probeWithDefaultCache(const QString &filePath, QString *error,
+ProbeResult probeWithDefaultCache(const QString &filePath, std::optional<MediaError> *error,
                                   const MediaProcess &media) {
     const OpenMediaGeneration opened(filePath);
     return probeWithDefaultCache(filePath, opened.identity ? opened.descriptorPath() : filePath,
@@ -209,15 +209,20 @@ ProbeResult probeWithDefaultCache(const QString &filePath, QString *error,
 }
 
 ProbeResult probeWithDefaultCache(const QString &filePath, const QString &descriptorPath,
-                                  QString *error, const MediaProcess &media) {
+                                  std::optional<MediaError> *error, const MediaProcess &media) {
     if (error)
-        error->clear();
+        error->reset();
     const auto base = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
     const auto dbPath = base.isEmpty() ? QString() : QDir(base).filePath(u"iput/probe-cache.db"_s);
     return cachedProbeForGeneration(
         dbPath, filePath, descriptorPath,
         [&](const QString &path) {
-            auto result = runProbe(path, error, media);
+            std::optional<MediaError> failure;
+            auto result = probeMedia(path, failure, media);
+            if (failure)
+                media.logFailure(filePath, *failure);
+            if (error)
+                *error = std::move(failure);
             return media.cancelled() ? ProbeResult{} : result;
         },
         mediaToolVersion(u"ffprobe"_s, media.cancel));
