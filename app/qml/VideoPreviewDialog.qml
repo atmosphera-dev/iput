@@ -20,6 +20,15 @@ OverlayDialog {
     spacing: Theme.zero
     topPadding: Theme.zero
     bottomPadding: Theme.zero
+    readonly property real viewportScale: Math.max(0, Math.min(1,
+        ((parent?.width ?? 0) - 2 * Theme.headerPadding - leftPadding - rightPadding) / Theme.previewVideoWidth,
+        ((parent?.height ?? 0) - 2 * Theme.headerPadding - Theme.previewHeaderHeight
+            - Theme.previewControlsHeight) / Theme.previewVideoHeight))
+    readonly property real viewportHeight: Theme.previewVideoHeight * viewportScale
+    contentWidth: Theme.previewVideoWidth * viewportScale
+    contentHeight: viewportHeight + Theme.previewControlsHeight
+    width: contentWidth + leftPadding + rightPadding
+    height: contentHeight + Theme.previewHeaderHeight
     background: Rectangle {
         radius: Theme.buttonRadius
         color: Theme.previewBand
@@ -41,69 +50,94 @@ OverlayDialog {
         onActivated: dialog.player.togglePlayPause()
     }
 
-    header: RowLayout {
-        spacing: Theme.largeGap
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: dialog.leftPadding
-            Layout.topMargin: Theme.rowPadding
-            Layout.bottomMargin: Theme.rowPadding
-            spacing: Theme.tinyGap
-            Label {
+    header: Item {
+        implicitHeight: Theme.previewHeaderHeight
+        clip: true
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: dialog.leftPadding
+            anchors.rightMargin: dialog.rightPadding
+            spacing: Theme.largeGap
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: dialog.player.title
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                color: Theme.ink
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.previewHeadingSize
-                font.bold: true
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.mediumGap
-                Text {
-                    visible: text !== ""
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 0
+                spacing: Theme.tinyGap
+                Label {
                     Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
-                    text: dialog.player.metaLine
+                    Layout.minimumWidth: 0
+                    Layout.minimumHeight: Theme.previewTitleLane
+                    Layout.maximumHeight: Theme.previewTitleLane
+                    verticalAlignment: Text.AlignVCenter
+                    maximumLineCount: 1
+                    text: dialog.player.title
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    color: Theme.muted
+                    color: Theme.ink
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.smallSize
+                    font.pixelSize: Theme.previewHeadingSize
+                    font.bold: true
                 }
-                MetadataBadge {
-                    visible: text !== ""
-                    text: dialog.player.badgeText
-                    details: dialog.badgeDetails
+                Item {
+                    Layout.fillWidth: true
+                    Layout.minimumHeight: Theme.previewMetadataLane
+                    Layout.maximumHeight: Theme.previewMetadataLane
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: Theme.mediumGap
+                        Text {
+                            visible: text !== ""
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.maximumWidth: implicitWidth
+                            maximumLineCount: 1
+                            text: dialog.player.metaLine
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallSize
+                        }
+                        MetadataBadge {
+                            visible: text !== ""
+                            Layout.minimumWidth: 0
+                            Layout.maximumWidth: Theme.previewBadgeMaxWidth
+                            Layout.maximumHeight: Theme.previewMetadataLane
+                            maximumLineCount: 1
+                            text: dialog.player.badgeText
+                            details: dialog.badgeDetails
+                        }
+                        Item { Layout.fillWidth: true; Layout.preferredWidth: 1 }
+                    }
                 }
-                Item { Layout.fillWidth: true }
             }
-        }
-        ActionButton {
-            Layout.rightMargin: dialog.rightPadding
-            text: "Close"
-            display: AbstractButton.IconOnly
-            glyph: Theme.assets + "i-close.svg"
-            quiet: true
-            onClicked: dialog.close()
+            ActionButton {
+                Layout.minimumWidth: Theme.buttonHeight
+                Layout.maximumWidth: Theme.buttonHeight
+                Layout.minimumHeight: Theme.buttonHeight
+                Layout.maximumHeight: Theme.buttonHeight
+                text: "Close"
+                display: AbstractButton.IconOnly
+                glyph: Theme.assets + "i-close.svg"
+                quiet: true
+                onClicked: dialog.close()
+            }
         }
     }
 
-    contentItem: ColumnLayout {
+    contentItem: Column {
         focus: true
-        spacing: Theme.zero
         VideoSurface {
-            Layout.preferredWidth: Theme.previewVideoWidth
-            Layout.preferredHeight: width * Theme.previewVideoHeight / Theme.previewVideoWidth
-            Layout.fillHeight: true
-            Layout.fillWidth: true
+            width: dialog.contentWidth
+            height: dialog.viewportHeight
+            clip: true
             player: dialog.player
             Rectangle {
                 anchors.centerIn: parent
-                width: Math.min(parent.width - 2 * Theme.largeGap, message.implicitWidth + 2 * Theme.headerPadding)
-                height: message.height + 2 * Theme.gap
+                width: Math.max(0, Math.min(parent.width - 2 * Theme.largeGap,
+                    message.implicitWidth + 2 * Theme.headerPadding))
+                height: Math.min(parent.height, message.height + 2 * Theme.gap)
+                clip: true
                 visible: message.text !== ""
                 color: Theme.previewButtonSurface
                 radius: Theme.buttonRadius
@@ -122,17 +156,31 @@ OverlayDialog {
                 }
             }
         }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: Theme.rowPadding
-            Layout.bottomMargin: Theme.rowPadding
-            spacing: Theme.largeGap
-            PreviewControls { Layout.fillWidth: true; player: dialog.player }
-            ActionButton {
-                visible: dialog.actionText !== ""
-                text: dialog.actionText
-                glyph: dialog.actionGlyph
-                onClicked: dialog.contextRequested()
+        Item {
+            width: dialog.contentWidth
+            height: Theme.previewControlsHeight
+            clip: true
+            RowLayout {
+                anchors.fill: parent
+                spacing: Theme.gap
+                PreviewControls {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    player: dialog.player
+                }
+                Item {
+                    Layout.minimumWidth: Theme.previewActionWidth
+                    Layout.maximumWidth: Theme.previewActionWidth
+                    Layout.minimumHeight: Theme.buttonHeight
+                    Layout.maximumHeight: Theme.buttonHeight
+                    ActionButton {
+                        anchors.fill: parent
+                        visible: dialog.actionText !== ""
+                        text: dialog.actionText
+                        glyph: dialog.actionGlyph
+                        onClicked: dialog.contextRequested()
+                    }
+                }
             }
         }
     }

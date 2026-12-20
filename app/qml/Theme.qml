@@ -162,6 +162,14 @@ QtObject {
     readonly property int previewButtonSize: 30
     readonly property int previewThumbSize: 12
     readonly property int previewHeadingSize: 18
+    readonly property int previewTitleLane: 23
+    readonly property int previewMetadataLane: rowSubtitleHeight + 2 * hairGap
+    readonly property int previewHeaderHeight: 2 * rowPadding + previewTitleLane + tinyGap + previewMetadataLane
+    readonly property int previewControlsHeight: buttonHeight + 2 * rowPadding
+    readonly property int previewTimeWidth: 50
+    readonly property int previewAutoplayWidth: 132
+    readonly property int previewActionWidth: 152
+    readonly property int previewBadgeMaxWidth: 160
     readonly property int previewMetaWidth: 245
     readonly property color previewButtonSurface: "#D909101B"
     readonly property color previewButtonInk: "#FFFFFF"

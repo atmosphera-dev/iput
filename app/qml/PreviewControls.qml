@@ -7,9 +7,13 @@ import IPut.App
 RowLayout {
     id: controls
     required property PreviewPlayer player
-    spacing: Theme.largeGap
+    spacing: Theme.gap
 
     ActionButton {
+        Layout.minimumWidth: Theme.buttonHeight
+        Layout.maximumWidth: Theme.buttonHeight
+        Layout.minimumHeight: Theme.buttonHeight
+        Layout.maximumHeight: Theme.buttonHeight
         text: controls.player.playing ? "Pause" : "Play"
         display: AbstractButton.IconOnly
         glyph: Theme.assets + (controls.player.playing ? "i-player-pause.svg" : "i-player-play.svg")
@@ -17,17 +21,25 @@ RowLayout {
         quiet: true
         onClicked: controls.player.togglePlayPause()
     }
-    Text {
-        text: scrub.pressed ? controls.player.scrubTime(scrub.value) : controls.player.positionText
+    component TimeLabel: Text {
+        Layout.minimumWidth: Theme.previewTimeWidth
+        Layout.maximumWidth: Theme.previewTimeWidth
+        horizontalAlignment: Text.AlignRight
+        textFormat: Text.PlainText
+        maximumLineCount: 1
+        elide: Text.ElideRight
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.smallSize
+    }
+    TimeLabel {
+        text: scrub.pressed ? controls.player.scrubTime(scrub.value) : controls.player.positionText
     }
     SeekSlider {
         id: scrub
         surface: Theme.previewBand
         Layout.fillWidth: true
-        Layout.minimumWidth: Theme.measureWidth
+        Layout.minimumWidth: 0
         from: Theme.zero
         to: Math.max(1, controls.player.durationMs)
         stepSize: 1000
@@ -43,13 +55,14 @@ RowLayout {
             restoreMode: Binding.RestoreNone
         }
     }
-    Text {
+    TimeLabel {
         text: controls.player.durationText
-        color: Theme.muted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.smallSize
     }
     ActionButton {
+        Layout.minimumWidth: Theme.buttonHeight
+        Layout.maximumWidth: Theme.buttonHeight
+        Layout.minimumHeight: Theme.buttonHeight
+        Layout.maximumHeight: Theme.buttonHeight
         readonly property bool silent: controls.player.silent
         text: silent ? "Unmute" : "Mute"
         enabled: controls.player.audioAvailable
@@ -62,7 +75,8 @@ RowLayout {
         onClicked: controls.player.toggleMuted()
     }
     SeekSlider {
-        Layout.preferredWidth: Theme.previewVolumeWidth
+        Layout.minimumWidth: Theme.previewVolumeWidth
+        Layout.maximumWidth: Theme.previewVolumeWidth
         surface: Theme.previewBand
         from: 0
         to: 1
@@ -74,6 +88,10 @@ RowLayout {
         onMoved: controls.player.volume = value
     }
     AppSwitch {
+        Layout.minimumWidth: Theme.previewAutoplayWidth
+        Layout.maximumWidth: Theme.previewAutoplayWidth
+        Layout.minimumHeight: Theme.buttonHeight
+        Layout.maximumHeight: Theme.buttonHeight
         text: "Autoplay"
         checked: controls.player.autoplay
         onToggled: controls.player.autoplay = checked
