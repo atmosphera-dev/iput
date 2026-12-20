@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Deliberate app races that the TSan lane must still report under tsan.supp.
+// Deliberate app races that the TSan lane must still report under tsan.supp,
+// plus an SDL audio run whose internal thread must stay report-free.
+#include <QCoreApplication>
 #include <QHash>
+#include <QMetaObject>
 #include <QString>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <thread>
 #include <vector>
 
 extern "C" {
+#include <SDL.h>
 #include <libavutil/frame.h>
 #include <libswscale/swscale.h>
 }
@@ -86,6 +91,59 @@ void raceSwsScale() {
         return;
 }
 
+void raceQtQueued(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    volatile int shared = 0;
+    std::atomic<bool> stop{false};
+    std::atomic<int> sink{0};
+    std::thread writer([&] {
+        while (!stop.load(std::memory_order_acquire))
+            shared = shared + 1;
+    });
+    QMetaObject::invokeMethod(
+        &app,
+        [&] {
+            for (int i = 0; i < 20000; ++i)
+                sink.fetch_add(shared, std::memory_order_relaxed);
+            stop.store(true, std::memory_order_release);
+        },
+        Qt::QueuedConnection);
+    QCoreApplication::processEvents();
+    writer.join();
+    if (sink.load() == 123456789)
+        return;
+}
+
+bool sdlAudio() {
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
+        return false;
+    std::atomic<int> callbacks{0};
+    SDL_AudioSpec wanted{};
+    wanted.freq = 48000;
+    wanted.format = AUDIO_F32SYS;
+    wanted.channels = 2;
+    wanted.samples = 512;
+    wanted.callback = [](void *userdata, uint8_t *, int) {
+        static_cast<std::atomic<int> *>(userdata)->fetch_add(1, std::memory_order_relaxed);
+    };
+    wanted.userdata = &callbacks;
+    SDL_AudioSpec obtained{};
+    const SDL_AudioDeviceID device =
+        SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
+    if (!device) {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        return false;
+    }
+    SDL_PauseAudioDevice(device, 0);
+    for (int i = 0; i < 2000 && callbacks.load() == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    SDL_PauseAudioDevice(device, 1);
+    SDL_CloseAudioDevice(device);
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    return callbacks.load() > 0;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -96,6 +154,10 @@ int main(int argc, char **argv) {
         raceQHash();
     else if (mode == "sws_scale")
         raceSwsScale();
+    else if (mode == "qt_queued")
+        raceQtQueued(argc, argv);
+    else if (mode == "sdl")
+        return sdlAudio() ? 0 : 2;
     else
         return 2;
     return 0;

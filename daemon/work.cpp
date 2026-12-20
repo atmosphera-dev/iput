@@ -29,6 +29,7 @@
 #include <QStorageInfo>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <utility>
 #include <fcntl.h>
@@ -1183,6 +1184,54 @@ std::optional<EditFields> parseEditFields(const QVariantMap &fields) {
     return result;
 }
 
+namespace {
+
+// Qt's queued invokeMethod hands the closure to the target thread through an
+// uninstrumented event queue. Publish the captured state with an atomic
+// release/acquire token so TSan connects the posting thread's writes with the
+// receiving thread's reads without suppressing races in application code.
+template <typename T> struct Handoff {
+    explicit Handoff(T input) : value(std::move(input)) {
+        ready.store(1, std::memory_order_release);
+    }
+    Handoff(const Handoff &other) : value(other.value) {
+        ready.store(1, std::memory_order_release);
+    }
+    Handoff(Handoff &&other) noexcept : value(std::move(other.value)) {
+        ready.store(1, std::memory_order_release);
+    }
+    Handoff &operator=(const Handoff &) = delete;
+    Handoff &operator=(Handoff &&) = delete;
+
+    T &acquire() {
+        (void)ready.load(std::memory_order_acquire);
+        return value;
+    }
+
+    T value;
+    std::atomic<int> ready{0};
+};
+
+struct SubmitMessage {
+    QObject *context;
+    Work work;
+    Done done;
+    std::shared_ptr<std::atomic_bool> cancel;
+    Report report;
+};
+
+struct ProgressMessage {
+    Report report;
+    Progress progress;
+};
+
+struct DoneMessage {
+    Done done;
+    WorkResult result;
+};
+
+} // namespace
+
 Worker::Worker() : m_runner(new QObject) {
     m_runner->moveToThread(&m_thread);
     QObject::connect(&m_thread, &QThread::finished, m_runner, &QObject::deleteLater);
@@ -1197,26 +1246,54 @@ Worker::~Worker() {
 bool Worker::invoke(const std::function<bool()> &work) {
     if (QThread::currentThread() == &m_thread)
         return work();
-    bool result = false;
-    return QMetaObject::invokeMethod(
-               m_runner, [&] { result = work(); }, Qt::BlockingQueuedConnection) &&
-           result;
+    struct Invocation {
+        const std::function<bool()> *work;
+        bool result = false;
+        std::atomic<int> finished{0};
+    };
+    Invocation invocation{&work};
+    const bool posted = QMetaObject::invokeMethod(
+        m_runner,
+        [payload = Handoff<Invocation *>{&invocation}]() mutable {
+            Invocation *call = payload.acquire();
+            call->result = (*call->work)();
+            call->finished.store(1, std::memory_order_release);
+        },
+        Qt::BlockingQueuedConnection);
+    if (!posted)
+        return false;
+    (void)invocation.finished.load(std::memory_order_acquire);
+    return invocation.result;
 }
 
 void Worker::submit(QObject *context, Work work, Done done,
                     std::shared_ptr<std::atomic_bool> cancel, Report report) {
     QMetaObject::invokeMethod(
         m_runner,
-        [context, work = std::move(work), done = std::move(done), cancel = std::move(cancel),
-         report = std::move(report)] {
-            const auto postProgress = [context, report](const Progress &p) {
+        [payload = Handoff<SubmitMessage>{SubmitMessage{context, std::move(work), std::move(done),
+                                                        std::move(cancel),
+                                                        std::move(report)}}]() mutable {
+            auto &message = payload.acquire();
+            const auto postProgress = [context = message.context,
+                                       report = message.report](const Progress &p) {
                 if (report)
                     QMetaObject::invokeMethod(
-                        context, [report, p] { report(p); }, Qt::QueuedConnection);
+                        context,
+                        [progress =
+                             Handoff<ProgressMessage>{ProgressMessage{report, p}}]() mutable {
+                            auto &progressMessage = progress.acquire();
+                            progressMessage.report(progressMessage.progress);
+                        },
+                        Qt::QueuedConnection);
             };
-            auto result = work(*cancel, postProgress);
+            auto result = message.work(*message.cancel, postProgress);
             QMetaObject::invokeMethod(
-                context, [done, result = std::move(result)]() mutable { done(std::move(result)); },
+                message.context,
+                [done =
+                     Handoff<DoneMessage>{DoneMessage{message.done, std::move(result)}}]() mutable {
+                    auto &doneMessage = done.acquire();
+                    doneMessage.done(std::move(doneMessage.result));
+                },
                 Qt::QueuedConnection);
         },
         Qt::QueuedConnection);

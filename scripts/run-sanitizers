@@ -33,10 +33,10 @@ case "$mode" in
         "$BUILD_DIR/tsan-clockjoin-test"
         "${CXX:-c++}" -std=c++20 -O1 -g -fPIC -fsanitize=thread -fno-omit-frame-pointer \
             "$SCRIPT_DIR/tsan_lane_self_test.cpp" -o "$BUILD_DIR/tsan-lane-self-test" \
-            $(pkg-config --cflags --libs Qt6Core libswscale libavutil) -lpthread
+            $(pkg-config --cflags --libs Qt6Core sdl2 libswscale libavutil) -lpthread
         export LD_PRELOAD="$shim${LD_PRELOAD:+:$LD_PRELOAD}"
         export TSAN_OPTIONS="halt_on_error=1:ignore_noninstrumented_modules=1:suppressions=$SCRIPT_DIR/tsan.supp"
-        for case in qhash sws_scale; do
+        for case in qhash sws_scale qt_queued; do
             set +e
             output="$("$BUILD_DIR/tsan-lane-self-test" "$case" 2>&1)"
             status=$?
@@ -48,6 +48,15 @@ case "$mode" in
                 exit 1
             fi
         done
+        set +e
+        output="$(SDL_AUDIODRIVER=dummy "$BUILD_DIR/tsan-lane-self-test" sdl 2>&1)"
+        status=$?
+        set -e
+        if [[ $status -ne 0 ]] || grep -q "WARNING: ThreadSanitizer" <<<"$output"; then
+            printf 'TSan lane self-test (sdl) reported an SDL-internal race (exit %d)\n%s\n' \
+                "$status" "$output" >&2
+            exit 1
+        fi
         ;;
 esac
 ctest --test-dir "$BUILD_DIR" --output-on-failure --no-tests=error -LE real-device

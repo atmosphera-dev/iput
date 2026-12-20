@@ -112,6 +112,14 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME check-preview-no-detach COMMAND
         "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach.cmake")
+    add_test(NAME check-preview-no-detach-self-test COMMAND "${CMAKE_COMMAND}"
+        "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/no-detach-fixtures"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach.cmake"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach-test.cmake")
+    add_test(NAME check-preview-raii-self-test COMMAND "${CMAKE_COMMAND}"
+        "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/raii-fixtures"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/check-preview-raii.cmake"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-raii-test.cmake")
 
     add_executable(tst_scaled_frame_bounds tst_scaled_frame_bounds.cpp)
     set_target_properties(tst_scaled_frame_bounds PROPERTIES AUTOMOC ON)
@@ -274,3 +282,8 @@ add_test(NAME iput-configure-without-qt-test COMMAND "${CMAKE_COMMAND}"
     -G "${CMAKE_GENERATOR}" "-DQt6_DIR=${Qt6_DIR}"
     "-DIPUT_BUILD_APP=${IPUT_BUILD_APP}" -DBUILD_TESTING=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Qt6Test=TRUE)
 set_tests_properties(iput-configure-without-qt-test PROPERTIES ENVIRONMENT "TMPDIR=${PROJECT_BINARY_DIR}")
+
+add_test(NAME iput-sanitize-option-validation COMMAND "${CMAKE_COMMAND}"
+    "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/sanitize-option"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-sanitize-option.cmake")
+set_tests_properties(iput-sanitize-option-validation PROPERTIES ENVIRONMENT "TMPDIR=${PROJECT_BINARY_DIR}")

@@ -50,6 +50,7 @@ public:
     bool audioAvailable() const { return m_audioUnavailableReason.isEmpty(); }
     QString audioUnavailableReason() const { return m_audioUnavailableReason; }
     const PreviewFrame &frame() const { return m_frame; }
+    // Decoded audio AVFrames received for the current entry, not PCM sample frames.
     quint64 decodedAudioFrames() const { return m_audioFrames; }
 
     void playFrom(const QString &contextKey, QList<PreviewEntry> entries, int index);

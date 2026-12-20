@@ -25,7 +25,7 @@ struct OpenGate {
         std::unique_lock lock(mutex);
         ++enteredCount;
         changed.notify_all();
-        changed.wait_for(lock, std::chrono::seconds(5), [this] { return released; });
+        changed.wait(lock, [this] { return released; });
         return released;
     }
     bool waitEntered(int count) {

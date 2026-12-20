@@ -13,6 +13,7 @@ race:*libQt6Test*
 # Uninstrumented libraries with their own internal threads or atomics.
 # libQt6Core is intentionally not listed with called_from_lib: TSan's libignore
 # stalls QProcess's failed-exec error pipe (tst_process_runner diagnostics).
+# Preview playback links SDL2 through sdl2-compat, which dlopens SDL3 underneath.
 called_from_lib:libQt6DBus.so
 called_from_lib:libQt6Qml.so
 called_from_lib:libQt6Gui.so
@@ -23,6 +24,7 @@ called_from_lib:libgobject-2.0.so
 called_from_lib:libglycin-2.so
 called_from_lib:libgio-2.0.so
 called_from_lib:libgdk_pixbuf-2.0.so
+called_from_lib:libSDL2-2.0.so
 called_from_lib:libSDL3.so
 called_from_lib:libavcodec.so
 called_from_lib:libavformat.so
@@ -30,17 +32,8 @@ called_from_lib:libavutil.so
 called_from_lib:libswscale.so
 called_from_lib:libswresample.so
 
-# Qt queued calls and signals hand off through Qt's own futex locks inside
-# libQt6Core; TSan cannot see them, so reports whose stacks include Qt's
-# callable dispatch are false positives on app lambdas run by QObject::event.
-race:*qobjectdefs_impl.h*
-
 # QtDBus serializes queued signal arguments on its connection thread.
 race:*QDBusMetaType::marshall*
-
-# PreviewAudio's SDL callback and feed/clear synchronize through
-# SDL_LockAudioDevice inside uninstrumented libSDL3.
-race:*PreviewAudio::render*
 
 # libstdc++ condition_variable wait/destroy reports through Qt thread teardown.
 race:*condition_variable::~condition_variable*

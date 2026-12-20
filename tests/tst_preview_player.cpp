@@ -158,6 +158,9 @@ struct PreviewSessionTestAccess {
     static size_t draining(const PreviewSession &session) {
         return session.m_supervisor->draining();
     }
+    static void replaceAudio(PreviewSession &session, std::shared_ptr<PreviewAudio> audio) {
+        session.m_audio = std::move(audio);
+    }
 };
 } // namespace iput::preview
 
@@ -180,6 +183,7 @@ private slots:
     void mutePolicy();
     void volumeScalesPcm();
     void audioFeedRejectsStaleGeneration();
+    void audioOpenFailureIsUnavailable();
     void playbackEndedOnlyAtEof();
     void nextPlayable();
     void queueNavigation();
@@ -191,6 +195,7 @@ private slots:
     void browserPreview();
     void replayWithoutDuration();
     void decodeVideo();
+    void publishedFrameStaysImmutableDuringDecode();
     void downscaledAndUnscaledVideo();
     void paddedFrameRows();
     void midStreamReconfigure();
@@ -530,6 +535,63 @@ void PreviewPlayerTest::audioFeedRejectsStaleGeneration() {
     QCOMPARE(audio.state(2)->queued, size_t(1));
     const std::array<float, 4> expected{second[0], second[1], 0, 0};
     QCOMPARE(PreviewAudioTestAccess::render(audio), expected);
+}
+
+void PreviewPlayerTest::audioOpenFailureIsUnavailable() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") != u"dummy"_s)
+        QSKIP("The injected open failure needs an initialized dummy SDL audio subsystem.");
+    const auto audio = std::make_shared<PreviewAudio>(
+        [](const char *, int, const SDL_AudioSpec *, SDL_AudioSpec *, int) -> Uint32 {
+            SDL_SetError("injected open failure");
+            return 0;
+        });
+    audio->reset(1);
+    audio->configure(1, {48000, 2});
+    const auto state = audio->state(1);
+    QVERIFY(state);
+    QVERIFY(!state->available);
+    QCOMPARE(state->error, u"injected open failure"_s);
+    QCOMPARE(state->period, size_t(0));
+    const std::array<float, 2> input{0.25f, -0.25f};
+    QCOMPARE(audio->feed(1, input), size_t(0));
+    QCOMPARE(PreviewAudioTestAccess::queued(*audio), size_t(0));
+
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto song = scratch.filePath(u"open-failure-song.wav"_s);
+    const auto movie = scratch.filePath(u"open-failure-movie.mp4"_s);
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.4"_s, song}, error),
+        error.constData());
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=2"_s, u"-f"_s, u"lavfi"_s,
+                            u"-i"_s, u"testsrc2=s=160x120:r=10:d=2"_s, u"-c:a"_s, u"aac"_s,
+                            u"-c:v"_s, u"libx264"_s, u"-preset"_s, u"ultrafast"_s, movie},
+                           error),
+        error.constData());
+
+    PreviewSession player;
+    PreviewSessionTestAccess::replaceAudio(player, audio);
+    player.playFrom(context, {entry(song)}, 0);
+    QTRY_VERIFY(!player.loading());
+    QVERIFY(player.errorText().startsWith(u"No audio output is available: "_s));
+    QVERIFY(player.errorText().endsWith(u"injected open failure"_s));
+    QVERIFY(!player.audioAvailable());
+    QCOMPARE(player.audioUnavailableReason(), u"No audio output is available"_s);
+    QVERIFY(!player.playing());
+    QCOMPARE(player.positionMs(), 0);
+
+    auto video = entry(movie, u"open-failure-video"_s);
+    video.video = true;
+    player.playFrom(context, {video}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        player.playing() && player.positionMs() > 150 && !player.frame().isNull(), 15000);
+    QVERIFY(player.errorText().isEmpty());
+    QVERIFY(!player.audioAvailable());
+    QCOMPARE(player.audioUnavailableReason(), u"No audio output is available"_s);
+    QCOMPARE(PreviewAudioTestAccess::queued(*audio), size_t(0));
+    player.stop();
 }
 
 void PreviewPlayerTest::playbackEndedOnlyAtEof() {
@@ -1080,14 +1142,62 @@ void PreviewPlayerTest::midStreamReconfigure() {
              error.constData());
     QVERIFY(append(audioChange, {firstAudio, secondAudio}));
 
+    const auto decodedFrames = [&](const QString &path) -> quint64 {
+        PreviewSession player;
+        player.playFrom(context, {entry(path)}, 0);
+        if (!QTest::qWaitFor([&] { return player.playing(); }, 15000))
+            return 0;
+        if (!QTest::qWaitFor([&] { return !player.playing(); }, 15000))
+            return 0;
+        if (!player.errorText().isEmpty())
+            return 0;
+        return player.decodedAudioFrames();
+    };
+    const auto firstFrames = decodedFrames(firstAudio);
+    const auto secondFrames = decodedFrames(secondAudio);
+    // Each count is a decoded AAC AVFrame (1024 samples), not a PCM sample frame:
+    // the segments hold 15435 and 22050 PCM sample frames respectively.
+    QVERIFY(firstFrames > 0 && firstFrames < 100);
+    QVERIFY(secondFrames > 0 && secondFrames < 100);
+
     PreviewSession audioPlayer;
     audioPlayer.playFrom(context, {entry(audioChange)}, 0);
     QTRY_VERIFY_WITH_TIMEOUT(audioPlayer.playing(), 15000);
     QTRY_VERIFY_WITH_TIMEOUT(audioPlayer.decodedAudioFrames() > 0, 15000);
     QTRY_VERIFY_WITH_TIMEOUT(!audioPlayer.playing(), 15000);
     QVERIFY2(audioPlayer.errorText().isEmpty(), qPrintable(audioPlayer.errorText()));
-    // The first 0.35 s segment alone yields at most about 16 AAC frames.
-    QVERIFY(audioPlayer.decodedAudioFrames() > 25);
+    // The count proves the second segment was decoded: the first segment alone
+    // cannot reach it.
+    QVERIFY(audioPlayer.decodedAudioFrames() > firstFrames);
+    QVERIFY(audioPlayer.decodedAudioFrames() >= firstFrames + secondFrames - 1);
+}
+
+void PreviewPlayerTest::publishedFrameStaysImmutableDuringDecode() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"changing-frames.mkv"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"testsrc2=s=160x120:r=10:d=0.8"_s,
+                                 u"-c:v"_s, u"ffv1"_s, path},
+                                error),
+             error.constData());
+    PreviewSession player;
+    auto video = entry(path);
+    video.video = true;
+    player.playFrom(context, {video}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!player.frame().isNull(), 15000);
+    PreviewFrame first = player.frame();
+    QVERIFY(!first.pixels.isEmpty());
+    const AlignedBytes rendererRetained = first.pixels;
+    const QByteArray bytes(first.pixels.constData(), int(first.pixels.size()));
+    QVERIFY(first.pixels.data() == nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(player.frame().pixels.constData() != first.pixels.constData(), 15000);
+    QCOMPARE(QByteArray(first.pixels.constData(), int(first.pixels.size())), bytes);
+    QCOMPARE(rendererRetained.constData(), first.pixels.constData());
+    QCOMPARE(rendererRetained.size(), first.pixels.size());
+    QVERIFY(first.pixels.data() == nullptr);
+    QVERIFY(player.errorText().isEmpty());
+    player.stop();
 }
 
 void PreviewPlayerTest::downscaledAndUnscaledVideo() {
@@ -1143,7 +1253,7 @@ void PreviewPlayerTest::downscaledAndUnscaledVideo() {
 void PreviewPlayerTest::paddedFrameRows() {
     const QTemporaryDir scratch;
     QVERIFY(scratch.isValid());
-    for (const auto &size : {QSize(17, 13), QSize(641, 361)}) {
+    for (const auto &size : {QSize(17, 13), QSize(641, 361), QSize(641, 480)}) {
         const auto path =
             scratch.filePath(u"padded-%1x%2.mkv"_s.arg(size.width()).arg(size.height()));
         QByteArray error;

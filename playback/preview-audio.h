@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -38,7 +39,10 @@ public:
     static constexpr int channels = 2;
     static constexpr size_t capacity = size_t(rate / 5);
 
-    PreviewAudio() = default;
+    using OpenDevice =
+        std::function<Uint32(const char *, int, const SDL_AudioSpec *, SDL_AudioSpec *, int)>;
+
+    explicit PreviewAudio(OpenDevice openDevice = {});
     ~PreviewAudio();
     PreviewAudio(const PreviewAudio &) = delete;
     PreviewAudio &operator=(const PreviewAudio &) = delete;
@@ -64,15 +68,19 @@ private:
     void close();
     void playDevice(bool enabled);
     void clearRing();
+    void lockDevice();
+    void unlockDevice();
     size_t queued() const { return m_queued.load(std::memory_order_relaxed); }
 
     mutable std::mutex m_mutex;
+    OpenDevice m_openDevice;
     quint64 m_media = 0;
     std::optional<AudioFormat> m_format;
     OpenResult m_openResult{false, {}};
     bool m_configured = false;
 
     SdlDevice m_device;
+    int m_streamLockToken = 0;
     bool m_initialized = false;
     bool m_playing = false;
     size_t m_period = 0;

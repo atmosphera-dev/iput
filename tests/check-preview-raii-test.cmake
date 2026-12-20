@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.28)
+
+function(expect_result case relative accepted content)
+    set(dir "${FIXTURE_DIR}/${case}")
+    get_filename_component(subdir "${relative}" DIRECTORY)
+    file(MAKE_DIRECTORY "${dir}/${subdir}")
+    file(WRITE "${dir}/${relative}" "${content}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${dir}" -P "${CHECKER}"
+        RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(accepted AND NOT code EQUAL 0)
+        message(SEND_ERROR "${case} should pass but did not: ${err}")
+    elseif(NOT accepted AND (code EQUAL 0 OR NOT err MATCHES "manual native free/close"))
+        message(SEND_ERROR "${case} should fail with RAII guard: ${err}")
+    endif()
+endfunction()
+
+expect_result(other core/other.cpp TRUE "int decoded = value; auto owned = makeOwner();")
+expect_result(owner-exempt playback/av-owners.h TRUE "void f() { av_frame_free(&frame); }")
+expect_result(newline core/newline.cpp FALSE "void f() { av_frame_free\n(&frame); }")
+expect_result(crlf core/crlf.cpp FALSE "void f() { av_frame_free\r\n(&frame); }")
+expect_result(sdl-newline playback/sdl.cpp FALSE "void f() { SDL_CloseAudioDevice\n(device); }")
+expect_result(layout-newline core/layout.cpp FALSE "void f() { av_channel_layout_uninit\r\n (&layout); }")
+expect_result(sws-newline playback/sws.cpp FALSE "void f() { sws_freeContext\n(context); }")
+expect_result(swr-newline playback/swr.cpp FALSE "void f() { swr_free\n(&resampler); }")
