@@ -4,6 +4,9 @@ import QtQuick
 
 QtObject {
     readonly property bool dark: Application.styleHints.colorScheme === Qt.ColorScheme.Dark
+    // Qt 6.12+ reports the platform motion preference; older Qt keeps the default motion.
+    readonly property bool reducedMotion: (Application.styleHints.accessibility?.motionPreference ?? -1)
+        === Qt.ReducedMotion
     readonly property color rail: "#1E222B" // --rail
     readonly property color railInk: "#F2F4F7" // --rail-ink
     readonly property color railMuted: "#A9B1BC" // --rail-ink2
@@ -38,6 +41,12 @@ QtObject {
     readonly property color accentDarkInk: "#000000" // contrast fallback to --on-acc
     readonly property color accentLightInk: "#FFFFFF" // contrast fallback to --on-acc
     readonly property real accentTintOpacity: dark ? 0.17 : 0.24 // --acc-tint
+    readonly property color linkIdle: muted // Sync + Eject link: icon and bracket, unlinked
+    readonly property color linkActive: dark ? sky : accentRing // Sync + Eject link: linked
+    readonly property color linkHover: field // Sync + Eject link: toggle hover fill
+    readonly property real linkIdleOpacity: 0.76 // unlinked icon at rest
+    readonly property real linkArmsIdleOpacity: 0.34 // bracket, unlinked
+    readonly property real linkArmsActiveOpacity: 0.58 // bracket, linked
     readonly property color podEdge: "#4C8DB1" // --ipod-edge
     readonly property color podDarkEdge: "#6A6E77" // .test --ipod-edge
     readonly property color podGlyph: "#9AA3AC" // --ipod-glyph
@@ -124,6 +133,12 @@ QtObject {
     readonly property int progressWidth: 56 // .pb
     readonly property int statusProgressWidth: 160 // .line .pb
     readonly property int largeButton: 42 // .hbtn
+    readonly property int linkTarget: 24 // Sync + Eject link toggle target
+    readonly property int linkIcon: 18 // Sync + Eject link icon
+    readonly property int linkBracketHeight: 10 // bracket arm drop to the icon's center line
+    readonly property int linkBracketRadius: 5 // bracket corner
+    readonly property int linkMotion: reducedMotion ? 0 : 140 // ms, face crossfade and link colors
+    readonly property var linkEasing: [0.22, 0.75, 0.25, 1, 1, 1] // cubic-bezier(.22,.75,.25,1)
     readonly property int buttonHeight: 35 // .rbtn, .input
     readonly property int buttonRadius: 7 // .hbtn, .rbtn
     readonly property int buttonPadding: 13 // .rbtn

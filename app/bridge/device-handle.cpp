@@ -103,6 +103,12 @@ void DeviceHandle::sync() {
         m_session.watchIntent(m_session.connection().sync(m_path), u"Sync"_s, m_path);
 }
 
+void DeviceHandle::syncAndEject() {
+    if (ready() && canSyncAndEject())
+        m_session.watchIntent(m_session.connection().syncAndEject(m_path), u"Sync and eject"_s,
+                              m_path);
+}
+
 void DeviceHandle::eject() {
     if (ready() && canEject())
         m_session.watchIntent(m_session.connection().eject(m_path), u"Eject"_s, m_path);
@@ -177,4 +183,7 @@ void DeviceHandle::setPlugAction(const QString &value) {
 }
 void DeviceHandle::setVideoFraming(const QString &value) {
     writeSettings(IPut::Client::framingPatch(value));
+}
+void DeviceHandle::setSyncEjectLinked(bool linked) {
+    writeSettings(IPut::Client::syncEjectLinkPatch(linked));
 }

@@ -50,6 +50,7 @@
     </property>
     <property name="PlugAction" type="s" access="read"/>
     <property name="VideoFraming" type="s" access="read"/>
+    <property name="SyncEjectLinked" type="b" access="read"/>
     <property name="StagingPath" type="s" access="read"/>
     <property name="PendingAdds" type="u" access="read"/>
     <property name="PendingUpdates" type="u" access="read"/>
@@ -107,6 +108,7 @@
       <arg name="job" type="o" direction="out"/>
     </method>
     <method name="Sync"><arg name="job" type="o" direction="out"/></method>
+    <method name="SyncAndEject"><arg name="job" type="o" direction="out"/></method>
     <method name="Eject"><arg name="job" type="o" direction="out"/></method>
     <method name="Backup"><arg name="job" type="o" direction="out"/></method>
     <method name="Prepare"><arg name="job" type="o" direction="out"/></method>

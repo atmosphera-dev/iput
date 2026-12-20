@@ -33,8 +33,9 @@ void writeTsvRow(QTextStream &out, std::initializer_list<QStringView> fields) {
 void printUsage(FILE *stream) {
     QTextStream(stream)
         << "usage: iput status [--verbose] | devices | log\n"
-        << "       iput sync <dev> | eject <dev>\n"
+        << "       iput sync <dev> [--eject] | eject <dev>\n"
         << "       iput plug-action <dev> nothing|open|sync-eject\n"
+        << "       iput link-eject <dev> on|off\n"
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
         << "       iput library remove <folder>\n"
         << "       iput library list\n"
@@ -493,6 +494,7 @@ void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool
             << "  Staging: " << row.value("StagingPath").toString() << '\n'
             << "  Plan: " << row.value("PlanSummary").toString() << '\n'
             << "  Plug action: " << row.value("PlugAction").toString() << '\n'
+            << "  " << syncEjectLinkLine(row) << '\n'
             << "  Last sync: " << row.value("LastSyncText").toString() << '\n';
         if (const auto battery = decodeDeviceBattery(row); !battery.detail.isEmpty())
             out << "  Battery: " << battery.detail << '\n';
@@ -557,6 +559,10 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
         returnsJob = true;
         id = service.sync(path);
         break;
+    case Command::SyncAndEject:
+        returnsJob = true;
+        id = service.syncAndEject(path);
+        break;
     case Command::Eject:
         returnsJob = true;
         id = service.eject(path);
@@ -584,6 +590,7 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::Color:
     case Command::Accent:
     case Command::Framing:
+    case Command::LinkEject:
     case Command::AppIcon: {
         SettingsWriter writer(service, path);
         const auto &value = args.values.first();
@@ -598,6 +605,8 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
             rename.edit(context, value);
             return applySettings(writer, rename.commit(context, device.value("Name").toString()));
         }
+        if (args.command == Command::LinkEject)
+            return applySettings(writer, syncEjectLinkPatch(value == u"on"));
         if (args.command == Command::Color) {
             const auto part = *appearancePart(value);
             const auto color = args.values.last();

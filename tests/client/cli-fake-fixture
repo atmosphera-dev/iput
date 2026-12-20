@@ -334,3 +334,21 @@ expect "$root/jobs/1 finished, result unknown; check iput status before retrying
 run 0 browse "$online" songs
 absent 'Beyond The Sunset - Track 1'
 absent 'Beyond The Sunset - Track 2'
+
+start_fake --state idle
+run 0 status --verbose
+expect 'Sync + Eject: not linked'
+run 0 link-eject "$online" on
+device_property SyncEjectLinked | grep -F 'boolean true'
+run 0 status --verbose
+expect 'Sync + Eject: linked'
+run 2 link-eject "$online" maybe
+device_property SyncEjectLinked | grep -F 'boolean true'
+run 0 link-eject "$online" off
+device_property SyncEjectLinked | grep -F 'boolean false'
+run 0 sync "$online" --eject
+device_property State | grep -F 'string "safe-to-unplug"'
+run 1 sync "$online" --eject
+expect 'NotConnected' err
+run 1 sync "$online"
+expect 'NotConnected' err

@@ -337,6 +337,12 @@ private slots:
             QVERIFY(iput::daemon::validAppSettings(appIconPatch(choice.key)));
         for (const auto &choice : choices(ChoiceKind::MediaView))
             QVERIFY(iput::daemon::validView(choice.key, false));
+        for (const bool linked : {false, true}) {
+            const auto patch = syncEjectLinkPatch(linked);
+            QCOMPARE(patch, (QJsonObject{{u"linkSyncEject"_s, linked}}));
+            QVERIFY(iput::daemon::validDeviceSettings(patch));
+            QCOMPARE(iput::daemon::syncEjectLinked(patch), linked);
+        }
     }
 };
 

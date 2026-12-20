@@ -17,7 +17,7 @@ set(qml_files
     qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/MetadataBadge.qml
     qml/ChoiceBox.qml qml/ChoicePopup.qml qml/ChoiceDelegate.qml qml/AppToolTip.qml qml/AppTextField.qml
     qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml
-    qml/FormRow.qml qml/DevicePreviewColumn.qml)
+    qml/FormRow.qml qml/DevicePreviewColumn.qml qml/SyncEjectLink.qml)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/eoe-colors.json)
 file(READ data/eoe-colors.json iput_palette_json)
 configure_file(qml/Palette.qml.in Palette.qml @ONLY)

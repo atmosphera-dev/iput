@@ -105,6 +105,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Property | `AppearanceLabels` | `a{sv}` | - | Display labels (`s`) for `body`, `wheel`, `accent`, and palette `credit` |
 | Property | `PlugAction` | `s` | - | `nothing`, `open`, `sync-eject` |
 | Property | `VideoFraming` | `s` | - | `fill`, `whole` |
+| Property | `SyncEjectLinked` | `b` | - | Device setting `linkSyncEject`: Sync and Eject are offered as one Sync + Eject action |
 | Property | `StagingPath` | `s` | - | Absolute staging folder path, or empty before initialization |
 | Property | `PendingAdds` | `u` | - | Planned track adds |
 | Property | `PendingUpdates` | `u` | - | Planned track updates |
@@ -125,6 +126,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Method | `UndoUnstage` | `s` | `-` | undo token |
 | Method | `SaveToLibrary` | `ass` | `o` | staging-relative media paths, absolute library folder -> save job |
 | Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
+| Method | `SyncAndEject` | `-` | `o` | sync job, admitted exactly like `Sync` (same errors); a successful sync is followed by an eject job, a failed or cancelled sync is not |
 | Method | `Eject` | `-` | `o` | returns eject job immediately; queues at the next safe boundary during Sync |
 | Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
 | Method | `Prepare` | `-` | `o` | Retry preparation without starting Sync; resume on a mounted, identity-verified iPod, or run full preparation on an attached iPod in `problem` without verified mounted identity |
@@ -151,6 +153,9 @@ and `setupStep` (integer, clamped to 0 through 2). Older settings without
 `setupCompleted` are migrated as complete if the device has a custom name or
 its last initial import recorded a verified backup. Finish setup with
 `UpdateSettings`; the plug-in action applies on the next attachment.
+`linkSyncEject` (boolean, default false) is published as `SyncEjectLinked`;
+other value types are rejected. It only changes how clients offer Sync and
+Eject; `SyncAndEject` is available whether or not it is set.
 
 ## org.iput.IPut1.Job1
 

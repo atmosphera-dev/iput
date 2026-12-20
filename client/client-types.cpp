@@ -159,6 +159,14 @@ QString restoreHint(const QVariantMap &device) {
         .arg(guid);
 }
 
+bool syncEjectLinked(const QVariantMap &device) {
+    return device.value("SyncEjectLinked").toBool();
+}
+
+bool canSyncAndEject(const QVariantMap &device) {
+    return device.value("CanSync").toBool();
+}
+
 QString problemDisplayReason(const QVariantMap &row) {
     return row.value("reason", row.value("detail")).toString();
 }

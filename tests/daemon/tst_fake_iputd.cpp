@@ -23,6 +23,17 @@ QVariantMap jobProperties(const FakeService &service, const QDBusObjectPath &pat
     return service.GetManagedObjects().value(path).value(
         QString::fromLatin1(iput::dbus::JobInterface));
 }
+
+QStringList jobKinds(const FakeService &service) {
+    QStringList kinds;
+    const auto objects = service.GetManagedObjects();
+    for (auto it = objects.cbegin(); it != objects.cend(); ++it) {
+        const auto job = it.value().value(QString::fromLatin1(iput::dbus::JobInterface));
+        if (!job.isEmpty())
+            kinds.append(job.value(u"Kind"_s).toString());
+    }
+    return kinds;
+}
 } // namespace
 
 class FakeIputdTest : public QObject {
@@ -133,6 +144,73 @@ private slots:
         QVERIFY(device->property("CanSync").toBool());
         QVERIFY(device->Sync() != noObject());
         QCOMPARE(device->property("UnplugWarning"), QVariant(u"Do not unplug"_s));
+    }
+
+    void syncAndEjectFollowsSync() {
+        const auto bus = QDBusConnection::sessionBus();
+        {
+            FakeService service(bus);
+            QVERIFY(service.start(u"idle"_s));
+            auto *device = blueDevice(service);
+            QVERIFY(device);
+            const auto linked = device->SyncAndEject();
+            QVERIFY(linked != noObject());
+            QCOMPARE(jobProperties(service, linked).value(u"Kind"_s).toString(), u"sync"_s);
+            QCOMPARE(device->property("State").toString(), u"syncing"_s);
+            QTRY_COMPARE(device->property("State").toString(), u"safe-to-unplug"_s);
+            QCOMPARE(jobProperties(service, linked).value(u"State"_s).toString(), u"done"_s);
+            QCOMPARE(jobKinds(service), (QStringList{u"sync"_s, u"eject"_s}));
+        }
+        {
+            FakeService service(bus);
+            QVERIFY(service.start(u"idle"_s));
+            auto *device = blueDevice(service);
+            const auto sync = device->Sync();
+            QTRY_COMPARE(jobProperties(service, sync).value(u"State"_s).toString(), u"done"_s);
+            QCOMPARE(device->property("State").toString(), u"ready"_s);
+            QCOMPARE(jobKinds(service), QStringList{u"sync"_s});
+        }
+        {
+            FakeService service(bus);
+            QVERIFY(service.start(u"idle"_s));
+            auto *device = blueDevice(service);
+            const auto stopped = device->SyncAndEject();
+            QVERIFY(stopped != noObject());
+            const auto jobs = service.findChildren<JobObject *>();
+            QCOMPARE(jobs.size(), 1);
+            jobs.first()->Cancel();
+            QTRY_COMPARE(jobProperties(service, stopped).value(u"State"_s).toString(),
+                         u"cancelled"_s);
+            QCOMPARE(device->property("State").toString(), u"ready"_s);
+            QCOMPARE(jobKinds(service), QStringList{u"sync"_s});
+        }
+        FakeService service(bus);
+        QVERIFY(service.start(u"disconnected"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(!device->property("CanSync").toBool());
+        QCOMPARE(device->Sync(), noObject());
+        QCOMPARE(device->SyncAndEject(), noObject());
+        QVERIFY(jobKinds(service).isEmpty());
+    }
+
+    void linkedSyncEjectSetting() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        QCOMPARE(device->property("SyncEjectLinked"), QVariant(false));
+        QString revision;
+        device->GetSettings(revision);
+        const auto linked = device->UpdateSettings(revision, uR"({"linkSyncEject":true})"_s);
+        QVERIFY(!linked.isEmpty());
+        QCOMPARE(device->property("SyncEjectLinked"), QVariant(true));
+        QCOMPARE(device->property("SettingsRevision").toString(), linked);
+        QVERIFY(device->UpdateSettings(linked, uR"({"linkSyncEject":"on"})"_s).isEmpty());
+        QCOMPARE(device->property("SyncEjectLinked"), QVariant(true));
+        QString current;
+        const auto json = QJsonDocument::fromJson(device->GetSettings(current).toUtf8()).object();
+        QCOMPARE(current, linked);
+        QCOMPARE(json.value(u"linkSyncEject"_s), QJsonValue(true));
     }
 
     void mixedPlaylistDrillDown() {

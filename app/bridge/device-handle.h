@@ -48,6 +48,8 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(bool, canCleanUp)
     IPUT_DEVICE_ROLE(bool, canEject)
     IPUT_DEVICE_ROLE(bool, canSync)
+    IPUT_DEVICE_ROLE(bool, canSyncAndEject)
+    IPUT_DEVICE_ROLE(bool, syncEjectLinked)
     IPUT_DEVICE_ROLE(QString, fixAllLabel)
     IPUT_DEVICE_ROLE(int, needsInfoCount)
     IPUT_DEVICE_ROLE(bool, needsSetup)
@@ -136,11 +138,14 @@ public:
     int needsInfoCount() const { return m_device.value("NeedsInfoCount").toInt(); }
     bool needsSetup() const { return m_device.value("NeedsSetup").toBool(); }
     bool canSync() const { return m_device.value("CanSync").toBool(); }
+    bool canSyncAndEject() const { return IPut::Client::canSyncAndEject(m_device); }
+    bool syncEjectLinked() const { return IPut::Client::syncEjectLinked(m_device); }
     bool canEject() const { return m_device.value("CanEject").toBool(); }
     bool canCleanUp() const { return m_device.value("CanCleanUp").toBool(); }
     bool lightAccentText() const { return m_device.value("LightAccentText").toBool(); }
 
     Q_INVOKABLE void sync();
+    Q_INVOKABLE void syncAndEject();
     Q_INVOKABLE void eject();
     Q_INVOKABLE void backup();
     Q_INVOKABLE void prepare();
@@ -157,6 +162,7 @@ public:
     Q_INVOKABLE void setAccent(const QString &value);
     Q_INVOKABLE void setPlugAction(const QString &value);
     Q_INVOKABLE void setVideoFraming(const QString &value);
+    Q_INVOKABLE void setSyncEjectLinked(bool linked);
 
 signals:
     void changed();
