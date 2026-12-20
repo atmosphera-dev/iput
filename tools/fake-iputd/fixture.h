@@ -96,6 +96,7 @@ public:
         bool enabled = false, failFolderBrowse = false;
         QString stageTerminal;
         bool failEject = false;
+        QString jobRemovalOrder;
     };
     explicit FakeService(const QDBusConnection &bus,
                          int retentionMs = iput::daemon::jobRetentionMs);
@@ -107,6 +108,7 @@ public:
     JobObject *startJob(const QString &kind, const QDBusObjectPath &device);
     void finishJob(JobObject *job, const Result &result = {});
     void loseJob(JobObject *job);
+    QDBusObjectPath startRemovalProbe(const QDBusObjectPath &device);
     const iput::core::LibrarySnapshot &library() const { return m_library; }
     QString artwork(const QString &id) const { return m_artwork.value(id); }
     QString saveTrack(const QVariantMap &row, const QString &folder);
@@ -130,6 +132,7 @@ signals:
 
 private:
     void updateRoot();
+    void removeJob(JobObject *job);
     void seedLibrary();
     void applyFolderSettings();
     QDBusObjectPath scanLibrary(const QString &pendingFolder);

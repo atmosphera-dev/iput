@@ -31,7 +31,10 @@ int main(int argc, char **argv) {
                                            QStringLiteral("outcome"));
     const QCommandLineOption ejectError(QStringLiteral("fail-eject"),
                                         QStringLiteral("Fail the eject operation"));
-    parser.addOptions({cliFixture, folderError, stageTerminal, ejectError});
+    const QCommandLineOption removalOrder(QStringLiteral("job-removal-order"),
+                                          QStringLiteral("Test Stage/GetAll removal ordering"),
+                                          QStringLiteral("before, after, or finished"));
+    parser.addOptions({cliFixture, folderError, stageTerminal, ejectError, removalOrder});
     parser.process(app);
     const auto state = parser.value(mode);
     if (state != "idle" && state != "syncing" && state != "backup" && state != "disconnected" &&
@@ -46,8 +49,12 @@ int main(int argc, char **argv) {
     const auto terminal = parser.value(stageTerminal);
     if (!terminal.isEmpty() && terminal != "cancelled" && terminal != "unknown")
         parser.showHelp(2);
-    service.setCliFixture(
-        {parser.isSet(cliFixture), parser.isSet(folderError), terminal, parser.isSet(ejectError)});
+    const auto removal = parser.value(removalOrder);
+    if (parser.isSet(removalOrder) && removal != "before" && removal != "after" &&
+        removal != "finished")
+        parser.showHelp(2);
+    service.setCliFixture({parser.isSet(cliFixture), parser.isSet(folderError), terminal,
+                           parser.isSet(ejectError), removal});
     if (!service.setPreviewFiles(parser.value(audio), parser.value(video))) {
         qCritical("fake-iputd: preview fixture is not a playable local file of the expected kind");
         return 2;
