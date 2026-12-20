@@ -147,10 +147,12 @@ void DeviceObject::applySettings() {
              {u"VideoFraming"_s, settings.value(u"videoFraming"_s).toString(u"fill"_s)},
              {u"SyncEjectLinked"_s, syncEjectLinked(settings)},
              {u"SettingsRevision"_s, m_settings.revision}});
-    const auto accent =
-        accentColor(property("BodyColor").toString(), property("WheelColor").toString(),
-                    property("Accent").toString());
+    const auto body = property("BodyColor").toString();
+    const auto wheel = property("WheelColor").toString();
+    const auto choice = property("Accent").toString();
+    const auto accent = accentColor(body, wheel, choice);
     publish({{u"AccentColor"_s, accent},
+             {u"SecondaryAccentColor"_s, secondaryAccentColor(body, wheel, choice)},
              {u"LightAccentText"_s, useLightAccentText(accent)},
              {u"AddText"_s, addText(property("Name").toString())}});
     publishActions();

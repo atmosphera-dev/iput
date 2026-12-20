@@ -153,6 +153,9 @@ private slots:
         QCOMPARE(accentColor(u"#79C6EE"_s, u"#F7F9FB"_s, u"body"_s), u"#79C6EE"_s);
         QCOMPARE(accentColor(u"#79C6EE"_s, u"#F7F9FB"_s, u"wheel"_s), u"#F7F9FB"_s);
         QCOMPARE(accentColor(u"#79C6EE"_s, {}, {}), u"#79C6EE"_s);
+        QCOMPARE(secondaryAccentColor(u"#79C6EE"_s, u"#F7F9FB"_s, u"body"_s), u"#F7F9FB"_s);
+        QCOMPARE(secondaryAccentColor(u"#79C6EE"_s, u"#F7F9FB"_s, u"wheel"_s), u"#79C6EE"_s);
+        QCOMPARE(secondaryAccentColor(u"#79C6EE"_s, {}, {}), QString{});
     }
 
     void contrast() {

@@ -37,6 +37,7 @@
     <property name="MusicText" type="s" access="read"/>
     <property name="VideoText" type="s" access="read"/>
     <property name="AccentColor" type="s" access="read"/>
+    <property name="SecondaryAccentColor" type="s" access="read"/>
     <property name="LightAccentText" type="b" access="read"/>
     <property name="AddText" type="s" access="read"/>
     <property name="CapacityBytes" type="t" access="read"/>

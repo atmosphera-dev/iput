@@ -94,6 +94,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Property | `MusicText` | `s` | - | Formatted music size |
 | Property | `VideoText` | `s` | - | Formatted video size |
 | Property | `AccentColor` | `s` | - | Selected body or wheel color |
+| Property | `SecondaryAccentColor` | `s` | - | Wheel color when the accent is the body, otherwise body color |
 | Property | `LightAccentText` | `b` | - | Use light rather than dark text on AccentColor |
 | Property | `AddText` | `s` | - | Formatted Add action for the device |
 | Property | `CapacityBytes` | `t` | - | Last known capacity |

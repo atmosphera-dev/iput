@@ -296,8 +296,13 @@ run 0 color "$name" wheel '#fedcba'
 device_property WheelColor | grep -Fi '#fedcba'
 run 0 color "$online" wheel default
 device_property WheelColor | grep -F '#141517'
+run 0 accent "$online" body
+device_property AccentColor | grep -F '#26272B'
+device_property SecondaryAccentColor | grep -F '#141517'
 run 0 accent "$online" wheel
 device_property Accent | grep -F 'string "wheel"'
+device_property AccentColor | grep -F '#141517'
+device_property SecondaryAccentColor | grep -F '#26272B'
 run 0 framing "$online" whole
 device_property VideoFraming | grep -F 'string "whole"'
 run 0 app-icon drawing
