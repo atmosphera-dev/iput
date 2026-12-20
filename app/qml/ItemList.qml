@@ -22,7 +22,7 @@ ColumnLayout {
     }
 
     RowLayout {
-        visible: browser.items.canBack
+        visible: !browser.items.library && browser.items.canBack
         Layout.fillWidth: true
         Layout.margins: Theme.rowPadding
         Layout.leftMargin: Theme.contentInset

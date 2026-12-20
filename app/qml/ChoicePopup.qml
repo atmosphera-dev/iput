@@ -9,17 +9,18 @@ Popup {
     required property Item trigger
     required property var options // { label, enabled? }
     property int currentIndex: -1
+    property bool detailed: false
     property real preferredWidth: Theme.folderTitleWidth
     signal activated(int index)
     property int keyboardIndex: -1
-    // mapToItem does not track layout changes in the trigger's ancestors.
-    // Resolve its final position when opening, not when the page is constructed.
-    property point origin: Qt.point(0, 0)
-    readonly property real spaceBelow: (popup.parent?.height ?? 0) - origin.y - trigger.height - Theme.gap
-    readonly property real spaceAbove: origin.y - Theme.gap
+    readonly property Item overlay: Overlay.overlay
+    property real triggerY: 0
+    readonly property real spaceBelow: (overlay?.height ?? 0) - triggerY - trigger.height - Theme.gap
+    readonly property real spaceAbove: triggerY - Theme.gap
     readonly property bool below: spaceBelow >= implicitHeight || spaceBelow >= spaceAbove
 
-    parent: Overlay.overlay
+    // Qt tracks the trigger even if a layout settles after the popup opens.
+    parent: trigger
     modal: true
     dim: false
     focus: true
@@ -27,10 +28,10 @@ Popup {
     padding: Theme.smallGap
     margins: Theme.smallGap
     implicitHeight: options.length * Theme.buttonHeight + topPadding + bottomPadding
-    width: Math.max(0, Math.min(preferredWidth, (popup.parent?.width ?? 0) - 2 * margins))
+    width: Math.max(0, Math.min(preferredWidth, (overlay?.width ?? 0) - 2 * margins))
     height: Math.max(0, Math.min(implicitHeight, below ? spaceBelow : spaceAbove))
-    x: Math.max(margins, Math.min(origin.x, (popup.parent?.width ?? 0) - margins - width))
-    y: below ? origin.y + trigger.height : origin.y - height
+    x: 0
+    y: below ? trigger.height : -height
     background: Rectangle {
         color: Theme.field
         radius: Theme.buttonRadius
@@ -39,9 +40,9 @@ Popup {
     }
 
     function openFor(widthHint: real) {
-        if (!popup.parent || !trigger.visible)
+        if (!overlay || !trigger.visible)
             return
-        origin = trigger.mapToItem(popup.parent, 0, 0)
+        triggerY = trigger.mapToItem(overlay, 0, 0).y
         preferredWidth = widthHint
         open()
     }
@@ -92,6 +93,10 @@ Popup {
             width: list.width - (list.contentHeight > list.height ? Theme.gap : 0)
             text: modelData.label
             enabled: modelData.enabled !== false
+            detailed: popup.detailed
+            glyph: modelData.icon ? Theme.assets + "i-" + modelData.icon + ".svg" : ""
+            device: modelData.device ?? null
+            reason: modelData.reason ?? ""
             committed: index === popup.currentIndex
             highlighted: index === popup.keyboardIndex
             onClicked: popup.select(index)

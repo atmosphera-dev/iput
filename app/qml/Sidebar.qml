@@ -68,7 +68,7 @@ Rectangle {
                 device: handle
                 enabled: device?.ready ?? false
                 text: device?.sidebarName ?? ""
-                detail: device?.sidebarStatus ?? ""
+                detail: device?.railConnectionLabel ?? ""
                 selected: rail.page === 0 && rail.selectedDevice === source.device
                 keyboardCurrent: ListView.isCurrentItem && deviceList.activeFocus
                 onClicked: rail.devicePicked(device.guid)

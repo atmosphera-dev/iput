@@ -39,6 +39,18 @@ QString DeviceHandle::sidebarName() const {
     return needsSetup() ? suggestedName() : name();
 }
 
+QString DeviceHandle::addingToLabel() const {
+    return u"Adding to %1"_s.arg(sidebarName());
+}
+
+bool DeviceHandle::connected() const {
+    return ready() && connectionState() != u"disconnected"_s;
+}
+
+QString DeviceHandle::railConnectionLabel() const {
+    return connected() ? u"Connected"_s : u"Disconnected"_s;
+}
+
 QString DeviceHandle::sidebarStatus() const {
     const auto fraction = backgroundProgress();
     if (m_job.value("Kind") == u"backup"_s && fraction >= 0)

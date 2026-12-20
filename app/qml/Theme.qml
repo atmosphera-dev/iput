@@ -88,6 +88,8 @@ QtObject {
     readonly property int railIcon: 26 // .src .ico
     readonly property int railDeviceHeight: 82 // .pod
     readonly property int railArtwork: 68 // .pod svg[data-art]
+    readonly property int contentTypeTarget: 48
+    readonly property int libraryViewMenuWidth: 175
     readonly property int railMiniHeight: 42 // IpodDrawing mini
     readonly property int brandTop: 26 // .brand
     readonly property int bandTop: 22 // .band
@@ -217,6 +219,5 @@ QtObject {
     readonly property int wizardSectionGap: 28
     readonly property int wizardFramingWidth: 440
     readonly property int wizardLibraryTwoColumnWidth: 1020
-    readonly property int libraryFolderViewport: 164
 
 }

@@ -183,6 +183,66 @@ private slots:
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
+    void libraryMenusRestoreFocusAndPickRegistryViews() {
+        DeviceViewFixture test;
+        test.folders.setLibrary(true);
+        test.folders.selectView(u"folders"_s);
+        test.show(u"LibraryView"_s,
+                  {{u"defaultDevice"_s, QVariant::fromValue<DeviceHandle *>(nullptr)},
+                   {u"preview"_s, QVariant::fromValue(&test.player)},
+                   {u"folders"_s, QVariant::fromValue(&test.folders)}});
+        QVERIFY(test.page);
+        const auto *items = test.view->findChild<BrowserModel *>(u"libraryItems"_s);
+        auto *view = test.view->findChild<QQuickItem *>(u"libraryView"_s);
+        auto *scope = test.view->findChild<QQuickItem *>(u"libraryScope"_s);
+        auto *videos = button(test.page, u"Music videos"_s);
+        auto *back = test.view->findChild<QQuickItem *>(u"libraryBack"_s);
+        QVERIFY(items);
+        QVERIFY(view);
+        QVERIFY(scope);
+        QVERIFY(videos);
+        QVERIFY(back);
+        QVERIFY(!back->isVisible());
+        QCOMPARE(items->contentType(), u"music"_s);
+        click(test.window, videos);
+        QCOMPARE(items->contentType(), u"music-videos"_s);
+        auto *popup = test.view->findChild<QObject *>(u"libraryViewMenu"_s);
+        QVERIFY(popup);
+        view->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(&test.window, Qt::Key_Down);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QCOMPARE(items->viewChoices().size(), 3);
+        auto *popupList = qvariant_cast<QQuickItem *>(popup->property("contentItem"));
+        verifyReadyImage(imageWithSource(popupList, QUrl(u"qrc:/iput/assets/i-movie.svg"_s)));
+        const auto menuX = popupList->mapToScene({}).x();
+        test.page->setX(24);
+        QTRY_COMPARE(popupList->mapToScene({}).x(), menuX + 24);
+        test.page->setX(0);
+        QTest::keyClick(&test.window, Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        QTRY_VERIFY(view->hasActiveFocus());
+
+        QTest::keyClick(&test.window, Qt::Key_Down);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTest::keyClick(&test.window, Qt::Key_Down);
+        QTest::keyClick(&test.window, Qt::Key_Return);
+        QTRY_COMPARE(items->view(), u"artists"_s);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        QTRY_VERIFY(view->hasActiveFocus());
+        QVERIFY(back->isVisible());
+        back->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(&test.window, Qt::Key_Return);
+        QTRY_COMPARE(items->view(), u"playlists"_s);
+        QVERIFY(!back->isVisible());
+
+        auto *scopeMenu = test.view->findChild<QObject *>(u"libraryScopeMenu"_s);
+        QVERIFY(scopeMenu);
+        click(test.window, scope);
+        QTRY_VERIFY(scopeMenu->property("opened").toBool());
+        QTest::keyClick(&test.window, Qt::Key_Escape);
+        QTRY_VERIFY(scope->hasActiveFocus());
+    }
+
     void cropsMatchDonorGeometry_data() {
         QTest::addColumn<QString>("donorName");
         QTest::addColumn<bool>("transformed");
@@ -465,7 +525,7 @@ private slots:
         QVERIFY(lane);
         QQuickItem *artwork = nullptr;
         for (auto *child : lane->childItems()) {
-            if (child->isVisible()) {
+            if (child->isVisible() && child->property("preserveAssetMargins").toBool()) {
                 QVERIFY(!artwork);
                 artwork = child;
             }
@@ -476,6 +536,13 @@ private slots:
         QCOMPARE(artwork->size(), QSizeF(68, 68));
         QCOMPARE(artwork->mapToItem(tile, QPointF(34, 34)), QPointF(38, 41));
         QCOMPARE(artwork->childItems().constFirst()->size(), artwork->size());
+        auto *cue = imageWithSource(lane, QUrl(u"qrc:/iput/assets/i-device-tablet.svg"_s));
+        verifyReadyImage(cue);
+        QVERIFY(cue->mapToItem(tile, cue->boundingRect().center()).y() > 68);
+        QVERIFY(cue->opacity() < 1);
+        fixture.device.update(batteryProperties(80), {});
+        QCOMPARE(fixture.device.railConnectionLabel(), u"Connected"_s);
+        QCOMPARE(cue->opacity(), 1);
     }
 
     void storageUsesEffectiveMusicColor() {

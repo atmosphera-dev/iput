@@ -113,6 +113,12 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(BrowserModel *folderSource READ folderSource WRITE setFolderSource NOTIFY
                    folderSourceChanged)
     Q_PROPERTY(QVariantList folderChoices READ folderChoices NOTIFY folderChoicesChanged)
+    Q_PROPERTY(QVariantList openFolderChoices READ openFolderChoices NOTIFY folderChoicesChanged)
+    Q_PROPERTY(bool canOpenInFileManager READ canOpenInFileManager NOTIFY folderChoicesChanged)
+    Q_PROPERTY(QString folderScopeTitle READ folderScopeTitle NOTIFY changed)
+    Q_PROPERTY(QString viewTitle READ viewTitle NOTIFY changed)
+    Q_PROPERTY(int scopeChoiceIndex READ scopeChoiceIndex NOTIFY folderChoicesChanged)
+    Q_PROPERTY(int viewChoiceIndex READ viewChoiceIndex NOTIFY changed)
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
     Q_PROPERTY(QString readError READ readError NOTIFY changed)
@@ -179,6 +185,12 @@ public:
     QVariantList contentTypes() const;
     QVariantList viewChoices() const;
     QVariantList folderChoices() const;
+    QVariantList openFolderChoices() const;
+    bool canOpenInFileManager() const;
+    QString folderScopeTitle() const { return m_browser.folderScopeTitle(); }
+    QString viewTitle() const;
+    int scopeChoiceIndex() const;
+    int viewChoiceIndex() const;
     BrowserModel *folderSource() const { return m_folderSource; }
     void setFolderSource(BrowserModel *model);
     bool ready() const { return m_browser.ready(); }
@@ -222,8 +234,7 @@ public:
     Q_INVOKABLE void reload();
     Q_INVOKABLE void back();
     Q_INVOKABLE void navigateTo(int index);
-    Q_INVOKABLE bool canOpenFolder(const BrowserRow &row) const;
-    Q_INVOKABLE void openFolder(int index, const QString &id, BrowserModel *source);
+    Q_INVOKABLE void openInFileManager(const QString &id);
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
     Q_INVOKABLE void act(Action action, int index, const QString &id);
     Q_INVOKABLE void requestPreview(int index, const QString &id);

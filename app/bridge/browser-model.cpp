@@ -2,6 +2,9 @@
 #include "browser-model.h"
 #include "app-session.h"
 
+#include <QDesktopServices>
+#include <QUrl>
+#include <algorithm>
 #include <utility>
 
 using namespace IPut::Client;
@@ -11,7 +14,19 @@ using iput::preview::PreviewSession;
 
 namespace {
 enum RowRole { RowInfo = Qt::UserRole + 1, Actions };
+
+QVariantList presentFolderChoices(const QList<BrowseFolderChoice> &choices) {
+    QVariantList result;
+    for (const auto &folder : choices) {
+        result.append(QVariantMap{{u"id"_s, folder.id},
+                                  {u"label"_s, folder.title},
+                                  {u"icon"_s, folder.icon},
+                                  {u"enabled"_s, folder.available},
+                                  {u"reason"_s, folder.reason}});
+    }
+    return result;
 }
+} // namespace
 
 BrowserModel::BrowserModel(QObject *parent)
     : QAbstractListModel(parent), m_session(AppSession::current()),
@@ -385,21 +400,46 @@ QVariantList BrowserModel::viewChoices() const {
     QVariantList result;
     for (const auto &view : m_browser.viewChoices())
         result.append(
-            QVariantMap{{u"id"_s, view.key}, {u"title"_s, view.label}, {u"icon"_s, view.detail}});
+            QVariantMap{{u"id"_s, view.key}, {u"label"_s, view.label}, {u"icon"_s, view.detail}});
     return result;
 }
 
 QVariantList BrowserModel::folderChoices() const {
-    QVariantList result;
-    for (const auto &folder :
-         m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr)) {
-        result.append(QVariantMap{{u"id"_s, folder.id},
-                                  {u"title"_s, folder.title},
-                                  {u"icon"_s, folder.icon},
-                                  {u"available"_s, folder.available},
-                                  {u"reason"_s, folder.reason}});
-    }
-    return result;
+    return presentFolderChoices(
+        m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr));
+}
+
+QVariantList BrowserModel::openFolderChoices() const {
+    return presentFolderChoices(
+        m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr, true));
+}
+
+bool BrowserModel::canOpenInFileManager() const {
+    if (!m_folderSource || !m_folderSource->ready())
+        return false;
+    return folderScope().isEmpty()
+               ? m_folderSource->hasRows()
+               : !m_browser.folderToOpen({}, &m_folderSource->browser()).isEmpty();
+}
+
+QString BrowserModel::viewTitle() const {
+    return choiceLabel(ChoiceKind::MediaView, view());
+}
+
+int BrowserModel::scopeChoiceIndex() const {
+    const auto choices =
+        m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr);
+    const auto match = std::find_if(choices.begin(), choices.end(), [this](const auto &choice) {
+        return choice.id == folderScope();
+    });
+    return match == choices.end() ? -1 : int(match - choices.begin());
+}
+
+int BrowserModel::viewChoiceIndex() const {
+    const auto choices = m_browser.viewChoices();
+    const auto match = std::find_if(choices.begin(), choices.end(),
+                                    [this](const auto &choice) { return choice.key == view(); });
+    return match == choices.end() ? -1 : int(match - choices.begin());
 }
 
 QVariantList BrowserModel::path() const {
@@ -422,13 +462,11 @@ void BrowserModel::navigateTo(int index) {
     m_browser.navigateTo(index);
 }
 
-bool BrowserModel::canOpenFolder(const BrowserRow &row) const {
-    return m_browser.canOpenFolder(row.m_row);
-}
-
-void BrowserModel::openFolder(int index, const QString &id, BrowserModel *source) {
-    if (source)
-        m_browser.openFolder(index, id, source->browser());
+void BrowserModel::openInFileManager(const QString &id) {
+    const auto path =
+        m_browser.folderToOpen(id, m_folderSource ? &m_folderSource->browser() : nullptr);
+    if (!path.isEmpty() && !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+        m_session.notify(u"Open folder"_s, u"Could not open %1 in the file manager."_s.arg(path));
 }
 
 BrowserModel::Action BrowserModel::keyboardAction(int index, const QString &id,

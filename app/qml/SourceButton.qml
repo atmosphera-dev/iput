@@ -41,6 +41,7 @@ T.Button {
         implicitWidth: control.device ? Theme.railArtwork : Theme.railIcon
         implicitHeight: control.device ? Theme.railDeviceHeight : Theme.railIcon
         DeviceMiniature {
+            id: miniature
             anchors.centerIn: parent
             width: Theme.railArtwork
             height: width
@@ -48,6 +49,18 @@ T.Button {
             visible: control.device !== null
             bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.defaultBody
             wheelColor: control.device && control.device.wheelColor ? control.device.wheelColor : Theme.wheel
+        }
+        Impl.IconImage {
+            anchors.horizontalCenter: miniature.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Theme.tinyGap
+            width: Theme.markerIcon
+            height: width
+            visible: control.device !== null
+            source: Theme.assets + "i-device-tablet.svg"
+            color: control.device?.connected ? control.mark : Theme.railInk
+            opacity: control.device?.connected ? 1 : Theme.offlineOpacity
+            Accessible.ignored: true
         }
         Impl.IconImage {
             anchors.centerIn: parent

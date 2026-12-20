@@ -17,6 +17,10 @@ FACE_PROPERTIES = {'text', 'Accessible.name', 'display', 'glyph', 'contentItem'}
 # A shared control may retain text for a11y without painting it. These two
 # captions are menu/dialog choice content, not command labels.
 CUSTOM_CAPTIONS = {'ChoiceDelegate.qml', 'ColorPicker.qml'}
+# Library navigation shows current values, not command labels. Whitelist the
+# specific bindings so unrelated captions in these components still fail.
+READOUTS = {'BreadcrumbBar.qml': 'crumb.label',
+            'DevicePicker.qml': 'picker.selectedDevice'}
 TOKENS = re.compile(r'(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|'
                     r'"(?:\\[\s\S]|[^"\\])*"|'
                     r"'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|"
@@ -26,7 +30,8 @@ TOKENS = re.compile(r'(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|'
 def control_violations(kind, properties, enclosing, filename):
     text = properties.get('text')
     if (text and kind in CAPTIONS and any(parent in CONTROLS for parent, _ in enclosing)
-            and filename not in CUSTOM_CAPTIONS | {'ActionButton.qml'}):
+            and filename not in CUSTOM_CAPTIONS | {'ActionButton.qml'}
+            and text[1] != READOUTS.get(filename)):
         yield text[0], 'painted text in a control; move its name to the tooltip and a11y'
     if kind not in CONTROLS:
         return
@@ -73,6 +78,8 @@ def main():
         assert not list(violations('ActionButton { text: "Name"; glyph: icon }', 'X.qml'))
         assert not list(violations('ActionButton { AppToolTip { text: "Name" } }', 'X.qml'))
         assert not list(violations('ColumnLayout { Text { text: "Content" } }', 'X.qml'))
+        assert not list(violations('ActionButton { Text { text: crumb.label } }', 'BreadcrumbBar.qml'))
+        assert list(violations('ActionButton { Text { text: "Choose" } }', 'BreadcrumbBar.qml'))
         cases = [
             (False, 'Button { text: "Run"; display: // caption stays hidden\n T.IconOnly }'),
             (True, 'Button { display: // not IconOnly\n T.TextOnly }'),
