@@ -27,6 +27,9 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(QString, shortStatus)
     IPUT_DEVICE_ROLE(QString, sidebarName)
     IPUT_DEVICE_ROLE(QString, sidebarStatus)
+    IPUT_DEVICE_ROLE(QString, addingToLabel)
+    IPUT_DEVICE_ROLE(bool, connected)
+    IPUT_DEVICE_ROLE(QString, railConnectionLabel)
     IPUT_DEVICE_ROLE(QString, batteryDetail)
     IPUT_DEVICE_ROLE(QString, lcdArtwork)
     IPUT_DEVICE_ROLE(QString, lcdIcon)
@@ -86,6 +89,9 @@ public:
     bool ready() const;
     QString sidebarName() const;
     QString sidebarStatus() const;
+    QString addingToLabel() const;
+    bool connected() const;
+    QString railConnectionLabel() const;
     double syncProgress() const;
     bool showBackgroundProgress() const;
     bool showShortStatus() const;

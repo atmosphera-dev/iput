@@ -128,7 +128,9 @@ QStringList DeviceListModel::paths() const {
 QVariantList DeviceListModel::choices() const {
     QVariantList options;
     for (const auto &device : m_choices)
-        options.append(QVariantMap{{u"label"_s, device.label}, {u"enabled"_s, device.enabled}});
+        options.append(QVariantMap{{u"label"_s, device.label},
+                                   {u"enabled"_s, device.enabled},
+                                   {u"device"_s, QVariant::fromValue(deviceAt(device.path))}});
     return options;
 }
 

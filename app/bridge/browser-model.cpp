@@ -2,16 +2,34 @@
 #include "browser-model.h"
 #include "app-session.h"
 
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QUrl>
+#include <algorithm>
+#include <chrono>
 #include <utility>
 
 using namespace IPut::Client;
 using namespace Qt::StringLiterals;
+using namespace std::chrono_literals;
 using iput::preview::PreviewEntry;
 using iput::preview::PreviewSession;
 
 namespace {
 enum RowRole { RowInfo = Qt::UserRole + 1, Actions };
+
+QVariantList presentFolderChoices(const QList<BrowseFolderChoice> &choices) {
+    QVariantList result;
+    for (const auto &folder : choices) {
+        result.append(QVariantMap{{u"id"_s, folder.id},
+                                  {u"label"_s, folder.title},
+                                  {u"icon"_s, folder.icon},
+                                  {u"enabled"_s, folder.available},
+                                  {u"reason"_s, folder.reason}});
+    }
+    return result;
 }
+} // namespace
 
 BrowserModel::BrowserModel(QObject *parent)
     : QAbstractListModel(parent), m_session(AppSession::current()),
@@ -33,16 +51,22 @@ BrowserModel::BrowserModel(QObject *parent)
                 const auto counts = error.isEmpty() ? reply.toMap() : QVariantMap{};
                 const auto view = counts.value(u"view"_s).toUInt();
                 const auto all = counts.value(u"all"_s).toUInt();
-                if (view != m_fixView || all != m_fixAll) {
-                    m_fixView = view;
-                    m_fixAll = all;
-                    emit libraryFixCountsChanged();
-                }
+                m_fixView = view;
+                m_fixAll = all;
+                emit libraryFixCountsChanged();
             });
+    m_libraryUndoTimeout.setSingleShot(true);
+    m_libraryUndoTimeout.setInterval(10s);
+    connect(&m_libraryUndoTimeout, &QTimer::timeout, this, &BrowserModel::dismissUndo);
     connect(&m_session.connection(), &ServiceConnection::operationFinished, this,
             [this](quint64 id, const OperationOutcome &outcome, const QString &) {
-                if (m_libraryUndo.complete(id, outcome))
+                if (m_libraryUndo.complete(id, outcome)) {
+                    if (m_libraryUndo.token().isEmpty())
+                        m_libraryUndoTimeout.stop();
+                    else
+                        m_libraryUndoTimeout.start();
                     emit undoMessageChanged();
+                }
             });
     connect(&m_browser, &Browser::changed, this, [this] {
         refreshLibraryFixCounts();
@@ -181,7 +205,7 @@ QString BrowserModel::readError() const {
 
 QString BrowserModel::undoMessage() const {
     if (library())
-        return m_libraryUndo.token().isEmpty() ? QString{} : u"Moved to Trash"_s;
+        return m_libraryUndo.message();
     return m_device && !m_undo.token(library(), m_device->undoToken()).isEmpty()
                ? m_device->undoText()
                : QString();
@@ -385,21 +409,46 @@ QVariantList BrowserModel::viewChoices() const {
     QVariantList result;
     for (const auto &view : m_browser.viewChoices())
         result.append(
-            QVariantMap{{u"id"_s, view.key}, {u"title"_s, view.label}, {u"icon"_s, view.detail}});
+            QVariantMap{{u"id"_s, view.key}, {u"label"_s, view.label}, {u"icon"_s, view.detail}});
     return result;
 }
 
 QVariantList BrowserModel::folderChoices() const {
-    QVariantList result;
-    for (const auto &folder :
-         m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr)) {
-        result.append(QVariantMap{{u"id"_s, folder.id},
-                                  {u"title"_s, folder.title},
-                                  {u"icon"_s, folder.icon},
-                                  {u"available"_s, folder.available},
-                                  {u"reason"_s, folder.reason}});
-    }
-    return result;
+    return presentFolderChoices(
+        m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr));
+}
+
+QVariantList BrowserModel::openFolderChoices() const {
+    return presentFolderChoices(
+        m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr, true));
+}
+
+bool BrowserModel::canOpenInFileManager() const {
+    if (!m_folderSource || !m_folderSource->ready())
+        return false;
+    return folderScope().isEmpty()
+               ? m_folderSource->hasRows()
+               : !m_browser.folderToOpen({}, &m_folderSource->browser()).isEmpty();
+}
+
+QString BrowserModel::viewTitle() const {
+    return choiceLabel(ChoiceKind::MediaView, view());
+}
+
+int BrowserModel::scopeChoiceIndex() const {
+    const auto choices =
+        m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr);
+    const auto match = std::find_if(choices.begin(), choices.end(), [this](const auto &choice) {
+        return choice.id == folderScope();
+    });
+    return match == choices.end() ? -1 : int(match - choices.begin());
+}
+
+int BrowserModel::viewChoiceIndex() const {
+    const auto choices = m_browser.viewChoices();
+    const auto match = std::find_if(choices.begin(), choices.end(),
+                                    [this](const auto &choice) { return choice.key == view(); });
+    return match == choices.end() ? -1 : int(match - choices.begin());
 }
 
 QVariantList BrowserModel::path() const {
@@ -422,13 +471,11 @@ void BrowserModel::navigateTo(int index) {
     m_browser.navigateTo(index);
 }
 
-bool BrowserModel::canOpenFolder(const BrowserRow &row) const {
-    return m_browser.canOpenFolder(row.m_row);
-}
-
-void BrowserModel::openFolder(int index, const QString &id, BrowserModel *source) {
-    if (source)
-        m_browser.openFolder(index, id, source->browser());
+void BrowserModel::openInFileManager(const QString &id) {
+    const auto path =
+        m_browser.folderToOpen(id, m_folderSource ? &m_folderSource->browser() : nullptr);
+    if (!path.isEmpty() && !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+        m_session.notify(u"Open folder"_s, u"Could not open %1 in the file manager."_s.arg(path));
 }
 
 BrowserModel::Action BrowserModel::keyboardAction(int index, const QString &id,
@@ -456,6 +503,15 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         m_save.begin(index, id);
         return;
     }
+    if (action == Trash) {
+        if (!m_trashSelection) {
+            m_trashSelection =
+                LibraryTrashSelection::fromRow(*row, describe(*row), m_browser.context());
+            if (m_trashSelection)
+                emit trashPathChanged();
+        }
+        return;
+    }
     if (library() && action != Add) {
         const auto intent = rowIntent(RowAction(action), *row, describe(*row));
         if (!intent)
@@ -467,11 +523,6 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         else if (action == CleanUp)
             m_session.watchIntent(connection.fixLibraryMetadata(intent->scope, intent->ids),
                                   u"Fix Metadata"_s);
-        else if (action == Trash) {
-            const auto request = connection.trashLibraryItems(intent->ids);
-            m_libraryUndo.trashStarted(request);
-            m_session.watchIntent(request, u"Move to Trash"_s);
-        }
         return;
     }
     if (!m_device)
@@ -497,6 +548,32 @@ void BrowserModel::act(Action action, int index, const QString &id) {
     }
 }
 
+void BrowserModel::cancelTrash() {
+    if (m_trashSelection) {
+        m_trashSelection.reset();
+        emit trashPathChanged();
+    }
+}
+
+void BrowserModel::confirmTrash() {
+    if (!m_trashSelection)
+        return;
+    const auto selection = *m_trashSelection;
+    cancelTrash();
+    const auto &rows = m_browser.rows();
+    const auto row = std::find_if(rows.begin(), rows.end(),
+                                  [&](const auto &entry) { return entry.id == selection.id; });
+    if (row == rows.end() || !selection.matches(*row, describe(*row), m_browser.context())) {
+        m_session.notify(u"Move to Trash"_s, u"The selected Library file changed."_s);
+        return;
+    }
+    const auto request =
+        m_session.connection().trashLibraryItemChecked(selection.id, selection.path);
+    m_libraryUndo.trashStarted(
+        request, row->title.isEmpty() ? QFileInfo(selection.path).completeBaseName() : row->title);
+    m_session.watchIntent(request, u"Move to Trash"_s);
+}
+
 void BrowserModel::undo() {
     if (library()) {
         if (!m_libraryUndo.token().isEmpty()) {
@@ -514,6 +591,7 @@ void BrowserModel::undo() {
 
 void BrowserModel::dismissUndo() {
     if (library()) {
+        m_libraryUndoTimeout.stop();
         m_libraryUndo.dismiss();
         emit undoMessageChanged();
         return;
@@ -526,7 +604,7 @@ void BrowserModel::dismissUndo() {
 
 void BrowserModel::cleanUpAll() {
     if (library()) {
-        if (m_fixAll)
+        if (canFixLibraryAll())
             m_session.watchIntent(m_session.connection().fixLibraryMetadata(u"all"_s, {}),
                                   u"Fix All Metadata"_s);
         return;
@@ -539,7 +617,7 @@ void BrowserModel::cleanUpAll() {
 
 void BrowserModel::cleanUpCategory() {
     if (library()) {
-        if (m_fixView)
+        if (canFixLibraryView())
             m_session.watchIntent(m_session.connection().fixLibraryMetadata(
                                       u"view"_s, {}, m_browser.libraryFixContext()),
                                   u"Fix Metadata"_s);
@@ -555,7 +633,7 @@ void BrowserModel::refreshLibraryFixCounts() {
     const auto context = m_browser.libraryFixContext();
     m_countsRequest =
         ready() && !context.isEmpty() ? m_session.connection().getLibraryFixCounts(context) : 0;
-    if (!m_countsRequest && (m_fixView || m_fixAll)) {
+    if (m_countsRequest || m_fixView || m_fixAll) {
         m_fixView = m_fixAll = 0;
         emit libraryFixCountsChanged();
     }

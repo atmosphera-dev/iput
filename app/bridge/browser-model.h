@@ -8,6 +8,7 @@
 
 #include <QAbstractListModel>
 #include <QPointer>
+#include <QTimer>
 #include <QUuid>
 
 class BrowserRow {
@@ -30,6 +31,10 @@ class BrowserRow {
     Q_PROPERTY(QString markerIcon READ markerIcon CONSTANT)
     QString marker() const { return m_marker.text; }
     QString markerIcon() const { return m_marker.icon; }
+    Q_PROPERTY(bool fileMissing READ fileMissing CONSTANT)
+    bool fileMissing() const { return m_row.state == QStringLiteral("missing"); }
+    Q_PROPERTY(bool noArtwork READ noArtwork CONSTANT)
+    bool noArtwork() const { return m_row.canPreview && m_row.image.isEmpty(); }
     IPUT_ROW_ROLE(QString, needsInfoLabel)
     IPUT_ROW_ROLE(QString, needsInfoReason)
     IPUT_ROW_ROLE(QString, undoLabel)
@@ -113,6 +118,12 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(BrowserModel *folderSource READ folderSource WRITE setFolderSource NOTIFY
                    folderSourceChanged)
     Q_PROPERTY(QVariantList folderChoices READ folderChoices NOTIFY folderChoicesChanged)
+    Q_PROPERTY(QVariantList openFolderChoices READ openFolderChoices NOTIFY folderChoicesChanged)
+    Q_PROPERTY(bool canOpenInFileManager READ canOpenInFileManager NOTIFY folderChoicesChanged)
+    Q_PROPERTY(QString folderScopeTitle READ folderScopeTitle NOTIFY changed)
+    Q_PROPERTY(QString viewTitle READ viewTitle NOTIFY changed)
+    Q_PROPERTY(int scopeChoiceIndex READ scopeChoiceIndex NOTIFY folderChoicesChanged)
+    Q_PROPERTY(int viewChoiceIndex READ viewChoiceIndex NOTIFY changed)
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
     Q_PROPERTY(QString readError READ readError NOTIFY changed)
@@ -130,8 +141,11 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
     Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
     Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
+    Q_PROPERTY(QString trashPath READ trashPath NOTIFY trashPathChanged)
     Q_PROPERTY(uint libraryFixViewCount READ libraryFixViewCount NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(uint libraryFixAllCount READ libraryFixAllCount NOTIFY libraryFixCountsChanged)
+    Q_PROPERTY(bool canFixLibraryView READ canFixLibraryView NOTIFY libraryFixCountsChanged)
+    Q_PROPERTY(bool canFixLibraryAll READ canFixLibraryAll NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(PreviewPlayer *preview READ preview WRITE setPreview NOTIFY previewPlayerChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY
                    previewVisibilityChanged)
@@ -179,6 +193,12 @@ public:
     QVariantList contentTypes() const;
     QVariantList viewChoices() const;
     QVariantList folderChoices() const;
+    QVariantList openFolderChoices() const;
+    bool canOpenInFileManager() const;
+    QString folderScopeTitle() const { return m_browser.folderScopeTitle(); }
+    QString viewTitle() const;
+    int scopeChoiceIndex() const;
+    int viewChoiceIndex() const;
     BrowserModel *folderSource() const { return m_folderSource; }
     void setFolderSource(BrowserModel *model);
     bool ready() const { return m_browser.ready(); }
@@ -198,8 +218,11 @@ public:
     bool sortedByArtist() const { return m_browser.sortedByArtist(); }
     QString categoryCleanUpLabel() const { return m_browser.categoryCleanUpLabel(); }
     QString undoMessage() const;
+    QString trashPath() const { return m_trashSelection ? m_trashSelection->path : QString(); }
     uint libraryFixViewCount() const { return m_fixView; }
     uint libraryFixAllCount() const { return m_fixAll; }
+    bool canFixLibraryView() const { return ready() && !m_countsRequest && m_fixView > 0; }
+    bool canFixLibraryAll() const { return ready() && !m_countsRequest && m_fixAll > 0; }
     void submitLibraryEdit(const QString &id, const QVariantMap &fields, const QString &label);
     PreviewPlayer *preview() const { return m_preview; }
     void setPreview(PreviewPlayer *preview);
@@ -222,8 +245,7 @@ public:
     Q_INVOKABLE void reload();
     Q_INVOKABLE void back();
     Q_INVOKABLE void navigateTo(int index);
-    Q_INVOKABLE bool canOpenFolder(const BrowserRow &row) const;
-    Q_INVOKABLE void openFolder(int index, const QString &id, BrowserModel *source);
+    Q_INVOKABLE void openInFileManager(const QString &id);
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
     Q_INVOKABLE void act(Action action, int index, const QString &id);
     Q_INVOKABLE void requestPreview(int index, const QString &id);
@@ -232,6 +254,8 @@ public:
     Q_INVOKABLE void activatePreviewAction();
     Q_INVOKABLE void undo();
     Q_INVOKABLE void dismissUndo();
+    Q_INVOKABLE void confirmTrash();
+    Q_INVOKABLE void cancelTrash();
     Q_INVOKABLE void cleanUpAll();
     Q_INVOKABLE void cleanUpCategory();
     void addFolder(const QString &path, const QString &kind);
@@ -241,6 +265,7 @@ public:
 signals:
     void changed();
     void undoMessageChanged();
+    void trashPathChanged();
     void libraryFixCountsChanged();
     void defaultDeviceChanged();
     void deviceChanged();
@@ -269,6 +294,8 @@ private:
     IPut::Client::Browser m_browser;
     IPut::Client::UndoBanner m_undo;
     IPut::Client::LibraryUndoRequests m_libraryUndo;
+    QTimer m_libraryUndoTimeout;
+    std::optional<IPut::Client::LibraryTrashSelection> m_trashSelection;
     quint64 m_countsRequest = 0;
     uint m_fixView = 0, m_fixAll = 0;
     EditDraft m_edit;

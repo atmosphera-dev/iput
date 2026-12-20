@@ -67,6 +67,11 @@
       <arg name="ids" type="as" direction="in"/>
       <arg name="job" type="o" direction="out"/>
     </method>
+    <method name="TrashLibraryItemChecked">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="expectedPath" type="s" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
     <method name="UndoLibraryTrash">
       <arg name="token" type="s" direction="in"/>
       <arg name="job" type="o" direction="out"/>

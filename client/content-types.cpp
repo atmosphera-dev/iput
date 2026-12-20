@@ -6,8 +6,7 @@ using namespace Qt::StringLiterals;
 namespace IPut::Client {
 
 const QList<ContentType> &ContentTypeRegistry::all() {
-    // The first type is the library default. For tabs shared by types, the first
-    // matching entry owns the legacy tab pick.
+    // The first type is the library default.
     static const QList<ContentType> registry{
         {u"music"_s,
          u"music"_s,
@@ -40,14 +39,13 @@ QList<Choice> contentViews(const ContentType &type) {
 }
 
 bool folderHoldsContentType(const ContentType &type, const QString &folderKind) {
-    return type.folderKinds.contains(folderKind);
-}
-
-std::optional<ContentTabTarget> legacyTabTarget(const QString &view) {
-    for (const auto &type : ContentTypeRegistry::all())
-        if (type.views.contains(view))
-            return ContentTabTarget{type.id, view};
-    return std::nullopt;
+    if (type.folderKinds.contains(folderKind))
+        return true;
+    // A catalogue that has not classified a folder does not narrow its scope.
+    for (const auto &known : ContentTypeRegistry::all())
+        if (known.folderKinds.contains(folderKind))
+            return false;
+    return true;
 }
 
 } // namespace IPut::Client

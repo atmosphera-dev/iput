@@ -70,11 +70,13 @@ public:
     const QString &view() const { return m_view; }
     const QList<BrowseLocation> &path() const { return m_path; }
     QString folderScope() const;
+    QString folderScopeTitle() const;
     QString contentType() const;
     BrowseRequest currentRequest() const;
     QVariantMap libraryFixContext() const;
     QList<Choice> viewChoices() const;
-    QList<BrowseFolderChoice> folderChoices(const Browser *folders) const;
+    QList<BrowseFolderChoice> folderChoices(const Browser *folders, bool forOpening = false) const;
+    QString folderToOpen(const QString &id, const Browser *folders) const;
     bool canBack() const { return m_path.size() > 1; }
     bool inGroup() const;
     QString groupTitle() const { return inGroup() ? m_path.last().title : QString(); }

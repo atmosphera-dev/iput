@@ -7,15 +7,36 @@ using namespace Qt::StringLiterals;
 
 namespace IPut::Client {
 
+QString LibraryUndoRequests::message() const {
+    return m_token.isEmpty() ? QString{} : u"%1 deleted"_s.arg(m_title);
+}
+
 bool LibraryUndoRequests::complete(quint64 id, const OperationOutcome &outcome) {
     const auto previous = m_token;
-    if (m_trash.remove(id) && !outcome.undoToken.isEmpty())
-        m_token = outcome.undoToken;
+    if (const auto request = m_trash.constFind(id); request != m_trash.cend()) {
+        if (!outcome.undoToken.isEmpty()) {
+            m_token = outcome.undoToken;
+            m_title = request.value();
+        }
+        m_trash.remove(id);
+    }
     const auto undo = m_undo.take(id);
     if (!undo.isEmpty() && undo == m_token && outcome.state == u"done"_s &&
         outcome.skippedCount == 0)
-        m_token.clear();
+        dismiss();
     return previous != m_token;
+}
+
+std::optional<LibraryTrashSelection>
+LibraryTrashSelection::fromRow(const Item &row, const RowActions &actions, quint64 context) {
+    if (!actions.trash.enabled || row.id.isEmpty() || !row.path.startsWith(u'/'))
+        return std::nullopt;
+    return LibraryTrashSelection{row.id, row.path, context};
+}
+
+bool LibraryTrashSelection::matches(const Item &row, const RowActions &actions,
+                                    quint64 currentContext) const {
+    return actions.trash.enabled && context == currentContext && row.id == id && row.path == path;
 }
 
 bool opensGroup(const Item &row) {

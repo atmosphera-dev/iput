@@ -17,16 +17,34 @@ FACE_PROPERTIES = {'text', 'Accessible.name', 'display', 'glyph', 'contentItem'}
 # A shared control may retain text for a11y without painting it. These two
 # captions are menu/dialog choice content, not command labels.
 CUSTOM_CAPTIONS = {'ChoiceDelegate.qml', 'ColorPicker.qml'}
+# Library navigation shows current values, not command labels. Whitelist the
+# specific bindings so unrelated captions in these components still fail.
+READOUTS = {'BreadcrumbBar.qml': ('crumb.label',),
+            'DevicePicker.qml': ('picker.selectedDevice', '?', '.', 'sidebarName', '?', '?', '""')}
 TOKENS = re.compile(r'(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|'
                     r'"(?:\\[\s\S]|[^"\\])*"|'
                     r"'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|"
                     r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|\S')
 
 
+def exact_readout(source, tokens, start, allowed):
+    if not allowed:
+        return False
+    end = start + len(allowed)
+    if tuple(token.group() for token in tokens[start:end]) != allowed or end >= len(tokens):
+        return False
+    if tokens[end].group() in (';', '}'):
+        return True
+    return (end + 1 < len(tokens) and tokens[end + 1].group() == ':'
+            and re.fullmatch(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', tokens[end].group())
+            and '\n' in source[tokens[end - 1].end():tokens[end].start()])
+
+
 def control_violations(kind, properties, enclosing, filename):
     text = properties.get('text')
     if (text and kind in CAPTIONS and any(parent in CONTROLS for parent, _ in enclosing)
-            and filename not in CUSTOM_CAPTIONS | {'ActionButton.qml'}):
+            and filename not in CUSTOM_CAPTIONS | {'ActionButton.qml'}
+            and not text[2]):
         yield text[0], 'painted text in a control; move its name to the tooltip and a11y'
     if kind not in CONTROLS:
         return
@@ -61,7 +79,9 @@ def violations(source, filename):
             before, key = tokens[index - 2:index]
             if before.group() in ('{', '}', ';') or '\n' in source[before.end():key.start()]:
                 line = source.count('\n', 0, key.start()) + 1
-                stack[-1][1][previous] = (line, tokens[index + 1].group())
+                readout = previous == 'text' and exact_readout(source, tokens, index + 1,
+                                                               READOUTS.get(filename))
+                stack[-1][1][previous] = (line, tokens[index + 1].group(), readout)
         previous = word
 
 
@@ -73,6 +93,16 @@ def main():
         assert not list(violations('ActionButton { text: "Name"; glyph: icon }', 'X.qml'))
         assert not list(violations('ActionButton { AppToolTip { text: "Name" } }', 'X.qml'))
         assert not list(violations('ColumnLayout { Text { text: "Content" } }', 'X.qml'))
+        assert not list(violations('ActionButton { Text { text: crumb.label } }', 'BreadcrumbBar.qml'))
+        assert list(violations('ActionButton { Text { text: "Choose" } }', 'BreadcrumbBar.qml'))
+        for file, expr in [('BreadcrumbBar.qml', 'crumb.label'),
+                           ('DevicePicker.qml', 'picker.selectedDevice?.sidebarName ?? ""')]:
+            for value in [expr, expr + '; color: ink', expr + '\n color: ink']:
+                assert not list(violations('ActionButton { Text { text: ' + value + ' } }', file))
+            for value in [expr + ' + "Delete"', expr + '\n ? "Choose" : "Delete"']:
+                assert list(violations('ActionButton { Text { text: ' + value + ' } }', file))
+        assert list(violations('ActionButton { Text { text: picker.selectedDevice ? "Choose" : "Delete" } }',
+                               'DevicePicker.qml'))
         cases = [
             (False, 'Button { text: "Run"; display: // caption stays hidden\n T.IconOnly }'),
             (True, 'Button { display: // not IconOnly\n T.TextOnly }'),

@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import IPut.App
+
+RowLayout {
+    id: bar
+    required property var options
+    required property string selected
+    signal picked(string typeId)
+    spacing: Theme.smallGap
+    Repeater {
+        model: bar.options
+        ActionButton {
+            id: typeButton
+            required property var modelData
+            readonly property bool selected: modelData.id === bar.selected
+            objectName: "libraryType-" + modelData.id
+            implicitWidth: Theme.contentTypeTarget
+            implicitHeight: Theme.contentTypeTarget
+            text: modelData.title
+            glyph: Theme.assets + "i-" + modelData.icon + ".svg"
+            quiet: true
+            edge: Theme.clear
+            foreground: selected ? Theme.ink : Theme.muted
+            Accessible.selected: selected
+            Rectangle {
+                visible: typeButton.selected
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: Theme.tabBar
+                color: AccentColors.mark(typeButton.palette.highlight, Theme.canvas)
+            }
+            onClicked: bar.picked(modelData.id)
+        }
+    }
+}

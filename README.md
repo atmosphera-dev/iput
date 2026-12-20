@@ -6,6 +6,11 @@ To build only the daemon and command line, configure with `-DIPUT_BUILD_APP=OFF`
 The planned Arch AUR packages for this configuration are `iput-cli` (source
 release), `iput-cli-bin` (prebuilt release) and `iput-cli-git` (Git checkout).
 
+In the app, use the Library's content-type icons and breadcrumb menus to
+browse. Hover or focus a row to see its path and available actions. Removing a
+row leaves the file on disk; deleting it asks for confirmation with the exact
+path, moves it to Trash, and offers Undo.
+
 ## Command line
 
 Use `iput devices` to find a device GUID, or use its exact name. Quote names,

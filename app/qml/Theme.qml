@@ -62,6 +62,8 @@ QtObject {
     readonly property color dialogLine: dark ? "#697482" : "#737E89"
     readonly property color letterbox: "#111317" // .fopt letterbox
     readonly property color clear: "transparent"
+    readonly property color dangerInk: dark ? "#FF9588" : "#AB2929"
+    readonly property color dangerButton: "#AB2929"
 
     readonly property string fontFamily: "Liberation Sans" // body font-family
     readonly property int titleSize: 32 // h1
@@ -88,6 +90,9 @@ QtObject {
     readonly property int railIcon: 26 // .src .ico
     readonly property int railDeviceHeight: 82 // .pod
     readonly property int railArtwork: 68 // .pod svg[data-art]
+    readonly property int contentTypeTarget: 48
+    readonly property int libraryViewMenuWidth: 175
+    readonly property real libraryMenuTintOpacity: 0.22
     readonly property int railMiniHeight: 42 // IpodDrawing mini
     readonly property int brandTop: 26 // .brand
     readonly property int bandTop: 22 // .band
@@ -157,6 +162,7 @@ QtObject {
     readonly property int rowPadding: 12 // .row, .st, .tab
     readonly property int rowGap: 16 // .row
     readonly property int rowRadius: 6 // .row.hov
+    readonly property real libraryRowTintOpacity: 0.13
     readonly property int thumbWidth: 64 // .thumb
     readonly property int thumbHeight: 36 // .thumb
     readonly property int coverSize: 48 // .cover
@@ -187,9 +193,22 @@ QtObject {
     readonly property int measureWidth: 78 // Shared duration/count column
     readonly property int sizeMeasure: 72 // Library byte sizes
     readonly property int rowStatusWidth: 240 // Shared status and inline Undo column
+    readonly property int libraryRowActionsWidth: 4 * buttonHeight + 3 * hairGap
+    readonly property int libraryRowStatusWidth: 64
+    readonly property int libraryRowPathMinimum: 96
     readonly property int markerHeight: 28 // .st
     readonly property int markerRadius: 14 // .st
     readonly property int undoRadius: 8 // .undo
+    readonly property int libraryTrashDialogWidth: 480
+    readonly property int libraryTrashTitleSize: 21
+    readonly property int libraryTrashTitleInset: 18
+    readonly property int libraryTrashTitleLineHeight: 28
+    readonly property int libraryTrashCornerRadius: 10
+    readonly property int libraryTrashSideInset: 24
+    readonly property int libraryTrashPathInset: 15
+    readonly property int libraryTrashPathLineHeight: 26
+    readonly property int libraryTrashButtonSize: 36
+    readonly property int libraryUndoGap: 32
     readonly property int undoInset: 18 // .undo
     readonly property int undoPadding: 7 // .undo
     readonly property int folderTitleWidth: 130 // .frow
@@ -217,6 +236,5 @@ QtObject {
     readonly property int wizardSectionGap: 28
     readonly property int wizardFramingWidth: 440
     readonly property int wizardLibraryTwoColumnWidth: 1020
-    readonly property int libraryFolderViewport: 164
 
 }

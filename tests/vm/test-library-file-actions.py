@@ -63,7 +63,18 @@ def test_trash(executable):
     with launch_daemon([executable], os.environ) as daemon:
         [row] = songs(daemon)
         assert row["canTrash"]
-        trashed = job(daemon, "TrashLibraryItems", "as", "1", row["id"])
+        for item, path in ((row["id"], str(track.with_name("elsewhere.mp3"))),
+                           ("different identity", str(track))):
+            rejected = job(daemon, "TrashLibraryItemChecked", "ss", item, path, state="failed")
+            assert rejected["ErrorCode"] == "FileChanged" and not rejected["UndoToken"], rejected
+            assert track.read_bytes() == original and songs(daemon)[0]["id"] == row["id"]
+        replacement = b"not the indexed generation"
+        track.write_bytes(replacement)
+        rejected = job(daemon, "TrashLibraryItemChecked", "ss", row["id"], str(track),
+                       state="failed", skipped=1)
+        assert not rejected["UndoToken"] and track.read_bytes() == replacement, rejected
+        track.write_bytes(original)
+        trashed = job(daemon, "TrashLibraryItemChecked", "ss", row["id"], str(track))
         assert trashed["UndoToken"] and not track.exists() and not songs(daemon)
         job(daemon, "UndoLibraryTrash", "s", trashed["UndoToken"])
         assert track.read_bytes() == original

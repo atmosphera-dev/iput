@@ -785,12 +785,20 @@ QDBusObjectPath Service::TrashLibraryItems(const QStringList &ids) {
     return libraryFileJob(u"trash-library-items"_s, ids, LibraryFileAction::Trash);
 }
 
+QDBusObjectPath Service::TrashLibraryItemChecked(const QString &id, const QString &expectedPath) {
+    if (!expectedPath.startsWith(u'/') || expectedPath.contains(u'\0')) {
+        sendError({u"InvalidArgument"_s, u"An exact absolute Library path is required"_s});
+        return noObject();
+    }
+    return libraryFileJob(u"trash-library-items"_s, {id}, LibraryFileAction::Trash, expectedPath);
+}
+
 QDBusObjectPath Service::UndoLibraryTrash(const QString &token) {
     return libraryFileJob(u"undo-library-trash"_s, {token}, LibraryFileAction::UndoTrash);
 }
 
 QDBusObjectPath Service::libraryFileJob(const QString &kind, const QStringList &items,
-                                        LibraryFileAction action) {
+                                        LibraryFileAction action, const QString &expectedPath) {
     activity();
     if (items.isEmpty() || items.contains(QString{})) {
         sendError({u"InvalidArgument"_s, u"At least one library item is required"_s});
@@ -798,9 +806,10 @@ QDBusObjectPath Service::libraryFileJob(const QString &kind, const QStringList &
     }
     return startLibraryJob(kind, [paths = m_paths, settings = m_settings.value,
                                   readers = m_libraryReaders, staging = stagingLocations().keys(),
-                                  action, items](const auto &cancel, const auto &report) {
+                                  action, items,
+                                  expectedPath](const auto &cancel, const auto &report) {
         return runLibraryFileAction(paths, settings, readers, staging, action, items, cancel,
-                                    report);
+                                    report, {}, expectedPath);
     });
 }
 

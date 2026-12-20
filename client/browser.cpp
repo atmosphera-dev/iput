@@ -36,6 +36,8 @@ bool browseNotReady(const QString &error) {
 }
 
 namespace {
+const auto AllFolders = u"All folders"_s;
+
 BrowseLocation typeLocation(const ContentType &type) {
     return {u"contentType"_s, type.id, type.title, {}};
 }
@@ -90,6 +92,11 @@ QString Browser::folderScope() const {
     return folder ? folder->id : QString();
 }
 
+QString Browser::folderScopeTitle() const {
+    const auto *folder = folderLocation();
+    return folder ? folder->title : AllFolders;
+}
+
 QString Browser::contentType() const {
     return m_path.first().kind == u"contentType"_s ? m_path.first().id : QString();
 }
@@ -99,23 +106,33 @@ QList<Choice> Browser::viewChoices() const {
     return type ? contentViews(*type) : QList<Choice>{};
 }
 
-QList<BrowseFolderChoice> Browser::folderChoices(const Browser *folders) const {
+QList<BrowseFolderChoice> Browser::folderChoices(const Browser *folders, bool forOpening) const {
     const auto *type = ContentTypeRegistry::find(contentType());
     if (!type)
         return {};
-    QList<BrowseFolderChoice> result{{{}, u"All folders"_s, u"folders"_s, {}, true}};
+    QList<BrowseFolderChoice> result;
+    if (!forOpening)
+        result.append({{}, AllFolders, u"folders"_s, {}, true});
     if (!folders || !folders->library() || folders->view() != u"folders"_s)
         return result;
     for (const auto &row : folders->rows()) {
         if (row.kind != u"folder"_s || row.id.isEmpty())
             continue;
-        const bool holdsType = folderHoldsContentType(*type, row.folderKind);
+        const bool eligible = forOpening || folderHoldsContentType(*type, row.folderKind);
         result.append(
-            {row.id, row.title, row.available ? u"folder"_s : u"folder-off"_s,
-             row.available && !holdsType ? u"Not available for this content type"_s : row.reason,
-             row.available && holdsType});
+            {row.id, row.displayPath.isEmpty() ? row.title : row.displayPath,
+             row.available ? u"folder"_s : u"folder-off"_s,
+             row.available && !eligible ? u"Not available for this content type"_s : row.reason,
+             row.available && eligible});
     }
     return result;
+}
+
+QString Browser::folderToOpen(const QString &id, const Browser *folders) const {
+    if (contentType().isEmpty() || !folders || !folders->ready())
+        return {};
+    const auto *row = catalogFolder(folders, id.isEmpty() ? folderScope() : id);
+    return row && row->available ? row->id : QString();
 }
 
 qsizetype Browser::scopeSize() const {
@@ -184,17 +201,13 @@ void Browser::selectView(const QString &view) {
 }
 
 void Browser::selectTab(const QString &view) {
+    if (library())
+        return;
     const auto title = choiceLabel(ChoiceKind::MediaView, view);
     if (title.isEmpty())
         return;
     auto path = m_path.first(scopeSize());
-    if (library()) {
-        const auto target = legacyTabTarget(view);
-        if (!target || m_view == u"folders"_s)
-            return;
-        path[0] = typeLocation(*ContentTypeRegistry::find(target->contentType));
-    }
-    path.append({library() ? u"view"_s : u"tab"_s, view, title, {}});
+    path.append({u"tab"_s, view, title, {}});
     changePath(std::move(path));
 }
 
@@ -206,7 +219,7 @@ void Browser::selectContentType(const QString &id, const Browser *folders) {
     if (const auto *folder = folderLocation()) {
         const auto *current = catalogFolder(folders, folder->id);
         const auto kind = current ? current->folderKind : folders ? QString() : folder->folderKind;
-        if (folderHoldsContentType(*type, kind))
+        if ((current || !folders) && folderHoldsContentType(*type, kind))
             path.append({folder->kind, folder->id, current ? current->title : folder->title, kind});
     }
     m_defaultView.clear();

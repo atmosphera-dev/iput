@@ -36,6 +36,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Method | `RemoveLibraryItems` | `as` | `o` | Track IDs or indexed playlist paths -> remove-library-items job; hide without deleting |
 | Method | `RestoreLibraryItems` | `as` | `o` | Absolute paths -> restore-library-items job; restore excluded matching files |
 | Method | `TrashLibraryItems` | `as` | `o` | Track IDs -> trash-library-items job; `UndoToken` covers successfully moved files |
+| Method | `TrashLibraryItemChecked` | `ss` | `o` | Indexed track ID and exact confirmed path -> trash-library-items job. Rejects stale ID/path pairs; otherwise uses the same checked move and undo journal. |
 | Method | `UndoLibraryTrash` | `s` | `o` | Persistent undo token -> undo-library-trash job; never overwrites |
 | Method | `EditLibraryItem` | `sa{sv}` | `o` | Track ID and patch -> edit-library-item job |
 | Method | `FixLibraryMetadata` | `sasa{sv}` | `o` | `items` with track or group IDs, `view` with Browse context, or `all` -> fix-library-metadata job |

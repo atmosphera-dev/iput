@@ -6,6 +6,10 @@ import IPut.App
 
 Dialog {
     id: dialog
+    property int titleSize: Theme.statusSize
+    property int titleInset: Theme.headerPadding
+    property int titleLineHeight: 0
+    property int cornerRadius: Theme.buttonRadius
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(implicitWidth, Math.max(0, (parent?.width ?? 0) - 2 * Theme.headerPadding))
@@ -15,7 +19,7 @@ Dialog {
     font.pixelSize: Theme.bodySize
     background: Rectangle {
         color: Theme.page
-        radius: Theme.buttonRadius
+        radius: dialog.cornerRadius
         border.width: Theme.ruleWidth
         border.color: Theme.dialogLine
     }
@@ -27,14 +31,16 @@ Dialog {
             Layout.fillWidth: true
             Layout.leftMargin: dialog.leftPadding
             Layout.rightMargin: dialog.rightPadding
-            Layout.topMargin: Theme.headerPadding
-            Layout.bottomMargin: Theme.headerPadding
+            Layout.topMargin: dialog.titleInset
+            Layout.bottomMargin: dialog.titleInset
+            Layout.minimumHeight: dialog.titleLineHeight
+            verticalAlignment: Text.AlignVCenter
             text: dialog.title
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: Theme.ink
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.statusSize
+            font.pixelSize: dialog.titleSize
             font.bold: true
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }

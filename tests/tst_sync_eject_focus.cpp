@@ -5,11 +5,16 @@
 #include "chooser-bridge.h"
 #include "device-artwork.h"
 #include "device-handle.h"
+#include "fixture.h"
+#include "iput-dbus-contract.h"
 #include "preview-player.h"
 #include "settings-bridge.h"
 #include "video-surface.h"
 
 #include <QBuffer>
+#include <QDesktopServices>
+#include <QDBusMetaType>
+#include <QDir>
 #include <QFile>
 #include <QImageReader>
 #include <QMetaProperty>
@@ -173,7 +178,10 @@ struct DeviceViewFixture {
 
 class SyncEjectFocusTest : public QObject {
     Q_OBJECT
+    QUrl m_openedFolder;
+
 private slots:
+    void captureFileOpen(const QUrl &url) { m_openedFolder = url; }
     void initTestCase() {
         qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
                                      BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
@@ -181,6 +189,245 @@ private slots:
                                      EditDraft, SaveDraft, PreviewPlayer, SetupWizard,
                                      iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
+    }
+
+    void libraryMenusRestoreFocusAndPickRegistryViews() {
+        DeviceViewFixture test;
+        test.folders.setLibrary(true);
+        test.folders.selectView(u"folders"_s);
+        test.show(u"LibraryView"_s,
+                  {{u"defaultDevice"_s, QVariant::fromValue<DeviceHandle *>(nullptr)},
+                   {u"preview"_s, QVariant::fromValue(&test.player)},
+                   {u"folders"_s, QVariant::fromValue(&test.folders)}});
+        QVERIFY(test.page);
+        const auto *items = test.view->findChild<BrowserModel *>(u"libraryItems"_s);
+        auto *view = test.view->findChild<QQuickItem *>(u"libraryView"_s);
+        auto *scope = test.view->findChild<QQuickItem *>(u"libraryScope"_s);
+        auto *videos = button(test.page, u"Music videos"_s);
+        auto *back = test.view->findChild<QQuickItem *>(u"libraryBack"_s);
+        QVERIFY(items);
+        QVERIFY(view);
+        QVERIFY(scope);
+        QVERIFY(videos);
+        QVERIFY(back);
+        QVERIFY(!back->isVisible());
+        QCOMPARE(items->contentType(), u"music"_s);
+        click(test.window, videos);
+        QCOMPARE(items->contentType(), u"music-videos"_s);
+        auto *popup = test.view->findChild<QObject *>(u"libraryViewMenu"_s);
+        QVERIFY(popup);
+        view->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(&test.window, Qt::Key_Down);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QCOMPARE(items->viewChoices().size(), 3);
+        auto *popupList = qvariant_cast<QQuickItem *>(popup->property("contentItem"));
+        verifyReadyImage(imageWithSource(popupList, QUrl(u"qrc:/iput/assets/i-movie.svg"_s)));
+        const auto menuX = popupList->mapToScene({}).x();
+        test.page->setX(24);
+        QTRY_COMPARE(popupList->mapToScene({}).x(), menuX + 24);
+        test.page->setX(0);
+        QTest::keyClick(&test.window, Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        QTRY_VERIFY(view->hasActiveFocus());
+
+        QTest::keyClick(&test.window, Qt::Key_Down);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTest::keyClick(&test.window, Qt::Key_Down);
+        QTest::keyClick(&test.window, Qt::Key_Return);
+        QTRY_COMPARE(items->view(), u"artists"_s);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        QTRY_VERIFY(view->hasActiveFocus());
+        QVERIFY(back->isVisible());
+        back->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(&test.window, Qt::Key_Return);
+        QTRY_COMPARE(items->view(), u"playlists"_s);
+        QVERIFY(!back->isVisible());
+
+        auto *scopeMenu = test.view->findChild<QObject *>(u"libraryScopeMenu"_s);
+        QVERIFY(scopeMenu);
+        click(test.window, scope);
+        QTRY_VERIFY(scopeMenu->property("opened").toBool());
+        QTest::keyClick(&test.window, Qt::Key_Escape);
+        QTRY_VERIFY(scope->hasActiveFocus());
+    }
+
+    void libraryRowRevealsActionsWithoutMovingMeasures() {
+        DeviceViewFixture test;
+        const IPut::Client::Item row{.id = u"song:fixture"_s,
+                                     .title = u"Kalashnikov"_s,
+                                     .canEdit = true,
+                                     .canFix = true,
+                                     .canRemove = true,
+                                     .canTrash = true,
+                                     .needsFix = true,
+                                     .subtitle = u"Goran Bregovic"_s,
+                                     .path = u"/Music/03 - Kalashnikov.mp3"_s,
+                                     .stageIds = {u"song:fixture"_s},
+                                     .add = true};
+        const auto actions = IPut::Client::describeRow(row, true, true, true, false);
+        test.show(u"ItemRow"_s, {{u"entry"_s, QVariant::fromValue(BrowserRow(row, {}))},
+                                 {u"actions"_s, QVariant::fromValue(BrowserActions(actions))},
+                                 {u"highlighted"_s, false},
+                                 {u"library"_s, true},
+                                 {u"addText"_s, u"Add to iPod"_s}});
+        QVERIFY(test.page);
+        auto *duration = test.view->findChild<QQuickItem *>(u"rowDuration"_s);
+        auto *size = test.view->findChild<QQuickItem *>(u"libraryRowSize"_s);
+        auto *path = test.view->findChild<QQuickItem *>(u"libraryRowPath"_s);
+        auto *edit = button(test.page, u"Edit"_s);
+        QVERIFY(duration && size && path && edit);
+        test.page->setHeight(test.page->implicitHeight());
+        QQuickItem neutral(test.window.contentItem());
+        neutral.forceActiveFocus(Qt::TabFocusReason);
+        QTest::mouseMove(&test.window, {400, 410});
+        QTRY_VERIFY(!edit->isVisible());
+        QVERIFY(!path->isVisible());
+        const auto durationX = duration->x();
+        const auto sizeX = size->x();
+        test.page->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(edit->isVisible());
+        QTRY_VERIFY(path->isVisible());
+        QCOMPARE(path->property("text").toString(), row.path);
+        QCOMPARE(duration->x(), durationX);
+        QCOMPARE(size->x(), sizeX);
+        QVERIFY(button(test.page, u"Fix metadata"_s)->isVisible());
+        QVERIFY(button(test.page, u"Remove from library"_s)->isVisible());
+
+        const auto sceneBounds = [](QQuickItem *control) {
+            return control->mapRectToScene(control->boundingRect());
+        };
+        auto *lane = edit->parentItem()->parentItem();
+        const auto laneBounds = sceneBounds(lane);
+        const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        QCOMPARE(laneBounds.width(), theme->property("libraryRowActionsWidth").toReal());
+        auto *add = button(test.page, u"Add to iPod"_s);
+        QVERIFY(add && add->isVisible());
+        QVERIFY(sceneBounds(duration).right() <= laneBounds.left());
+        QVERIFY(laneBounds.right() <= sceneBounds(add->parentItem()).left());
+        qreal edge = laneBounds.left();
+        for (const auto &name :
+             {u"Edit"_s, u"Fix metadata"_s, u"Remove from library"_s, u"Delete from disk"_s}) {
+            auto *action = button(test.page, name);
+            QVERIFY(action && action->isVisible());
+            const auto *meta = action->metaObject();
+            const auto display = meta->property(meta->indexOfProperty("display"));
+            QCOMPARE(display.read(action).toInt(), display.enumerator().keyToValue("IconOnly"));
+            const auto bounds = sceneBounds(action);
+            QVERIFY(bounds.left() >= edge);
+            QVERIFY(bounds.right() <= laneBounds.right());
+            edge = bounds.right();
+        }
+        QVERIFY(edge < sceneBounds(size).left());
+    }
+
+    void libraryLongSubtitleLeavesRoomForPathAtMinimumWidth() {
+        DeviceViewFixture test;
+        const IPut::Client::Item row{.id = u"song:fixture"_s,
+                                     .title = u"Long credit"_s,
+                                     .subtitle = QString(250, u'W'),
+                                     .path =
+                                         u"/Music/a long path that should keep its own lane.mp3"_s};
+        test.show(u"ItemRow"_s, {{u"entry"_s, QVariant::fromValue(BrowserRow(row, {}))},
+                                 {u"actions"_s, QVariant::fromValue(BrowserActions{})},
+                                 {u"highlighted"_s, true},
+                                 {u"library"_s, true}});
+        QVERIFY(test.page);
+        const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        const auto rowWidth = theme->property("minimumWidth").toInt() -
+                              theme->property("railWidth").toInt() -
+                              2 * theme->property("listInset").toInt();
+        test.page->setSize(QSizeF(rowWidth, test.page->implicitHeight()));
+        auto *path = test.view->findChild<QQuickItem *>(u"libraryRowPath"_s);
+        QVERIFY(path && path->parentItem());
+        QQuickItem *subtitle = nullptr;
+        for (auto *child : path->parentItem()->childItems())
+            if (child->property("text").toString() == row.subtitle)
+                subtitle = child;
+        QVERIFY(subtitle);
+        QTRY_VERIFY(path->isVisible() && path->width() >= 96);
+        QVERIFY(subtitle->property("truncated").toBool());
+        QVERIFY(subtitle->mapRectToScene(subtitle->boundingRect()).right() <=
+                path->mapRectToScene(path->boundingRect()).left());
+    }
+
+    void libraryFolderMenusTraceCatalogChoicesToTheirIntents() {
+        DeviceViewFixture test;
+        qDBusRegisterMetaType<Rows>();
+        qDBusRegisterMetaType<QList<QDBusObjectPath>>();
+        const auto server = QDBusConnection::connectToBus(QDBusConnection::SessionBus,
+                                                          u"library-folder-menu-test"_s);
+        FakeService daemon(server);
+        QVERIFY(daemon.start(u"idle"_s));
+        auto bus = server;
+        QVERIFY(bus.registerService(iput::dbus::Service));
+        const auto cleanup = qScopeGuard([&] {
+            bus.unregisterService(iput::dbus::Service);
+            QDBusConnection::disconnectFromBus(u"library-folder-menu-test"_s);
+        });
+        test.folders.setLibrary(true);
+        test.folders.selectView(u"folders"_s);
+        test.connection.start();
+        QTRY_VERIFY(test.folders.loaded());
+        const auto clips = QDir::home().filePath(u"Videos only"_s);
+        const auto job = daemon.AddLibraryFolder(clips, u"music-videos"_s);
+        QVERIFY(job.path() != u"/"_s);
+        test.show(u"LibraryView"_s,
+                  {{u"defaultDevice"_s, QVariant::fromValue<DeviceHandle *>(nullptr)},
+                   {u"preview"_s, QVariant::fromValue(&test.player)},
+                   {u"folders"_s, QVariant::fromValue(&test.folders)}});
+        QVERIFY(test.page);
+        auto *items = test.view->findChild<BrowserModel *>(u"libraryItems"_s);
+        auto *scope = test.view->findChild<QQuickItem *>(u"libraryScope"_s);
+        auto *open = test.view->findChild<QQuickItem *>(u"libraryOpenFolder"_s);
+        QVERIFY(items && scope && open);
+        QTRY_VERIFY(items->canOpenInFileManager());
+        const auto openChoices = [items, &clips] {
+            const auto choices = items->openFolderChoices();
+            return std::any_of(choices.begin(), choices.end(), [&](const auto &value) {
+                const auto choice = value.toMap();
+                return choice.value(u"id"_s) == clips && choice.value(u"enabled"_s).toBool();
+            });
+        };
+        QTRY_VERIFY(openChoices());
+
+        const auto menuButton = [&](QStringView menu, const QString &label) -> QQuickItem * {
+            auto *popup = test.view->findChild<QObject *>(menu.toString());
+            if (!popup || !popup->property("opened").toBool())
+                return nullptr;
+            auto *list = popup->property("contentItem").value<QQuickItem *>();
+            return list ? button(list, label) : nullptr;
+        };
+        const auto musicLabel = u"~/Music"_s;
+        const auto clipsLabel = u"~/Videos only"_s;
+        const auto nasLabel = u"/mnt/NAS/Video/Music videos"_s;
+        click(test.window, scope);
+        QTRY_VERIFY(menuButton(u"libraryScopeMenu", musicLabel));
+        auto *offline = menuButton(u"libraryScopeMenu", nasLabel);
+        auto *wrongType = menuButton(u"libraryScopeMenu", clipsLabel);
+        QVERIFY(offline && !offline->isEnabled());
+        verifyReadyImage(imageWithSource(offline, QUrl(u"qrc:/iput/assets/i-folder-off.svg"_s)));
+        QVERIFY(wrongType && !wrongType->isEnabled());
+        click(test.window, menuButton(u"libraryScopeMenu", musicLabel));
+        QTRY_COMPARE(items->folderScope(), QDir::home().filePath(u"Music"_s));
+        items->selectFolder({});
+        QTRY_VERIFY(items->folderScope().isEmpty());
+
+        QDesktopServices::setUrlHandler(u"file"_s, this, "captureFileOpen");
+        const auto restoreHandler =
+            qScopeGuard([] { QDesktopServices::unsetUrlHandler(u"file"_s); });
+        m_openedFolder = QUrl{};
+        click(test.window, open);
+        QTRY_VERIFY(menuButton(u"libraryOpenFolderMenu", clipsLabel));
+        offline = menuButton(u"libraryOpenFolderMenu", nasLabel);
+        QVERIFY(offline && !offline->isEnabled());
+        auto *online = menuButton(u"libraryOpenFolderMenu", clipsLabel);
+        QVERIFY(online->isEnabled());
+        click(test.window, online);
+        QTRY_COMPARE(m_openedFolder, QUrl::fromLocalFile(clips));
+        QCOMPARE(items->contentType(), u"music"_s);
+        QVERIFY(items->folderScope().isEmpty());
     }
 
     void cropsMatchDonorGeometry_data() {
@@ -465,7 +712,7 @@ private slots:
         QVERIFY(lane);
         QQuickItem *artwork = nullptr;
         for (auto *child : lane->childItems()) {
-            if (child->isVisible()) {
+            if (child->isVisible() && child->property("preserveAssetMargins").toBool()) {
                 QVERIFY(!artwork);
                 artwork = child;
             }
@@ -476,6 +723,13 @@ private slots:
         QCOMPARE(artwork->size(), QSizeF(68, 68));
         QCOMPARE(artwork->mapToItem(tile, QPointF(34, 34)), QPointF(38, 41));
         QCOMPARE(artwork->childItems().constFirst()->size(), artwork->size());
+        auto *cue = imageWithSource(lane, QUrl(u"qrc:/iput/assets/i-device-tablet.svg"_s));
+        verifyReadyImage(cue);
+        QVERIFY(cue->mapToItem(tile, cue->boundingRect().center()).y() > 68);
+        QVERIFY(cue->opacity() < 1);
+        fixture.device.update(batteryProperties(80), {});
+        QCOMPARE(fixture.device.railConnectionLabel(), u"Connected"_s);
+        QCOMPARE(cue->opacity(), 1);
     }
 
     void storageUsesEffectiveMusicColor() {

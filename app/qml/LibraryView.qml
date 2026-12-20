@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import IPut.App
 
@@ -15,16 +14,17 @@ ColumnLayout {
 
     BrowserModel {
         id: libraryItems
+        objectName: "libraryItems"
         preview: screen.preview
         previewVisible: libraryList.visible
         defaultDevice: screen.defaultDevice
         library: true
-        Component.onCompleted: selectView("albums")
+        folderSource: screen.folders
     }
-    BrowserModel {
-        id: videos
-        library: true
-        Component.onCompleted: selectView("music-videos")
+    ChooserControl {
+        id: chooser
+        folders: screen.folders
+        shown: screen.visible
     }
 
     Rectangle {
@@ -34,16 +34,16 @@ ColumnLayout {
         ColumnLayout {
             id: band
             anchors.fill: parent
-            spacing: Theme.zero
+            spacing: Theme.tinyGap
             RowLayout {
+                objectName: "libraryHeader"
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.contentInset
                 Layout.rightMargin: Theme.contentInset
-                Layout.topMargin: Theme.bandTop
-                Layout.bottomMargin: Theme.pageBottom
-                spacing: Theme.bandGap
+                Layout.topMargin: Theme.tinyGap
+                spacing: Theme.smallGap
                 Text {
-                    Layout.fillWidth: true
+                    Layout.rightMargin: Theme.rowPadding
                     text: "Library"
                     color: Theme.ink
                     font.family: Theme.fontFamily
@@ -51,58 +51,74 @@ ColumnLayout {
                     font.letterSpacing: Theme.titleTracking
                     font.bold: true
                 }
+                ContentTypeBar {
+                    options: libraryItems.contentTypes
+                    selected: libraryItems.contentType
+                    onPicked: id => libraryItems.selectContentType(id)
+                }
+                Item { Layout.fillWidth: true }
                 DevicePicker {
                     visible: screen.targetDevice !== null
-                    Layout.alignment: Qt.AlignVCenter
                     selectedDevice: screen.targetDevice
                     devices: AppSession.devices
                     onPicked: index => libraryItems.pickTargetChoice(index)
                 }
-            }
-            Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
-        }
-    }
-    AppScrollView {
-        id: folderList
-        visible: screen.folders.hasRows
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.contentInset
-        Layout.rightMargin: Theme.contentInset
-        Layout.preferredHeight: Math.min(contentHeight, Theme.libraryFolderViewport)
-        contentWidth: availableWidth
-        contentHeight: folderRows.implicitHeight
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        clip: true
-        ColumnLayout {
-            id: folderRows
-            width: folderList.availableWidth
-            spacing: 0
-            Repeater {
-                model: screen.folders
-                FolderRow {
-                    id: libraryFolder
-                    required property browserRow rowInfo
-                    required property int index
-                    Layout.fillWidth: true
-                    entry: rowInfo
-                    actions: ActionButton {
-                        text: libraryFolder.entry.openLabel ?? ""
-                        glyph: Theme.assets + "i-folder-open.svg"
-                        quiet: true
-                        enabled: libraryItems.ready && libraryItems.canOpenFolder(libraryFolder.entry)
-                        onClicked: libraryItems.openFolder(libraryFolder.index, libraryFolder.entry.id, screen.folders)
+                ActionButton {
+                    id: openButton
+                    objectName: "libraryOpenFolder"
+                    text: "Open folder"
+                    glyph: Theme.assets + "i-folder-open.svg"
+                    quiet: true
+                    edge: Theme.clear
+                    enabled: libraryItems.canOpenInFileManager
+                    onClicked: {
+                        if (libraryItems.folderScope === "")
+                            openMenu.openFor(Theme.pickerMaxWidth)
+                        else
+                            libraryItems.openInFileManager("")
+                    }
+                    ChoicePopup {
+                        id: openMenu
+                        objectName: "libraryOpenFolderMenu"
+                        detailed: true
+                        trigger: openButton
+                        options: libraryItems.openFolderChoices
+                        onActivated: index => libraryItems.openInFileManager(options[index].id)
+                    }
+                }
+                ActionButton {
+                    id: addButton
+                    objectName: "libraryAddFolder"
+                    text: "Add folder"
+                    glyph: Theme.assets + "i-folder-plus.svg"
+                    quiet: true
+                    edge: Theme.clear
+                    enabled: chooser.canChoose
+                    onClicked: addMenu.openFor(Theme.pickerMaxWidth)
+                    Keys.onDownPressed: addMenu.openFor(Theme.pickerMaxWidth)
+                    ChoicePopup {
+                        id: addMenu
+                        detailed: true
+                        trigger: addButton
+                        readonly property string kind: chooser.folderKind
+                        options: ChoiceCatalog.folderLabels(kind).map(label => ({label: label}))
+                        currentIndex: ChoiceCatalog.folderIndex(kind)
+                        onActivated: index => {
+                            chooser.pickFolderKind(ChoiceCatalog.folderKey(kind, index))
+                            chooser.choose()
+                        }
                     }
                 }
             }
+            BreadcrumbBar {
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.contentInset
+                Layout.rightMargin: Theme.contentInset
+                Layout.bottomMargin: Theme.gap
+                items: libraryItems
+            }
+            Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
         }
-    }
-    BrowserTabs {
-        visible: screen.folders.showLibraryBrowser
-        Layout.fillWidth: true
-        selected: libraryItems.view
-        inkUnderline: true
-        offlineVideos: libraryItems.folderScope === "" && videos.offline
-        onPicked: key => libraryItems.selectTab(key)
     }
     EmptyState {
         Layout.fillWidth: true
@@ -110,8 +126,7 @@ ColumnLayout {
         title: screen.folders.empty ? "No library folders yet" : screen.folders.readError
         description: screen.folders.empty
                      ? "Add a folder with your music or music videos to start adding them to your iPod." : ""
-        action: screen.folders.empty ? addFolder : screen.folders.readError !== "" ? retryFolders : null
-        Component { id: addFolder; AddFolderControl { folders: screen.folders } }
+        action: screen.folders.readError !== "" ? retryFolders : null
         Component { id: retryFolders; ActionButton { text: "Retry"; glyph: Theme.assets + "i-refresh.svg"; onClicked: screen.folders.reload() } }
     }
     ItemList {
@@ -122,6 +137,69 @@ ColumnLayout {
         items: libraryItems
         preview: screen.preview
         summaryRight: libraryItems.sortedByArtist ? "Sorted by artist" : ""
+        footerActions: [
+            FixControl {
+                count: libraryItems.libraryFixViewCount
+                enabled: libraryItems.canFixLibraryView
+                label: "Fix metadata in this view"
+                glyph: Theme.assets + "i-wand.svg"
+                onRequested: libraryItems.cleanUpCategory()
+            },
+            FixControl {
+                count: libraryItems.libraryFixAllCount
+                enabled: libraryItems.canFixLibraryAll
+                label: "Fix all library metadata"
+                glyph: Theme.assets + "i-sparkles.svg"
+                onRequested: libraryItems.cleanUpAll()
+            }
+        ]
+        notices: Item {
+            visible: libraryItems.undoMessage !== ""
+            Layout.fillWidth: true
+            implicitHeight: undoNotice.implicitHeight
+            Layout.bottomMargin: Theme.gap
+            NoticeStrip {
+                id: undoNotice
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(implicitWidth, parent.width)
+                radius: Theme.undoRadius
+                color: Theme.rail
+                foreground: Theme.railInk
+                actionForeground: AccentColors.mark(palette.highlight, Theme.rail)
+                actionEdge: Theme.clear
+                actionGap: Theme.libraryUndoGap
+                message: libraryItems.undoMessage
+                actionText: "Undo deletion"
+                dismissText: ""
+                actionEnabled: libraryItems.ready
+                onActed: libraryItems.undo()
+            }
+        }
     }
-    Item { visible: !screen.folders.showLibraryBrowser; Layout.fillHeight: true }
+    Item { visible: !libraryList.visible; Layout.fillHeight: true }
+    EditItemDialog { draft: libraryItems.editDraft }
+    LibraryTrashDialog { items: libraryItems }
+
+    component FixControl: RowLayout {
+        id: fix
+        required property int count
+        required property string label
+        required property url glyph
+        signal requested()
+        spacing: Theme.tinyGap
+        ActionButton {
+            text: fix.label
+            glyph: fix.glyph
+            quiet: true
+            edge: Theme.clear
+            Accessible.description: String(fix.count)
+            onClicked: fix.requested()
+        }
+        Text {
+            text: String(fix.count)
+            color: fix.enabled ? Theme.muted : Theme.disabledInk
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelSize
+        }
+    }
 }
