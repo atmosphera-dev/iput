@@ -178,7 +178,7 @@ Arguments fixMetadataArguments(const QStringList &values) {
     return result;
 }
 
-Arguments editArguments(const QStringList &values) {
+Arguments editArguments(const QStringList &values, bool library = false) {
     if (values.size() < 4 || values[1].isEmpty() || values[1].startsWith("--"))
         return {};
     Arguments result{Command::Edit, values.first(), {values[1]}};
@@ -189,7 +189,9 @@ Arguments editArguments(const QStringList &values) {
         {"--cover", "coverPath"},   {"--remember-alias", "rememberArtistAlias"}};
     for (qsizetype i = 2; i < values.size(); ++i) {
         const auto key = keys.value(values[i]);
-        if (key.isEmpty() || result.fields.contains(key))
+        const bool list = library && (key == "artist" || key == "albumArtist");
+        if (key.isEmpty() || (!list && result.fields.contains(key)) ||
+            (library && key == "rememberArtistAlias"))
             return {};
         if (key == "rememberArtistAlias") {
             result.fields.insert(key, true);
@@ -206,6 +208,13 @@ Arguments editArguments(const QStringList &values) {
                              [](QChar ch) { return ch >= u'0' && ch <= u'9'; }))
                 return {};
             result.fields.insert(key, number);
+        } else if (list) {
+            auto names = result.fields.value(key).toStringList();
+            if (result.fields.contains(key) && (value.isEmpty() || names.isEmpty()))
+                return {};
+            if (!value.isEmpty())
+                names.append(value);
+            result.fields.insert(key, names);
         } else if (key == "coverPath" && value.isEmpty()) {
             return {};
         } else {
@@ -217,6 +226,63 @@ Arguments editArguments(const QStringList &values) {
         return {};
     return result;
 }
+
+std::optional<QStringList> libraryTrackIds(const QStringList &values) {
+    QStringList result;
+    for (const auto &value : values) {
+        const auto decoded = Client::unescapeField(value);
+        const auto handle = decoded ? Client::parseItemHandle(*decoded) : std::nullopt;
+        if (!handle || (handle->kind != "song" && handle->kind != "music-video"))
+            return std::nullopt;
+        result.append(handle->id);
+    }
+    return result.isEmpty() ? std::nullopt : std::optional(result);
+}
+
+Arguments libraryActionArguments(const QStringList &values) {
+    const auto operands = values.mid(1);
+    if (values.first() == "edit") {
+        if (operands.size() < 3)
+            return {};
+        const auto ids = libraryTrackIds({operands.first()});
+        auto result = editArguments(QStringList{"library"} + operands, true);
+        if (!ids || result.command == Command::Invalid)
+            return {};
+        result.device.clear();
+        result.values = *ids;
+        result.command = Command::EditLibraryItem;
+        return result;
+    }
+    if (values.first() == "fix-metadata") {
+        if (operands == QStringList{"--all"})
+            return {.command = Command::FixLibraryMetadata, .cleanupScope = "all"};
+        if (operands.first() == "--view") {
+            const auto args = browseArguments(QStringList{"library"} + operands.mid(1));
+            if (args.command != Command::Browse || args.paths)
+                return {};
+            return {.command = Command::FixLibraryMetadata,
+                    .cleanupScope = "view",
+                    .browse = args.browse};
+        }
+        if (auto ids = libraryTrackIds(operands))
+            return {
+                .command = Command::FixLibraryMetadata, .values = *ids, .cleanupScope = "items"};
+        return {};
+    }
+    if (values.first() == "remove" || values.first() == "trash") {
+        const auto ids = libraryTrackIds(operands);
+        if (!ids)
+            return {};
+        return {.command = values.first() == "remove" ? Command::RemoveLibraryItems
+                                                      : Command::TrashLibraryItems,
+                .values = *ids};
+    }
+    if (values.first() == "restore" && !operands.contains(QString{}))
+        return {.command = Command::RestoreLibraryItems, .values = operands};
+    if (values.first() == "undo" && operands.size() == 1 && !operands.first().isEmpty())
+        return {.command = Command::UndoLibraryTrash, .values = operands};
+    return {};
+}
 } // namespace
 
 Arguments parseArguments(const QStringList &args) {
@@ -224,6 +290,14 @@ Arguments parseArguments(const QStringList &args) {
         return {};
     const auto &verb = args.first();
     const auto values = args.mid(1);
+    if (verb == "library" && values.size() > 1) {
+        const auto &action = values.first();
+        if (action == "edit" || action == "fix-metadata" || action == "restore" ||
+            action == "trash" || action == "undo" ||
+            (action == "remove" && (values.size() > 2 || values[1].startsWith("song:") ||
+                                    values[1].startsWith("music-video:"))))
+            return libraryActionArguments(values);
+    }
     if (!values.isEmpty() && !values.first().isEmpty() && !values.first().startsWith("--")) {
         if (verb == "fix-metadata")
             return fixMetadataArguments(values);

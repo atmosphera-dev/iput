@@ -29,6 +29,12 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | 14 | `iput sync <device> [--eject]` | Sync; with `--eject`, eject after a successful sync (not after a failed or cancelled one). |
 | 15 | `iput link-eject <device> on\|off` | Show Sync and Eject as one Sync + Eject action in the app. `iput status --verbose` prints the setting. |
 | 16 | `iput stop <device>` | Stop a running sync before it publishes the device database. |
+| 17 | `iput library edit <track-handle> --title <title>` | Edit tags in the original; omitted fields stay unchanged. Repeat `--artist` or `--album-artist` for multiple credits. |
+| 18 | `iput library fix-metadata <track-handle>...`, `--view <view>`, or `--all` | Fix metadata in the selected tracks, Browse scope, or whole library. `--view` accepts Browse's `--type`, `--folder`, `--in` and `--group` options. |
+| 19 | `iput library remove <track-handle>...` | Hide these versions without deleting the files. The legacy single folder path form still removes a folder. |
+| 20 | `iput library restore <path>...` | Return hidden files to the Library. |
+| 21 | `iput library trash <track-handle>...` | Move files to desktop Trash and print `undo-token`. |
+| 22 | `iput library undo <undo-token>` | Restore without overwriting; tokens survive daemon restart. |
 
 Browse views are `playlists`, `artists`, `albums`, `songs` and `music-videos`.
 Browse and Library lists use tab-separated columns with a header row. Every

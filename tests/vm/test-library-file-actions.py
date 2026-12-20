@@ -117,7 +117,13 @@ def make_fix_fixture(destination):
     tag_mp3(destination, "Artist - Sing", "Artist", "Album")
 
 
-def test_save(executable):
+def run_cli(cli, *args, expected=0):
+    proc = subprocess.run([cli, *args], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == expected, (proc.args, proc.returncode, proc.stdout, proc.stderr)
+    return proc.stdout
+
+
+def test_save(executable, cli):
     library = Path.home() / "Library"
     original = library / "original.mp3"
     staging = Path.home() / "Staging"
@@ -147,6 +153,8 @@ def test_save(executable):
         finish_job(daemon, path)
         assert {path: path.read_bytes() for path in library.rglob("*.mp3")} == before
         assert songs(daemon)[0]["id"] == row["id"]
+        run_cli(cli, "save", GUID, str(library), "song:" + staged["path"])
+        assert {path: path.read_bytes() for path in library.rglob("*.mp3")} == before
 
         new_item = staging / "Music/Genuine import.mp3"
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
@@ -156,6 +164,13 @@ def test_save(executable):
                              "Music/Genuine import.mp3", str(library))
         finish_job(daemon, path)
         assert len(list(library.rglob("*.mp3"))) == len(before) + 1
+
+        cli_import = staging / "Music/Second import.mp3"
+        make_fix_fixture(cli_import)
+        wait_for(lambda: unpack(daemon.call(DEVICE, DEVICE_IFACE, "ListStaging", "sa{sv}", "songs", "0")[0]),
+                 lambda rows: any(row["id"] == "Music/Second import.mp3" for row in rows))
+        run_cli(cli, "save", GUID, str(library), "song:Music/Second import.mp3")
+        assert len(list(library.rglob("*.mp3"))) == len(before) + 2
 
 
 def test_edit_and_fix(executable):
@@ -203,10 +218,46 @@ def test_edit_and_fix(executable):
         assert row["album"] == "Album"
 
 
+def test_cli(executable, cli):
+    folder = Path.home() / "CLI"
+    folder.mkdir()
+    track = folder / "cli.mp3"
+    make_fix_fixture(track)
+    with launch_daemon([executable], os.environ) as daemon:
+        job(daemon, "AddLibraryFolder", "ss", str(folder), "music")
+
+        def row():
+            [item] = [item for item in songs(daemon) if item["path"] == str(track)]
+            return item
+
+        run_cli(cli, "library", "fix-metadata", "--view", "songs", "--type", "music",
+                "--folder", str(folder))
+        assert row()["title"] == "Sing"
+        run_cli(cli, "library", "edit", "song:" + row()["id"], "--title", "Artist - Edited",
+                "--artist", "Artist", "--artist", "Other")
+        assert row()["title"] == "Artist - Edited" and row()["artists"] == ["Artist", "Other"]
+        run_cli(cli, "library", "fix-metadata", "--all")
+        handle = "song:" + row()["id"]
+        before = track.read_bytes()
+        run_cli(cli, "library", "remove", handle)
+        assert track.read_bytes() == before and not any(item["path"] == str(track) for item in songs(daemon))
+        job(daemon, "RescanLibrary")
+        assert not any(item["path"] == str(track) for item in songs(daemon))
+        run_cli(cli, "library", "restore", str(track))
+        assert "song:" + row()["id"] == handle
+        output = run_cli(cli, "library", "trash", handle)
+        [token] = [line.split("\t", 1)[1] for line in output.splitlines() if line.startswith("undo-token\t")]
+        assert not track.exists()
+    with launch_daemon([executable], os.environ):
+        run_cli(cli, "library", "undo", token)
+        assert track.read_bytes() == before
+
+
 if __name__ == "__main__":
     test_exclusions(sys.argv[1])
     test_trash(sys.argv[1])
     if root := os.environ.get("IPUT_TEST_TRASHLESS_VOLUME"):
         test_trashless_volume(sys.argv[1], root)
-    test_save(sys.argv[1])
+    test_save(*sys.argv[1:])
     test_edit_and_fix(sys.argv[1])
+    test_cli(*sys.argv[1:])

@@ -1997,6 +1997,7 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         }
         row.insert(u"libraryIds"_s,
                    verifiedLinks(libraryIds.value(it.key()), links, it->fingerprint));
+        row.insert(u"canSave"_s, eligible && row.value(u"state"_s) != u"will-be-removed"_s);
         row.insert(u"stageEligible"_s, eligible);
         row.insert(u"synced"_s,
                    protectedTrack ||

@@ -64,4 +64,4 @@ iput_add_isolated_test(NAME iput-media-failure-reasons COMMAND
 iput_add_isolated_test(NAME iput-library-file-actions COMMAND
     $<TARGET_FILE:Python3::Interpreter> -B
     "${PROJECT_SOURCE_DIR}/tests/vm/test-library-file-actions.py"
-    $<TARGET_FILE:iputd>)
+    $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)

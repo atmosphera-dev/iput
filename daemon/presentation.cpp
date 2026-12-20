@@ -417,7 +417,10 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     result.insert(u"add"_s, add);
     if (add && !result.contains(u"stageIds"_s) && !row.contains(u"memberIds"_s))
         result.insert(u"stageIds"_s, QStringList{row.value(u"id"_s).toString()});
-    result.insert(u"save"_s, state == u"not-in-library"_s);
+    const bool canSave = result.take(u"canSave"_s).toBool();
+    result.insert(u"save"_s, state == u"not-in-library"_s ||
+                                 (surface == RowSurface::Staging && canSave &&
+                                  state != u"will-be-removed"_s && state != u"converting"_s));
     result.insert(u"remove"_s, state == u"none"_s || state == u"not-in-library"_s ||
                                    state == u"will-be-added"_s || state == u"will-be-updated"_s ||
                                    state == u"needs-conversion"_s || state == u"added"_s ||
