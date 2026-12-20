@@ -119,6 +119,18 @@ printf 'Library mixed members: %s\n' "${members[*]}"
 cp "$work/out" "$work/legacy-playlist"
 run 0 browse library members --folder "$music" --group "$playlist"
 cmp "$work/out" "$work/legacy-playlist"
+run 0 browse library members --folder "$music" --group "$playlist" --type music --paths
+expect $'STATE\tPATH'
+expect 'song:'
+absent 'music-video:'
+run 0 browse library members --type music-videos --folder "$music" --group "$playlist"
+expect 'music-video:'
+absent 'song:'
+run 0 browse library playlists --type music-videos --in "${playlist#*:}"
+expect 'music-video:'
+absent 'song:'
+run 2 browse "$online" albums --type music
+run 2 browse library songs --type music-videos
 
 run 0 browse library albums
 expect 'Other Album'

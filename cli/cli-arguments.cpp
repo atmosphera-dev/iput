@@ -2,6 +2,7 @@
 #include "cli-arguments.h"
 #include "browser.h"
 #include "choices.h"
+#include "content-types.h"
 #include "folder-kind-compat.h"
 #include "item-handles.h"
 
@@ -122,6 +123,11 @@ Arguments browseArguments(const QStringList &values) {
         } else if (flag == u"--folder"_s && library && query.folder.isEmpty() &&
                    !id.startsWith(u"--"_s) && !id.contains(u'\0')) {
             query.folder = id;
+        } else if (flag == u"--type"_s && library && query.contentType.isEmpty()) {
+            const auto *type = Client::ContentTypeRegistry::find(id);
+            if (!type || (!members && !type->views.contains(view)))
+                return {};
+            query.contentType = id;
         } else if (flag == u"--group"_s && query.groupKind.isEmpty()) {
             const auto decoded = Client::unescapeField(id);
             const auto handle = decoded ? Client::parseItemHandle(*decoded) : std::nullopt;

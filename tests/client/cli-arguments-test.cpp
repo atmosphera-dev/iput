@@ -133,6 +133,24 @@ void CliArgumentsTest::parseAllCommands() {
     QCOMPARE(landing.command, Command::Browse);
     QCOMPARE(landing.browse.view, QStringLiteral("members"));
     QVERIFY(!parseArguments({"browse", "library", "songs"}).paths);
+    QVERIFY(parseArguments({"browse", "library", "songs"}).browse.query.contentType.isEmpty());
+    const auto filtered =
+        parseArguments({"browse", "library", "artists", "--type", "music-videos", "--folder",
+                        "/Mixed", "--group", "artist:Band", "--paths"});
+    QCOMPARE(filtered.command, Command::Browse);
+    QCOMPARE(filtered.browse.view, QStringLiteral("members"));
+    QCOMPARE(filtered.browse.query.contentType, QStringLiteral("music-videos"));
+    QCOMPARE(filtered.browse.query.folder, QStringLiteral("/Mixed"));
+    QCOMPARE(filtered.browse.query.groupId, QStringLiteral("Band"));
+    QVERIFY(filtered.paths);
+    for (const auto &args : QList<QStringList>{
+             {"browse", "device", "artists", "--type", "music"},
+             {"browse", "library", "artists", "--type"},
+             {"browse", "library", "artists", "--type", "movies"},
+             {"browse", "library", "artists", "--type", "music", "--type", "music-videos"},
+             {"browse", "library", "albums", "--type", "music-videos"},
+             {"browse", "library", "members", "--type", "music"}})
+        QCOMPARE(parseArguments(args).command, Command::Invalid);
     QVERIFY(parseArguments({"browse", "library", "songs", "--paths"}).paths);
     const auto paths = parseArguments({"browse", "library", "songs", "--in", "id", "--paths"});
     QVERIFY(paths.paths);
