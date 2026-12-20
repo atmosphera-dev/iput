@@ -10,23 +10,30 @@
 namespace IPut::Client {
 
 inline constexpr auto showFilesAction = "show-files";
+// How long a success notice shows before it dismisses itself.
+inline constexpr int successNoticeMs = 5000;
 
 struct Notice {
     quint64 id;
     QString label, message;
     QString subject;
     uint count = 1;
-    // Partial results stay until the user dismisses them.
-    bool persistent = false;
+    // Errors and partial results stay until dismissed; successes dismiss themselves.
+    bool persistent = true;
     QString action, jobPath, problemCode;
 };
 
 struct NoticeSource {
     QString label, subject, jobKind;
+    // Show a success briefly; otherwise a success only clears the entry it supersedes.
+    bool announceSuccess = false;
 };
 
-// Problems category holding the files a job of this kind skipped, or empty.
+// Problems category whose rows record the job of this kind that skipped them, or empty.
 QString skippedProblemCode(const QString &jobKind);
+
+// The Problems rows that the notice's job skipped; empty without a "show files" action.
+QVariantList noticeProblemRows(const Notice &notice, const QVariantList &problems);
 
 class NoticeCenter final : public QObject {
     Q_OBJECT
@@ -34,7 +41,9 @@ public:
     using QObject::QObject;
 
     const QList<Notice> &notices() const { return m_notices; }
-    void collect(const OperationOutcome &outcome, const NoticeSource &source, const QString &owner);
+    // Returns the id of the entry this outcome added or updated.
+    std::optional<quint64> collect(const OperationOutcome &outcome, const NoticeSource &source,
+                                   const QString &owner);
     void collectSettingsProblem(const QString &text);
     void dismiss(quint64 id);
 

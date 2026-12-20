@@ -117,6 +117,7 @@ private:
     QList<LibraryTask> m_libraryQueue;
     std::optional<LibraryTaskKey> m_runningLibraryTask;
     std::shared_ptr<std::atomic_bool> m_runningLibraryCancel;
+    QHash<QString, QString> m_problemJobs; // Skipped Library path -> scan job path.
     QTimer m_idle;
     QTimer m_sessionPoll;
     qsizetype m_attached = 0;

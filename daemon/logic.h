@@ -35,6 +35,9 @@ struct LibraryQueueDecision {
     std::optional<qsizetype> join; // Index of the queued task that absorbs the request.
     bool cancelRunning = false;
 };
+// Tags Library problem rows with the job that skipped each path (`jobs`: path -> job path),
+// and forgets paths that are no longer problems.
+Rows withProblemJobs(Rows rows, QHash<QString, QString> &jobs);
 LibraryQueueDecision libraryQueueDecision(const QList<LibraryTaskKey> &queued,
                                           const std::optional<LibraryTaskKey> &running,
                                           const LibraryTaskKey &next);

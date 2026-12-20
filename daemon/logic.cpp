@@ -31,6 +31,18 @@ bool touchesFolder(const LibraryTaskKey &task, const QString &folder) {
 }
 } // namespace
 
+Rows withProblemJobs(Rows rows, QHash<QString, QString> &jobs) {
+    QSet<QString> listed;
+    for (auto &row : rows) {
+        const auto path = row.value(u"path"_s).toString();
+        listed.insert(path);
+        if (const auto job = jobs.value(path); !job.isEmpty())
+            row.insert(u"job"_s, job);
+    }
+    jobs.removeIf([&](const auto &entry) { return !listed.contains(entry.key()); });
+    return rows;
+}
+
 LibraryQueueDecision libraryQueueDecision(const QList<LibraryTaskKey> &queued,
                                           const std::optional<LibraryTaskKey> &running,
                                           const LibraryTaskKey &next) {

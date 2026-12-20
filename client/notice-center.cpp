@@ -24,48 +24,65 @@ bool sameSource(const Notice &notice, const NoticeSource &source) {
 } // namespace
 
 QString skippedProblemCode(const QString &jobKind) {
-    if (jobKind == u"scan")
-        return QStringLiteral("LibraryScanSkipped");
-    if (jobKind == u"prepare" || jobKind == u"backup")
-        return QStringLiteral("ImportSkipped");
-    return {};
+    // Only Library problem rows record the job that skipped them.
+    return jobKind == u"scan" ? QStringLiteral("LibraryScanSkipped") : QString();
 }
 
-void NoticeCenter::collect(const OperationOutcome &outcome, const NoticeSource &source,
-                           const QString &owner) {
+QVariantList noticeProblemRows(const Notice &notice, const QVariantList &problems) {
+    QVariantList rows;
+    if (notice.action != QLatin1String(showFilesAction) || notice.jobPath.isEmpty())
+        return rows;
+    for (const auto &problem : problems) {
+        const auto row = problem.toMap();
+        if (row.value(QStringLiteral("job")).toString() == notice.jobPath &&
+            row.value(QStringLiteral("code")).toString() == notice.problemCode)
+            rows.append(row);
+    }
+    return rows;
+}
+
+std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
+                                             const NoticeSource &source, const QString &owner) {
     const auto entry = std::find_if(m_notices.begin(), m_notices.end(),
                                     [&](const auto &notice) { return sameSource(notice, source); });
-    const auto message = noticeMessage(outcome);
+    const bool success = outcome.state == "done" && outcome.skippedCount == 0;
+    auto message = noticeMessage(outcome);
+    if (success && source.announceSuccess)
+        message = outcome.message.isEmpty() ? QStringLiteral("Done.") : outcome.message;
     if (message.isEmpty()) {
         // A later success of the same operation clears what an earlier attempt left.
-        if (outcome.state == "done" && entry != m_notices.end()) {
+        if (success && entry != m_notices.end()) {
             m_notices.erase(entry);
             emit changed();
         }
-        return;
+        return std::nullopt;
     }
     if (!outcome.jobPath.isEmpty()) {
         auto &seen = m_seenJobs[owner];
         if (seen.contains(outcome.jobPath))
-            return;
+            return std::nullopt;
         seen.insert(outcome.jobPath);
     }
     Notice next{++m_nextId, source.label, message, source.subject};
-    next.persistent = outcome.state == "done" && outcome.skippedCount != 0;
+    next.persistent = !success;
     next.jobPath = outcome.jobPath;
-    next.problemCode = next.persistent ? skippedProblemCode(source.jobKind) : QString();
+    if (outcome.state == "done" && outcome.skippedCount != 0)
+        next.problemCode = skippedProblemCode(source.jobKind);
     if (!next.problemCode.isEmpty())
         next.action = QString::fromLatin1(showFilesAction);
+    quint64 id = next.id;
     if (entry == m_notices.end()) {
         m_notices.append(next);
-    } else if (entry->message == message) {
+    } else if (entry->message == message && entry->persistent == next.persistent) {
         ++entry->count;
         entry->jobPath = next.jobPath;
+        id = entry->id;
     } else {
-        next.id = entry->id;
+        next.id = id = entry->id;
         *entry = next;
     }
     emit changed();
+    return id;
 }
 
 void NoticeCenter::dismiss(quint64 id) {

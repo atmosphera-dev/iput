@@ -495,6 +495,9 @@ QString Service::UpdateSettings(const QString &expected, const QString &patch) {
 }
 
 void Service::applyLibrary(WorkResult &out) {
+    if (const auto problems = out.properties.find(u"LibraryProblems"_s);
+        problems != out.properties.end())
+        *problems = QVariant::fromValue(withProblemJobs(problems->value<Rows>(), m_problemJobs));
     publish(out.properties);
     if (out.libraryChanged) {
         ++m_libraryVersion;
@@ -733,6 +736,8 @@ void Service::startScan(const QString &path, JobObject *job) {
         },
         [this, job](WorkResult out) {
             libraryTaskDone();
+            for (const auto &item : std::as_const(out.librarySkips.skipped))
+                m_problemJobs.insert(item.path, job->path().path());
             applyLibrary(out);
             finishJob(job, out.result);
             finishLibraryRefresh();

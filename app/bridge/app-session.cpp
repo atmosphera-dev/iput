@@ -40,7 +40,35 @@ QString operationLabel(const QString &kind) {
 }
 } // namespace
 
-NoticeModel::NoticeModel(QObject *parent) : QAbstractListModel(parent) {}
+NoticeModel::NoticeModel(QObject *parent)
+    : QAbstractListModel(parent), m_schedule([this](int ms, std::function<void()> done) {
+          QTimer::singleShot(ms, this, std::move(done));
+      }) {}
+
+const Notice *NoticeModel::notice(quint64 id) const {
+    for (const auto &entry : m_center.notices()) {
+        if (entry.id == id)
+            return &entry;
+    }
+    return nullptr;
+}
+
+void NoticeModel::scheduleDismiss(quint64 id) {
+    const auto &notices = m_center.notices();
+    const auto notice = std::find_if(notices.cbegin(), notices.cend(),
+                                     [id](const auto &entry) { return entry.id == id; });
+    if (notice == notices.cend() || notice->persistent) {
+        m_dismissals.remove(id);
+        return;
+    }
+    // A repeat restarts the countdown; only the latest one dismisses.
+    const auto token = ++m_nextDismissal;
+    m_dismissals.insert(id, token);
+    m_schedule(IPut::Client::successNoticeMs, [this, id, token] {
+        if (m_dismissals.value(id) == token)
+            dismiss(id);
+    });
+}
 
 int NoticeModel::count() const {
     return rowCount();
@@ -88,8 +116,10 @@ void NoticeModel::collect(const OperationOutcome &outcome, const NoticeSource &s
                           const QString &owner) {
     const auto before = count();
     beginResetModel();
-    m_center.collect(outcome, source, owner);
+    const auto touched = m_center.collect(outcome, source, owner);
     endResetModel();
+    if (touched)
+        scheduleDismiss(*touched);
     if (before != count())
         emit changed();
 }
@@ -100,6 +130,7 @@ void NoticeModel::dismiss(quint64 id) {
         if (notices.at(row).id != id)
             continue;
         beginRemoveRows({}, row, row);
+        m_dismissals.remove(id);
         m_center.dismiss(id);
         endRemoveRows();
         emit changed();
@@ -365,6 +396,13 @@ DeviceHandle *AppSession::deviceAt(const QString &path) const {
     return m_devices.deviceAt(path);
 }
 
+QVariantList AppSession::noticeFiles(quint64 noticeId) const {
+    const auto *notice = m_notices.notice(noticeId);
+    if (!notice || !ready())
+        return {};
+    return noticeProblemRows(*notice, m_service.snapshot().root.value("LibraryProblems").toList());
+}
+
 DeviceHandle *AppSession::selectedDevice(const QString &guid) const {
     return m_devices.selected(guid);
 }
@@ -417,7 +455,7 @@ void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
     if (!m_intents.contains(id))
         return;
     const auto intent = m_intents.take(id);
-    m_notices.collect(outcome, {intent.label, intent.target, kind}, owner);
+    m_notices.collect(outcome, {intent.label, intent.target, kind, true}, owner);
     if (!m_service.owner().isEmpty()) {
         m_service.refresh();
         emit listsInvalidated(QString());

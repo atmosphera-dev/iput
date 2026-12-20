@@ -99,6 +99,7 @@ private slots:
     void libraryWorkQueuesDuringScan();
     void cliKindChangeWaitsForScan();
     void folderSettingsQueueDuringScan();
+    void problemRowsRecordTheirJob();
     void reconcilesLibraryBeforeFirstSnapshot();
     void saveSurvivesConcurrentScan_data();
     void saveSurvivesConcurrentScan();
@@ -1475,6 +1476,12 @@ void LogicTest::libraryQueueRules() {
     QVERIFY(!patchChangesLibraryFolders(
         settings, uR"({"libraryFolders":[{"path":"/music","kind":"music"}]})"_s));
     QVERIFY(!patchChangesLibraryFolders(settings, u"[1]"_s));
+    QHash<QString, QString> jobs{{u"/a.flac"_s, u"/job/1"_s}, {u"/gone.flac"_s, u"/job/1"_s}};
+    const auto tagged =
+        withProblemJobs({{{u"path"_s, u"/a.flac"_s}}, {{u"path"_s, u"/b.flac"_s}}}, jobs);
+    QCOMPARE(tagged.at(0).value(u"job"_s).toString(), u"/job/1"_s);
+    QVERIFY(!tagged.at(1).contains(u"job"_s));
+    QCOMPARE(jobs.keys(), QList<QString>{u"/a.flac"_s});
     const auto cleared = patchedSettings(settings, uR"({"appIconStyle":null})"_s);
     QVERIFY(cleared && !cleared->contains(u"appIconStyle"_s));
     QCOMPARE(cleared->value(u"libraryFolders"_s), settings.value(u"libraryFolders"_s));
@@ -1705,6 +1712,45 @@ void LogicTest::folderSettingsQueueDuringScan() {
     QVERIFY(scan);
     QCOMPARE(scan->property("State").toString(), u"done"_s);
     QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).size(), 2);
+}
+
+void LogicTest::problemRowsRecordTheirJob() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const Paths paths{temp.filePath(u"config"_s), temp.filePath(u"data"_s),
+                      temp.filePath(u"cache"_s), temp.filePath(u"staging"_s)};
+    Service service(paths, QDBusConnection::sessionBus());
+    QMap<QString, QString> skippedBy; // Skipped file -> the scan job that added its folder.
+    for (const auto &name : {u"First"_s, u"Second"_s}) {
+        const auto folder = temp.filePath(name);
+        QVERIFY(QDir().mkpath(folder));
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                     QDir(folder).filePath(u"Song.mp3"_s)},
+                                    error),
+                 error.constData());
+        // FLAC is not supported, so each scan skips its folder's own file.
+        const auto skipped = QDir(folder).filePath(name + u".flac"_s);
+        QFile file(skipped);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        const auto job = service.AddLibraryFolder(folder, u"music"_s);
+        QVERIFY(job != noObject());
+        auto *object =
+            qobject_cast<JobObject *>(QDBusConnection::sessionBus().objectRegisteredAt(job.path()));
+        QVERIFY(object);
+        QTRY_COMPARE(object->property("State").toString(), u"done"_s);
+        QCOMPARE(object->property("SkippedCount").toUInt(), 1u);
+        skippedBy.insert(skipped, job.path());
+    }
+    const auto rows = service.interfaces()
+                          .value(QString::fromLatin1(iput::dbus::RootInterface))
+                          .value(u"LibraryProblems"_s)
+                          .value<Rows>();
+    QMap<QString, QString> tagged;
+    for (const auto &row : rows)
+        tagged.insert(row.value(u"path"_s).toString(), row.value(u"job"_s).toString());
+    QCOMPARE(tagged, skippedBy);
 }
 
 void LogicTest::reconcilesLibraryBeforeFirstSnapshot() {

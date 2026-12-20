@@ -309,7 +309,7 @@ private slots:
             notices.collect(busy, kind, u":1.2"_s);
         QCOMPARE(notices.notices().size(), 1);
         QCOMPARE(notices.notices().first().count, 3u);
-        QVERIFY(!notices.notices().first().persistent);
+        QVERIFY(notices.notices().first().persistent);
         // The same operation on another subject is its own entry.
         notices.collect(busy, {kind.label, u"/videos"_s, kind.jobKind}, u":1.2"_s);
         QCOMPARE(notices.notices().size(), 2);
@@ -317,6 +317,14 @@ private slots:
         notices.collect(jobOutcome(job, {u"done"_s, {}, {}, 0}), kind, u":1.2"_s);
         QCOMPARE(notices.notices().size(), 1);
         QCOMPARE(notices.notices().first().subject, u"/videos"_s);
+        // An announced success replaces the error for its subject and is not kept.
+        const auto announced =
+            notices.collect(jobOutcome(u"/announced"_s, {u"done"_s, {}, {}, 0}),
+                            {kind.label, u"/videos"_s, kind.jobKind, true}, u":1.2"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        QCOMPARE(announced, std::optional(notices.notices().first().id));
+        QCOMPARE(notices.notices().first().message, u"Done."_s);
+        QVERIFY(!notices.notices().first().persistent);
 
         NoticeCenter partial;
         const auto skipped = jobOutcome(job, {u"done"_s, {}, u"7 files skipped"_s, 7});
@@ -328,12 +336,44 @@ private slots:
         QCOMPARE(entry.action, QString::fromLatin1(showFilesAction));
         QCOMPARE(entry.jobPath, job);
         QCOMPARE(entry.problemCode, u"LibraryScanSkipped"_s);
-        QCOMPARE(skippedProblemCode(u"prepare"_s), u"ImportSkipped"_s);
+        QVERIFY(skippedProblemCode(u"prepare"_s).isEmpty());
         QVERIFY(skippedProblemCode(u"edit-library-item"_s).isEmpty());
         // Files skipped by an item job are listed in its message, not in Problems.
         partial.collect(jobOutcome(u"/other"_s, {u"done"_s, {}, u"Skipped 1: x"_s, 1}),
                         {u"Edit"_s, {}, u"edit-library-item"_s}, u":1.2"_s);
         QVERIFY(partial.notices().last().action.isEmpty());
+    }
+
+    void showFilesListsOnlyThatJobsRows() {
+        NoticeCenter notices;
+        const auto first = QString::fromLatin1(contract::Jobs) + u"7"_s;
+        const auto second = QString::fromLatin1(contract::Jobs) + u"8"_s;
+        notices.collect(jobOutcome(first, {u"done"_s, {}, u"2 files skipped"_s, 2}),
+                        {u"Scan"_s, u"/a"_s, u"scan"_s}, u":1.2"_s);
+        notices.collect(jobOutcome(second, {u"done"_s, {}, u"1 file skipped"_s, 1}),
+                        {u"Scan"_s, u"/b"_s, u"scan"_s}, u":1.2"_s);
+        QCOMPARE(notices.notices().size(), 2);
+        const auto row = [](const QString &path, const QString &job) {
+            QVariantMap row{{u"code"_s, u"LibraryScanSkipped"_s}, {u"path"_s, path}};
+            if (!job.isEmpty())
+                row.insert(u"job"_s, job);
+            return QVariant(row);
+        };
+        const QVariantList problems{row(u"/a/1.mp3"_s, first), row(u"/b/1.mp3"_s, second),
+                                    row(u"/a/2.mp3"_s, first), row(u"/c/old.mp3"_s, {})};
+        const auto paths = [](const QVariantList &rows) {
+            QStringList result;
+            for (const auto &entry : rows)
+                result.append(entry.toMap().value(u"path"_s).toString());
+            return result;
+        };
+        QCOMPARE(paths(noticeProblemRows(notices.notices().at(0), problems)),
+                 (QStringList{u"/a/1.mp3"_s, u"/a/2.mp3"_s}));
+        QCOMPARE(paths(noticeProblemRows(notices.notices().at(1), problems)),
+                 QStringList{u"/b/1.mp3"_s});
+        Notice failure{1, u"Scan"_s, u"Failed"_s};
+        failure.jobPath = first;
+        QVERIFY(noticeProblemRows(failure, problems).isEmpty());
     }
 
     void settingsProblemsAppearOncePerDistinctText() {
