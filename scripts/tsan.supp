@@ -1,0 +1,25 @@
+# Reviewed suppressions for uninstrumented system libraries in the TSan lane.
+
+# QtTest's watchdog thread races with the main thread on its stack flag.
+race:*libQt6Test*
+
+# Qt6 and libdbus use atomics compiled outside TSan instrumentation.
+race:*libQt6Core*
+thread:*libQt6Core*
+race:*libQt6DBus*
+race:*libdbus-1*
+deadlock:*libdbus-1*
+race:*libQt6Qml*
+race:*libQt6Gui*
+race:*libQt6Quick*
+
+# GLib/glycin image and event loops have their own uninstrumented threads.
+race:*libglib*
+race:*libgobject*
+race:*libglycin*
+
+# FFmpeg codec/resampler/scaler worker threads use internal libav* atomics.
+race:*libavcodec*
+race:*libavutil*
+race:*libswscale*
+race:*libswresample*
