@@ -116,6 +116,10 @@ if(IPUT_BUILD_APP)
         "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/no-detach-fixtures"
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach.cmake"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach-test.cmake")
+    add_test(NAME check-preview-raii-self-test COMMAND "${CMAKE_COMMAND}"
+        "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/raii-fixtures"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/check-preview-raii.cmake"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-raii-test.cmake")
 
     add_executable(tst_scaled_frame_bounds tst_scaled_frame_bounds.cpp)
     set_target_properties(tst_scaled_frame_bounds PROPERTIES AUTOMOC ON)
