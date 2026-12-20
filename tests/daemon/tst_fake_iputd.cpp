@@ -2,8 +2,11 @@
 #include "fixture.h"
 
 #include <QDBusMetaType>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QUrl>
 #include <QtTest>
 #include <algorithm>
 
@@ -248,6 +251,15 @@ private slots:
         QCOMPARE(summary, u"4 items"_s);
         QCOMPARE(libraryMembers.at(0), libraryMembers.at(2));
         QCOMPARE(libraryMembers.at(3).value(u"kind"_s).toString(), u"music-video"_s);
+        QCOMPARE(device->BrowseStaging(
+                     u"members"_s, {{u"groupKind"_s, u"playlist"_s}, {u"groupId"_s, id}}, summary),
+                 members);
+        QCOMPARE(service.BrowseLibrary(u"members"_s,
+                                       {{u"groupKind"_s, u"playlist"_s},
+                                        {u"groupId"_s, source},
+                                        {u"folder"_s, QFileInfo(source).absolutePath()}},
+                                       summary),
+                 libraryMembers);
         QVERIFY(device->BrowseStaging(u"members"_s, {}, summary).isEmpty());
         const auto saved = device->SaveToLibrary({u"unknown"_s}, u"/home/demo/Music"_s);
         QCOMPARE(jobProperties(service, saved).value(u"ErrorCode"_s).toString(), u"NotFound"_s);
@@ -312,6 +324,53 @@ private slots:
         QString summary;
         QVERIFY(service.BrowseLibrary(u"songs"_s, {}, summary).isEmpty());
         QCOMPARE(service.ListLibrary(u"music-videos"_s, {}), videos);
+    }
+
+    void emptySettingsPatchPreservesCliFixtureFolders() {
+        FakeService service(QDBusConnection::sessionBus());
+        service.setCliFixture({true});
+        QVERIFY(service.start(u"idle"_s));
+        const auto music = QDir::home().filePath(u"Music"_s);
+        const auto other = QDir::home().filePath(u"Other Music"_s);
+        const auto folders = service.ListLibrary(u"folders"_s, {});
+        for (const auto &id : {music, other}) {
+            QVERIFY(std::any_of(folders.cbegin(), folders.cend(),
+                                [&](const auto &row) { return row.value(u"id"_s) == id; }));
+        }
+
+        const auto scopedSongs = [&](const QString &folder) {
+            QString summary;
+            return service.BrowseLibrary(u"songs"_s, {{u"folder"_s, folder}}, summary);
+        };
+        const auto musicTracks = scopedSongs(music);
+        const auto otherTracks = scopedSongs(other);
+        QVERIFY(!musicTracks.isEmpty());
+        QCOMPARE(otherTracks.size(), 2);
+
+        QString revision;
+        service.GetSettings(revision);
+        QVERIFY(!service.UpdateSettings(revision, u"{}"_s).isEmpty());
+        QCOMPARE(service.ListLibrary(u"folders"_s, {}), folders);
+        QCOMPARE(scopedSongs(music), musicTracks);
+        QCOMPARE(scopedSongs(other), otherTracks);
+    }
+
+    void libraryAlbumsUseMemberArtwork() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        const auto music = QDir::home().filePath(u"Music"_s);
+        for (const auto &query : {QVariantMap{}, QVariantMap{{u"folder"_s, music}}}) {
+            QString summary;
+            const auto albums = service.BrowseLibrary(u"albums"_s, query, summary);
+            const auto album = std::find_if(albums.cbegin(), albums.cend(), [](const auto &row) {
+                return row.value(u"title"_s) == u"Shadow of the Moon"_s;
+            });
+            QVERIFY(album != albums.cend());
+            const auto artwork = album->value(u"artwork"_s).toString();
+            QCOMPARE(QFileInfo(artwork).fileName(), u"c2.svg"_s);
+            QVERIFY(QFileInfo::exists(artwork));
+            QCOMPARE(album->value(u"image"_s).toString(), QUrl::fromLocalFile(artwork).toString());
+        }
     }
 
     void libraryScanPublishesPendingFolderAndRejectsSecondAdd() {

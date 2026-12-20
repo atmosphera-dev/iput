@@ -4,6 +4,7 @@
 #include "service-connection.h"
 
 #include <QDBusMetaType>
+#include <QDir>
 #include <QScopeGuard>
 #include <QtTest>
 
@@ -23,6 +24,7 @@ private slots:
         auto bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, connectionName);
         QVERIFY(bus.isConnected());
         FakeService fixture(bus);
+        fixture.setCliFixture({true});
         QVERIFY(fixture.start(u"idle"_s));
         QVERIFY(bus.registerService(QString::fromLatin1(iput::dbus::Service)));
 
@@ -42,6 +44,35 @@ private slots:
         const auto result = reply[1].value<BrowseResult>();
         QVERIFY(!result.rows.isEmpty());
         QVERIFY(!result.summary.isEmpty());
+
+        const auto folder = QDir::home().filePath(u"Other Music"_s);
+        BrowseQuery query;
+        query.folder = folder;
+        for (const auto &target : {BrowseTarget{}, BrowseTarget{BrowseTarget::Surface::Library,
+                                                                QDBusObjectPath(device)}}) {
+            replies.clear();
+            const auto scoped = service.browse(target, u"albums"_s, query);
+            QTRY_COMPARE(replies.size(), 1);
+            QCOMPARE(replies.first().at(0).toULongLong(), scoped);
+            QCOMPARE(replies.first().at(2).toString(), QString());
+            const auto albums = replies.first().at(1).value<BrowseResult>();
+            QCOMPARE(albums.rows.size(), 2);
+            QCOMPARE(albums.summary, u"2 albums"_s);
+            QCOMPARE(albums.rows.last().title, u"Shared Album"_s);
+            QCOMPARE(albums.rows.last().count, 1u);
+            QCOMPARE(albums.rows.last().stageIds.size(), 1);
+            auto group = query;
+            group.groupKind = u"album"_s;
+            group.groupId = albums.rows.last().id;
+            replies.clear();
+            service.browse(target, u"members"_s, group);
+            QTRY_COMPARE(replies.size(), 1);
+            QCOMPARE(replies.first().at(2).toString(), QString());
+            const auto members = replies.first().at(1).value<BrowseResult>();
+            QCOMPARE(members.rows.size(), 1);
+            QCOMPARE(members.rows.first().title, u"Scoped remote"_s);
+            QCOMPARE(members.summary, u"1 item"_s);
+        }
     }
 };
 

@@ -54,6 +54,7 @@ struct Arguments {
     QVariantMap fields = {};
     std::optional<Client::SetupDraft::Action> setupAction = {};
     int setupStep = -1;
+    Client::BrowseRequest browse = {};
 };
 
 enum class DeviceMatch { Found, NotFound, Ambiguous };

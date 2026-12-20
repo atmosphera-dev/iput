@@ -112,11 +112,38 @@ mapfile -t members < <(tail -n +2 "$work/out" | cut -f 1)
 [[ ${#members[@]} == 4 && ${members[0]} == song:* && ${members[1]} == song:* &&
    ${members[0]} == "${members[2]}" && ${members[3]} == music-video:* ]]
 printf 'Library mixed members: %s\n' "${members[*]}"
+cp "$work/out" "$work/legacy-playlist"
+run 0 browse library members --folder "$music" --group "$playlist"
+cmp "$work/out" "$work/legacy-playlist"
+
+run 0 browse library albums
+expect 'Other Album'
+run 0 browse library albums --folder "$music"
+absent 'Other Album'
+shared=$(handle 'Shared Album')
+[[ $shared == 'album:["Scope Band","Shared Album"]' ]]
+run 0 browse library albums --group "$shared" --folder "$music"
+expect 'Scoped local'
+absent 'Scoped remote'
+cp "$work/out" "$work/scoped-group"
+run 0 browse library albums --folder "$music" --in "${shared#*:}"
+cmp "$work/out" "$work/scoped-group"
+run 0 browse library albums --in "${shared#*:}"
+expect 'Scoped local'
+expect 'Scoped remote'
+run 0 browse library members --folder "$music"
+expect 'Scoped local'
+absent 'Scoped remote'
+run 2 browse "$online" albums --folder "$music"
+run 2 browse library songs --folder "$music" --in "${shared#*:}"
 
 run 0 browse library artists
 expect "artist:$escaped_collision"$'\t'"$escaped_collision"$'\t'
 artist=$(handle "$escaped_collision")
 [[ $artist == "artist:$escaped_collision" ]]
+run 0 browse library members --folder "$music" --group "$artist"
+expect 'CLI group title'
+absent 'CLI file title'
 before=$(job_count)
 reject_bare stage "$online" "$artist" ./bare.mp3
 [[ $(job_count) == "$before" ]]

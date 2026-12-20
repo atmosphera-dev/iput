@@ -39,7 +39,8 @@ void printUsage(FILE *stream) {
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
         << "       iput library remove <folder>\n"
         << "       iput library list\n"
-        << "       iput browse library|<dev> <view> [--in <id>]\n"
+        << "       iput browse library <view> [--folder <id>] [--in <id> | --group <kind:id>]\n"
+        << "       iput browse <dev> <view> [--in <id> | --group <kind:id>]\n"
         << "       iput stage <dev> <kind:id|absolute-file-path>...\n"
         << "       iput remove <dev> <kind:id>... | undo <dev> <undo-token>\n"
         << "       iput save <dev> <library-folder> <kind:id>...\n"
@@ -56,10 +57,13 @@ void printUsage(FILE *stream) {
         << "<dev> is a GUID or an exact device name.\n"
         << R"(TSV fields escape backslash as \\, tab as \t, line feed as \n, and carriage return as \r.)"
         << '\n'
-        << "Copy handles as printed into stage, remove or save; these commands decode the "
+        << "Copy handles as printed into stage, remove, save or --group; these decode the "
            "escapes.\n"
         << "Bare absolute stage paths are not decoded. Other input fields use their original "
-           "text.\n";
+           "text.\n"
+        << "--folder is Library-only. Use members with --folder for mixed media.\n"
+        << "With --folder, --in infers the group kind from albums, artists or playlists.\n"
+        << "Browse scopes do not limit later stage commands; handles address whole objects.\n";
 }
 
 int failure(const QString &error, const QString &message = {}) {
@@ -232,8 +236,8 @@ JobResult followJob(ServiceConnection &service, Start start, bool printUndo = fa
     return result;
 }
 
-IntentReply browse(ServiceConnection &service, const QString &device, const QString &view,
-                   const QString &parent = {}) {
+IntentReply browse(ServiceConnection &service, const QString &device,
+                   const BrowseRequest &request) {
     const BrowseTarget target =
         device.isEmpty() ? BrowseTarget{}
                          : BrowseTarget{BrowseTarget::Surface::Staging, QDBusObjectPath(device)};
@@ -260,9 +264,7 @@ IntentReply browse(ServiceConnection &service, const QString &device, const QStr
     return retryBrowse(
         [&] {
             seen = revision;
-            auto reply = await(service,
-                               service.browse(target, parent.isEmpty() ? view : u"members"_s,
-                                              {.parent = parent, .offset = {}, .limit = {}}),
+            auto reply = await(service, service.browse(target, request.view, request.query),
                                waiting ? &deadline : nullptr);
             if (waiting && !deadline.isActive())
                 return notReady;
@@ -281,11 +283,10 @@ IntentReply browse(ServiceConnection &service, const QString &device, const QStr
         });
 }
 
-int printBrowse(ServiceConnection &service, const QString &device, const QString &view,
-                const QString &parent = {}) {
-    const auto reply = browse(service, device, view, parent);
+int printBrowse(ServiceConnection &service, const QString &device, const BrowseRequest &request) {
+    const auto reply = browse(service, device, request);
     QTextStream out(stdout), err(stderr);
-    return writeBrowseReply(reply, view, out, err);
+    return writeBrowseReply(reply, request.view, out, err);
 }
 
 int unsupportedOperand(const QString &operand) {
@@ -320,7 +321,7 @@ int organize(const Arguments &args, ServiceConnection &service, const QString &d
     const auto owner = service.owner();
     QList<Item> rows;
     for (const auto &view : views) {
-        const auto reply = browse(service, stage ? QString{} : device, view);
+        const auto reply = browse(service, stage ? QString{} : device, browseRequest(view));
         if (!reply.error.isEmpty())
             return failure(reply.error, reply.message);
         rows.append(reply.result.value<BrowseResult>().rows);
@@ -329,7 +330,7 @@ int organize(const Arguments &args, ServiceConnection &service, const QString &d
     bool destinationAvailable = false;
     if (save) {
         destination = QDir::cleanPath(QDir::current().absoluteFilePath(args.values.first()));
-        const auto reply = browse(service, {}, u"folders"_s);
+        const auto reply = browse(service, {}, browseRequest(u"folders"_s));
         if (!reply.error.isEmpty())
             return failure(reply.error, reply.message);
         const auto folders = reply.result.value<BrowseResult>();
@@ -434,7 +435,7 @@ int setupCommand(const Arguments &args, ServiceConnection &service, const QStrin
     state.progress.observe(device.value("SetupStep").toInt());
     if (state.progress.step() == 2 && (!args.setupAction || args.setupAction == Action::Finish) &&
         writer.ready()) {
-        const auto folders = browse(service, {}, u"folders"_s);
+        const auto folders = browse(service, {}, browseRequest(u"folders"_s));
         state.foldersLoaded = folders.error.isEmpty();
         state.hasFolders = !folders.result.value<BrowseResult>().rows.isEmpty();
         if (!state.foldersLoaded)
@@ -582,9 +583,9 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
         id = service.removeLibraryFolder(QDir::current().absoluteFilePath(args.values.first()));
         break;
     case Command::ListLibrary:
-        return printBrowse(service, {}, u"folders"_s);
+        return printBrowse(service, {}, browseRequest(u"folders"_s));
     case Command::Browse:
-        return printBrowse(service, path, args.values.first(), args.values.value(1));
+        return printBrowse(service, path, args.browse);
     case Command::Stage:
     case Command::Remove:
     case Command::Save:
