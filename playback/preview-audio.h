@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -23,8 +24,8 @@ struct AudioFormat {
 
 struct AudioState {
     bool available;
-    int queued;
-    int period;
+    size_t queued;
+    size_t period;
     QString error;
 };
 
@@ -35,7 +36,7 @@ class PreviewAudio {
 public:
     static constexpr int rate = 48000;
     static constexpr int channels = 2;
-    static constexpr int capacity = rate / 5;
+    static constexpr size_t capacity = size_t(rate / 5);
 
     PreviewAudio() = default;
     ~PreviewAudio();
@@ -48,12 +49,13 @@ public:
     std::optional<AudioState> state(quint64 media) const;
     void play(quint64 media, bool enabled);
     void clear(quint64 media);
-    int feed(quint64 media, std::span<const float> pcm, int silentFrames = 0);
+    size_t feed(quint64 media, std::span<const float> pcm, size_t silentFrames = 0);
     void setGain(quint64 media, double gain);
 
 private:
     friend struct PreviewAudioTestAccess;
     static void callback(void *userdata, uint8_t *bytes, int count);
+    void render(float *samples, size_t requested);
     struct OpenResult {
         bool available;
         QString error;
@@ -62,7 +64,7 @@ private:
     void close();
     void playDevice(bool enabled);
     void clearRing();
-    int queued() const { return m_queued.load(std::memory_order_relaxed); }
+    size_t queued() const { return m_queued.load(std::memory_order_relaxed); }
 
     mutable std::mutex m_mutex;
     quint64 m_media = 0;
@@ -73,11 +75,11 @@ private:
     SdlDevice m_device;
     bool m_initialized = false;
     bool m_playing = false;
-    int m_period = 0;
-    int m_read = 0;
-    std::atomic<int> m_queued = 0;
-    std::atomic<float> m_gain = 1.0f;
-    std::array<float, capacity * channels> m_ring{};
+    size_t m_period = 0;
+    size_t m_read = 0;
+    std::atomic<size_t> m_queued{0};
+    std::atomic<float> m_gain{1.0f};
+    std::array<float, capacity * size_t(channels)> m_ring{};
 };
 
 } // namespace iput::preview

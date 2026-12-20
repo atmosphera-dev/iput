@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worker-supervisor.h"
 #include "preview-audio.h"
+#include "preview-logic.h"
 #include "preview-worker.h"
 
 #include <chrono>
@@ -31,8 +32,11 @@ void WorkerSupervisor::reapRetiredLocked() {
 }
 
 WorkerSupervisor::WorkerSupervisor() {
-    const std::lock_guard lock(retiredMutex());
-    reapRetiredLocked();
+    {
+        const std::lock_guard lock(retiredMutex());
+        reapRetiredLocked();
+    }
+    m_thread = std::thread([this] { run(); });
 }
 
 WorkerSupervisor::~WorkerSupervisor() {
@@ -61,16 +65,6 @@ bool WorkerSupervisor::retire(std::unique_ptr<PreviewWorker> &worker) {
             return false;
         m_workers[slot] = std::move(worker);
         ++m_draining;
-        if (!m_thread.joinable()) {
-            try {
-                m_thread = std::thread([this] { run(); });
-            } catch (...) {
-                worker = std::move(m_workers[slot]);
-                m_workers[slot].reset();
-                --m_draining;
-                return false;
-            }
-        }
     }
     m_changed.notify_one();
     return true;
@@ -106,12 +100,34 @@ void WorkerSupervisor::stop(std::shared_ptr<PreviewAudio> audio) {
             }
         }
     }
+    m_changed.notify_all();
     if (closeInline)
         closeInline->shutdown();
-    m_changed.notify_all();
 }
 
 void WorkerSupervisor::run() {
+    if (containBoundary("worker supervisor", [this] { drain(); }))
+        return;
+    std::array<std::unique_ptr<PreviewWorker>, maxDraining> workers;
+    std::shared_ptr<PreviewAudio> closeNow;
+    {
+        const std::lock_guard lock(m_mutex);
+        for (size_t i = 0; i < maxDraining; ++i)
+            workers[i] = std::move(m_workers[i]);
+        m_draining = 0;
+        if (!m_done) {
+            m_done = true;
+            closeNow = std::move(m_audio);
+        }
+        m_finished = true;
+    }
+    for (auto &worker : workers)
+        worker.reset();
+    if (closeNow)
+        closeNow->shutdown();
+}
+
+void WorkerSupervisor::drain() {
     std::array<std::unique_ptr<PreviewWorker>, maxDraining> joined;
     for (;;) {
         joined = {};

@@ -3,12 +3,14 @@
 #include "preview-logic.h"
 #include "preview-session.h"
 #include "video-surface.h"
+#include "worker-supervisor.h"
 #include "app-session.h"
 #include "browser-model.h"
 #include "fixture.h"
 #include "media/ffmpeg_fixture.h"
 
 #include <QDBusMetaType>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QPainter>
 #include <QScopeGuard>
@@ -18,6 +20,9 @@
 #include <condition_variable>
 #include <limits>
 #include <mutex>
+#include <stdexcept>
+#include <sys/resource.h>
+#include <thread>
 
 using namespace Qt::StringLiterals;
 using namespace iput::preview;
@@ -44,6 +49,68 @@ struct ReadGate {
     std::atomic<bool> closed = false;
     bool released = false;
 };
+
+struct OpenGate {
+    void wait() {
+        std::unique_lock lock(mutex);
+        ++entered;
+        changed.notify_all();
+        changed.wait_for(lock, std::chrono::seconds(5), [this] { return released; });
+    }
+    bool waitEntered(int count) {
+        std::unique_lock lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(5), [this, count] {
+            return entered >= count;
+        }) && entered >= count;
+    }
+    void release() {
+        const std::lock_guard lock(mutex);
+        released = true;
+        changed.notify_all();
+    }
+    std::mutex mutex;
+    std::condition_variable changed;
+    int entered = 0;
+    bool released = false;
+};
+
+class ScopedNprocZero {
+public:
+    ScopedNprocZero() {
+        if (getrlimit(RLIMIT_NPROC, &m_saved) != 0)
+            return;
+        rlimit zero = m_saved;
+        zero.rlim_cur = 0;
+        if (setrlimit(RLIMIT_NPROC, &zero) != 0)
+            return;
+        m_active = true;
+    }
+    ~ScopedNprocZero() { restore(); }
+    void restore() {
+        if (!m_active)
+            return;
+        setrlimit(RLIMIT_NPROC, &m_saved);
+        m_active = false;
+    }
+    bool active() const { return m_active; }
+
+private:
+    rlimit m_saved{};
+    bool m_active = false;
+};
+
+bool nprocBlocksThreadCreation() {
+    ScopedNprocZero zero;
+    if (!zero.active())
+        return false;
+    try {
+        std::thread thread([] {});
+        thread.join();
+        return false;
+    } catch (...) {
+        return true;
+    }
+}
 
 class GatedFile : public QFile {
 public:
@@ -80,12 +147,16 @@ struct PreviewAudioTestAccess {
         return samples;
     }
 
-    static int queued(const PreviewAudio &audio) { return audio.queued(); }
+    static size_t queued(const PreviewAudio &audio) { return audio.queued(); }
 };
 
 struct PreviewSessionTestAccess {
-    static int queued(const PreviewSession &session) {
+    static size_t queued(const PreviewSession &session) {
         return PreviewAudioTestAccess::queued(*session.m_audio);
+    }
+    static bool playRequested(const PreviewSession &session) { return session.m_request.play; }
+    static size_t draining(const PreviewSession &session) {
+        return session.m_supervisor->draining();
     }
 };
 } // namespace iput::preview
@@ -97,9 +168,13 @@ private slots:
     void timeline();
     void prerollRule();
     void metadata();
+    void boundaryContainment();
+    void audioFeedClampsFrames();
     void decodeAudio();
     void blockedReadCanBeAbandoned();
     void blockedReadDoesNotHoldDestruction();
+    void workerCreationFailureClearsPlay();
+    void deferredWorkerCreationFailureClearsPlay();
     void pendingLatestRequestStartsWhenDrained();
     void volumeClamp();
     void mutePolicy();
@@ -122,6 +197,7 @@ private slots:
     void audioFirstVideo();
     void missingAudioOutput();
     void missingFile();
+    void throwingOpenIsContained();
     void retryFailedPreview();
 };
 
@@ -151,6 +227,32 @@ void PreviewPlayerTest::metadata() {
              u"Artist \u00b7 1920x1080 \u00b7 3:25 \u00b7 34.6 MB"_s);
     QCOMPARE(formatPreviewMetaLine({}, u"640x480"_s, 0, {}), u"640x480"_s);
     QVERIFY(formatPreviewMetaLine({}, {}, 0, {}).isEmpty());
+}
+
+void PreviewPlayerTest::boundaryContainment() {
+    QVERIFY(containBoundary("test", [] {}));
+    QVERIFY(!containBoundary("test", [] { throw std::runtime_error("expected"); }));
+    QVERIFY(!containBoundary("test", [] { throw 7; }));
+}
+
+void PreviewPlayerTest::audioFeedClampsFrames() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") == u"no-audio-device"_s)
+        QSKIP("The no-device lane has no ring; the dummy lane verifies its bounds.");
+    PreviewAudio audio;
+    audio.reset(1);
+    audio.configure(1, {48000, 2});
+    QVERIFY(audio.state(1)->available);
+    const std::array<float, 2> input{0.25f, -0.25f};
+    QCOMPARE(audio.feed(1, {}, PreviewAudio::capacity + 100), PreviewAudio::capacity);
+    QCOMPARE(audio.state(1)->queued, PreviewAudio::capacity);
+    QCOMPARE(audio.feed(1, input), size_t(0));
+    const std::array<float, 4> silence{};
+    QCOMPARE(PreviewAudioTestAccess::render(audio), silence);
+    audio.clear(1);
+    QCOMPARE(audio.feed(1, input), size_t(1));
+    const auto rendered = PreviewAudioTestAccess::render(audio);
+    QCOMPARE(rendered[0], 0.25f);
+    QCOMPARE(rendered[1], -0.25f);
 }
 
 void PreviewPlayerTest::decodeAudio() {
@@ -220,7 +322,7 @@ void PreviewPlayerTest::blockedReadCanBeAbandoned() {
     player->stop();
     QVERIFY(player->source().isEmpty());
     QVERIFY(!player->playing());
-    QCOMPARE(PreviewSessionTestAccess::queued(*player), 0);
+    QCOMPARE(PreviewSessionTestAccess::queued(*player), size_t(0));
     player->playFrom(context, {entry(local)}, 0);
     QTRY_VERIFY_WITH_TIMEOUT(player->playing() && player->positionMs() > 150, 2500);
     QTRY_VERIFY(PreviewSessionTestAccess::queued(*player) > 0);
@@ -229,7 +331,7 @@ void PreviewPlayerTest::blockedReadCanBeAbandoned() {
     gate->release();
     QTRY_VERIFY(gate->closed);
     QVERIFY(player->source().isEmpty());
-    QCOMPARE(PreviewSessionTestAccess::queued(*player), 0);
+    QCOMPARE(PreviewSessionTestAccess::queued(*player), size_t(0));
 }
 
 void PreviewPlayerTest::blockedReadDoesNotHoldDestruction() {
@@ -251,6 +353,53 @@ void PreviewPlayerTest::blockedReadDoesNotHoldDestruction() {
     QVERIFY(gate->held);
     gate->release();
     QTRY_VERIFY(gate->closed);
+}
+
+void PreviewPlayerTest::workerCreationFailureClearsPlay() {
+    if (!nprocBlocksThreadCreation())
+        QSKIP("RLIMIT_NPROC=0 does not block thread creation for this account");
+    PreviewSession player;
+    ScopedNprocZero zero;
+    QVERIFY(zero.active());
+    player.playFrom(context, {entry(u"/nonexistent/file.wav"_s)}, 0);
+    zero.restore();
+    QVERIFY(!player.errorText().isEmpty());
+    QVERIFY(!player.loading());
+    QVERIFY(!player.playing());
+    QVERIFY(!PreviewSessionTestAccess::playRequested(player));
+}
+
+void PreviewPlayerTest::deferredWorkerCreationFailureClearsPlay() {
+    if (!nprocBlocksThreadCreation())
+        QSKIP("RLIMIT_NPROC=0 does not block thread creation for this account");
+    const auto gate = std::make_shared<OpenGate>();
+    const auto releaseGate = qScopeGuard([&] { gate->release(); });
+    PreviewSession player(nullptr, [gate](const QString &) -> std::unique_ptr<QFile> {
+        gate->wait();
+        return std::make_unique<QFile>(u"/nonexistent/media.wav"_s);
+    });
+    player.playFrom(context, {entry(u"/one.wav"_s, u"one"_s)}, 0);
+    QVERIFY(gate->waitEntered(1));
+    player.playFrom(context, {entry(u"/two.wav"_s, u"two"_s)}, 0);
+    QVERIFY(gate->waitEntered(2));
+    player.playFrom(context, {entry(u"/three.wav"_s, u"three"_s)}, 0);
+    QCOMPARE(PreviewSessionTestAccess::draining(player), WorkerSupervisor::maxDraining);
+    QVERIFY(player.loading());
+    QVERIFY(PreviewSessionTestAccess::playRequested(player));
+
+    ScopedNprocZero zero;
+    QVERIFY(zero.active());
+    gate->release();
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (PreviewSessionTestAccess::draining(player) > 0 && elapsed.elapsed() < 5000)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    QCOMPARE(PreviewSessionTestAccess::draining(player), size_t(0));
+    QTRY_VERIFY_WITH_TIMEOUT(!player.loading(), 5000);
+    zero.restore();
+    QVERIFY(!player.errorText().isEmpty());
+    QVERIFY(!player.playing());
+    QVERIFY(!PreviewSessionTestAccess::playRequested(player));
 }
 
 void PreviewPlayerTest::pendingLatestRequestStartsWhenDrained() {
@@ -350,10 +499,10 @@ void PreviewPlayerTest::volumeScalesPcm() {
     const std::array<float, 4> input{0.5f, -1.0f, -0.25f, 0.75f};
     for (const auto gain : {1.0f, 0.25f, 0.0f}) {
         // Change the gain after queuing, as the user would during playback.
-        QCOMPARE(audio.feed(1, input), 2);
+        QCOMPARE(audio.feed(1, input), size_t(2));
         audio.setGain(1, gain);
         const auto result = PreviewAudioTestAccess::render(audio);
-        QCOMPARE(audio.state(1)->queued, 0);
+        QCOMPARE(audio.state(1)->queued, size_t(0));
         for (size_t i = 0; i < input.size(); ++i)
             QCOMPARE(result[i], input[i] * gain);
     }
@@ -368,17 +517,17 @@ void PreviewPlayerTest::audioFeedRejectsStaleGeneration() {
     audio.reset(1);
     audio.configure(1, {48000, 2});
     QVERIFY(audio.state(1)->available);
-    QCOMPARE(audio.feed(1, first), 1);
+    QCOMPARE(audio.feed(1, first), size_t(1));
     audio.reset(2);
     audio.configure(1, {22050, 1});
     QVERIFY(!audio.state(2));
     audio.configure(2, {48000, 2});
     QVERIFY(audio.state(2)->available);
-    QCOMPARE(audio.state(2)->queued, 0);
-    QCOMPARE(audio.feed(2, second), 1);
-    QCOMPARE(audio.feed(1, first), 0);
+    QCOMPARE(audio.state(2)->queued, size_t(0));
+    QCOMPARE(audio.feed(2, second), size_t(1));
+    QCOMPARE(audio.feed(1, first), size_t(0));
     audio.clear(1);
-    QCOMPARE(audio.state(2)->queued, 1);
+    QCOMPARE(audio.state(2)->queued, size_t(1));
     const std::array<float, 4> expected{second[0], second[1], 0, 0};
     QCOMPARE(PreviewAudioTestAccess::render(audio), expected);
 }
@@ -1150,6 +1299,16 @@ void PreviewPlayerTest::missingFile() {
     video.video = true;
     player.playFrom(context, {video}, 0);
     QTRY_VERIFY(!player.loading());
+    QVERIFY(!player.errorText().isEmpty());
+    QVERIFY(!player.playing());
+}
+
+void PreviewPlayerTest::throwingOpenIsContained() {
+    PreviewSession player(nullptr, [](const QString &) -> std::unique_ptr<QFile> {
+        throw std::runtime_error("opener failed");
+    });
+    player.playFrom(context, {entry(u"/nonexistent/file.wav"_s)}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!player.loading(), 5000);
     QVERIFY(!player.errorText().isEmpty());
     QVERIFY(!player.playing());
 }

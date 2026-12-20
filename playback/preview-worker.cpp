@@ -36,7 +36,7 @@ constexpr qint64 usPerMs = 1000;
 constexpr auto renderAheadUs = 3000;
 constexpr auto audioAheadUs = 200000;
 
-qint64 audioTime(int frames) {
+qint64 audioTime(qint64 frames) {
     return av_rescale(frames, AV_TIME_BASE, PreviewAudio::rate);
 }
 
@@ -434,8 +434,8 @@ PrerollAction Session::preroll() const {
         return PrerollAction::NormalPlayback;
     const auto audio = audioState();
     const auto queued = std::accumulate(
-        m_audioFrames.begin(), m_audioFrames.end(), audio ? audio->queued : 0,
-        [](int total, const auto &frame) { return total + frame.frames() - frame.offset; });
+        m_audioFrames.begin(), m_audioFrames.end(), audio ? qint64(audio->queued) : qint64(0),
+        [](qint64 total, const auto &frame) { return total + frame.frames() - frame.offset; });
     return previewPreroll(true, false, audioTime(queued));
 }
 
@@ -489,7 +489,7 @@ void Session::feedAudio() {
         if (!state || state->queued >= PreviewAudio::capacity)
             break;
         auto &frame = m_audioFrames.front();
-        const int queued = state->queued;
+        const size_t queued = state->queued;
         const auto front = frame.time + audioTime(frame.offset);
         if (!queued && front - m_position > 20000)
             break; // A track can start late or contain a timestamp discontinuity.
@@ -497,9 +497,9 @@ void Session::feedAudio() {
             m_audioTail = std::max(m_audioTail, m_position);
         const auto delta = front - m_audioTail;
         if (delta > 2000) {
-            const int count =
-                output->feed(m_media, {}, audioFrames(std::min<qint64>(delta, audioAheadUs)));
-            m_audioTail += audioTime(count);
+            const int frames = audioFrames(std::min<qint64>(delta, audioAheadUs));
+            const size_t count = frames > 0 ? output->feed(m_media, {}, size_t(frames)) : 0;
+            m_audioTail += audioTime(qint64(count));
             if (count == 0)
                 break;
             continue;
@@ -510,9 +510,9 @@ void Session::feedAudio() {
                          audioFrames(std::min<qint64>(-delta, audioTime(frame.frames()))));
         const auto pcm =
             frame.pcm.frames(frame.produced).subspan(size_t(frame.offset) * PreviewAudio::channels);
-        const int count = pcm.empty() ? 0 : output->feed(m_media, pcm);
-        frame.offset += count;
-        m_audioTail += audioTime(count);
+        const size_t count = pcm.empty() ? 0 : output->feed(m_media, pcm);
+        frame.offset += int(count);
+        m_audioTail += audioTime(qint64(count));
         if (frame.offset == frame.frames())
             m_audioFrames.pop_front();
         else if (count == 0)
@@ -530,7 +530,7 @@ void Session::updateClock() {
     const auto audio = audioState();
     if (audio && audio->available && m_audioTail > m_start) {
         // SDL has removed at most one further device period from the ring.
-        const auto audioClock = m_audioTail - audioTime(audio->queued + audio->period);
+        const auto audioClock = m_audioTail - audioTime(qint64(audio->queued + audio->period));
         if (audio->queued || audioClock != m_lastAudioClock) {
             m_position = std::max(m_position, audioClock);
             m_lastAudioClock = audioClock;
@@ -695,42 +695,57 @@ void PreviewWorker::run(std::shared_ptr<State> state, OpenMediaFile openMedia,
         State &state;
         ~FinishSignal() { state.finished.store(true, std::memory_order_release); }
     } finishSignal{*state};
-    std::unique_ptr<Session> session;
-    quint64 revision = 0;
-    for (;;) {
-        PlaybackRequest request;
-        {
-            std::unique_lock lock(state->mutex);
-            const auto changed = [&] { return state->cancelled || revision != state->revision; };
-            if (!session || session->idle())
-                state->changed.wait(lock, changed);
-            else
-                state->changed.wait_for(lock, 5ms, changed);
-            if (state->cancelled)
-                return;
-            request = state->request;
-            revision = state->revision;
-        }
-        if (!session) {
-            auto file = openMedia ? openMedia(request.path) : std::make_unique<QFile>(request.path);
-            if (state->cancelled)
-                return;
-            session = std::make_unique<Session>(std::move(file), request, state->cancelled, output);
-            if (!session->open(request.video)) {
-                // Report against the latest seek, including seeks during open.
-                const std::scoped_lock lock(state->mutex);
-                if (!state->cancelled)
-                    state->snapshot = PlaybackSnapshot{request.media, state->request.seek,
-                                                       u"Could not open this file"_s};
-                return;
+    const bool completed = containBoundary("preview worker", [&] {
+        std::unique_ptr<Session> session;
+        quint64 revision = 0;
+        for (;;) {
+            PlaybackRequest request;
+            {
+                std::unique_lock lock(state->mutex);
+                const auto changed = [&] {
+                    return state->cancelled || revision != state->revision;
+                };
+                if (!session || session->idle())
+                    state->changed.wait(lock, changed);
+                else
+                    state->changed.wait_for(lock, 5ms, changed);
+                if (state->cancelled)
+                    return;
+                request = state->request;
+                revision = state->revision;
             }
+            if (!session) {
+                auto file =
+                    openMedia ? openMedia(request.path) : std::make_unique<QFile>(request.path);
+                if (state->cancelled)
+                    return;
+                session =
+                    std::make_unique<Session>(std::move(file), request, state->cancelled, output);
+                if (!session->open(request.video)) {
+                    // Report against the latest seek, including seeks during open.
+                    const std::scoped_lock lock(state->mutex);
+                    if (!state->cancelled)
+                        state->snapshot = PlaybackSnapshot{request.media, state->request.seek,
+                                                           u"Could not open this file"_s};
+                    return;
+                }
+            }
+            if (state->cancelled)
+                return;
+            auto snapshot = session->advance(request);
+            if (state->cancelled)
+                return;
+            state->publish(std::move(snapshot));
         }
-        if (state->cancelled)
-            return;
-        auto snapshot = session->advance(request);
-        if (state->cancelled)
-            return;
-        state->publish(std::move(snapshot));
+    });
+    if (completed)
+        return;
+    try {
+        const std::scoped_lock lock(state->mutex);
+        if (!state->cancelled)
+            state->snapshot = PlaybackSnapshot{state->request.media, state->request.seek,
+                                               u"Could not play this file"_s};
+    } catch (...) {
     }
 }
 
