@@ -2,6 +2,7 @@
 #include "media/tag_writer.h"
 #include "files/media_generation.h"
 #include "files/rename.h"
+#include "io/one-pass-io.h"
 #include "media/compatibility.h"
 #include "media/conversion_cache.h"
 #include "media/music_video.h"
@@ -564,15 +565,7 @@ bool patchMatches(const ReadTagsResult &read, const TagPatch &patch) {
 }
 
 bool copyToTemporary(const QString &source, QTemporaryFile &temp) {
-    QFile input(source);
-    if (!input.open(QIODevice::ReadOnly) || !temp.open())
-        return false;
-    while (!input.atEnd()) {
-        const auto bytes = input.read(128 * 1024);
-        if (bytes.isEmpty() || temp.write(bytes) != bytes.size())
-            return false;
-    }
-    if (!temp.flush())
+    if (!temp.open() || !copyFile(source, temp))
         return false;
     temp.close();
     return true;

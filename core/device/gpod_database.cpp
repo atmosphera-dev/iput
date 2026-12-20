@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/gpod_database.h"
+#include "io/one-pass-io.h"
 #include "media/compatibility.h"
 #include "device/device_identity.h"
 #include "device/verify_device.h"
@@ -221,17 +222,8 @@ QString publishMediaCopy(const QString &partial, const QString &final, const QSt
 }
 
 bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize) {
-    QFile in(source), out;
-    if (!in.open(QIODevice::ReadOnly) || !out.open(fd, QIODevice::WriteOnly))
-        return false;
-    qint64 written = 0;
-    while (!in.atEnd()) {
-        const auto bytes = in.read(1024 * 1024);
-        if (bytes.isEmpty() || out.write(bytes) != bytes.size())
-            return false;
-        written += bytes.size();
-    }
-    return in.error() == QFileDevice::NoError && written == expectedSize && out.flush() &&
+    QFile out;
+    return out.open(fd, QIODevice::WriteOnly) && copyFile(source, out) &&
            out.size() == expectedSize && ::fsync(fd) == 0;
 }
 
