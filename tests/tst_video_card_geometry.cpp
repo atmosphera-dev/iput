@@ -10,7 +10,7 @@ using namespace Qt::StringLiterals;
 using namespace iput::test;
 
 namespace {
-using CardRects = std::array<QRectF, 4>;
+using CardRects = std::array<QRectF, 5>;
 
 CardRects cardRects(QObject *dialog) {
     const auto *header = dialog->property("header").value<QQuickItem *>();
@@ -18,7 +18,7 @@ CardRects cardRects(QObject *dialog) {
     const auto *video = content->findChild<iput::preview::VideoSurface *>();
     const auto *controls = content->childItems().constLast();
     return {sceneRect(content->parentItem()), sceneRect(header), sceneRect(video),
-            sceneRect(controls)};
+            sceneRect(controls), sceneRect(header->findChild<QQuickItem *>(u"videoClose"_s))};
 }
 } // namespace
 
@@ -124,6 +124,8 @@ void VideoCardGeometryTest::keepsSlotsAcrossMedia() {
         ++index;
     }
     QCOMPARE(expected[2].size(), QSizeF(640, 360));
+    QCOMPARE(expected[4].size(), QSizeF(35, 35));
+    QCOMPARE(expected[4].top() - expected[1].top(), 6.0);
 
     window->resize(1100, 360);
     card->setProperty("active", true);
@@ -134,6 +136,8 @@ void VideoCardGeometryTest::keepsSlotsAcrossMedia() {
     QCOMPARE(smaller[2].width() / smaller[2].height(), 640.0 / 360.0);
     QCOMPARE(smaller[1].height(), expected[1].height());
     QCOMPARE(smaller[3].height(), expected[3].height());
+    QCOMPARE(smaller[4].size(), expected[4].size());
+    QCOMPARE(smaller[4].top() - smaller[1].top(), 6.0);
 }
 
 QTEST_MAIN(VideoCardGeometryTest)

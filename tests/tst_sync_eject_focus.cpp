@@ -100,6 +100,32 @@ private slots:
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
+    void centersRailArtworkInDeviceTarget() {
+        DeviceViewFixture fixture;
+        QQmlComponent component(&fixture.engine, u"IPut.App"_s, u"SourceButton"_s);
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> source(component.createWithInitialProperties(
+            {{u"device"_s, QVariant::fromValue(&fixture.device)}, {u"width"_s, 76}}));
+        auto *tile = qobject_cast<QQuickItem *>(source.get());
+        QVERIFY2(tile, qPrintable(component.errorString()));
+        tile->setParentItem(fixture.window.contentItem());
+        auto *lane = tile->property("contentItem").value<QQuickItem *>();
+        QVERIFY(lane);
+        QQuickItem *artwork = nullptr;
+        for (auto *child : lane->childItems()) {
+            if (child->isVisible()) {
+                QVERIFY(!artwork);
+                artwork = child;
+            }
+        }
+        QVERIFY(artwork);
+        QCOMPARE(tile->size(), QSizeF(76, 82));
+        QCOMPARE(lane->size(), tile->size());
+        QCOMPARE(artwork->size(), QSizeF(68, 68));
+        QCOMPARE(artwork->mapToItem(tile, QPointF(34, 34)), QPointF(38, 41));
+        QCOMPARE(artwork->childItems().constFirst()->size(), artwork->size());
+    }
+
     void storageUsesEffectiveMusicColor() {
         auto *hints = QGuiApplication::styleHints();
         hints->setColorScheme(Qt::ColorScheme::Light);
