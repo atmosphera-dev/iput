@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.6] - 2026-12-19
+
+Version 0.1.5 was tagged, but its source build failed tests on systems with iPut already installed, so it was not published to the AUR.
+
+### Fixed
+
+- Tests no longer start the installed iPut daemon or require `TMPDIR` to be set, so `makepkg` works when upgrading.
+
 ## [0.1.5] - 2026-12-19
 
 ### Feature
