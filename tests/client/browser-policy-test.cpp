@@ -13,12 +13,13 @@ namespace {
 struct BrowseFixture {
     struct Call {
         BrowseTarget target;
-        QString view, parent;
+        QString view;
+        BrowseQuery query;
     };
     QList<Call> calls;
     Browser browser{
         [this](const BrowseTarget &target, const QString &view, const BrowseQuery &query) {
-            calls.append({target, view, query.parent});
+            calls.append({target, view, query});
             return quint64(calls.size());
         }};
 
@@ -89,11 +90,12 @@ private slots:
         staging.browser.setContext(Surface::Staging, 1, true, Device);
         QCOMPARE(staging.browser.view(), u"music-videos"_s);
         const auto context = staging.browser.context();
-        staging.browser.selectView(u"music-videos"_s);
-        QCOMPARE(staging.browser.context(), context); // Making the default explicit isn't a switch.
+        staging.browser.selectTab(u"music-videos"_s);
+        QVERIFY(staging.browser.context() > context);
+        QCOMPARE(staging.browser.path().last().id, u"music-videos"_s);
         staging.browser.setContext(Surface::Staging, 1, true, disconnected);
         QCOMPARE(staging.browser.view(), u"music-videos"_s);
-        staging.browser.selectView(u"songs"_s);
+        staging.browser.selectTab(u"songs"_s);
         QCOMPARE(staging.browser.view(), u"songs"_s);
         QTRY_COMPARE(staging.calls.size(), 1);
         QCOMPARE(staging.calls.first().view, u"songs"_s);
@@ -212,8 +214,8 @@ private slots:
         QVERIFY(!folders.browser.isEmpty());
         QVERIFY(folders.browser.showLibraryBrowser());
         QVERIFY(library.browser.sortedByArtist());
-        library.browser.openGroup(0, offline.id, folders.browser);
-        QVERIFY(!library.browser.inGroup());
+        library.browser.openFolder(0, offline.id, folders.browser);
+        QVERIFY(!library.browser.canBack());
         folders.browser.invalidateFolders();
         QTRY_COMPARE(folders.calls.size(), 2);
         folders.reply({offline, online});
@@ -221,25 +223,53 @@ private slots:
         QVERIFY(hasAvailableFolder(folders.browser.rows()));
         QVERIFY(containsFolder(folders.browser.rows(), offline.id));
         QVERIFY(!containsFolder(library.browser.rows(), album.id));
-        library.browser.openGroup(0, online.id, folders.browser);
-        QVERIFY(!library.browser.inGroup());
-        library.browser.openGroup(1, online.id, folders.browser);
-        QVERIFY(library.browser.inGroup());
-        QCOMPARE(library.browser.groupTitle(), online.title);
+        auto &browser = library.browser;
+        browser.openFolder(0, online.id, folders.browser);
+        QVERIFY(!browser.canBack());
+        browser.openFolder(1, online.id, folders.browser);
+        QCOMPARE(browser.path().size(), 2);
+        QCOMPARE(browser.path().last(), (BrowseLocation{u"folder"_s, online.id, online.title}));
         QVERIFY(library.browser.rows().isEmpty());
         QVERIFY(!library.browser.sortedByArtist());
         QTRY_COMPARE(library.calls.size(), 2);
-        QCOMPARE(library.calls.last().view, u"members"_s);
-        QCOMPARE(library.calls.last().parent, online.id);
-        library.browser.back();
-        library.reply({item(u"stale group row"_s)});
-        QVERIFY(library.browser.rows().isEmpty());
-        QTRY_COMPARE(library.calls.size(), 3);
         QCOMPARE(library.calls.last().view, u"albums"_s);
-        QCOMPARE(library.calls.last().parent, QString());
+        QCOMPARE(library.calls.last().query.folder, online.id);
         library.reply({album});
-        library.browser.openGroup(0, album.id, library.browser);
-        QVERIFY(library.browser.inGroup());
+        QVERIFY(browser.sortedByArtist());
+        browser.selectTab(u"albums"_s);
+        QTRY_COMPARE(library.calls.size(), 3);
+        QCOMPARE(browser.path().size(), 3);
+        library.reply({album});
+        browser.openGroup(0, u"stale"_s);
+        QVERIFY(!browser.inGroup());
+        browser.openGroup(0, album.id);
+        QVERIFY(browser.inGroup());
+        QCOMPARE(browser.groupTitle(), album.title);
+        QCOMPARE(browser.path().size(), 4);
+        QTRY_COMPARE(library.calls.size(), 4);
+        QCOMPARE(library.calls.last().view, u"members"_s);
+        const auto group = library.calls.last().query;
+        QCOMPARE(group.folder, online.id);
+        QCOMPARE(group.groupKind, u"album"_s);
+        QCOMPARE(group.groupId, album.id);
+        browser.back();
+        library.reply({item(u"stale group row"_s)});
+        QVERIFY(browser.rows().isEmpty());
+        QCOMPARE(browser.path().last().kind, u"tab"_s);
+        QTRY_COMPARE(library.calls.size(), 5);
+        QCOMPARE(library.calls.last().view, u"albums"_s);
+        QCOMPARE(library.calls.last().query.groupId, QString());
+        QCOMPARE(library.calls.last().query.folder, online.id);
+        browser.back();
+        QCOMPARE(browser.path().last().kind, u"folder"_s);
+        browser.back();
+        QCOMPARE(browser.path().last().title, u"Library"_s);
+        const auto generation = browser.context();
+        browser.back();
+        browser.navigateTo(0);
+        QCOMPARE(browser.context(), generation);
+        QTRY_COMPARE(library.calls.size(), 6);
+        QCOMPARE(library.calls.last().query, BrowseQuery{});
 
         folders.browser.reload();
         QTRY_COMPARE(folders.calls.size(), 3);
@@ -247,6 +277,97 @@ private slots:
         QVERIFY(folders.browser.isEmpty());
         QVERIFY(!folders.browser.showLibraryBrowser());
         QVERIFY(!allRowsOffline(folders.browser.rows()));
+    }
+
+    void scopesAndContextChanges() {
+        BrowseFixture library, folders;
+        auto &browser = library.browser;
+        const auto album = item(u"shared"_s, u"album"_s);
+        const auto music = item(u"Music"_s, u"folder"_s);
+        const auto other = item(u"Other"_s, u"folder"_s);
+        folders.browser.selectView(u"folders"_s);
+        folders.browser.setContext(Surface::Library, 1, true, {});
+        QTRY_COMPARE(folders.calls.size(), 1);
+        folders.reply({music, other});
+        browser.setContext(Surface::Library, 1, true, {});
+        browser.openFolder(0, music.id, folders.browser);
+        QTRY_COMPARE(library.calls.size(), 1);
+        library.reply({album});
+        browser.openGroup(0, album.id);
+        QCOMPARE(browser.path().size(), 4); // Materialize the implicit Albums tab.
+        browser.selectTab(u"albums"_s);
+        QCOMPARE(browser.path().size(), 3);
+        const auto generation = browser.context();
+        browser.selectTab(u"albums"_s);
+        browser.selectTab(u"invalid"_s);
+        browser.navigateTo(2);
+        browser.navigateTo(18);
+        QCOMPARE(browser.context(), generation);
+        browser.selectTab(u"artists"_s);
+        QCOMPARE(browser.folderScope(), music.id);
+        QCOMPARE(browser.path().last().id, u"artists"_s);
+        browser.openFolder(1, other.id, folders.browser);
+        QCOMPARE(browser.path().size(), 2);
+        QCOMPARE(browser.folderScope(), other.id);
+        QCOMPARE(browser.view(), u"albums"_s);
+        const auto scoped = browser.path();
+        browser.setContext(Surface::Library, 1, true, Device);
+        QCOMPARE(browser.path(), scoped);
+        QTRY_COMPARE(library.calls.size(), 2);
+        QCOMPARE(library.calls.last().target.device.path(), Device.path);
+        QCOMPARE(library.calls.last().query.folder, other.id);
+        library.reply({album});
+        browser.invalidateFolders();
+        QTRY_COMPARE(library.calls.size(), 3);
+        QCOMPARE(library.calls.last().query.folder, other.id);
+        browser.navigateTo(0);
+        library.reply({album});
+        QVERIFY(browser.rows().isEmpty());
+        QTRY_COMPARE(library.calls.size(), 4);
+        QCOMPARE(library.calls.last().query, BrowseQuery{});
+        browser.openFolder(0, music.id, folders.browser);
+        QTRY_COMPARE(library.calls.size(), 5);
+        library.reply({});
+        QVERIFY(browser.isEmpty());
+        QCOMPARE(browser.folderScope(), music.id); // Removed folder never falls back to root.
+        QVERIFY(browser.canBack());
+        browser.setContext(Surface::Library, 2, true, Device);
+        QVERIFY(!browser.canBack());
+        browser.setContext(Surface::Staging, 2, true, Device);
+        browser.openFolder(0, music.id, folders.browser);
+        QVERIFY(!browser.canBack());
+        browser.selectTab(u"albums"_s);
+        QTRY_COMPARE(library.calls.size(), 6);
+        library.reply({album});
+        browser.openGroup(0, album.id);
+        const auto staging = browser.path();
+        auto detached = Device;
+        detached.disconnected = true;
+        browser.setContext(Surface::Staging, 2, true, detached);
+        QCOMPARE(browser.path(), staging);
+        QTRY_COMPARE(library.calls.size(), 7);
+        QCOMPARE(library.calls.last().query.groupKind, u"album"_s);
+        ++detached.incarnation;
+        browser.setContext(Surface::Staging, 2, true, detached);
+        QVERIFY(!browser.canBack());
+        QCOMPARE(browser.view(), u"playlists"_s);
+    }
+
+    void projectsWireViewFromSelector() {
+        BrowseQuery query;
+        query.folder = u"/Music"_s;
+        QCOMPARE(browseRequest(u"albums"_s, query).view, u"albums"_s);
+        QCOMPARE(browseRequest(u"members"_s, query).query, query);
+        query.groupKind = browseGroupKind(u"albums"_s);
+        query.groupId = u"album-id"_s;
+        QCOMPARE(browseRequest(u"albums"_s, query).view, u"members"_s);
+        QCOMPARE(browseRequest(u"albums"_s, query).query, query);
+        query = {};
+        query.parent = u"legacy"_s;
+        QCOMPARE(browseRequest(u"songs"_s, query).view, u"members"_s);
+        QCOMPARE(browseGroupKind(u"artists"_s), u"artist"_s);
+        QCOMPARE(browseGroupKind(u"playlists"_s), u"playlist"_s);
+        QVERIFY(browseGroupKind(u"songs"_s).isEmpty());
     }
 
     void rowActionOperandsEligibilityAndKeyboard() {
