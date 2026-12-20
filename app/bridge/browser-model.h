@@ -246,6 +246,7 @@ public:
     Q_INVOKABLE void back();
     Q_INVOKABLE void navigateTo(int index);
     Q_INVOKABLE void openInFileManager(const QString &id);
+    Q_INVOKABLE void setCurrentRow(int index);
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
     Q_INVOKABLE void act(Action action, int index, const QString &id);
     Q_INVOKABLE void requestPreview(int index, const QString &id);
@@ -264,6 +265,7 @@ public:
 
 signals:
     void changed();
+    void rowsReplaced(bool contextChanged, int keepRow);
     void undoMessageChanged();
     void trashPathChanged();
     void libraryFixCountsChanged();
@@ -285,6 +287,7 @@ private:
     void syncDevice();
     void updateActions();
     void refreshLibraryFixCounts();
+    int retainedRow() const;
     QString previewContextKey() const;
     void syncPreviewContext(bool rowsReplaced = false);
     QList<iput::preview::PreviewEntry> previewEntries() const;
@@ -292,6 +295,8 @@ private:
     IPut::Client::RowActions describe(const IPut::Client::Item &row) const;
     AppSession &m_session;
     IPut::Client::Browser m_browser;
+    int m_currentRow = -1;
+    QString m_currentRowBeforeReset;
     IPut::Client::UndoBanner m_undo;
     IPut::Client::LibraryUndoRequests m_libraryUndo;
     QTimer m_libraryUndoTimeout;

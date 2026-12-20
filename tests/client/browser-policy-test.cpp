@@ -272,13 +272,13 @@ private slots:
     void onlyReplacesChangedRows() {
         BrowseFixture read;
         auto &browser = read.browser;
-        QSignalSpy replacements(&browser, &Browser::rowsChanged);
+        QSignalSpy replacements(&browser, &Browser::rowsReplaced);
         browser.setContext(Surface::Staging, 1, true, Device);
         QTRY_COMPARE(read.calls.size(), 1);
         const auto a = item(u"one"_s);
         const auto b = item(u"two"_s);
         read.reply({a, b}, u"Summary"_s);
-        QCOMPARE(replacements.size(), 1);
+        QCOMPARE(replacements, (QList<QVariantList>{{true}}));
         browser.reload();
         QTRY_COMPARE(read.calls.size(), 2);
         read.reply({a, b}, u"New summary"_s);
@@ -287,7 +287,61 @@ private slots:
         browser.reload();
         QTRY_COMPARE(read.calls.size(), 3);
         read.reply({b, a});
-        QCOMPARE(replacements.size(), 2);
+        QCOMPARE(replacements, (QList<QVariantList>{{true}, {false}}));
+    }
+
+    void replacementsDistinguishNavigationFromRefresh() {
+        BrowseFixture read, folders;
+        auto &browser = read.browser;
+        auto folder = item(u"/Music"_s, u"folder"_s);
+        folder.folderKind = u"all"_s;
+        const auto album = item(u"A"_s, u"album"_s);
+        folders.browser.selectView(u"folders"_s);
+        folders.browser.setContext(Surface::Library, 1, true, {});
+        QTRY_COMPARE(folders.calls.size(), 1);
+        folders.reply({folder});
+        browser.setContext(Surface::Library, 1, true, {});
+        QTRY_COMPARE(read.calls.size(), 1);
+        read.reply({album});
+
+        QSignalSpy replacements(&browser, &Browser::rowsReplaced);
+        const QList<QVariantList> navigation{{true}, {true}}; // Old rows clear, new rows arrive.
+        browser.selectViewChoice(u"albums"_s);
+        QTRY_COMPARE(read.calls.size(), 2);
+        read.reply({album});
+        QCOMPARE(replacements, navigation);
+        replacements.clear();
+        browser.selectFolder(folder.id, &folders.browser);
+        QTRY_COMPARE(read.calls.size(), 3);
+        read.reply({album});
+        QCOMPARE(replacements, navigation);
+        replacements.clear();
+        browser.openGroup(0, album.id);
+        QTRY_COMPARE(read.calls.size(), 4);
+        read.reply({item(u"song"_s)});
+        QCOMPARE(replacements, navigation);
+        replacements.clear();
+        browser.selectContentType(u"music-videos"_s, &folders.browser);
+        QTRY_COMPARE(read.calls.size(), 5);
+        read.reply({item(u"playlist"_s, u"playlist"_s)});
+        QCOMPARE(replacements, navigation);
+        replacements.clear();
+        browser.setContext(Surface::Staging, 1, true, Device);
+        QTRY_COMPARE(read.calls.size(), 6);
+        read.reply({item(u"video"_s, u"music-video"_s)});
+        QCOMPARE(replacements, navigation);
+        replacements.clear();
+        auto otherDevice = Device;
+        ++otherDevice.incarnation;
+        browser.setContext(Surface::Staging, 1, true, otherDevice);
+        QTRY_COMPARE(read.calls.size(), 7);
+        read.reply({item(u"video"_s, u"music-video"_s)});
+        QCOMPARE(replacements, navigation);
+        replacements.clear();
+        browser.invalidateLists(otherDevice.path);
+        QTRY_COMPARE(read.calls.size(), 8);
+        read.reply({item(u"another video"_s, u"music-video"_s)});
+        QCOMPARE(replacements, (QList<QVariantList>{{false}}));
     }
 
     void opensGroupsAcrossModelsAndDistinguishesOfflineAndEmpty() {

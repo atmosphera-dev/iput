@@ -38,9 +38,16 @@ BrowserModel::BrowserModel(QObject *parent)
     connect(&m_session, &AppSession::generationChanged, this, &BrowserModel::syncDevice);
     connect(&m_session, &AppSession::listsInvalidated, &m_browser, &Browser::invalidateLists);
     connect(&m_session, &AppSession::foldersInvalidated, &m_browser, &Browser::invalidateFolders);
-    connect(&m_browser, &Browser::rowsAboutToChange, this, &BrowserModel::beginResetModel);
-    connect(&m_browser, &Browser::rowsChanged, this, [this] {
+    connect(&m_browser, &Browser::rowsAboutToChange, this, [this] {
+        const auto &rows = m_browser.rows();
+        m_currentRowBeforeReset =
+            m_currentRow >= 0 && m_currentRow < rows.size() ? rows.at(m_currentRow).id : QString();
+        beginResetModel();
+    });
+    connect(&m_browser, &Browser::rowsReplaced, this, [this](bool contextChanged) {
+        const int keepRow = contextChanged ? -1 : retainedRow();
         endResetModel();
+        emit rowsReplaced(contextChanged, keepRow);
         syncPreviewContext(true);
     });
     connect(&m_session.connection(), &ServiceConnection::intentFinished, this,
@@ -91,6 +98,23 @@ BrowserModel::~BrowserModel() {
 
 int BrowserModel::rowCount(const QModelIndex &parent) const {
     return parent.isValid() ? 0 : int(m_browser.rows().size());
+}
+
+void BrowserModel::setCurrentRow(int index) {
+    m_currentRow = index;
+}
+
+int BrowserModel::retainedRow() const {
+    if (m_currentRowBeforeReset.isEmpty())
+        return -1;
+    const auto &rows = m_browser.rows();
+    // Group members may repeat a row ID. Prefer the same occurrence if it is still there.
+    if (indexedRow(rows, m_currentRow, m_currentRowBeforeReset))
+        return m_currentRow;
+    const auto row = std::find_if(rows.cbegin(), rows.cend(), [this](const Item &entry) {
+        return entry.id == m_currentRowBeforeReset;
+    });
+    return row == rows.cend() ? -1 : int(row - rows.cbegin());
 }
 
 QHash<int, QByteArray> BrowserModel::roleNames() const {

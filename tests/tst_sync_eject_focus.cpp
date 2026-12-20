@@ -251,6 +251,103 @@ private slots:
         QTRY_VERIFY(scope->hasActiveFocus());
     }
 
+    void browseListRestoresScrollAndCurrentRow() {
+        qDBusRegisterMetaType<Rows>();
+        qDBusRegisterMetaType<QList<QDBusObjectPath>>();
+        const auto busName = u"browse-scroll-test"_s;
+        auto bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, busName);
+        FakeService daemon(bus);
+        QVERIFY(daemon.start(u"idle"_s));
+        QVERIFY(bus.registerService(iput::dbus::Service));
+        const auto cleanup = qScopeGuard([&] {
+            bus.unregisterService(iput::dbus::Service);
+            QDBusConnection::disconnectFromBus(busName);
+        });
+        auto *staging = daemon.findChild<FakeDevice *>();
+        QVERIFY(staging);
+        QString summary;
+        const auto songs = daemon.BrowseLibrary(u"songs"_s, {{u"limit"_s, 24u}}, summary);
+        QStringList ids;
+        for (const auto &song : songs)
+            ids.append(song.value(u"id"_s).toString());
+        QVERIFY(staging->Stage(ids).path() != u"/"_s);
+
+        DeviceViewFixture test;
+        test.window.resize(600, 190);
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->ready());
+        BrowserModel items;
+        items.setDefaultDevice(device);
+        const auto destroyView = qScopeGuard([&] { test.view.reset(); });
+        test.show(u"ItemList"_s, {{u"items"_s, QVariant::fromValue(&items)},
+                                  {u"preview"_s, QVariant::fromValue(&test.player)}});
+        QQuickItem *list = nullptr;
+        for (auto *item : test.page->findChildren<QQuickItem *>()) {
+            if (item->property("browserModel").value<BrowserModel *>() == &items) {
+                list = item;
+                break;
+            }
+        }
+        QVERIFY(list);
+        const auto atTop = [&] { return list->property("atYBeginning").toBool(); };
+        const auto currentIndex = [&] { return list->property("currentIndex").toInt(); };
+        const auto scrollOffset = [&] {
+            return list->property("contentY").toReal() - list->property("originY").toReal();
+        };
+        const auto visible = [&] {
+            auto *current = list->property("currentItem").value<QQuickItem *>();
+            return current && list->boundingRect().intersects(
+                                  current->mapRectToItem(list, current->boundingRect()));
+        };
+        QTRY_VERIFY(items.loaded() && items.rowCount() > 5);
+        QCOMPARE(items.view(), u"music-videos"_s);
+        QVERIFY(list->setProperty("currentIndex", 5));
+        QTRY_VERIFY(!atTop() && visible());
+
+        items.selectTab(u"songs"_s);
+        QTRY_VERIFY(items.loaded() && items.rowCount() > 12);
+        QTRY_COMPARE(currentIndex(), 0);
+        QTRY_VERIFY(atTop() && visible());
+
+        const auto &rows = items.browser().rows();
+        const auto unsynced = [](const auto &row) { return row.state == u"will-be-added"; };
+        const auto picked = std::find_if(rows.cbegin() + 5, rows.cend(), unsynced);
+        const auto before = std::find_if(rows.cbegin(), picked, unsynced);
+        QVERIFY(picked != rows.cend() && before != picked);
+        const auto after = std::find_if(picked + 1, rows.cend(), unsynced);
+        QVERIFY(after != rows.cend());
+        const auto pickedId = picked->id, beforeId = before->id, afterId = after->id;
+        const int pickedIndex = int(picked - rows.cbegin());
+        QVERIFY(list->setProperty("currentIndex", pickedIndex));
+        auto *current = list->property("currentItem").value<QQuickItem *>();
+        QVERIFY(current);
+        // Apply an explicit scroll, not the view's in-flight keyboard tracking animation.
+        QVERIFY(list->setProperty("contentY", current->y() - 2));
+        QTRY_VERIFY(!atTop() && visible());
+        const auto offset = scrollOffset();
+
+        int expectedCount = items.rowCount() - 1;
+        QVERIFY(staging->Unstage({afterId}).path() != u"/"_s);
+        QTRY_COMPARE(items.rowCount(), expectedCount);
+        QTRY_VERIFY(qAbs(scrollOffset() - offset) <= 1 && visible());
+        QCOMPARE(rows.at(currentIndex()).id, pickedId);
+
+        QVERIFY(staging->Unstage({beforeId}).path() != u"/"_s);
+        --expectedCount;
+        QTRY_COMPARE(items.rowCount(), expectedCount);
+        QTRY_COMPARE(currentIndex(), pickedIndex - 1);
+        QCOMPARE(rows.at(currentIndex()).id, pickedId);
+        QTRY_VERIFY(!atTop() && visible());
+
+        QVERIFY(staging->Unstage({pickedId}).path() != u"/"_s);
+        --expectedCount;
+        QTRY_COMPARE(items.rowCount(), expectedCount);
+        QTRY_COMPARE(currentIndex(), 0);
+        QTRY_VERIFY(atTop() && visible());
+    }
+
     void libraryRowRevealsActionsWithoutMovingMeasures() {
         DeviceViewFixture test;
         const IPut::Client::Item row{.id = u"song:fixture"_s,
