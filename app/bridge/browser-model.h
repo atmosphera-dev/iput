@@ -142,6 +142,8 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
     Q_PROPERTY(uint libraryFixViewCount READ libraryFixViewCount NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(uint libraryFixAllCount READ libraryFixAllCount NOTIFY libraryFixCountsChanged)
+    Q_PROPERTY(bool canFixLibraryView READ canFixLibraryView NOTIFY libraryFixCountsChanged)
+    Q_PROPERTY(bool canFixLibraryAll READ canFixLibraryAll NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(PreviewPlayer *preview READ preview WRITE setPreview NOTIFY previewPlayerChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY
                    previewVisibilityChanged)
@@ -216,6 +218,8 @@ public:
     QString undoMessage() const;
     uint libraryFixViewCount() const { return m_fixView; }
     uint libraryFixAllCount() const { return m_fixAll; }
+    bool canFixLibraryView() const { return ready() && !m_countsRequest && m_fixView > 0; }
+    bool canFixLibraryAll() const { return ready() && !m_countsRequest && m_fixAll > 0; }
     void submitLibraryEdit(const QString &id, const QVariantMap &fields, const QString &label);
     PreviewPlayer *preview() const { return m_preview; }
     void setPreview(PreviewPlayer *preview);

@@ -137,7 +137,46 @@ ColumnLayout {
         items: libraryItems
         preview: screen.preview
         summaryRight: libraryItems.sortedByArtist ? "Sorted by artist" : ""
+        footerActions: [
+            FixControl {
+                count: libraryItems.libraryFixViewCount
+                enabled: libraryItems.canFixLibraryView
+                label: "Fix metadata in this view"
+                glyph: Theme.assets + "i-wand.svg"
+                onRequested: libraryItems.cleanUpCategory()
+            },
+            FixControl {
+                count: libraryItems.libraryFixAllCount
+                enabled: libraryItems.canFixLibraryAll
+                label: "Fix all library metadata"
+                glyph: Theme.assets + "i-sparkles.svg"
+                onRequested: libraryItems.cleanUpAll()
+            }
+        ]
     }
     Item { visible: !libraryList.visible; Layout.fillHeight: true }
     EditItemDialog { draft: libraryItems.editDraft }
+
+    component FixControl: RowLayout {
+        id: fix
+        required property int count
+        required property string label
+        required property url glyph
+        signal requested()
+        spacing: Theme.tinyGap
+        ActionButton {
+            text: fix.label
+            glyph: fix.glyph
+            quiet: true
+            edge: Theme.clear
+            Accessible.description: String(fix.count)
+            onClicked: fix.requested()
+        }
+        Text {
+            text: String(fix.count)
+            color: fix.enabled ? Theme.muted : Theme.disabledInk
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelSize
+        }
+    }
 }

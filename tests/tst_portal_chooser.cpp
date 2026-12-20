@@ -178,12 +178,18 @@ void PortalChooserTest::libraryFixCountsFollowEmptyViews() {
     QTRY_VERIFY(!test.daemon.libraryFixCountQueries.isEmpty());
     QTRY_COMPARE(test.daemon.libraryFixCountQueries.last().value(u"view"_s).toString(), u"songs"_s);
     QTRY_COMPARE(model.rowCount(), 0);
+    QCOMPARE(model.libraryFixViewCount(), 0u);
+    QCOMPARE(model.libraryFixAllCount(), 0u);
+    QVERIFY(!model.canFixLibraryView());
+    QVERIFY(!model.canFixLibraryAll());
     const auto requests = test.daemon.libraryFixCountQueries.size();
     model.selectView(u"albums"_s);
     QTRY_VERIFY(test.daemon.libraryFixCountQueries.size() > requests);
     QTRY_COMPARE(test.daemon.libraryFixCountQueries.last().value(u"view"_s).toString(),
                  u"albums"_s);
     QCOMPARE(model.rowCount(), 0);
+    QVERIFY(!model.canFixLibraryView());
+    QVERIFY(!model.canFixLibraryAll());
 }
 
 void PortalChooserTest::options() {

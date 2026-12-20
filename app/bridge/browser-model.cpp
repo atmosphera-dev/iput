@@ -48,11 +48,9 @@ BrowserModel::BrowserModel(QObject *parent)
                 const auto counts = error.isEmpty() ? reply.toMap() : QVariantMap{};
                 const auto view = counts.value(u"view"_s).toUInt();
                 const auto all = counts.value(u"all"_s).toUInt();
-                if (view != m_fixView || all != m_fixAll) {
-                    m_fixView = view;
-                    m_fixAll = all;
-                    emit libraryFixCountsChanged();
-                }
+                m_fixView = view;
+                m_fixAll = all;
+                emit libraryFixCountsChanged();
             });
     connect(&m_session.connection(), &ServiceConnection::operationFinished, this,
             [this](quint64 id, const OperationOutcome &outcome, const QString &) {
@@ -564,7 +562,7 @@ void BrowserModel::dismissUndo() {
 
 void BrowserModel::cleanUpAll() {
     if (library()) {
-        if (m_fixAll)
+        if (canFixLibraryAll())
             m_session.watchIntent(m_session.connection().fixLibraryMetadata(u"all"_s, {}),
                                   u"Fix All Metadata"_s);
         return;
@@ -577,7 +575,7 @@ void BrowserModel::cleanUpAll() {
 
 void BrowserModel::cleanUpCategory() {
     if (library()) {
-        if (m_fixView)
+        if (canFixLibraryView())
             m_session.watchIntent(m_session.connection().fixLibraryMetadata(
                                       u"view"_s, {}, m_browser.libraryFixContext()),
                                   u"Fix Metadata"_s);
@@ -593,7 +591,7 @@ void BrowserModel::refreshLibraryFixCounts() {
     const auto context = m_browser.libraryFixContext();
     m_countsRequest =
         ready() && !context.isEmpty() ? m_session.connection().getLibraryFixCounts(context) : 0;
-    if (!m_countsRequest && (m_fixView || m_fixAll)) {
+    if (m_countsRequest || m_fixView || m_fixAll) {
         m_fixView = m_fixAll = 0;
         emit libraryFixCountsChanged();
     }
