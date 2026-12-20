@@ -106,6 +106,10 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(QString summary READ summary NOTIFY changed)
     Q_PROPERTY(bool inGroup READ inGroup NOTIFY changed)
     Q_PROPERTY(QString groupTitle READ groupTitle NOTIFY changed)
+    Q_PROPERTY(QVariantList path READ path NOTIFY changed)
+    Q_PROPERTY(QString pathTitle READ pathTitle NOTIFY changed)
+    Q_PROPERTY(QString folderScope READ folderScope NOTIFY changed)
+    Q_PROPERTY(bool canBack READ canBack NOTIFY changed)
     Q_PROPERTY(bool hasRows READ hasRows NOTIFY changed)
     Q_PROPERTY(bool offline READ offline NOTIFY changed)
     Q_PROPERTY(bool empty READ empty NOTIFY changed)
@@ -161,6 +165,10 @@ public:
     QString summary() const { return m_browser.summary(); }
     bool inGroup() const { return m_browser.inGroup(); }
     QString groupTitle() const { return m_browser.groupTitle(); }
+    QVariantList path() const;
+    QString pathTitle() const { return m_browser.path().last().title; }
+    QString folderScope() const { return m_browser.folderScope(); }
+    bool canBack() const { return m_browser.canBack(); }
     bool hasRows() const { return !m_browser.rows().isEmpty(); }
     bool offline() const { return IPut::Client::allRowsOffline(m_browser.rows()); }
     bool empty() const { return m_browser.isEmpty(); }
@@ -182,8 +190,10 @@ public:
 
     Q_INVOKABLE void pickTargetChoice(int index);
     Q_INVOKABLE void selectView(const QString &view);
+    Q_INVOKABLE void selectTab(const QString &view);
     Q_INVOKABLE void reload();
     Q_INVOKABLE void back();
+    Q_INVOKABLE void navigateTo(int index);
     Q_INVOKABLE bool canOpenFolder(const BrowserRow &row) const;
     Q_INVOKABLE void openFolder(int index, const QString &id, BrowserModel *source);
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;

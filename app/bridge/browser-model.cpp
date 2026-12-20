@@ -308,6 +308,18 @@ void BrowserModel::selectView(const QString &view) {
     m_browser.selectView(view);
 }
 
+void BrowserModel::selectTab(const QString &view) {
+    m_browser.selectTab(view);
+}
+
+QVariantList BrowserModel::path() const {
+    QVariantList path;
+    for (const auto &location : m_browser.path())
+        path.append(QVariantMap{
+            {u"kind"_s, location.kind}, {u"id"_s, location.id}, {u"title"_s, location.title}});
+    return path;
+}
+
 void BrowserModel::reload() {
     m_browser.reload();
 }
@@ -316,13 +328,17 @@ void BrowserModel::back() {
     m_browser.back();
 }
 
+void BrowserModel::navigateTo(int index) {
+    m_browser.navigateTo(index);
+}
+
 bool BrowserModel::canOpenFolder(const BrowserRow &row) const {
     return m_browser.canOpenFolder(row.m_row);
 }
 
 void BrowserModel::openFolder(int index, const QString &id, BrowserModel *source) {
     if (source)
-        m_browser.openGroup(index, id, source->browser());
+        m_browser.openFolder(index, id, source->browser());
 }
 
 BrowserModel::Action BrowserModel::keyboardAction(int index, const QString &id,
@@ -336,7 +352,10 @@ void BrowserModel::act(Action action, int index, const QString &id) {
     if (!row)
         return;
     if (action == Open) {
-        m_browser.openGroup(index, id, m_browser);
+        if (row->kind == u"folder"_s)
+            m_browser.openFolder(index, id, m_browser);
+        else
+            m_browser.openGroup(index, id);
         return;
     }
     if (action == Edit) {

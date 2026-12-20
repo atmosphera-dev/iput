@@ -197,14 +197,6 @@ void Browser::openGroup(qsizetype index, const QString &id) {
     changePath(std::move(path));
 }
 
-void Browser::openGroup(qsizetype index, const QString &id, const Browser &source) {
-    // Keep the existing bridge working until it calls the two entry points directly.
-    if (&source != this || m_view == u"folders"_s)
-        openFolder(index, id, source);
-    else
-        openGroup(index, id);
-}
-
 void Browser::back() {
     navigateTo(m_path.size() - 2);
 }

@@ -643,6 +643,12 @@ void PreviewPlayerTest::browserPreview() {
     QVERIFY(group != playlists.cend());
     playlist.act(BrowserModel::Open, int(group - playlists.cbegin()), group->id);
     QTRY_VERIFY(playlist.loaded() && playlist.inGroup());
+    QCOMPARE(playlist.path().size(), 3);
+    QCOMPARE(playlist.path().at(1).toMap().value(u"id"_s).toString(), u"playlists"_s);
+    QCOMPARE(playlist.path().last().toMap().value(u"kind"_s).toString(), u"playlist"_s);
+    QCOMPARE(playlist.pathTitle(), u"for Athena"_s);
+    QVERIFY(playlist.canBack());
+    QVERIFY(playlist.folderScope().isEmpty());
     const auto rows = playlist.browser().rows();
     QCOMPARE(rows.size(), 4);
     QVERIFY(rows[0].canPreview);

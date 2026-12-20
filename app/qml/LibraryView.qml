@@ -100,8 +100,8 @@ ColumnLayout {
         Layout.fillWidth: true
         selected: libraryItems.view
         inkUnderline: true
-        offlineVideos: videos.offline
-        onPicked: key => libraryItems.selectView(key)
+        offlineVideos: libraryItems.folderScope === "" && videos.offline
+        onPicked: key => libraryItems.selectTab(key)
     }
     EmptyState {
         Layout.fillWidth: true
@@ -115,7 +115,7 @@ ColumnLayout {
     }
     ItemList {
         id: libraryList
-        visible: screen.folders.showLibraryBrowser
+        visible: libraryItems.canBack || screen.folders.showLibraryBrowser
         Layout.fillWidth: true
         Layout.fillHeight: true
         items: libraryItems

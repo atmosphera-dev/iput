@@ -363,7 +363,7 @@ ColumnLayout {
         visible: screen.device !== null && !screen.onboarding
         heading: "On this iPod"
         selected: stagingItems.view
-        onPicked: key => stagingItems.selectView(key)
+        onPicked: key => stagingItems.selectTab(key)
     }
     ItemList {
         id: stagingList
