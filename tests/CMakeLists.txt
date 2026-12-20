@@ -23,6 +23,11 @@ add_iput_core_test(device_identity)
 add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
 
+add_executable(tst_accent_colors colors/tst_accent_colors.cpp)
+set_target_properties(tst_accent_colors PROPERTIES AUTOMOC ON)
+target_link_libraries(tst_accent_colors PRIVATE iput-colors Qt6::Test)
+add_test(NAME iput-accent-colors COMMAND tst_accent_colors)
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(iput_test_bus_daemon "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 set(iput_test_bus_args "${iput_test_bus_daemon}"
@@ -36,6 +41,14 @@ if(DBUS_RUN_SESSION)
 endif()
 
 if(IPUT_BUILD_APP)
+    add_executable(tst_accent_bridge colors/tst_accent_bridge.cpp
+        ../app/bridge/accent-bridge.cpp ../app/bridge/accent-bridge.h)
+    set_target_properties(tst_accent_bridge PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_accent_bridge PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge")
+    target_link_libraries(tst_accent_bridge PRIVATE iput-colors Qt6::Quick Qt6::Test)
+    add_test(NAME iput-accent-bridge COMMAND tst_accent_bridge)
+    set_tests_properties(iput-accent-bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(tst_app_icon tst_app_icon.cpp ../app/app-icon.h ../app/app-icon.cpp)
     set_target_properties(tst_app_icon PROPERTIES AUTOMOC ON)
     target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app" "${PROJECT_BINARY_DIR}/app")

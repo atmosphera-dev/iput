@@ -334,7 +334,7 @@ ColumnLayout {
                                 radius: implicitWidth
                                 color: entry.modelData.sample ?? Theme.clear
                                 border.width: Theme.ruleWidth
-                                border.color: Theme.swatchEdge(color)
+                                border.color: AccentColors.swatchEdge(color, Theme.swatchOutlineTint)
                             }
                             LabelText { Layout.fillWidth: true; text: entry.modelData.value }
                         }

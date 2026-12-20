@@ -12,7 +12,7 @@ ColumnLayout {
     required property DeviceHandle device
     required property BrowserModel folders
     readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
-    readonly property color videoSwatch: Theme.storageVideo(accent)
+    readonly property color videoSwatch: AccentColors.storageVideo(accent, Theme.music, Theme.free, Theme.storageVideoFallback)
     readonly property bool hasStorage: device !== null && device.capacityBytes > Theme.zero
     readonly property bool onboarding: device?.needsSetup ?? false
     readonly property bool loaded: onboarding ? wizard.active && wizard.status === Loader.Ready : stagingItems.loaded

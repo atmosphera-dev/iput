@@ -210,41 +210,4 @@ QtObject {
     readonly property int wizardLibraryTwoColumnWidth: 1020
     readonly property int libraryFolderViewport: 164
 
-    function linearChannel(channel: real): real {
-        return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
-    }
-
-    function luminance(value: color): real {
-        return 0.2126 * linearChannel(value.r) + 0.7152 * linearChannel(value.g)
-                + 0.0722 * linearChannel(value.b)
-    }
-
-    function contrast(first: color, second: color): real {
-        const a = luminance(first)
-        const b = luminance(second)
-        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-    }
-
-    function sidebarAccent(accent: color): color {
-        // Use the first tint that clears the non-text contrast threshold.
-        if (contrast(accent, deviceSelected) >= 3)
-            return accent
-        for (let light = 0.1; light < 1; light += 0.1) {
-            const tint = Qt.tint(accent, Qt.alpha(accentLightInk, light))
-            if (contrast(tint, deviceSelected) >= 3)
-                return tint
-        }
-        return accentLightInk
-    }
-
-    function storageVideo(accent: color): color {
-        return contrast(accent, music) >= 2 && contrast(accent, free) >= 1.35
-                ? accent : storageVideoFallback
-    }
-
-    function swatchEdge(sample: color): color {
-        const edge = luminance(sample) > 0.24 ? accentDarkInk : accentLightInk
-        return Qt.tint(sample, Qt.alpha(edge, swatchOutlineTint))
-    }
-
 }

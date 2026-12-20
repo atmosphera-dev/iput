@@ -19,8 +19,8 @@ Item {
     readonly property real unitWidth: mini ? Theme.miniWidthUnits : Theme.diagramWidthUnits
     readonly property real unitHeight: mini ? Theme.miniHeightUnits : Theme.diagramHeightUnits
     readonly property real fit: Math.min(width / unitWidth, height / unitHeight)
-    readonly property color wheelMark: Theme.contrast(wheelColor, Theme.podGlyph) < 2
-        ? (Theme.luminance(wheelColor) < 0.3 ? Theme.wheel : Theme.syncGlyph) : Theme.podGlyph
+    readonly property color wheelMark: AccentColors.contrast(wheelColor, Theme.podGlyph) < 2
+        ? (AccentColors.luminance(wheelColor) < 0.3 ? Theme.wheel : Theme.syncGlyph) : Theme.podGlyph
     implicitHeight: mini ? Theme.railMiniHeight : Theme.diagramHeight
     implicitWidth: implicitHeight * unitWidth / unitHeight
     clip: true

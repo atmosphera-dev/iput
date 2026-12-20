@@ -12,7 +12,7 @@ T.Button {
     property string symbol
     property bool selected: false
     property bool keyboardCurrent: false
-    readonly property color mark: device && device.accentColor ? Theme.sidebarAccent(device.accentColor) : Theme.orange
+    readonly property color mark: device && device.accentColor ? AccentColors.sidebarAccent(device.accentColor, Theme.deviceSelected) : Theme.orange
     readonly property bool connected: (device?.connectionState ?? "disconnected") !== "disconnected"
     readonly property string sourceDescription: detail ? text + " - " + detail : text
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding

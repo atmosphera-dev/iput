@@ -43,7 +43,7 @@ RowLayout {
                 Layout.preferredHeight: Theme.swatch
                 radius: Theme.swatch
                 color: option.sample
-                border.color: Theme.swatchEdge(option.sample)
+                border.color: AccentColors.swatchEdge(option.sample, Theme.swatchOutlineTint)
                 border.width: Theme.ruleWidth
                 Rectangle {
                     anchors.fill: parent
@@ -151,7 +151,7 @@ RowLayout {
                         color: choice.modelData.hex
                         radius: Theme.dot
                         border.width: Theme.ruleWidth
-                        border.color: Theme.swatchEdge(color)
+                        border.color: AccentColors.swatchEdge(color, Theme.swatchOutlineTint)
                     }
                     Text { Layout.fillWidth: true; text: choice.modelData.name; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
                 }

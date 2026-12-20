@@ -26,7 +26,7 @@ add_library(iput-daemon STATIC
 set_target_properties(iput-daemon PROPERTIES AUTOMOC ON)
 target_include_directories(iput-daemon PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(iput-daemon PUBLIC iput-core iput-dbus-contract Qt6::Core Qt6::DBus)
+target_link_libraries(iput-daemon PUBLIC iput-core iput-dbus-contract Qt6::Core Qt6::DBus PRIVATE iput-colors)
 
 add_executable(iputd main.cpp)
 target_link_libraries(iputd PRIVATE iput-daemon)
