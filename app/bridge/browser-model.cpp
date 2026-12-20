@@ -34,6 +34,7 @@ BrowserModel::BrowserModel(QObject *parent)
         emit changed();
     });
     connect(&m_browser, &Browser::undoContextChanged, this, [this] { m_undo.reset(); });
+    connect(&m_browser, &Browser::changed, this, &BrowserModel::folderChoicesChanged);
     syncDevice();
 }
 
@@ -310,6 +311,67 @@ void BrowserModel::selectView(const QString &view) {
 
 void BrowserModel::selectTab(const QString &view) {
     m_browser.selectTab(view);
+}
+
+void BrowserModel::setFolderSource(BrowserModel *model) {
+    if (model == this || m_folderSource == model)
+        return;
+    if (m_folderSource) {
+        disconnect(m_folderSource, &BrowserModel::changed, this,
+                   &BrowserModel::folderChoicesChanged);
+        disconnect(m_folderDestroyed);
+    }
+    m_folderSource = model;
+    if (model) {
+        connect(model, &BrowserModel::changed, this, &BrowserModel::folderChoicesChanged);
+        m_folderDestroyed = connect(model, &QObject::destroyed, this, [this] {
+            emit folderSourceChanged();
+            emit folderChoicesChanged();
+        });
+    }
+    emit folderSourceChanged();
+    emit folderChoicesChanged();
+}
+
+void BrowserModel::selectContentType(const QString &type) {
+    m_browser.selectContentType(type, m_folderSource ? &m_folderSource->browser() : nullptr);
+}
+
+void BrowserModel::selectViewChoice(const QString &view) {
+    m_browser.selectViewChoice(view);
+}
+
+void BrowserModel::selectFolder(const QString &id) {
+    m_browser.selectFolder(id, m_folderSource ? &m_folderSource->browser() : nullptr);
+}
+
+QVariantList BrowserModel::contentTypes() const {
+    QVariantList result;
+    for (const auto &type : ContentTypeRegistry::all())
+        result.append(
+            QVariantMap{{u"id"_s, type.id}, {u"title"_s, type.title}, {u"icon"_s, type.icon}});
+    return result;
+}
+
+QVariantList BrowserModel::viewChoices() const {
+    QVariantList result;
+    for (const auto &view : m_browser.viewChoices())
+        result.append(
+            QVariantMap{{u"id"_s, view.key}, {u"title"_s, view.label}, {u"icon"_s, view.detail}});
+    return result;
+}
+
+QVariantList BrowserModel::folderChoices() const {
+    QVariantList result;
+    for (const auto &folder :
+         m_browser.folderChoices(m_folderSource ? &m_folderSource->browser() : nullptr)) {
+        result.append(QVariantMap{{u"id"_s, folder.id},
+                                  {u"title"_s, folder.title},
+                                  {u"icon"_s, folder.icon},
+                                  {u"available"_s, folder.available},
+                                  {u"reason"_s, folder.reason}});
+    }
+    return result;
 }
 
 QVariantList BrowserModel::path() const {

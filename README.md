@@ -14,7 +14,7 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | # | Command | Result |
 |---:|---|---|
 | 1 | `iput library list` | Library folders: absolute folder ID, kind, state and detail. |
-| 2 | `iput browse library <view> [--folder <id>] [--in <id> \| --group <kind:id>] [--paths]` | Library rows, optionally scoped to an exact folder ID. `--paths` adds a `PATH` column. |
+| 2 | `iput browse library <view> [--type music\|music-videos] [--folder <id>] [--in <id> \| --group <kind:id>] [--paths]` | Library rows, optionally filtered by content type or scoped to an exact folder ID. `--paths` adds a `PATH` column. |
 | 3 | `iput browse <device> <view> [--in <id> \| --group <kind:id>]` | Staging rows, including for disconnected devices. |
 | 4 | `iput stage <device> <handle-or-absolute-file-path>...` | Add Library media, album/artist groups or whole playlists. Absolute paths select indexed media files. |
 | 5 | `iput remove <device> <staging-handle>...` | Remove staging rows and print `undo-token` with the token for that job. |
@@ -45,10 +45,15 @@ including repeats. Bare file paths are only accepted by `stage`, must be
 absolute, and are never decoded. An absolute playlist ID needs its `playlist:`
 prefix to stage the playlist rather than look for a media file at that path.
 
-Use `--folder` with the exact decoded ID from `iput library list`. With a
+Use `--type music` for songs or `--type music-videos` for music videos. On
+shared views such as `artists` and `playlists`, `--type` limits the rows and
+group members to that media kind. Without `--type`, the view keeps its previous
+media selection, including mixed groups. Use `--folder` with the exact decoded
+ID from `iput library list`. With a
 folder, `--in` infers the group kind from `albums`, `artists` or `playlists`;
 `--group` explicitly selects an `album:`, `artist:` or `playlist:` handle.
-Use `members --folder` to list mixed media in that folder. Browse is read-only
+Use `members --folder` to list mixed media in that folder, or `members --type`
+to list all tracks of one type. Combine them to filter within a folder. Browse is read-only
 and holds no history: omit the last selector to go up. Scoping Browse does not
 scope a later `stage` command; handles still address whole objects.
 
@@ -57,6 +62,7 @@ iput browse library albums --folder "$HOME/Music"
 iput browse library albums --folder "$HOME/Music" --group 'album:["Band","Bella Ciao"]'
 iput browse library albums --folder "$HOME/Music" --in '["Band","Bella Ciao"]'
 iput browse library members --folder "$HOME/Music"
+iput browse library artists --type music-videos --folder "$HOME/Music"
 iput browse "My iPod" playlists --in 'Playlists/My list.m3u8'
 ```
 

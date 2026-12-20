@@ -101,6 +101,12 @@ class BrowserModel : public QAbstractListModel {
                    destinationsChanged)
     Q_PROPERTY(bool library READ library WRITE setLibrary NOTIFY libraryChanged)
     Q_PROPERTY(QString view READ view NOTIFY changed)
+    Q_PROPERTY(QString contentType READ contentType NOTIFY changed)
+    Q_PROPERTY(QVariantList contentTypes READ contentTypes CONSTANT)
+    Q_PROPERTY(QVariantList viewChoices READ viewChoices NOTIFY changed)
+    Q_PROPERTY(BrowserModel *folderSource READ folderSource WRITE setFolderSource NOTIFY
+                   folderSourceChanged)
+    Q_PROPERTY(QVariantList folderChoices READ folderChoices NOTIFY folderChoicesChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
     Q_PROPERTY(QString readError READ readError NOTIFY changed)
@@ -160,6 +166,12 @@ public:
     bool library() const { return m_library; }
     bool isFolderSource() const;
     QString view() const { return m_browser.view(); }
+    QString contentType() const { return m_browser.contentType(); }
+    QVariantList contentTypes() const;
+    QVariantList viewChoices() const;
+    QVariantList folderChoices() const;
+    BrowserModel *folderSource() const { return m_folderSource; }
+    void setFolderSource(BrowserModel *model);
     bool ready() const { return m_browser.ready(); }
     bool loaded() const { return m_browser.state() == IPut::Client::Browser::State::Ready; }
     QString readError() const;
@@ -192,6 +204,9 @@ public:
     Q_INVOKABLE void pickTargetChoice(int index);
     Q_INVOKABLE void selectView(const QString &view);
     Q_INVOKABLE void selectTab(const QString &view);
+    Q_INVOKABLE void selectContentType(const QString &type);
+    Q_INVOKABLE void selectViewChoice(const QString &view);
+    Q_INVOKABLE void selectFolder(const QString &id);
     Q_INVOKABLE void reload();
     Q_INVOKABLE void back();
     Q_INVOKABLE void navigateTo(int index);
@@ -217,6 +232,8 @@ signals:
     void defaultDeviceChanged();
     void deviceChanged();
     void destinationsChanged();
+    void folderSourceChanged();
+    void folderChoicesChanged();
     void libraryChanged();
     void previewPlayerChanged();
     void previewVisibilityChanged();
@@ -224,6 +241,8 @@ signals:
     void revealPreview(int index);
 
 private:
+    QPointer<BrowserModel> m_folderSource;
+    QMetaObject::Connection m_folderDestroyed;
     void pickTarget(const QString &path);
     void syncDevice();
     void updateActions();

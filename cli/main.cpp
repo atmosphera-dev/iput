@@ -39,7 +39,8 @@ void printUsage(FILE *stream) {
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
         << "       iput library remove <folder>\n"
         << "       iput library list\n"
-        << "       iput browse library <view> [--folder <id>] [--in <id> | --group <kind:id>] "
+        << "       iput browse library <view> [--type music|music-videos] [--folder <id>] "
+           "[--in <id> | --group <kind:id>] "
            "[--paths]\n"
         << "       iput browse <dev> <view> [--in <id> | --group <kind:id>]\n"
         << "       iput stage <dev> <kind:id|absolute-file-path>...\n"
@@ -63,6 +64,8 @@ void printUsage(FILE *stream) {
         << "Bare absolute stage paths are not decoded. Other input fields use their original "
            "text.\n"
         << "--folder is Library-only. Use members with --folder for mixed media.\n"
+        << "--type is Library-only and filters to songs or music videos. Without it, "
+           "the view keeps its usual media selection.\n"
         << "With --folder, --in infers the group kind from albums, artists or playlists.\n"
         << "Browse scopes do not limit later stage commands; handles address whole objects.\n";
 }

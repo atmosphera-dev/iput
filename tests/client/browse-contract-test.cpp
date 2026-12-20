@@ -105,6 +105,19 @@ private slots:
         for (const auto &invalid : malformed)
             QVERIFY(!validItemRequest(members, invalid, true, true));
     }
+
+    void contentTypeComposesWithTypedBrowse() {
+        using iput::daemon::validItemRequest;
+        const BrowseQuery query{.folder = u"/Music"_s,
+                                .groupKind = u"artist"_s,
+                                .groupId = u"Band"_s,
+                                .contentType = u"music"_s};
+        const auto request = browseRequest(u"artists"_s, query);
+        const auto map = browseArguments({BrowseTarget::Surface::Library, device}, request.query);
+        QCOMPARE(request.view, u"members"_s);
+        QCOMPARE(map.value(u"contentType"_s), QVariant(u"music"_s));
+        QVERIFY(validItemRequest(request.view, map, true, true));
+    }
 };
 
 QTEST_APPLESS_MAIN(BrowseContractTest)
