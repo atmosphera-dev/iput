@@ -42,10 +42,15 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
             bridge/preview-player.h bridge/preview-player.cpp
             preview/video-surface.h preview/video-surface.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
+list(APPEND artwork
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/null-state-ipod-1x.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/null-state-ipod-2x.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/wordmark.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/wordmark@2x.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/eoe-colors.json")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
-     FILES ${artwork}
-     assets/null-state-ipod-1x.png assets/null-state-ipod-2x.png
-     assets/wordmark.png assets/wordmark@2x.png data/eoe-colors.json)
+    FILES ${artwork})
+set(IPUT_APP_ASSET_FILES "${artwork}" PARENT_SCOPE)
 target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/bridge" "${CMAKE_CURRENT_SOURCE_DIR}/preview" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(iput-app PRIVATE iput-client iput-colors iput-dbus-contract iput-playback Qt6::DBus Qt6::Quick Qt6::QuickControls2)
 

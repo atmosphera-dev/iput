@@ -136,13 +136,12 @@ if(IPUT_BUILD_APP)
 
     add_executable(tst_sync_eject_focus tst_sync_eject_focus.cpp ../app/preview/video-surface.cpp
         ../app/bridge/device-artwork.cpp ../app/bridge/device-artwork.h)
-    file(GLOB header_art CONFIGURE_DEPENDS "${app_dir}/assets/ipod_*.svg")
-    qt_add_resources(tst_sync_eject_focus device-art PREFIX /iput BASE "${app_dir}"
-        FILES ${header_art})
+    qt_add_resources(tst_sync_eject_focus app-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
     set_target_properties(tst_sync_eject_focus PROPERTIES AUTOMOC ON)
     target_include_directories(tst_sync_eject_focus PRIVATE "${app_dir}/preview")
     target_compile_definitions(tst_sync_eject_focus PRIVATE
-        IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+        IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
     target_link_libraries(tst_sync_eject_focus PRIVATE iput-app-test-bridge Qt6::Test)
     add_dependencies(tst_sync_eject_focus iput-app)
     iput_add_isolated_test(NAME iput-app-sync-eject-focus COMMAND $<TARGET_FILE:tst_sync_eject_focus>)

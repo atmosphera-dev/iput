@@ -62,7 +62,12 @@ void VolumePopupTest::volumeControls() {
                     anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24 }
                     player: root.player
                 }
-                VideoPreviewDialog { id: card; player: root.player; actionText: "Edit..." }
+                VideoPreviewDialog {
+                    id: card
+                    player: root.player
+                    actionText: "Edit..."
+                    actionGlyph: Theme.assets + "i-pencil.svg"
+                }
             }
         )qml");
     auto *window = fixture.window();

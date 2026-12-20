@@ -9,6 +9,7 @@
 #include "settings-bridge.h"
 #include "video-surface.h"
 
+#include <QMetaProperty>
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -23,20 +24,16 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-// Load the app's real QML and assets from the build and source trees, without
-// relying on the app executable's embedded resources or entering its main().
+// Load the app's real QML from the build tree. Leave /iput URLs in qrc so the
+// views use the same packaged artwork as the executable.
 class AppFiles : public QQmlAbstractUrlInterceptor {
     QUrl intercept(const QUrl &url, DataType) override {
         const auto path = url.path();
         if (url.scheme() == u"qrc") {
             constexpr QLatin1StringView modulePath("/qt/qml/IPut/App/");
-            constexpr QLatin1StringView assetPath("/iput/");
             if (path.startsWith(modulePath))
                 return QUrl::fromLocalFile(
                     u"%1/IPut/App/%2"_s.arg(IPUT_QML_BUILD, path.mid(modulePath.size())));
-            if (path.startsWith(assetPath))
-                return QUrl::fromLocalFile(
-                    u"%1/%2"_s.arg(IPUT_APP_SOURCE, path.mid(assetPath.size())));
         }
         return url;
     }
@@ -51,6 +48,38 @@ QQuickItem *button(QQuickItem *item, const QString &label, bool enabledOnly = fa
             return found;
     }
     return nullptr;
+}
+
+QQuickItem *imageWithSource(QQuickItem *item, const QUrl &source) {
+    if (!item)
+        return nullptr;
+    if (item->property("source").toUrl() == source &&
+        item->metaObject()->indexOfProperty("status") >= 0)
+        return item;
+    for (auto *child : item->childItems()) {
+        if (auto *found = imageWithSource(child, source))
+            return found;
+    }
+    return nullptr;
+}
+
+void verifyReadyImage(QQuickItem *image) {
+    QVERIFY(image && image->isVisible());
+    const auto *meta = image->metaObject();
+    const auto status = meta->property(meta->indexOfProperty("status"));
+    bool hasReady = false;
+    const int ready = status.enumerator().keyToValue("Ready", &hasReady);
+    QVERIFY(hasReady);
+    QTRY_COMPARE(status.read(image).toInt(), ready);
+    QTRY_VERIFY(!image->size().isEmpty());
+}
+
+void click(QQuickWindow &window, QQuickItem *target) {
+    QVERIFY(target->isVisible() && target->isEnabled());
+    QTRY_VERIFY(!target->size().isEmpty());
+    const auto center = target->mapToScene(target->boundingRect().center()).toPoint();
+    QVERIFY(QRect(QPoint(), window.size()).contains(center));
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center);
 }
 
 struct DeviceViewFixture {
@@ -72,12 +101,15 @@ struct DeviceViewFixture {
     QQuickItem *page = nullptr;
 
     void show() {
-        QQmlComponent component(&engine, u"IPut.App"_s, u"DeviceView"_s);
+        show(u"DeviceView"_s, {{u"device"_s, QVariant::fromValue(&device)},
+                               {u"preview"_s, QVariant::fromValue(&player)},
+                               {u"folders"_s, QVariant::fromValue(&folders)}});
+    }
+
+    void show(const QString &type, const QVariantMap &properties = {}) {
+        QQmlComponent component(&engine, u"IPut.App"_s, type);
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        view.reset(
-            component.createWithInitialProperties({{u"device"_s, QVariant::fromValue(&device)},
-                                                   {u"preview"_s, QVariant::fromValue(&player)},
-                                                   {u"folders"_s, QVariant::fromValue(&folders)}}));
+        view.reset(component.createWithInitialProperties(properties));
         page = qobject_cast<QQuickItem *>(view.get());
         QVERIFY2(page, qPrintable(component.errorString()));
         page->setParentItem(window.contentItem());
@@ -93,11 +125,89 @@ class SyncEjectFocusTest : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase() {
-        qmlRegisterTypesAndRevisions<
-            AccentBridge, AppSession, BrowserModel, BrowserActions, BrowserRow, ChooserBridge,
-            ChooserControl, ChoiceCatalog, ColorSelection, DeviceArtwork, DeviceHandle, EditDraft,
-            SaveDraft, PreviewPlayer, SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
+        qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
+                                     BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
+                                     ColorSelection, DeviceArtwork, DeviceHandle, DeviceListModel,
+                                     EditDraft, SaveDraft, PreviewPlayer, SetupWizard,
+                                     iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
+    }
+
+    void dialogActionsUsePackagedGlyphsAndRouteClicks() {
+        DeviceViewFixture fixture;
+        fixture.show(u"DialogActions"_s, {{u"acceptText"_s, u"Save"_s}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *save = button(fixture.page, u"Save"_s);
+        auto *cancel = button(fixture.page, u"Cancel"_s);
+        QVERIFY(save && cancel);
+
+        const auto checkGlyph = [](QQuickItem *action, const QUrl &source) {
+            QCOMPARE(action->property("glyph").toUrl(), source);
+            auto *content = action->property("contentItem").value<QQuickItem *>();
+            verifyReadyImage(imageWithSource(content, source));
+        };
+        checkGlyph(save, QUrl(u"qrc:/iput/assets/i-check.svg"_s));
+        checkGlyph(cancel, QUrl(u"qrc:/iput/assets/i-close.svg"_s));
+        QVERIFY(!QTest::currentTestFailed());
+
+        QSignalSpy accepted(fixture.page, SIGNAL(accepted()));
+        QSignalSpy rejected(fixture.page, SIGNAL(rejected()));
+        QVERIFY(accepted.isValid() && rejected.isValid());
+        click(fixture.window, save);
+        QCOMPARE(accepted.size(), 1);
+        QVERIFY(rejected.isEmpty());
+        click(fixture.window, cancel);
+        QCOMPARE(accepted.size(), 1);
+        QCOMPARE(rejected.size(), 1);
+    }
+
+    void sidebarWordmarkPicksLibrary() {
+        DeviceViewFixture fixture;
+        fixture.window.resize(76, 680);
+        fixture.show(u"Sidebar"_s, {{u"devices"_s, QVariant::fromValue(fixture.session.devices())},
+                                    {u"selectedDevice"_s, QVariant::fromValue(&fixture.device)},
+                                    {u"page"_s, 0},
+                                    {u"folderCount"_s, u"0 folders"_s}});
+        QVERIFY(!QTest::currentTestFailed());
+        const auto *meta = fixture.page->metaObject();
+        QCOMPARE(meta->indexOfProperty("appIconSource"), -1);
+        QCOMPARE(meta->indexOfSignal("homePicked()"), -1);
+        QSignalSpy picked(fixture.page, SIGNAL(libraryPicked()));
+        QVERIFY(picked.isValid());
+
+        auto *wordmark = imageWithSource(fixture.page, QUrl(u"qrc:/iput/assets/wordmark.png"_s));
+        verifyReadyImage(wordmark);
+        QVERIFY(!QTest::currentTestFailed());
+        click(fixture.window, wordmark);
+        QCOMPARE(picked.size(), 1);
+    }
+
+    void browserTabsUsePackagedGlyphsAndKeepBrowseIds() {
+        DeviceViewFixture fixture;
+        fixture.show(u"BrowserTabs"_s);
+        QVERIFY(!QTest::currentTestFailed());
+        QSignalSpy picked(fixture.page, SIGNAL(picked(QString)));
+        QVERIFY(picked.isValid());
+        const struct {
+            QString label;
+            QString icon;
+            QString id;
+        } tabs[] = {{u"Playlists"_s, u"i-playlist.svg"_s, u"playlists"_s},
+                    {u"Artists"_s, u"i-user.svg"_s, u"artists"_s},
+                    {u"Albums"_s, u"i-disc.svg"_s, u"albums"_s},
+                    {u"Songs"_s, u"i-music.svg"_s, u"songs"_s},
+                    {u"Music Videos"_s, u"i-movie.svg"_s, u"music-videos"_s}};
+        for (const auto &entry : tabs) {
+            auto *tab = button(fixture.page, entry.label);
+            QVERIFY2(tab, qPrintable(entry.label));
+            const QUrl source(u"qrc:/iput/assets/"_s + entry.icon);
+            auto *content = tab->property("contentItem").value<QQuickItem *>();
+            verifyReadyImage(imageWithSource(content, source));
+            QVERIFY(!QTest::currentTestFailed());
+            click(fixture.window, tab);
+            QCOMPARE(picked.size(), 1);
+            QCOMPARE(picked.takeFirst().constFirst().toString(), entry.id);
+        }
     }
 
     void centersRailArtworkInDeviceTarget() {
