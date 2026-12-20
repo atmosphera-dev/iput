@@ -177,7 +177,6 @@ OverlayDialog {
                     ActionButton {
                         anchors.fill: parent
                         visible: dialog.actionText !== ""
-                        display: AbstractButton.TextBesideIcon
                         text: dialog.actionText
                         glyph: dialog.actionGlyph
                         onClicked: dialog.contextRequested()
