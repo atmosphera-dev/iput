@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSize>
+#include <algorithm>
 
 namespace iput::core {
 using namespace Qt::StringLiterals;
@@ -133,7 +134,7 @@ TrackTags parseMetadataFromFilename(const QString &fileName, MediaKind kind) {
     }
     const auto pair = credited.match(stem);
     if (pair.hasMatch()) {
-        tags.artist = pair.captured(1).trimmed();
+        tags.artists = singleCredit(pair.captured(1).trimmed());
         stem = pair.captured(2).trimmed();
     }
     if (stem != u"_" && !isYouTubeVideoId(stem))
@@ -209,21 +210,36 @@ bool isYouTubeCategoryGenre(QStringView genre, bool fromYouTube) {
     return categories.contains(key) || (fromYouTube && key == u"music");
 }
 
+static QStringList cleanCredits(const QStringList &credits, const ArtistAliases &aliases,
+                                QStringList *warnings = nullptr) {
+    QStringList result;
+    for (const auto &credit : credits) {
+        const auto cleaned = cleanArtist(credit, aliases, warnings);
+        if (!cleaned.isEmpty())
+            result.append(cleaned);
+    }
+    return result;
+}
+
 CleanupProposal cleanTrackTags(const CleanupInput &input) {
     CleanupProposal result;
     auto &tags = result.tags;
     tags = input.tags;
     const auto fallback = parseMetadataFromFilename(input.fileName, tags.kind);
-    const auto rawArtist =
-        stripTransportChars(tags.artist).isEmpty() ? fallback.artist : tags.artist;
-    tags.artist = cleanArtist(rawArtist, input.artistAliases, &result.warnings);
-    tags.title = cleanTitle(cleanTitle(tags.title, stripTransportChars(rawArtist)), tags.artist);
+    const auto rawArtists =
+        std::all_of(tags.artists.cbegin(), tags.artists.cend(),
+                    [](const auto &name) { return stripTransportChars(name).isEmpty(); })
+            ? fallback.artists
+            : tags.artists;
+    tags.artists = cleanCredits(rawArtists, input.artistAliases, &result.warnings);
+    tags.title = cleanTitle(cleanTitle(tags.title, stripTransportChars(joinCredits(rawArtists))),
+                            tags.artist());
     if (tags.title.isEmpty())
-        tags.title = cleanTitle(fallback.title, tags.artist);
+        tags.title = cleanTitle(fallback.title, tags.artist());
     if (!tags.trackNumber)
         tags.trackNumber = fallback.trackNumber;
     tags.album = stripTransportChars(tags.album);
-    tags.albumArtist = cleanArtist(tags.albumArtist, input.artistAliases);
+    tags.albumArtists = cleanCredits(tags.albumArtists, input.artistAliases);
     tags.genre = stripTransportChars(tags.genre);
     if (isYouTubeCategoryGenre(tags.genre, tags.fromYouTube))
         tags.genre.clear();
@@ -236,9 +252,7 @@ CleanupProposal cleanTrackTags(const CleanupInput &input) {
 
     static const QMap<QString, QString TrackTags::*> textFields{
         {u"title"_s, &TrackTags::title},
-        {u"artist"_s, &TrackTags::artist},
         {u"album"_s, &TrackTags::album},
-        {u"albumArtist"_s, &TrackTags::albumArtist},
         {u"genre"_s, &TrackTags::genre},
         {u"sortArtist"_s, &TrackTags::sortArtist},
         {u"sortTitle"_s, &TrackTags::sortTitle},
@@ -248,6 +262,10 @@ CleanupProposal cleanTrackTags(const CleanupInput &input) {
         if (tags.*it.value() != input.tags.*it.value())
             result.changedFields.append(it.key());
     }
+    if (tags.artists != input.tags.artists)
+        result.changedFields.append(u"artist"_s);
+    if (tags.albumArtists != input.tags.albumArtists)
+        result.changedFields.append(u"albumArtist"_s);
     if (tags.trackNumber != input.tags.trackNumber)
         result.changedFields.append(u"trackNumber"_s);
     if (tags.compilation != input.tags.compilation)
@@ -262,13 +280,13 @@ CleanupProposal cleanTrackTags(const CleanupInput &input) {
     QStringList reasons;
     if (tags.title.isEmpty())
         result.infoIssues.append(InfoIssue::Title);
-    if (tags.artist.isEmpty())
+    if (tags.artists.isEmpty())
         result.infoIssues.append(InfoIssue::Artist);
-    if (tags.title.isEmpty() && tags.artist.isEmpty())
+    if (tags.title.isEmpty() && tags.artists.isEmpty())
         reasons.append(u"Missing artist and title"_s);
     else if (tags.title.isEmpty())
         reasons.append(u"Missing title"_s);
-    else if (tags.artist.isEmpty())
+    else if (tags.artists.isEmpty())
         reasons.append(u"Missing artist"_s);
     for (const auto &warning : std::as_const(result.warnings)) {
         if (warning != u"Placeholder cover removed") {

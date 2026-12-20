@@ -54,3 +54,6 @@ iput_add_isolated_test(NAME iput-cli-arguments COMMAND $<TARGET_FILE:iput-cli-ar
 iput_add_isolated_test(NAME iput-cli-fake-fixture COMMAND
     bash "${CMAKE_CURRENT_SOURCE_DIR}/cli-fake-fixture" $<TARGET_FILE:iput> $<TARGET_FILE:fake-iputd>)
 set_tests_properties(iput-cli-fake-fixture PROPERTIES TIMEOUT 90)
+
+iput_add_isolated_test(NAME iput-cli-indexed-paths COMMAND
+    bash "${CMAKE_CURRENT_SOURCE_DIR}/cli-indexed-paths" $<TARGET_FILE:iput> $<TARGET_FILE:iputd>)

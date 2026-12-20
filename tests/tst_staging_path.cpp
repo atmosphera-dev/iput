@@ -24,8 +24,8 @@ private slots:
 
     void usesKindSpecificLayouts() {
         TrackTags tags;
-        tags.artist = QStringLiteral("Алиса");
-        tags.albumArtist = QStringLiteral("Разные исполнители");
+        tags.artists = {QStringLiteral("Алиса")};
+        tags.albumArtists = {QStringLiteral("Разные исполнители")};
         tags.album = QStringLiteral("Лучшее");
         tags.title = QStringLiteral("Песня");
         tags.trackNumber = 7;
@@ -37,7 +37,7 @@ private slots:
 
     void replacesUnsafeNamesAndSuppliesMissingComponents() {
         TrackTags tags;
-        tags.artist = QStringLiteral(" CON. ");
+        tags.artists = {QStringLiteral(" CON. ")};
         tags.album = QStringLiteral("..");
         tags.title = QStringLiteral("A\"*/:<>?\\|\nB. ");
         QCOMPARE(stagingPathFor(tags, MediaKind::Music),
@@ -51,7 +51,7 @@ private slots:
 
     void generatedPathsAreNotHidden() {
         TrackTags tags;
-        tags.artist = QStringLiteral(".Artist");
+        tags.artists = {QStringLiteral(".Artist")};
         tags.album = QStringLiteral(".Album");
         tags.title = QStringLiteral(".Title");
         QCOMPARE(stagingPathFor(tags, MediaKind::Music),
@@ -64,7 +64,7 @@ private slots:
 
     void resolvesCaseAndSanitizationCollisions() {
         TrackTags tags;
-        tags.artist = QStringLiteral("Алиса");
+        tags.artists = {QStringLiteral("Алиса")};
         tags.title = QStringLiteral("Песня?");
         const QSet<QString> occupied{QStringLiteral("music videos/алиса/песня_.M4V"),
                                      QStringLiteral("Music Videos/Алиса/Песня_ (2).m4v")};
@@ -79,8 +79,8 @@ private slots:
 
     void fitsLongUnicodeComponentsAndCollisionSuffix() {
         TrackTags tags;
-        tags.artist = QStringLiteral("Я").repeated(200);
-        tags.title = tags.artist;
+        tags.artists = {QStringLiteral("Я").repeated(200)};
+        tags.title = tags.artist();
         const QString first = stagingPathFor(tags, MediaKind::MusicVideo);
         const QString next = stagingPathFor(tags, MediaKind::MusicVideo, {first});
         const QStringList parts = next.split(u'/');

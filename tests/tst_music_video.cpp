@@ -12,9 +12,9 @@ private slots:
     void replacesGroupingAndSortFields() {
         TrackTags tags;
         tags.title = QStringLiteral("Песня");
-        tags.artist = QStringLiteral("Алиса");
+        tags.artists = {QStringLiteral("Алиса")};
         tags.album = QStringLiteral("Music Videos");
-        tags.albumArtist = QStringLiteral("Various Artists");
+        tags.albumArtists = {QStringLiteral("Various Artists")};
         tags.trackNumber = 7;
         tags.compilation = true;
         tags.sortArtist = tags.sortTitle = tags.sortAlbum = tags.sortAlbumArtist =
@@ -24,12 +24,12 @@ private slots:
         QCOMPARE(result.kind, MediaKind::MusicVideo);
         QVERIFY(!result.compilation);
         QVERIFY(result.album.isEmpty());
-        QCOMPARE(result.albumArtist, tags.artist);
+        QCOMPARE(result.albumArtists, tags.artists);
         QVERIFY(result.sortArtist.isEmpty());
         QVERIFY(result.sortTitle.isEmpty());
         QVERIFY(result.sortAlbum.isEmpty());
         QVERIFY(result.sortAlbumArtist.isEmpty());
-        QCOMPARE(result.artist, tags.artist);
+        QCOMPARE(result.artists, tags.artists);
         QCOMPARE(result.title, tags.title);
         QCOMPARE(result.trackNumber, tags.trackNumber);
         QVERIFY(tags.compilation);
@@ -38,7 +38,7 @@ private slots:
     void doesNotInventAnArtist() {
         const TrackTags result = applyMusicVideoRules({});
         QCOMPARE(result.kind, MediaKind::MusicVideo);
-        QVERIFY(result.albumArtist.isEmpty());
+        QVERIFY(result.albumArtists.isEmpty());
     }
 };
 

@@ -38,9 +38,9 @@ std::optional<ReadTagsResult> fakeTags(const QString &path, Container container)
         return std::nullopt;
     ReadTagsResult result;
     result.tags.title = QFileInfo(path).completeBaseName();
-    result.tags.artist = u"Artist"_s;
+    result.tags.artists = {u"Artist"_s};
     result.tags.album = u"Album"_s;
-    result.tags.albumArtist = u"Other artist"_s;
+    result.tags.albumArtists = {u"Other artist"_s};
     result.tags.trackNumber = 5;
     result.tags.discNumber = 2;
     result.tags.sortTitle = u"Sort"_s;
@@ -139,7 +139,7 @@ private slots:
         QCOMPARE(index.playlists()->size(), 0);
     }
 
-    void offlineKindChangeFiltersItemsOnReconnectWithoutRescan() {
+    void offlineKindChangeRequiresRescanOnReconnect() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
         QDir root(dir.path());
@@ -164,13 +164,16 @@ private slots:
         QVERIFY(root.rename(u"offline"_s, u"media"_s));
         const auto reconnected = index.snapshot();
         QVERIFY(reconnected && reconnected->folders.first().available);
-        QCOMPARE(reconnected->items.size(), 1);
-        QCOMPARE(reconnected->items.first().path, video);
-        QVERIFY(reconnected->items.first().available);
+        QCOMPARE(reconnected->items.size(), 2);
+        QVERIFY(!reconnected->folders.first().covered);
+        for (const auto &item : reconnected->items)
+            QVERIFY(item.unverified && !item.available);
+        QVERIFY(index.scanFolder(folder, FolderKind::MusicVideos));
         const auto items = index.items();
         QVERIFY(items);
         QCOMPARE(items->size(), 1);
         QCOMPARE(items->first().path, video);
+        QVERIFY(items->first().available);
     }
 
     void distinguishesAbsentAndUnlistableDirectories() {
@@ -351,6 +354,46 @@ private slots:
         QCOMPARE(latest->first().contentHash, first->first().contentHash);
     }
 
+    void saveAdmissionRejectsOutsidePathsBeforeProbing() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto music = dir.filePath(u"music"_s);
+        const auto other = dir.filePath(u"other"_s);
+        QVERIFY(QDir().mkpath(music));
+        QVERIFY(QDir().mkpath(other));
+        const auto inside = music + u"/track.mp3"_s;
+        const auto outside = other + u"/track.mp3"_s;
+        const auto link = music + u"/link.mp3"_s;
+        QVERIFY(writeFile(outside, "outside"));
+        QVERIFY(QFile::link(outside, link));
+        const LibraryPolicy policy;
+        QStringList probed;
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {.probe =
+                                                                     [&](const QString &path) {
+                                                                         probed.append(path);
+                                                                         return fakeProbe(path);
+                                                                     },
+                                                                 .tags = fakeTags});
+        QVERIFY(index.scanFolder(music, FolderKind::Music));
+        QVERIFY(writeFile(inside, "inside"));
+        for (const auto &rejected : {outside, link}) {
+            QVERIFY(!policy.admits(rejected, music, FolderKind::Music));
+            QVERIFY(!policy.admits(rejected, music, FolderKind::Music, LibraryKind::Music));
+            QString error;
+            QVERIFY(!index.indexFile(music, rejected, &error));
+            QVERIFY(!error.isEmpty());
+        }
+        QVERIFY(probed.isEmpty());
+        QVERIFY(policy.admits(inside, music, FolderKind::Music));
+        QVERIFY(policy.admits(inside, music, FolderKind::Music, LibraryKind::Music));
+        QVERIFY(index.indexFile(music, inside));
+        QCOMPARE(probed, QStringList{inside});
+        const auto items = index.items();
+        QVERIFY(items);
+        QCOMPARE(items->size(), 1);
+        QCOMPARE(items->first().path, inside);
+    }
+
     void targetedIndexing() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -371,6 +414,55 @@ private slots:
         const auto items = index.items();
         QVERIFY(items && items->size() == 1);
         QCOMPARE(items->first().id, updated->id);
+    }
+
+    void fileSourceStatus() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(u"Track.mp3"_s);
+        QCOMPARE(sourceStatusFor(path, false), SourceStatus::Offline);
+        QCOMPARE(sourceStatusFor(path, true), SourceStatus::Missing);
+        QCOMPARE(sourceStatusFor(dir.path(), true), SourceStatus::Unreadable);
+        QVERIFY(writeFile(path, "a track"));
+        QCOMPARE(sourceStatusFor(path, true), SourceStatus::Available);
+        if (geteuid() != 0) {
+            QVERIFY(QFile::setPermissions(path, {}));
+            QCOMPARE(sourceStatusFor(path, true), SourceStatus::Unreadable);
+        }
+    }
+
+    void admissionAndCoverage() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto folder = dir.filePath(u"library"_s);
+        const auto staging = folder + u"/iPut"_s;
+        QVERIFY(QDir().mkpath(staging));
+        const auto alias = dir.filePath(u"alias"_s);
+        QVERIFY(QFile::link(staging, alias));
+        const auto another = folder + u"/future-device"_s;
+        const auto track = folder + u"/source.mp3"_s;
+        const auto staged = staging + u"/staged.mp3"_s;
+        QVERIFY(writeFile(track, "source"));
+        QVERIFY(writeFile(staged, "staged"));
+        const LibraryPolicy policy({staging, another});
+        const auto key = policy.scanPolicyKey(FolderKind::Music);
+        QCOMPARE(key, LibraryPolicy({another, alias, staging}).scanPolicyKey(FolderKind::Music));
+        QVERIFY(folderCovered(key, policy, FolderKind::Music));
+        QVERIFY(!folderCovered({}, policy, FolderKind::Music));
+        QVERIFY(!folderCovered(key, policy, FolderKind::All));
+        QVERIFY(!folderCovered(key, LibraryPolicy({staging}), FolderKind::Music));
+        QVERIFY(policy.admits(track, folder, FolderKind::Music, LibraryKind::Music));
+        QVERIFY(!policy.admits(track, folder, FolderKind::MusicVideos, LibraryKind::Music));
+        QVERIFY(!policy.admits(staged, folder, FolderKind::Music));
+        QVERIFY(!policy.admits(folder + u"-sibling/file.mp3"_s, folder, FolderKind::All));
+        QVERIFY(QFile::link(staged, folder + u"/linked.mp3"_s));
+        QVERIFY(!policy.admits(folder + u"/linked.mp3"_s, folder, FolderKind::All));
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags}, {}, false,
+                                 {staging, another});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QVERIFY(!index.indexFile(folder, staged));
+        const auto rows = index.items();
+        QVERIFY(rows && rows->size() == 1 && rows->front().available);
     }
 
     void restrictedKindsAndProgress() {

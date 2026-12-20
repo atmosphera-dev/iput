@@ -249,6 +249,13 @@ album IDs encode album artist and album as a compact JSON array.
 | playlists | `playlist` | `title` (s), `count` (u), `durationMs`, `sizeBytes` (t); `available` (b) in library; `memberIds` (as), `pendingAdds`, `skippedCount` (u) in staging |
 | folders | `folder` | `title`, `path`, `displayPath`, `openLabel`, `folderKind`, `kindLabel`, `videoKind` (legacy video classification), `reason`, `detail` (s), `available` (b), `count` (u) |
 
+Library songs, music videos and playlists include the indexed absolute `path`
+and human-readable `displayPath` (s) even when preview is unavailable. They
+also publish `sourceStatus` (s): `available`
+for readable regular files, `missing` for confirmed absence under an online root,
+`offline` for an inaccessible root or volume, or `unreadable` when access or scan
+evidence is uncertain. Unverified rows still report source status but are not actionable.
+
 Rows also publish `state`, `marker`, `markerIcon`, `durationText`, `countText`,
 `sizeText`, `subtitle`, `image` (s); `progress` (d, -1 when unknown);
 `video`, `add`, `save`, `remove`, `showSize` (b). `showSize` is true when a

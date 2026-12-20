@@ -132,6 +132,22 @@ void CliArgumentsTest::parseAllCommands() {
     const auto landing = parseArguments({"browse", "library", "members", "--folder", "/Music"});
     QCOMPARE(landing.command, Command::Browse);
     QCOMPARE(landing.browse.view, QStringLiteral("members"));
+    QVERIFY(!parseArguments({"browse", "library", "songs"}).paths);
+    QVERIFY(parseArguments({"browse", "library", "songs", "--paths"}).paths);
+    const auto paths = parseArguments({"browse", "library", "songs", "--in", "id", "--paths"});
+    QVERIFY(paths.paths);
+    QCOMPARE(paths.browse.query.parent, QStringLiteral("id"));
+    const auto scopedPaths = parseArguments({"browse", "library", "members", "--paths", "--folder",
+                                             "/Music", "--group", "artist:Band"});
+    QCOMPARE(scopedPaths.command, Command::Browse);
+    QVERIFY(scopedPaths.paths);
+    QCOMPARE(scopedPaths.browse.query.folder, QStringLiteral("/Music"));
+    QCOMPARE(scopedPaths.browse.query.groupKind, QStringLiteral("artist"));
+    QCOMPARE(scopedPaths.browse.query.groupId, QStringLiteral("Band"));
+    const auto rawId =
+        parseArguments({"browse", "library", "albums", "--in", "--paths", "--paths"});
+    QVERIFY(rawId.paths);
+    QCOMPARE(rawId.browse.query.parent, QStringLiteral("--paths"));
     // Malformed operands are reported by the command with exit 1, not usage.
     QCOMPARE(parseArguments({"stage", "AABB", "first.mp3"}).command, Command::Stage);
     QCOMPARE(parseArguments({"remove", "AABB", "--bare"}).command, Command::Remove);
@@ -155,6 +171,8 @@ void CliArgumentsTest::rejectMalformedCommands() {
                                    {"stage", "AABB"},
                                    {"library", "list", "extra"},
                                    {"browse", "AABB", "folders"},
+                                   {"browse", "AABB", "songs", "--paths"},
+                                   {"browse", "library", "songs", "--paths", "--paths"},
                                    {"browse", "library", "albums", "--in"},
                                    {"browse", "library", "albums", "--parent", "abc"},
                                    {"browse", "library", "songs", "--in", ""},

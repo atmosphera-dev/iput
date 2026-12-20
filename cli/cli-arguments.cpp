@@ -23,7 +23,7 @@ IntentReply retryBrowse(const std::function<IntentReply()> &read,
 }
 
 int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream &out,
-                     QTextStream &err) {
+                     QTextStream &err, bool paths) {
     if (!reply.error.isEmpty()) {
         err << "iput: " << reply.error;
         if (!reply.message.isEmpty())
@@ -50,10 +50,18 @@ int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream 
             write({row.id, row.folderKind, state, row.detail});
         }
     } else {
-        write({u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE"});
-        for (const auto &row : result.rows)
-            write({Client::ItemHandle{row.kind, row.id}.text(), row.title,
-                   row.artist.isEmpty() ? row.albumArtist : row.artist, row.album, row.state});
+        if (paths)
+            write({u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE", u"PATH"});
+        else
+            write({u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE"});
+        for (const auto &row : result.rows) {
+            const auto handle = Client::ItemHandle{row.kind, row.id}.text();
+            const auto &artist = row.artist.isEmpty() ? row.albumArtist : row.artist;
+            if (paths)
+                write({handle, row.title, artist, row.album, row.state, row.path});
+            else
+                write({handle, row.title, artist, row.album, row.state});
+        }
     }
     return 0;
 }
@@ -89,7 +97,7 @@ bool canonicalChoice(Client::ChoiceKind kind, const QString &key) {
 
 Arguments browseArguments(const QStringList &values) {
     using namespace Qt::StringLiterals;
-    if (values.size() < 2 || values.size() % 2 || values.first().startsWith(u"--"_s))
+    if (values.size() < 2 || values.first().startsWith(u"--"_s))
         return {};
     const bool library = values.first() == u"library"_s;
     const auto &view = values[1];
@@ -97,8 +105,18 @@ Arguments browseArguments(const QStringList &values) {
     if (!members && !canonicalChoice(Client::ChoiceKind::MediaView, view))
         return {};
     Client::BrowseQuery query;
-    for (qsizetype i = 2; i < values.size(); i += 2) {
-        const auto &flag = values[i], &id = values[i + 1];
+    bool paths = false;
+    for (qsizetype i = 2; i < values.size();) {
+        const auto &flag = values[i++];
+        if (flag == u"--paths"_s) {
+            if (!library || paths)
+                return {};
+            paths = true;
+            continue;
+        }
+        if (i == values.size())
+            return {};
+        const auto &id = values[i++];
         if (flag == u"--in"_s && query.parent.isEmpty() && !members) {
             query.parent = id; // Keep legacy raw IDs, including ones that start with '--'.
         } else if (flag == u"--folder"_s && library && query.folder.isEmpty() &&
@@ -127,6 +145,7 @@ Arguments browseArguments(const QStringList &values) {
         return {};
     Arguments result{Command::Browse, library ? QString() : values.first(), {}};
     result.browse = Client::browseRequest(view, query);
+    result.paths = paths;
     return result;
 }
 

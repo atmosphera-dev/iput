@@ -122,9 +122,9 @@ Itdb_Track *findTrack(Itdb_iTunesDB *db, quint64 dbid) {
 TrackTags snapshotTags(const Itdb_Track &track) {
     TrackTags tags;
     tags.title = QString::fromUtf8(track.title);
-    tags.artist = QString::fromUtf8(track.artist);
+    tags.artists = singleCredit(QString::fromUtf8(track.artist));
     tags.album = QString::fromUtf8(track.album);
-    tags.albumArtist = QString::fromUtf8(track.albumartist);
+    tags.albumArtists = singleCredit(QString::fromUtf8(track.albumartist));
     tags.genre = QString::fromUtf8(track.genre);
     tags.trackNumber = track.track_nr;
     tags.discNumber = track.cd_nr;
@@ -146,10 +146,10 @@ void applyFields(Itdb_Track &track, const TrackInput &input) {
     const bool video = input.tags.kind == MediaKind::MusicVideo;
     const auto tags = video ? applyMusicVideoRules(input.tags) : input.tags;
     setText(track.title, tags.title);
-    setText(track.artist, tags.artist);
+    setText(track.artist, tags.artist());
     // NULL is the empty album on disk and avoids an untitled album group.
     setText(track.album, tags.album);
-    setText(track.albumartist, tags.albumArtist);
+    setText(track.albumartist, tags.albumArtist());
     setText(track.genre, tags.genre);
     if (!input.mediaFile.isEmpty()) {
         const auto audio = musicAudioFormatForSuffix(QFileInfo(input.mediaFile).suffix());

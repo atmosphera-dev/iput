@@ -86,8 +86,8 @@ TrackTags tagsFrom(const QVariantMap &row) {
     TrackTags tags;
     tags.title = row.value(u"title"_s).toString();
     tags.album = row.value(u"album"_s).toString();
-    tags.artist = row.value(u"artist"_s).toString();
-    tags.albumArtist = row.value(u"albumArtist"_s).toString();
+    tags.artists = singleCredit(row.value(u"artist"_s).toString());
+    tags.albumArtists = singleCredit(row.value(u"albumArtist"_s).toString());
     tags.trackNumber = row.value(u"trackNumber"_s).toInt();
     tags.discNumber = row.value(u"discNumber"_s).toInt();
     tags.kind = row.value(u"kind"_s) == u"music-video"_s ? MediaKind::MusicVideo : MediaKind::Music;
@@ -176,7 +176,7 @@ void FakeDevice::seedStaging(const QString &state) {
         const bool incomplete = m_tracks.isEmpty();
         if (incomplete)
             tags.title += u" [Official Video]"_s;
-        tags.artist = tags.albumArtist = QString::fromUtf8(sample.artist);
+        tags.artists = tags.albumArtists = singleCredit(QString::fromUtf8(sample.artist));
         tags.kind = MediaKind::MusicVideo;
         const auto path = m_tracks.size() == 1 ? u"Music Videos/Blackmore's Night/VID_0427.m4v"_s
                                                : stagingPathFor(tags, tags.kind, occupied);
@@ -184,9 +184,9 @@ void FakeDevice::seedStaging(const QString &state) {
         if (m_tracks.size() == 1)
             tags.title.clear();
         if (m_tracks.size() == 2)
-            tags.artist.clear();
+            tags.artists.clear();
         if (m_tracks.size() == 3)
-            tags.artist = u"@HeleneOfficial"_s;
+            tags.artists = {u"@HeleneOfficial"_s};
         auto row = trackRow(path, tags, sample.bytes, sample.seconds * 1000,
                             incomplete ? QString() : mockArt(QString::fromLatin1(sample.art)));
         if (m_tracks.size() == 1)
@@ -893,7 +893,7 @@ Result FakeDevice::editStagingItem(const QString &id, const EditFields &edit) {
     if (found == m_tracks.end())
         return {u"NotFound"_s, u"Staging media item not found: "_s + id};
     auto tags = tagsFrom(*found);
-    const auto oldArtist = tags.artist;
+    const auto oldArtist = tags.artist();
     auto cover = found->value(u"artwork"_s).toString();
     if (!edit.edits.coverPath.isEmpty()) {
         constexpr qint64 maxCover = 16 * 1024 * 1024;
@@ -907,7 +907,7 @@ Result FakeDevice::editStagingItem(const QString &id, const EditFields &edit) {
     applyStagedItemEdits(tags, edit.edits);
     rewriteTrack(*found, tags, cover);
     if (edit.rememberArtistAlias)
-        m_service->rememberAlias(oldArtist, tags.artist);
+        m_service->rememberAlias(oldArtist, tags.artist());
     changedStaging();
     return {};
 }
@@ -994,7 +994,7 @@ bool FakeService::setPreviewFiles(const QString &audio, const QString &video) {
             return false;
         const auto tags = readTags(source).value_or(ReadTagsResult{}).tags;
         data.insert(u"title"_s, tags.title.isEmpty() ? QFileInfo(source).fileName() : tags.title);
-        data.insert(u"artist"_s, tags.artist);
+        data.insert(u"artist"_s, tags.artist());
         data.insert(u"sizeBytes"_s, quint64(QFileInfo(source).size()));
         data.insert(u"durationMs"_s,
                     quint64(qMax<qint64>(0, probeWithDefaultCache(source).durationMs)));
@@ -1021,7 +1021,7 @@ void FakeService::seedLibrary() {
                             const QString &folder, MediaKind kind) {
         TrackTags tags;
         tags.title = title;
-        tags.artist = tags.albumArtist = artist;
+        tags.artists = tags.albumArtists = singleCredit(artist);
         tags.album = album;
         tags.kind = kind;
         tags.trackNumber = title == u"Renaissance Faire"_s ? 0 : 1;
@@ -1031,7 +1031,8 @@ void FakeService::seedLibrary() {
         const auto id = libraryItemId(bytesKey, path);
         m_library.items.append({id, path, bytesKey,
                                 video ? LibraryKind::MusicVideo : LibraryKind::Music, tags,
-                                qint64(seconds) * 1000, qint64(bytes), folder != nas, folder});
+                                qint64(seconds) * 1000, qint64(bytes), folder != nas, folder, false,
+                                folder == nas ? SourceStatus::Offline : SourceStatus::Available});
         if (!image.isEmpty())
             m_artwork.insert(id, QDir(IPUT_MOCK_ART).filePath(image + u".svg"_s));
         return path;
@@ -1062,7 +1063,12 @@ void FakeService::seedLibrary() {
     }
     const auto playlistVideo = add(u"Shadow of the Moon"_s, blackmores, {}, u"t2"_s, 315, 42500000,
                                    music, MediaKind::MusicVideo);
-    LibraryPlaylist list{QDir(music).filePath(u"for Athena.m3u8"_s), {}, true, music};
+    LibraryPlaylist list{QDir(music).filePath(u"for Athena.m3u8"_s),
+                         {},
+                         true,
+                         music,
+                         false,
+                         SourceStatus::Available};
     for (const auto &path : {second, first, second, playlistVideo})
         list.content.entries.append({{}, path, {}});
     m_library.playlists.append(list);
@@ -1091,12 +1097,12 @@ bool FakeService::start(const QString &state) {
                              const QString &album, const QString &folder) {
             TrackTags tags;
             tags.title = title;
-            tags.artist = tags.albumArtist = artist;
+            tags.artists = tags.albumArtists = singleCredit(artist);
             tags.album = album;
             tags.kind = MediaKind::Music;
             const auto hash = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256);
             m_library.items.append({libraryItemId(hash, path), path, hash, LibraryKind::Music, tags,
-                                    30000, 1000, true, folder});
+                                    30000, 1000, true, folder, false, SourceStatus::Available});
         };
         add(collisionPath, u"CLI file title"_s, u"CLI file artist"_s, u"CLI file title album"_s,
             music);
@@ -1181,7 +1187,7 @@ QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
         (tags.kind == MediaKind::MusicVideo && target->kind == FolderKind::Music))
         return {};
     auto naming = tags;
-    naming.albumArtist = tags.artist;
+    naming.albumArtists = tags.artists;
     const auto typed = stagingPathFor(naming, tags.kind);
     const auto prefix = typed.left(typed.indexOf(u'/') + 1);
     const auto path = QDir(folder).filePath(typed.mid(prefix.size()));
@@ -1194,7 +1200,8 @@ QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
                           : target->kind == FolderKind::Movies ? LibraryKind::Movie
                                                                : LibraryKind::MusicVideo;
         m_library.items.append({id, path, hash, kind, tags, row.value(u"durationMs"_s).toLongLong(),
-                                row.value(u"sizeBytes"_s).toLongLong(), true, folder});
+                                row.value(u"sizeBytes"_s).toLongLong(), true, folder, false,
+                                SourceStatus::Available});
         m_artwork.insert(id, row.value(u"artwork"_s).toString());
     }
     return id;

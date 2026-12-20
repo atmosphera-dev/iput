@@ -65,8 +65,8 @@ private slots:
         TrackTags tags;
         tags.title = u"Caf\u00e9"_s;
         tags.album = u"Album"_s;
-        tags.artist = u"Artist"_s;
-        tags.albumArtist = u"Various Artists"_s;
+        tags.artists = {u"Artist"_s, u"Guest, Jr."_s};
+        tags.albumArtists = {u"Various Artists"_s, u"A & B"_s};
         tags.compilation = true;
         tags.trackNumber = 9;
         tags.discNumber = 2;
@@ -105,9 +105,9 @@ private slots:
         TrackTags tags;
         tags.kind = MediaKind::MusicVideo;
         tags.title = u"Title"_s;
-        tags.artist = u"Performer"_s;
+        tags.artists = {u"Performer"_s};
         tags.album = u"Not for music videos"_s;
-        tags.albumArtist = u"Various Artists"_s;
+        tags.albumArtists = {u"Various Artists"_s};
         tags.compilation = true;
         tags.sortArtist = u"Remove this"_s;
         tags.trackNumber = 3;

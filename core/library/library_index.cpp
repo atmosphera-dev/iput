@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPair>
@@ -19,6 +20,9 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <algorithm>
+#include <cerrno>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <utility>
 
@@ -74,14 +78,11 @@ bool ensureColumn(const SqliteStore &db, const char *columns, const QString &nam
 bool initialize(const SqliteStore &db, QString *error) {
     if (error)
         error->clear();
-    bool scanCompleteAdded = false;
     bool issueGenerationAdded = false;
     return (db.isOpen() && db.exec("BEGIN IMMEDIATE") && db.exec(schema) &&
-            ensureColumn(db, "PRAGMA table_info(folders)", u"scan_complete"_s,
-                         "ALTER TABLE folders ADD COLUMN scan_complete INTEGER NOT NULL DEFAULT 0",
-                         &scanCompleteAdded) &&
-            (!scanCompleteAdded || db.exec("UPDATE folders SET scan_complete=1 WHERE "
-                                           "available<>0 OR volume_root<>''")) &&
+            ensureColumn(
+                db, "PRAGMA table_info(folders)", u"scan_policy_key"_s,
+                "ALTER TABLE folders ADD COLUMN scan_policy_key TEXT NOT NULL DEFAULT ''") &&
             ensureColumn(db, "PRAGMA table_info(items)", u"generation"_s,
                          "ALTER TABLE items ADD COLUMN generation INTEGER NOT NULL DEFAULT 0") &&
             ensureColumn(
@@ -114,9 +115,9 @@ std::optional<qint64> generation(const SqliteStore &db, bool advance = false) {
 
 QByteArray encodeTags(const TrackTags &tags) {
     const QJsonObject object{{u"title"_s, tags.title},
-                             {u"artist"_s, tags.artist},
+                             {u"artists"_s, QJsonArray::fromStringList(tags.artists)},
                              {u"album"_s, tags.album},
-                             {u"albumArtist"_s, tags.albumArtist},
+                             {u"albumArtists"_s, QJsonArray::fromStringList(tags.albumArtists)},
                              {u"genre"_s, tags.genre},
                              {u"fromYouTube"_s, tags.fromYouTube},
                              {u"track"_s, tags.trackNumber},
@@ -129,13 +130,24 @@ QByteArray encodeTags(const TrackTags &tags) {
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
+QStringList decodeCredits(const QJsonObject &object, const QString &key, const QString &legacy) {
+    if (!object.value(key).isArray())
+        return singleCredit(object.value(legacy).toString());
+    QStringList result;
+    for (const auto &value : object.value(key).toArray()) {
+        if (value.isString())
+            result.append(value.toString());
+    }
+    return result;
+}
+
 TrackTags decodeTags(const QByteArray &bytes, LibraryKind kind) {
     const auto object = QJsonDocument::fromJson(bytes).object();
     TrackTags tags;
     tags.title = object.value(u"title"_s).toString();
-    tags.artist = object.value(u"artist"_s).toString();
+    tags.artists = decodeCredits(object, u"artists"_s, u"artist"_s);
     tags.album = object.value(u"album"_s).toString();
-    tags.albumArtist = object.value(u"albumArtist"_s).toString();
+    tags.albumArtists = decodeCredits(object, u"albumArtists"_s, u"albumArtist"_s);
     tags.genre = object.value(u"genre"_s).toString();
     tags.fromYouTube = object.value(u"fromYouTube"_s).toBool();
     tags.trackNumber = object.value(u"track"_s).toInt();
@@ -182,6 +194,7 @@ std::optional<LibraryItem> inspectGeneration(const QString &path, const QString 
     item.durationMs = probe.durationMs;
     item.sizeBytes = size;
     item.available = true;
+    item.sourceStatus = SourceStatus::Available;
     return item;
 }
 
@@ -233,15 +246,20 @@ bool putItem(const SqliteStore &db, const QString &folder, const LibraryItem &it
 }
 
 bool putFolder(const SqliteStore &db, const LibraryFolder &folder, const QString &volume) {
-    auto stmt = db.prepare("INSERT INTO folders VALUES(?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE "
-                           "SET video_kind=excluded.video_kind, available=excluded.available, "
-                           "volume_root=excluded.volume_root, "
-                           "scan_complete=MAX(folders.scan_complete,excluded.scan_complete)");
+    auto stmt =
+        db.prepare("INSERT INTO folders(path,video_kind,available,volume_root,scan_policy_key) "
+                   "VALUES(?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE "
+                   "SET video_kind=excluded.video_kind, available=excluded.available, "
+                   "volume_root=excluded.volume_root, "
+                   "scan_policy_key=CASE WHEN excluded.scan_policy_key<>'' OR "
+                   "folders.video_kind<>excluded.video_kind THEN excluded.scan_policy_key "
+                   "ELSE folders.scan_policy_key END");
     return stmt && SqliteStore::bind(stmt.get(), 1, folder.path) &&
            SqliteStore::bind(stmt.get(), 2, static_cast<qint64>(folder.kind)) &&
            SqliteStore::bind(stmt.get(), 3, qint64(folder.available)) &&
            SqliteStore::bind(stmt.get(), 4, volume) &&
-           SqliteStore::bind(stmt.get(), 5, qint64(folder.scanComplete)) &&
+           SqliteStore::bind(stmt.get(), 5,
+                             folder.scanPolicyKey.isNull() ? u""_s : folder.scanPolicyKey) &&
            sqlite3_step(stmt.get()) == SQLITE_DONE;
 }
 
@@ -276,10 +294,25 @@ bool inside(const QString &root, const QString &path) {
 bool online(const QString &path, const QString &expectedRoot) {
     const QStorageInfo volume(path);
     return QFileInfo(path).isDir() && volume.isReady() &&
+           ::access(QFile::encodeName(path).constData(), R_OK | X_OK) == 0 &&
            (expectedRoot.isEmpty() || volume.rootPath() == expectedRoot);
 }
 
 } // namespace
+
+SourceStatus sourceStatusFor(const QString &path, bool rootOnline) {
+    if (!rootOnline)
+        return SourceStatus::Offline;
+    if (path.contains(u'\0'))
+        return SourceStatus::Unreadable;
+    const auto native = QFile::encodeName(path);
+    struct stat file{};
+    if (::stat(native.constData(), &file) != 0)
+        return errno == ENOENT ? SourceStatus::Missing : SourceStatus::Unreadable;
+    return S_ISREG(file.st_mode) && ::access(native.constData(), R_OK) == 0
+               ? SourceStatus::Available
+               : SourceStatus::Unreadable;
+}
 
 QString libraryItemId(const QByteArray &contentHash, const QString &absolutePath) {
     return absolutePath.startsWith(u'/') && !absolutePath.contains(u'\0')
@@ -353,9 +386,10 @@ ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path, Q
 }
 
 LibraryIndex::LibraryIndex(const QString &dbPath, LibraryReaders readers, MediaProcess media,
-                           bool readOnly)
+                           bool readOnly, const QStringList &excluded,
+                           std::optional<LibraryFolderKinds> configured)
     : m_dbPath(absolute(dbPath)), m_readers(std::move(readers)), m_media(media),
-      m_readOnly(readOnly) {}
+      m_readOnly(readOnly), m_policy(excluded), m_configured(std::move(configured)) {}
 
 bool unsupportedLibraryAudioSuffix(const QString &suffix) {
     const auto ext = suffix.toLower();
@@ -394,11 +428,6 @@ bool LibraryIndex::reconcileFolders(const QSet<QString> &desired, QString *error
 }
 
 namespace {
-bool inExcludedTree(const QString &path, const QStringList &excluded) {
-    return std::any_of(excluded.cbegin(), excluded.cend(),
-                       [&](const auto &root) { return path == root || inside(root, path); });
-}
-
 bool inListedDirectory(const QString &path, const QSet<QString> &listed) {
     return listed.contains(QFileInfo(path).absolutePath());
 }
@@ -420,7 +449,7 @@ bool directoryConfirmedAbsent(const QString &directory, const QString &folder,
 
 bool reconcileScannedPaths(const SqliteStore &db, const QString &folder, qint64 start,
                            const QSet<QString> &listed, const QSet<QString> &walkFailures,
-                           const QStringList &excluded, const char *query, const char *drop,
+                           const LibraryPolicy &policy, const char *query, const char *drop,
                            const char *unavailable) {
     QStringList removed, unknown;
     {
@@ -433,7 +462,7 @@ bool reconcileScannedPaths(const SqliteStore &db, const QString &folder, qint64 
             const auto path = SqliteStore::text(rows.get(), 0);
             const auto parent = QFileInfo(path).absolutePath();
             const bool parentListed = listed.contains(parent);
-            if (inExcludedTree(path, excluded) ||
+            if (policy.excludes(path, folder) ||
                 (parentListed && sqlite3_column_int(rows.get(), 1) == 0) ||
                 directoryConfirmedAbsent(parent, folder, listed, walkFailures))
                 removed.append(path);
@@ -454,18 +483,6 @@ bool reconcileScannedPaths(const SqliteStore &db, const QString &folder, qint64 
         return true;
     };
     return apply(removed, drop) && apply(unknown, unavailable);
-}
-
-QStringList excludedInFolder(const QString &folder, const QStringList &canonicalRoots) {
-    const auto canonicalFolder = QFileInfo(folder).canonicalFilePath();
-    QStringList excluded;
-    for (const auto &root : canonicalRoots) {
-        if (canonicalFolder == root || inside(root, canonicalFolder))
-            return {folder};
-        if (inside(canonicalFolder, root))
-            excluded.append(QDir(folder).filePath(QDir(canonicalFolder).relativeFilePath(root)));
-    }
-    return excluded;
 }
 
 bool recordPlaylistIssues(const QFileInfo &info, const PlaylistReadResult &parsed,
@@ -530,8 +547,10 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                                {.tool = u"ffprobe"_s, .step = u"library scan"_s, .file = folder}));
     ItemOutcomes walks, unreadable, skipped, unsupported;
     QSet<QString> listed;
-    const auto excluded = excludedInFolder(folder, excludedRoots);
-    const auto files = detail::scanLocalPaths(folder, walks, listed, excluded);
+    const auto policy = excludedRoots.isEmpty() ? m_policy : LibraryPolicy(excludedRoots);
+    const bool rootExcluded = policy.excludes(folder, folder);
+    const auto files =
+        rootExcluded ? QStringList{} : detail::scanLocalPaths(folder, walks, listed, kind, policy);
     QSet<QString> walkFailures;
     for (const auto &issue : walks.skipped)
         walkFailures.insert(issue.path);
@@ -581,7 +600,8 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                 return fail(error, u"Library scan cancelled"_s);
             if (!inspection.error.isEmpty()) {
                 unreadable.skip(file, file, info.completeBaseName(), inspection.error);
-            } else if (inspection.item) {
+            } else if (inspection.item &&
+                       policy.admits(file, folder, kind, inspection.item->kind)) {
                 indexed.append(*inspection.item);
             } else if (!libraryKindFor(probe, FolderKind::All) || probe.durationMs <= 0) {
                 const auto compatibility = musicAudioFormat(probe).compatibility;
@@ -614,7 +634,9 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                        {.path = folder,
                         .kind = kind,
                         .available = true,
-                        .scanComplete = listed.contains(folder)},
+                        .scanPolicyKey = rootExcluded || listed.contains(folder)
+                                             ? policy.scanPolicyKey(kind)
+                                             : QString{}},
                        volume.rootPath()) ||
             !deleteRows(db, "DELETE FROM scan_issues WHERE folder=?", folder))
             return fail(error, db.error()); // Closing the connection rolls back.
@@ -638,14 +660,14 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
             !saveIssues(skipped, false, false, false) ||
             !saveIssues(unsupported, false, false, true))
             return fail(error, db.error());
-        if (!reconcileScannedPaths(db, folder, *start, listed, walkFailures, excluded,
+        if (!reconcileScannedPaths(db, folder, *start, listed, walkFailures, policy,
                                    "SELECT path,EXISTS (SELECT 1 FROM scan_issues i WHERE "
                                    "i.folder=items.folder AND i.uncertain AND i.path=items.path) "
                                    "FROM items WHERE folder=? AND generation<=?",
                                    "DELETE FROM items WHERE folder=? AND path=?",
                                    "UPDATE items SET scan_available=0 WHERE folder=? AND path=?") ||
             !reconcileScannedPaths(
-                db, folder, *start, listed, walkFailures, excluded,
+                db, folder, *start, listed, walkFailures, policy,
                 "SELECT path,EXISTS (SELECT 1 FROM scan_issues i WHERE "
                 "i.folder=playlists.folder AND i.uncertain AND i.path=playlists.path) "
                 "FROM playlists WHERE folder=? AND generation<=?",
@@ -690,12 +712,6 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
                                                    QString *error) const {
     const auto root = absolute(folder);
     const auto file = absolute(path);
-    const auto canonicalRoot = QFileInfo(root).canonicalFilePath();
-    const auto canonicalFile = QFileInfo(file).canonicalFilePath();
-    if (!inside(canonicalRoot, canonicalFile) || !inside(root, file)) {
-        fail(error, u"File is not inside the library folder"_s);
-        return std::nullopt;
-    }
     const SqliteStore db(m_dbPath);
     if (!initialize(db, error))
         return std::nullopt;
@@ -708,7 +724,16 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
             fail(error, u"Library folder is not indexed or is offline"_s);
             return std::nullopt;
         }
-        kind = static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 0));
+        if (m_configured && !m_configured->contains(root)) {
+            fail(error, u"Library folder is no longer configured"_s);
+            return std::nullopt;
+        }
+        kind = m_configured ? m_configured->value(root)
+                            : static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 0));
+    }
+    if (!m_policy.admits(file, root, kind)) {
+        fail(error, u"File is not admitted by library scan policy"_s);
+        return std::nullopt;
     }
     auto inspection = inspectItem(file, kind, m_readers, m_media);
     if (!inspection.error.isEmpty()) {
@@ -716,7 +741,7 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
         return std::nullopt;
     }
     auto item = std::move(inspection.item);
-    if (!item) {
+    if (!item || !m_policy.admits(file, root, kind, item->kind)) {
         fail(error, u"Cannot read library item"_s);
         return std::nullopt;
     }
@@ -734,25 +759,30 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
 }
 
 namespace {
-std::optional<QList<LibraryFolder>> readFolders(const SqliteStore &db, QString *error,
-                                                const LibraryReaders &readers) {
+std::optional<QList<LibraryFolder>>
+readFolders(const SqliteStore &db, QString *error, const LibraryReaders &readers,
+            const LibraryPolicy &policy, const std::optional<LibraryFolderKinds> &configured) {
     auto stmt = db.prepare("SELECT path, video_kind, available, volume_root, "
                            "EXISTS (SELECT 1 FROM scan_issues WHERE folder=folders.path AND walk), "
                            "(SELECT count(*) FROM scan_issues WHERE folder=folders.path), "
-                           "scan_complete "
+                           "scan_policy_key "
                            "FROM folders ORDER BY path");
     QList<LibraryFolder> result;
     int rc = SQLITE_ERROR;
     while (stmt && (rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
         const auto path = SqliteStore::text(stmt.get(), 0);
+        if (configured && !configured->contains(path))
+            continue;
         const auto volume = SqliteStore::text(stmt.get(), 3);
         const bool connected =
             (!volume.isEmpty() || sqlite3_column_int(stmt.get(), 2) != 0) &&
             (readers.available ? readers.available(path, volume) : online(path, volume));
         const bool incomplete = connected && sqlite3_column_int(stmt.get(), 4) != 0;
-        result.append({path, static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 1)), connected,
-                       incomplete, uint(sqlite3_column_int(stmt.get(), 5)),
-                       sqlite3_column_int(stmt.get(), 6) != 0});
+        const auto kind = configured ? configured->value(path)
+                                     : static_cast<FolderKind>(sqlite3_column_int(stmt.get(), 1));
+        const auto key = SqliteStore::text(stmt.get(), 6);
+        result.append({path, kind, connected, incomplete, uint(sqlite3_column_int(stmt.get(), 5)),
+                       key, folderCovered(key, policy, kind)});
     }
     if (rc == SQLITE_DONE)
         return result;
@@ -767,8 +797,25 @@ QHash<QString, LibraryFolder> foldersByPath(const QList<LibraryFolder> &folders)
     return result;
 }
 
-std::optional<QList<LibraryItem>>
-readItems(const SqliteStore &db, const QHash<QString, LibraryFolder> &folders, QString *error) {
+class SourceStatuses {
+public:
+    SourceStatus get(const QString &path, bool online, bool uncertain) {
+        if (!online)
+            return SourceStatus::Offline;
+        auto found = m_live.constFind(path);
+        if (found == m_live.cend())
+            found = m_live.insert(path, sourceStatusFor(path, true));
+        return uncertain && *found == SourceStatus::Available ? SourceStatus::Unreadable : *found;
+    }
+
+private:
+    QHash<QString, SourceStatus> m_live;
+};
+
+std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
+                                            const QHash<QString, LibraryFolder> &folders,
+                                            const LibraryPolicy &policy, SourceStatuses &sources,
+                                            QString *error) {
     auto stmt = db.prepare(
         "SELECT id, path, hash, kind, tags, duration, size, folder, "
         "NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i WHERE i.folder=items.folder AND "
@@ -783,14 +830,19 @@ readItems(const SqliteStore &db, const QHash<QString, LibraryFolder> &folders, Q
         item.folder = SqliteStore::text(stmt.get(), 7);
         item.kind = static_cast<LibraryKind>(sqlite3_column_int(stmt.get(), 3));
         const auto folder = folders.constFind(item.folder);
-        if (folder == folders.cend() || !folderAllowsLibraryKind(folder->kind, item.kind))
+        if (folder == folders.cend())
+            continue;
+        item.path = SqliteStore::text(stmt.get(), 1);
+        item.unverified = !folder->covered;
+        if (!item.unverified && !policy.admits(item.path, item.folder, folder->kind, item.kind))
             continue;
         item.id = SqliteStore::text(stmt.get(), 0);
-        item.available = folder->available && sqlite3_column_int(stmt.get(), 8) == 0;
+        item.sourceStatus =
+            sources.get(item.path, folder->available, sqlite3_column_int(stmt.get(), 8) != 0);
+        item.available = !item.unverified && item.sourceStatus == SourceStatus::Available;
         const auto position = positions.value(item.id, -1);
         if (position >= 0 && (result.at(position).available || !item.available))
             continue;
-        item.path = SqliteStore::text(stmt.get(), 1);
         item.contentHash = SqliteStore::blob(stmt.get(), 2);
         item.tags = decodeTags(SqliteStore::blob(stmt.get(), 4), item.kind);
         item.durationMs = sqlite3_column_int64(stmt.get(), 5);
@@ -808,8 +860,10 @@ readItems(const SqliteStore &db, const QHash<QString, LibraryFolder> &folders, Q
     return std::nullopt;
 }
 
-std::optional<QList<LibraryPlaylist>>
-readPlaylists(const SqliteStore &db, const QHash<QString, LibraryFolder> &folders, QString *error) {
+std::optional<QList<LibraryPlaylist>> readPlaylists(const SqliteStore &db,
+                                                    const QHash<QString, LibraryFolder> &folders,
+                                                    const LibraryPolicy &policy,
+                                                    SourceStatuses &sources, QString *error) {
     auto stmt = db.prepare(
         "SELECT path, content, folder, NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i "
         "WHERE i.folder=playlists.folder AND i.uncertain AND (i.path=playlists.path "
@@ -821,14 +875,21 @@ readPlaylists(const SqliteStore &db, const QHash<QString, LibraryFolder> &folder
         const auto path = SqliteStore::text(stmt.get(), 0);
         const auto folderPath = SqliteStore::text(stmt.get(), 2);
         const auto folder = folders.constFind(folderPath);
-        const bool available =
-            folder != folders.cend() && folder->available && sqlite3_column_int(stmt.get(), 3) == 0;
+        if (folder == folders.cend())
+            continue;
+        const bool unverified = !folder->covered;
+        if (!unverified && !policy.admits(path, folderPath, folder->kind))
+            continue;
+        const auto status =
+            sources.get(path, folder->available, sqlite3_column_int(stmt.get(), 3) != 0);
+        const bool available = !unverified && status == SourceStatus::Available;
         const bool duplicate = !result.isEmpty() && result.last().path == path;
         if (duplicate && (result.last().available || !available))
             continue;
         const auto content = SqliteStore::blob(stmt.get(), 1);
-        LibraryPlaylist row{path, parseM3u8(content, QFileInfo(path).absolutePath()), available,
-                            folderPath};
+        LibraryPlaylist row{path,       parseM3u8(content, QFileInfo(path).absolutePath()),
+                            available,  folderPath,
+                            unverified, status};
         if (duplicate)
             result.last() = std::move(row);
         else
@@ -845,7 +906,7 @@ std::optional<QList<LibraryFolder>> LibraryIndex::folders(QString *error) const 
     if (!m_readOnly && !prepare(error))
         return std::nullopt;
     const SqliteStore db(m_dbPath, true);
-    return readFolders(db, error, m_readers);
+    return readFolders(db, error, m_readers, m_policy, m_configured);
 }
 
 std::optional<QList<LibraryItem>> LibraryIndex::items(QString *error) const {
@@ -856,8 +917,9 @@ std::optional<QList<LibraryItem>> LibraryIndex::items(QString *error) const {
         fail(error, db.error());
         return std::nullopt;
     }
-    const auto rows = readFolders(db, error, m_readers);
-    return rows ? readItems(db, foldersByPath(*rows), error) : std::nullopt;
+    const auto rows = readFolders(db, error, m_readers, m_policy, m_configured);
+    SourceStatuses sources;
+    return rows ? readItems(db, foldersByPath(*rows), m_policy, sources, error) : std::nullopt;
 }
 
 std::optional<QList<LibraryPlaylist>> LibraryIndex::playlists(QString *error) const {
@@ -877,24 +939,27 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
         fail(error, db.error());
         return std::nullopt;
     }
-    auto folders = readFolders(db, error, m_readers);
+    auto folders = readFolders(db, error, m_readers, m_policy, m_configured);
     if (!folders)
         return std::nullopt;
     const auto foldersById = foldersByPath(*folders);
-    auto items = readItems(db, foldersById, error);
-    auto lists = items ? readPlaylists(db, foldersById, error) : std::nullopt;
+    SourceStatuses sources;
+    auto items = readItems(db, foldersById, m_policy, sources, error);
+    auto lists = items ? readPlaylists(db, foldersById, m_policy, sources, error) : std::nullopt;
     if (!lists)
         return std::nullopt;
     auto stmt = db.prepare(
-        "SELECT path, reason, unsupported FROM scan_issues ORDER BY folder, path, reason");
+        "SELECT folder, path, reason, unsupported FROM scan_issues ORDER BY folder, path, reason");
     ItemOutcomes outcomes;
     QSet<QString> unsupportedPaths;
     int rc = SQLITE_ERROR;
     while (stmt && (rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
-        const auto path = SqliteStore::text(stmt.get(), 0);
+        if (!foldersById.contains(SqliteStore::text(stmt.get(), 0)))
+            continue;
+        const auto path = SqliteStore::text(stmt.get(), 1);
         outcomes.skip(path, path, QFileInfo(path).completeBaseName(),
-                      SqliteStore::text(stmt.get(), 1));
-        if (sqlite3_column_int(stmt.get(), 2) != 0)
+                      SqliteStore::text(stmt.get(), 2));
+        if (sqlite3_column_int(stmt.get(), 3) != 0)
             unsupportedPaths.insert(path);
     }
     if (rc != SQLITE_DONE) {

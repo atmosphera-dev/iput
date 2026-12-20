@@ -66,7 +66,7 @@ QString allocateStagingPath(const TrackTags &tags, MediaKind kind, MusicAudioFor
 
     switch (kind) {
     case MediaKind::Music: {
-        const QString &albumArtist = tags.albumArtist.isEmpty() ? tags.artist : tags.albumArtist;
+        const auto albumArtist = tags.albumArtists.isEmpty() ? tags.artist() : tags.albumArtist();
         directory = QStringLiteral("Music/%1/%2/")
                         .arg(safeComponent(albumArtist, componentLimit),
                              safeComponent(tags.album, componentLimit));
@@ -77,7 +77,7 @@ QString allocateStagingPath(const TrackTags &tags, MediaKind kind, MusicAudioFor
     }
     case MediaKind::MusicVideo:
         directory =
-            QStringLiteral("Music Videos/%1/").arg(safeComponent(tags.artist, componentLimit));
+            QStringLiteral("Music Videos/%1/").arg(safeComponent(tags.artist(), componentLimit));
         stem = tags.title;
         extension = QStringLiteral(".m4v");
         break;

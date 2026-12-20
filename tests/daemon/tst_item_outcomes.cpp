@@ -462,14 +462,15 @@ private slots:
         QVERIFY(writeFile(bad, "stale"));
 
         Worker writer;
-        DeviceWork work(paths, guid, {}, [&](const auto &folder, const auto &path, QString *error) {
-            std::optional<LibraryItem> item;
-            writer.invoke([&] {
-                item = index.indexFile(folder, path, error);
-                return item.has_value();
-            });
-            return item;
-        });
+        DeviceWork work(paths, guid, {},
+                        [&](const auto &folder, const auto &path, const auto &, QString *error) {
+                            std::optional<LibraryItem> item;
+                            writer.invoke([&] {
+                                item = index.indexFile(folder, path, error);
+                                return item.has_value();
+                            });
+                            return item;
+                        });
         DeviceRequest request{};
         request.operation = Operation::Stage;
         request.ids = {playlist};

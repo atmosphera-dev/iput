@@ -66,10 +66,12 @@ Result commitVerifiedPublication(const SyncOperations &ops, qsizetype count) {
 }
 } // namespace
 
-PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers) {
+PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers, bool hasMembers) {
     if (!failedMembers)
         return PlaylistStageDecision::Write;
-    return existing ? PlaylistStageDecision::Preserve : PlaylistStageDecision::WritePartial;
+    if (existing)
+        return PlaylistStageDecision::Preserve;
+    return hasMembers ? PlaylistStageDecision::WritePartial : PlaylistStageDecision::Reject;
 }
 
 QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist, const StagingSnapshot &staging,

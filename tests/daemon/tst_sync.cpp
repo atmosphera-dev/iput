@@ -194,10 +194,12 @@ private slots:
 };
 
 void SyncTest::stagesOnlyNewIncompletePlaylists() {
-    QCOMPARE(playlistStageDecision(false, false), PlaylistStageDecision::Write);
-    QCOMPARE(playlistStageDecision(true, false), PlaylistStageDecision::Write);
-    QCOMPARE(playlistStageDecision(false, true), PlaylistStageDecision::WritePartial);
-    QCOMPARE(playlistStageDecision(true, true), PlaylistStageDecision::Preserve);
+    QCOMPARE(playlistStageDecision(false, false, false), PlaylistStageDecision::Write);
+    QCOMPARE(playlistStageDecision(true, false, true), PlaylistStageDecision::Write);
+    QCOMPARE(playlistStageDecision(false, true, true), PlaylistStageDecision::WritePartial);
+    QCOMPARE(playlistStageDecision(true, true, true), PlaylistStageDecision::Preserve);
+    QCOMPARE(playlistStageDecision(true, true, false), PlaylistStageDecision::Preserve);
+    QCOMPARE(playlistStageDecision(false, true, false), PlaylistStageDecision::Reject);
 }
 
 void SyncTest::keepsRejectedUpdateInPlaylist() {

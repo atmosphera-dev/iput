@@ -37,13 +37,19 @@ struct TextField {
 
 constexpr std::array textFields{
     TextField{&TrackTags::title, "TIT2", "\251nam", "TITLE"},
-    TextField{&TrackTags::artist, "TPE1", "\251ART", "ARTIST"},
     TextField{&TrackTags::album, "TALB", "\251alb", "ALBUM"},
-    TextField{&TrackTags::albumArtist, "TPE2", "aART", "ALBUMARTIST"},
     TextField{&TrackTags::sortArtist, "TSOP", "soar", "ARTISTSORT"},
     TextField{&TrackTags::sortTitle, "TSOT", "sonm", "TITLESORT"},
     TextField{&TrackTags::sortAlbum, "TSOA", "soal", "ALBUMSORT"},
     TextField{&TrackTags::sortAlbumArtist, "TSO2", "soaa", "ALBUMARTISTSORT"},
+};
+struct CreditField {
+    QStringList TrackTags::*value;
+    const char *id3, *mp4, *property;
+};
+constexpr std::array creditFields{
+    CreditField{&TrackTags::artists, "TPE1", "\251ART", "ARTIST"},
+    CreditField{&TrackTags::albumArtists, "TPE2", "aART", "ALBUMARTIST"},
 };
 
 constexpr int maxCoverSize = 16 * 1024 * 1024;
@@ -58,6 +64,20 @@ TL::String toTag(const QString &text) {
 
 QString firstText(const TL::StringList &list) {
     return list.isEmpty() ? QString() : fromTag(list.front());
+}
+
+QStringList readCredits(const TL::StringList &list) {
+    QStringList values;
+    for (const auto &text : list)
+        values.append(fromTag(text));
+    return values;
+}
+
+TL::StringList writeCredits(const QStringList &values) {
+    TL::StringList list;
+    for (const auto &value : values)
+        list.append(toTag(value));
+    return list;
 }
 
 int readDiscNumber(const QString &text) {
@@ -123,7 +143,7 @@ void setId3Cover(TL::ID3v2::Tag &tag, const QByteArray &cover) {
 
 void readBasicTags(TrackTags &result, const TL::Tag &tag) {
     result.title = fromTag(tag.title());
-    result.artist = fromTag(tag.artist());
+    result.artists = singleCredit(fromTag(tag.artist()));
     result.album = fromTag(tag.album());
     result.genre = fromTag(tag.genre());
     const auto track = tag.track();
@@ -155,6 +175,15 @@ std::optional<ReadTagsResult> readMp3(const QByteArray &nativePath) {
         readBasicTags(result.tags, *id3);
         for (const auto &field : textFields)
             result.tags.*(field.value) = id3Text(*id3, field.id3);
+        for (const auto &field : creditFields) {
+            auto &values = result.tags.*(field.value);
+            values.clear();
+            for (const auto *frame : id3->frameList(field.id3)) {
+                if (const auto *text =
+                        dynamic_cast<const TL::ID3v2::TextIdentificationFrame *>(frame))
+                    values.append(readCredits(text->fieldList()));
+            }
+        }
         result.tags.compilation = id3Text(*id3, "TCMP") == QStringLiteral("1");
         result.tags.discNumber = readDiscNumber(id3Text(*id3, "TPOS"));
         result.cover = id3Cover(*id3);
@@ -173,6 +202,15 @@ bool writeMp3(const QByteArray &nativePath, const TrackTags &tags, const QByteAr
     auto *tag = file.ID3v2Tag(true);
     for (const auto &field : textFields)
         setId3Text(*tag, field.id3, tags.*(field.value));
+    for (const auto &field : creditFields) {
+        tag->removeFrames(field.id3);
+        const auto &values = tags.*(field.value);
+        if (!values.isEmpty()) {
+            auto *frame = new TL::ID3v2::TextIdentificationFrame(field.id3, TL::String::UTF16);
+            frame->setText(writeCredits(values));
+            tag->addFrame(frame);
+        }
+    }
     tag->setTrack(static_cast<unsigned int>(tags.trackNumber));
     setId3Text(*tag, "TPOS", tags.discNumber ? QString::number(tags.discNumber) : QString());
     setId3Text(*tag, "TCMP", tags.compilation ? QStringLiteral("1") : QString());
@@ -196,6 +234,10 @@ std::optional<ReadTagsResult> readMp4(const QByteArray &nativePath) {
     for (const auto &field : textFields) {
         if (tag->contains(field.mp4))
             result.tags.*(field.value) = firstText(tag->item(field.mp4).toStringList());
+    }
+    for (const auto &field : creditFields) {
+        if (tag->contains(field.mp4))
+            result.tags.*(field.value) = readCredits(tag->item(field.mp4).toStringList());
     }
     if (tag->contains("trkn"))
         result.tags.trackNumber = tag->item("trkn").toIntPair().first;
@@ -238,6 +280,13 @@ bool writeMp4(const QByteArray &nativePath, const TrackTags &tags, const QByteAr
         else
             tag->setItem(field.mp4, MP::Item(TL::StringList(toTag(text))));
     }
+    for (const auto &field : creditFields) {
+        const auto &values = tags.*(field.value);
+        if (values.isEmpty())
+            tag->removeItem(field.mp4);
+        else
+            tag->setItem(field.mp4, MP::Item(writeCredits(values)));
+    }
     const int total = tag->contains("trkn") ? tag->item("trkn").toIntPair().second : 0;
     tag->setItem("trkn", MP::Item(tags.trackNumber, total));
     const int discs = tag->contains("disk") ? tag->item("disk").toIntPair().second : 0;
@@ -272,6 +321,10 @@ std::optional<ReadTagsResult> readGeneric(const QByteArray &nativePath) {
     for (const auto &field : textFields) {
         if (properties.contains(field.property))
             result.tags.*(field.value) = firstText(properties[field.property]);
+    }
+    for (const auto &field : creditFields) {
+        if (properties.contains(field.property))
+            result.tags.*(field.value) = readCredits(properties[field.property]);
     }
     if (properties.contains("COMPILATION"))
         result.tags.compilation = firstText(properties["COMPILATION"]) == QStringLiteral("1");
@@ -354,6 +407,10 @@ bool writeTagsWithArtwork(const QString &path, const TrackTags &tags,
 
 bool tagsMatch(const TrackTags &actual, const TrackTags &expected) {
     for (const auto &field : textFields) {
+        if (actual.*(field.value) != expected.*(field.value))
+            return false;
+    }
+    for (const auto &field : creditFields) {
         if (actual.*(field.value) != expected.*(field.value))
             return false;
     }

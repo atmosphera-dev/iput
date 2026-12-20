@@ -171,22 +171,21 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.addJob = [this](const auto &kind, const auto &path) { return addJob(kind, path); };
     callbacks.finishJob = [this](auto *job, const auto &result) { finishJob(job, result); };
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };
-    callbacks.libraryFolders = [this] {
-        QSet<QString> result;
-        for (const auto &value : m_settings.value.value(u"libraryFolders"_s).toArray())
-            result.insert(value.toObject().value(u"path"_s).toString());
-        return result;
-    };
-    callbacks.indexSavedFile = [writer = m_library.get(), db = m_paths.library(),
-                                readers = m_libraryReaders](const QString &folder,
-                                                            const QString &path, QString *error) {
-        std::optional<core::LibraryItem> item;
-        writer->invoke([&] {
-            item = core::LibraryIndex(db, readers).indexFile(folder, path, error);
-            return item.has_value();
-        });
-        return item;
-    };
+    callbacks.libraryStagingRoots = [this] { return stagingLocations().keys(); };
+    callbacks.indexSavedFile =
+        [writer = m_library.get(), db = m_paths.library(),
+         readers = m_libraryReaders](const QString &folder, const QString &path,
+                                     const DeviceRequest &request, QString *error) {
+            std::optional<core::LibraryItem> item;
+            writer->invoke([&] {
+                item = core::LibraryIndex(db, readers, {}, false,
+                                          request.libraryStagingRoots.value_or(QStringList{}),
+                                          configuredLibraryFolders(request.appSettings))
+                           .indexFile(folder, path, error);
+                return item.has_value();
+            });
+            return item;
+        };
     auto *device =
         new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this, m_libraryReaders);
     device->setDiscoveryAvailable(m_watcher.available());
@@ -505,8 +504,9 @@ void Service::refreshLibraryViews() {
     m_library->submit(
         this,
         [paths = m_paths, readers = m_libraryReaders, settings = m_settings.value,
+         staging = stagingLocations().keys(),
          startup = m_libraryVersion == 0](const auto &cancel, const auto &report) {
-            return refreshLibrary(paths, settings, false, cancel, report, {}, readers, {}, {},
+            return refreshLibrary(paths, settings, false, cancel, report, {}, readers, staging, {},
                                   startup);
         },
         [this](WorkResult out) {
@@ -534,14 +534,20 @@ void Service::checkLibraryAvailability() {
     pendingCalls(1);
     m_library->submit(
         this,
-        [paths = m_paths, readers = m_libraryReaders,
-         rows = std::move(indexedRows)](const auto &cancel, const auto &report) {
-            return refreshLibraryAvailability(paths, readers, rows, cancel, report);
+        [paths = m_paths, readers = m_libraryReaders, settings = m_settings.value,
+         staging = stagingLocations().keys(),
+         cached = LibraryBrowseCache{std::move(indexedRows), m_tracks, m_playlists}](
+            const auto &cancel, const auto &report) {
+            return refreshLibrary(paths, settings, false, cancel, report, {}, readers, staging, {},
+                                  false, &cached);
         },
         [this, version = m_libraryVersion](WorkResult out) {
             m_checkingLibraryAvailability = false;
-            if (!m_libraryBusy && m_libraryVersion == version && out.libraryChanged)
+            if (!m_libraryBusy && m_libraryVersion == version && out.libraryChanged) {
+                m_startupScans.append(out.pendingLibraryScans);
                 applyLibrary(out);
+                finishLibraryRefresh();
+            }
             pendingCalls(-1);
         },
         std::make_shared<std::atomic_bool>(false));
@@ -694,8 +700,9 @@ void Service::RemoveLibraryFolder(const QString &path) {
     pendingCalls(1);
     m_library->submit(
         this,
-        [paths = m_paths, clean](const auto &cancel, const auto &report) {
-            return reconcileLibraryFolderRemoval(paths, clean, cancel, report);
+        [paths = m_paths, clean, settings = m_settings.value,
+         staging = stagingLocations().keys()](const auto &cancel, const auto &report) {
+            return reconcileLibraryFolderRemoval(paths, clean, cancel, report, settings, staging);
         },
         [this, call](WorkResult out) {
             m_libraryBusy = false;

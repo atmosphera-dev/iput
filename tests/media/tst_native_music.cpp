@@ -45,6 +45,15 @@ void NativeMusicTest::aacLibraryStagingAndDevice() {
                                  u"title=Original"_s, source},
                                 error),
              error.constData());
+    auto credits = readTags(source);
+    QVERIFY(credits);
+    const QStringList ordered{u"A"_s, u"B"_s};
+    const QStringList literal{u"A & B"_s};
+    credits->tags.artists = ordered;
+    credits->tags.albumArtists = literal;
+    QCOMPARE(joinCredits(ordered), u"A, B"_s);
+    QCOMPARE(joinCredits(literal), u"A & B"_s);
+    QVERIFY(writeTags(source, credits->tags, {}));
     QVERIFY(QFile::copy(source, all + u"/Original.m4a"_s));
     QVERIFY(QFile::copy(source, videos + u"/Original.m4a"_s));
     const LibraryIndex index(work.filePath(u"library.db"_s));
@@ -57,8 +66,12 @@ void NativeMusicTest::aacLibraryStagingAndDevice() {
     QCOMPARE(items->size(), 2);
     QCOMPARE(items->at(0).folder, all);
     QCOMPARE(items->at(1).folder, music);
-    for (const auto &item : *items)
+    for (const auto &item : *items) {
         QCOMPARE(item.kind, LibraryKind::Music);
+        QCOMPARE(item.tags.artists, ordered);
+        QCOMPARE(item.tags.albumArtists, literal);
+        QCOMPARE(item.tags.artist(), u"A, B"_s);
+    }
 
     const auto stageRoot = work.filePath(u"stage"_s);
     const auto guid = u"000A27000000F00D"_s;
@@ -68,6 +81,10 @@ void NativeMusicTest::aacLibraryStagingAndDevice() {
     QVERIFY2(staged, qPrintable(problem));
     QVERIFY(staged->startsWith(u"Music/"_s));
     QVERIFY(staged->endsWith(u".m4a"_s));
+    auto originalStage = readTags(QDir(stageRoot).filePath(*staged));
+    QVERIFY(originalStage);
+    QCOMPARE(originalStage->tags.artists, ordered);
+    QCOMPARE(originalStage->tags.albumArtists, literal);
 
     const auto coverPath = work.filePath(u"cover.png"_s);
     QVERIFY2(
@@ -77,7 +94,6 @@ void NativeMusicTest::aacLibraryStagingAndDevice() {
         error.constData());
     StagedItemEdits edits;
     edits.title = u"Edited"_s;
-    edits.artist = u"Artist"_s;
     edits.album = u"Album"_s;
     edits.trackNumber = 9;
     edits.coverPath = coverPath;
@@ -93,7 +109,8 @@ void NativeMusicTest::aacLibraryStagingAndDevice() {
     QCOMPARE(read->mp4MediaType, 1);
     QCOMPARE(read->tags.kind, MediaKind::Music);
     QCOMPARE(read->tags.title, *edits.title);
-    QCOMPARE(read->tags.artist, *edits.artist);
+    QCOMPARE(read->tags.artists, ordered);
+    QCOMPARE(read->tags.albumArtists, literal);
     QCOMPARE(read->tags.album, *edits.album);
     QCOMPARE(read->tags.trackNumber, *edits.trackNumber);
     QCOMPARE(coverFormat(read->cover), CoverFormat::Jpeg);
@@ -122,6 +139,8 @@ void NativeMusicTest::aacLibraryStagingAndDevice() {
     QCOMPARE(db.open(mounted, DatabaseMode::ReadWrite, guid), QString());
     QCOMPARE(db.tracks().size(), 1);
     QCOMPARE(db.tracks().first().tags.title, u"Edited"_s);
+    QCOMPARE(db.tracks().first().tags.artists, singleCredit(u"A, B"_s));
+    QCOMPARE(db.tracks().first().tags.albumArtists, literal);
     QCOMPARE(db.tracks().first().dbid, added.dbid);
     QVERIFY(db.tracks().first().mediaPath.endsWith(u".m4a"_s));
     input.tags.title = u"Updated"_s;
