@@ -171,6 +171,38 @@ DeviceBattery decodeDeviceBattery(const QVariantMap &properties) {
             properties.value("BatteryIcon").toString()};
 }
 
+DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob) {
+    using namespace Qt::StringLiterals;
+    const auto state = properties.value("State").toString();
+    if (state == u"safe-to-unplug"_s)
+        return {.artwork = u"off"_s};
+    if (state == u"first-connect"_s)
+        return {u"lit"_s, u"database-export"_s};
+    if (state == u"ejecting"_s)
+        return {u"lit"_s, u"player-eject"_s};
+    if (state == u"syncing"_s) {
+        const auto total = activeJob.value("ItemsTotal").toUInt();
+        const auto done = std::min(activeJob.value("ItemsDone").toUInt(), total);
+        return {u"lit"_s, u"sync"_s, total ? u"%1 of %2"_s.arg(done).arg(total) : QString{}};
+    }
+    if (state != u"connected"_s && state != u"ready"_s && state != u"problem"_s)
+        return {.artwork = u"unplugged"_s};
+
+    const auto problems = properties.value("Problems").toList();
+    for (const auto &problem : problems) {
+        if (problem.toMap().value("code") == u"NotEnoughDeviceSpace"_s)
+            return {u"lit"_s, u"database-off"_s};
+    }
+    if (state == u"problem"_s)
+        return {u"lit"_s, u"alert-triangle"_s};
+
+    const auto battery = decodeDeviceBattery(properties);
+    auto caption = battery.text;
+    if (caption.isEmpty() && battery.percent >= 0)
+        caption = u"%1%"_s.arg(battery.percent);
+    return {u"lit"_s, u"battery"_s, caption, battery};
+}
+
 QString restoreHint(const QVariantMap &device) {
     const auto guid = device.value("Guid").toString();
     if (guid.isEmpty() || device.value("RecoveryAction").toString() != "restore")

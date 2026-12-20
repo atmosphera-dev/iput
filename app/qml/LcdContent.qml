@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls.impl as Impl
+import QtQuick.Layouts
+import IPut.App
+
+Item {
+    id: lcd
+    required property string glyph
+    required property string caption
+    required property int charge
+    readonly property real unit: height / 1020
+    readonly property bool battery: glyph === "battery"
+    readonly property bool syncing: glyph === "sync"
+    visible: glyph !== ""
+    Accessible.ignored: true
+
+    ColumnLayout {
+        anchors.centerIn: parent
+        spacing: 35 * lcd.unit
+
+        Item {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: (lcd.battery ? 606 : lcd.syncing ? 526 : 704) * lcd.unit
+            Layout.preferredHeight: (lcd.battery ? 286 : lcd.syncing ? 526 : 704) * lcd.unit
+            Image {
+                id: svgGlyph
+                anchors.fill: parent
+                fillMode: Image.PreserveAspectFit
+                visible: lcd.battery || lcd.syncing
+                source: lcd.battery ? DeviceArtwork.battery(lcd.charge, Theme.lcdInk)
+                    : lcd.syncing ? DeviceArtwork.syncArrows(Theme.lcdInk) : ""
+                RotationAnimator {
+                    target: svgGlyph
+                    running: lcd.visible && lcd.syncing && !Theme.reducedMotion
+                    loops: Animation.Infinite
+                    from: 0
+                    to: 360
+                    duration: Theme.lcdRotationDuration
+                }
+            }
+            Impl.IconImage {
+                anchors.fill: parent
+                source: visible ? Theme.assets + "i-" + lcd.glyph + ".svg" : ""
+                visible: lcd.visible && !lcd.battery && !lcd.syncing
+                color: Theme.lcdInk
+            }
+        }
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            visible: text !== ""
+            text: lcd.caption
+            textFormat: Text.PlainText
+            color: Theme.lcdInk
+            font.family: Theme.fontFamily
+            font.pixelSize: (lcd.battery ? 260 : 220) * lcd.unit
+            font.bold: true
+        }
+    }
+}
