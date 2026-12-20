@@ -38,9 +38,9 @@ std::optional<ReadTagsResult> fakeTags(const QString &path, Container container)
         return std::nullopt;
     ReadTagsResult result;
     result.tags.title = QFileInfo(path).completeBaseName();
-    result.tags.artist = u"Artist"_s;
+    result.tags.artists = {u"Artist"_s};
     result.tags.album = u"Album"_s;
-    result.tags.albumArtist = u"Other artist"_s;
+    result.tags.albumArtists = {u"Other artist"_s};
     result.tags.trackNumber = 5;
     result.tags.discNumber = 2;
     result.tags.sortTitle = u"Sort"_s;

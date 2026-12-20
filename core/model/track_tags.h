@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <QString>
+#include <QStringList>
 
 namespace iput::core {
 
 enum class MediaKind { Music = 1, MusicVideo = 32 };
 
+inline QString joinCredits(const QStringList &credits) {
+    return credits.join(QStringLiteral(", "));
+}
+
+inline QStringList singleCredit(const QString &credit) {
+    return credit.isEmpty() ? QStringList{} : QStringList{credit};
+}
+
 struct TrackTags {
     QString title;
-    QString artist;
+    QStringList artists;
     QString album;
-    QString albumArtist;
+    QStringList albumArtists;
     int trackNumber = 0;
     int discNumber = 0;
     bool compilation = false;
@@ -22,6 +30,9 @@ struct TrackTags {
     MediaKind kind = MediaKind::Music;
     QString genre;
     bool fromYouTube = false;
+
+    QString artist() const { return joinCredits(artists); }
+    QString albumArtist() const { return joinCredits(albumArtists); }
 };
 
 } // namespace iput::core

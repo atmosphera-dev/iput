@@ -60,7 +60,7 @@ private slots:
         QFETCH(QString, title);
         QFETCH(int, track);
         const auto tags = parseMetadataFromFilename(file, MediaKind::MusicVideo);
-        QCOMPARE(tags.artist, artist);
+        QCOMPARE(tags.artist(), artist);
         QCOMPARE(tags.title, title);
         QCOMPARE(tags.trackNumber, track);
         QCOMPARE(tags.kind, MediaKind::MusicVideo);
@@ -129,10 +129,10 @@ private slots:
         CleanupInput input;
         input.fileName = u"09 - Performer - Filename title.mp4"_s;
         input.tags.kind = MediaKind::MusicVideo;
-        input.tags.artist = u"@upl0ader"_s;
+        input.tags.artists = {u"@upl0ader"_s};
         input.tags.title = u"@upl0ader - A TITLE (cover)"_s;
         input.tags.album = u"YouTube"_s;
-        input.tags.albumArtist = u"Various Artists"_s;
+        input.tags.albumArtists = {u"Various Artists"_s};
         input.tags.genre = u"Music"_s;
         input.tags.fromYouTube = true;
         input.tags.compilation = true;
@@ -141,8 +141,8 @@ private slots:
         const DeterministicCleanup provider;
         const auto proposal = provider.propose(input);
         QCOMPARE(proposal.tags.title, u"A title (cover)"_s);
-        QCOMPARE(proposal.tags.artist, u"Performer"_s);
-        QCOMPARE(proposal.tags.albumArtist, proposal.tags.artist);
+        QCOMPARE(proposal.tags.artist(), u"Performer"_s);
+        QCOMPARE(proposal.tags.albumArtists, proposal.tags.artists);
         QVERIFY(proposal.tags.album.isEmpty());
         QVERIFY(proposal.tags.genre.isEmpty());
         QVERIFY(proposal.tags.sortArtist.isEmpty());

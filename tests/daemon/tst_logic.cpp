@@ -310,7 +310,7 @@ void LogicTest::offlineRemovalSummary() {
 
 void LogicTest::albumGroupArtwork() {
     TrackTags tags;
-    tags.artist = tags.albumArtist = u"Artist"_s;
+    tags.artists = tags.albumArtists = {u"Artist"_s};
     tags.album = u"Album"_s;
     const auto first = trackRow(u"one"_s, tags, 1, 1);
     const auto second = trackRow(u"two"_s, tags, 1, 1, u"/covers/front.jpg"_s);
@@ -337,9 +337,9 @@ void LogicTest::cleanupRequestsAndGroups() {
     const auto a = u"Music/a.mp3"_s, b = u"Music Videos/b.m4v"_s, c = u"Music/c.mp3"_s;
     const auto playlist = u"Playlists/Example.m3u8"_s;
     TrackTags tags;
-    tags.artist = u"Artist"_s;
+    tags.artists = {u"Artist"_s};
     tags.album = u"Album"_s;
-    tags.albumArtist = tags.artist;
+    tags.albumArtists = tags.artists;
     auto song = trackRow(a, tags, 123, 5);
     song.insert(u"canCleanUp"_s, true);
     tags.kind = MediaKind::MusicVideo;
@@ -384,7 +384,7 @@ void LogicTest::stagingCleanupAndEditJobs() {
                                 error),
              error.constData());
     TrackTags tags;
-    tags.artist = u"@Uploader"_s;
+    tags.artists = {u"@Uploader"_s};
     tags.title = u"TITLE GOES HERE!!!"_s;
     QVERIFY(writeTags(root.filePath(old), tags));
     Settings state(paths.deviceState(guid));
@@ -1674,7 +1674,7 @@ void LogicTest::views() {
 void LogicTest::mixedMembers() {
     const auto folder = u"/media/library"_s;
     TrackTags tags;
-    tags.artist = tags.albumArtist = u"Band"_s;
+    tags.artists = tags.albumArtists = {u"Band"_s};
     tags.album = u"Record"_s;
     auto song = trackRow(u"Music/song.mp3"_s, tags, 12, 1000);
     song.insert(u"folder"_s, folder);
@@ -1714,7 +1714,7 @@ void LogicTest::mixedMembers() {
     QCOMPARE(albums.first().value(u"sizeBytes"_s).toULongLong(), 25ULL);
     QCOMPARE(itemView(tracks, lists, {}, u"artists"_s, folderQuery).size(), 1);
     QCOMPARE(itemView(tracks, lists, {}, view, folderQuery, true).size(), 2);
-    QCOMPARE(itemView(tracks, lists, {}, view, {{u"parent"_s, tags.artist}}).size(), 2);
+    QCOMPARE(itemView(tracks, lists, {}, view, {{u"parent"_s, tags.artist()}}).size(), 2);
     QCOMPARE(
         itemView(tracks, lists, {}, view, {{u"parent"_s, albums.first().value(u"id"_s)}}).size(),
         2);
