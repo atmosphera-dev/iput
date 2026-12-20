@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.1.9] - 2026-12-20
+
+### Desktop
+
+- Browse with a redesigned header, breadcrumbs, and icon controls. The device header shows iPod artwork and status on its LCD, and Music uses the device's secondary accent (`d296c1a`, `123caf6`, `874e313`).
+- Choose from six icons and see the launcher icon change live. Plastic is the default. The app ID is now `io.github.alexindigo.IPut`; iPut removes the old managed `org.iput.IPut` launcher and stale icons, but keeps a hand-edited launcher and its icon (`49fb31a`, `fd8bd6f`, `e47fce9`).
+
+### Library
+
+- Edit and fix tags, remove and restore tracks in the Library, or move files to Trash and undo it. The CLI offers the same actions (`805d61d`, `6be62f4`).
+- Save reconnects an existing original instead of adding a duplicate (`affbd57`).
+
+### Browsing
+
+- Browse Music and Music videos separately in the Library, or filter a CLI view with `iput browse library <view> --type music|music-videos` (`2b9eb73`, `99c3615`).
+
+### Fixed
+
+- Autoplay no longer crashes when video frames need extra padding. Preview workers and frame handoffs are safer when changing or stopping playback (`1973454`, `a37db73`, `8c26f8e`, `8c0f461`).
+- If a watched job is removed, the app and CLI report that the result is unknown instead of waiting indefinitely (`86ed7de`).
+- Media failures show a clear reason in the app and CLI; raw tool output stays in the logs (`2d85f40`, `f7adb1b`).
+
+### Tests
+
+- Daemon tests wait for the daemon they started. Sanitizer runs cover repeated autoplay and video frame handoffs (`d4091dc`, `d386c1e`, `eaa0efe`, `eb56f1b`).
+
 ## [0.1.8] - 2026-12-19
 
 ### Desktop
