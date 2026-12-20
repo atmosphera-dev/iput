@@ -30,6 +30,7 @@ struct Item {
     bool available = true;
     QString reason;
     bool needsInfo = false, canCleanUp = false, canEdit = false;
+    bool canFix = false, canRemove = false, canTrash = false, needsFix = false;
     QString needsInfoReason, cleanUpLabel, editLabel, categoryCleanUpLabel;
     QString image, previewPath, videoResolution, sizeText, subtitle;
     QString marker, markerIcon, countText, durationText;

@@ -165,7 +165,26 @@ private slots:
     void settingsWriterReadback();
     void syncAndEjectIntents();
     void stopSyncIntent();
+    void libraryFixCountsFollowEmptyViews();
 };
+
+void PortalChooserTest::libraryFixCountsFollowEmptyViews() {
+    AppFixture test;
+    QVERIFY(test.start(u"null"_s));
+    BrowserModel model;
+    model.setLibrary(true);
+    QTRY_VERIFY(model.ready());
+    model.selectView(u"songs"_s);
+    QTRY_VERIFY(!test.daemon.libraryFixCountQueries.isEmpty());
+    QTRY_COMPARE(test.daemon.libraryFixCountQueries.last().value(u"view"_s).toString(), u"songs"_s);
+    QTRY_COMPARE(model.rowCount(), 0);
+    const auto requests = test.daemon.libraryFixCountQueries.size();
+    model.selectView(u"albums"_s);
+    QTRY_VERIFY(test.daemon.libraryFixCountQueries.size() > requests);
+    QTRY_COMPARE(test.daemon.libraryFixCountQueries.last().value(u"view"_s).toString(),
+                 u"albums"_s);
+    QCOMPARE(model.rowCount(), 0);
+}
 
 void PortalChooserTest::options() {
     const auto folder = buildPortalOptions(PortalSelection::Folder, u"iput_test"_s);

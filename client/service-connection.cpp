@@ -657,6 +657,8 @@ quint64 ServiceConnection::invoke(const QString &path, Call call) {
                                                               reply.template argumentAt<1>())));
         } else if constexpr (std::is_same_v<Reply, QDBusPendingReply<QString>>) {
             finish(id, reply.value());
+        } else if constexpr (std::is_same_v<Reply, QDBusPendingReply<QVariantMap>>) {
+            finish(id, unpack(QVariant::fromValue(reply.value())));
         } else {
             static_assert(std::is_same_v<Reply, QDBusPendingReply<>>);
             finish(id, {});
@@ -701,6 +703,39 @@ quint64 ServiceConnection::browse(const BrowseTarget &target, const QString &vie
 
 quint64 ServiceConnection::rescanLibrary() {
     return invoke<IPutROOTProxy>(Root, [](auto &proxy) { return proxy.RescanLibrary(); });
+}
+
+quint64 ServiceConnection::removeLibraryItems(const QStringList &ids) {
+    return invoke<IPutROOTProxy>(Root, [&](auto &proxy) { return proxy.RemoveLibraryItems(ids); });
+}
+
+quint64 ServiceConnection::restoreLibraryItems(const QStringList &paths) {
+    return invoke<IPutROOTProxy>(Root,
+                                 [&](auto &proxy) { return proxy.RestoreLibraryItems(paths); });
+}
+
+quint64 ServiceConnection::trashLibraryItems(const QStringList &ids) {
+    return invoke<IPutROOTProxy>(Root, [&](auto &proxy) { return proxy.TrashLibraryItems(ids); });
+}
+
+quint64 ServiceConnection::undoLibraryTrash(const QString &token) {
+    return invoke<IPutROOTProxy>(Root, [&](auto &proxy) { return proxy.UndoLibraryTrash(token); });
+}
+
+quint64 ServiceConnection::editLibraryItem(const QString &id, const QVariantMap &fields) {
+    return invoke<IPutROOTProxy>(Root,
+                                 [&](auto &proxy) { return proxy.EditLibraryItem(id, fields); });
+}
+
+quint64 ServiceConnection::fixLibraryMetadata(const QString &scope, const QStringList &ids,
+                                              const QVariantMap &context) {
+    return invoke<IPutROOTProxy>(
+        Root, [&](auto &proxy) { return proxy.FixLibraryMetadata(scope, ids, context); });
+}
+
+quint64 ServiceConnection::getLibraryFixCounts(const QVariantMap &context) {
+    return invoke<IPutROOTProxy>(Root,
+                                 [&](auto &proxy) { return proxy.GetLibraryFixCounts(context); });
 }
 
 quint64 ServiceConnection::listStaging(const QString &device, const QString &view,

@@ -78,6 +78,7 @@ struct WorkResult {
     qsizetype importedCount = 0, processedCount = 0;
     bool stagingChanged = false;
     bool libraryChanged = false;
+    bool libraryLinksChanged = false;
     bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;
@@ -260,6 +261,21 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                           const core::LibraryWrite &write = {}, bool reconcile = false,
                           const LibraryBrowseCache *cached = nullptr);
 core::LibraryFolderKinds configuredLibraryFolders(const QJsonObject &settings);
+enum class LibraryFileAction { Remove, Restore, Trash, UndoTrash };
+struct LibraryMetadataRequest {
+    QString scope, editId;
+    QStringList ids;
+    QVariantMap context, fields;
+};
+WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &settings,
+                                    const core::LibraryReaders &readers, const QStringList &staging,
+                                    const LibraryMetadataRequest &request,
+                                    const std::atomic_bool &cancel, const Report &report);
+WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
+                                const core::LibraryReaders &readers, const QStringList &staging,
+                                LibraryFileAction action, QStringList items,
+                                const std::atomic_bool &cancel, const Report &report,
+                                Settings::Flush journalFlush = {});
 WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &folder,
                                          const std::atomic_bool &cancel, const Report &report,
                                          const QJsonObject &settings = {},

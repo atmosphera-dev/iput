@@ -241,6 +241,18 @@ exec {quote(encode_tool)} "$@"
         assert issue["reason"] == "Unsupported playlist entry", issue
         print("marker guard: single-skip library job and playlist issue passed", flush=True)
 
+        original = track.read_bytes()
+        removed = cli_output("library", "remove", "song:" + library_id)
+        assert removed.returncode == 0, removed.stdout
+        configure_probe("restore-marker", [track])
+        offset = len(log.read_text())
+        restored = cli_output("library", "restore", str(track))
+        assert restored.returncode == 1 and "Could not access the media file" in restored.stdout
+        assert track.read_bytes() == original
+        for path in job_paths(daemon):
+            assert_clean(finish(path))
+        assert_logged("Library file action", offset)
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="media-marker-") as temp:

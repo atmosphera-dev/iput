@@ -417,7 +417,10 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     result.insert(u"add"_s, add);
     if (add && !result.contains(u"stageIds"_s) && !row.contains(u"memberIds"_s))
         result.insert(u"stageIds"_s, QStringList{row.value(u"id"_s).toString()});
-    result.insert(u"save"_s, state == u"not-in-library"_s);
+    const bool canSave = result.take(u"canSave"_s).toBool();
+    result.insert(u"save"_s, state == u"not-in-library"_s ||
+                                 (surface == RowSurface::Staging && canSave &&
+                                  state != u"will-be-removed"_s && state != u"converting"_s));
     result.insert(u"remove"_s, state == u"none"_s || state == u"not-in-library"_s ||
                                    state == u"will-be-added"_s || state == u"will-be-updated"_s ||
                                    state == u"needs-conversion"_s || state == u"added"_s ||
@@ -427,6 +430,20 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     const auto artwork = row.value(u"artwork"_s).toString();
     result.insert(u"image"_s,
                   artwork.isEmpty() ? QString() : QUrl::fromLocalFile(artwork).toString());
+    if (surface == RowSurface::Library) {
+        const bool editable = row.value(u"canEdit"_s).toBool();
+        result.insert(u"editLabel"_s, editable ? u"Edit..."_s : QString{});
+        result.insert(u"cleanUpLabel"_s,
+                      row.value(u"canFix"_s).toBool() ? u"Fix Metadata"_s : QString{});
+        if (editable) {
+            result.insert(u"editDialogTitle"_s,
+                          kind == u"song"_s ? u"Edit song"_s : u"Edit music video"_s);
+            result.insert(u"showTrackNumber"_s, true);
+            result.insert(u"unsetTrackLabel"_s, u"Not set"_s);
+            result.insert(u"emptyCoverLabel"_s, u"No cover yet"_s);
+            result.insert(u"chooseCoverLabel"_s, u"Choose cover..."_s);
+        }
+    }
     if (surface == RowSurface::Staging) {
         const bool canClean = row.value(u"canCleanUp"_s).toBool();
         const bool canEdit = row.value(u"canEdit"_s).toBool();

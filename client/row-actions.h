@@ -2,10 +2,11 @@
 #pragma once
 
 #include "client-types.h"
+#include <QSet>
 
 namespace IPut::Client {
 
-enum class RowAction { None, Open, Add, Undo, Edit, Save, Remove, CleanUp };
+enum class RowAction { None, Open, Add, Undo, Edit, Save, Remove, CleanUp, Trash };
 
 struct ActionState {
     bool visible = false;
@@ -14,12 +15,26 @@ struct ActionState {
 
 struct RowActions {
     bool open = false;
-    ActionState add, undo, edit, save, remove, cleanUp;
+    ActionState add, undo, edit, save, remove, cleanUp, trash;
 };
 
 struct RowIntent {
     QStringList ids;
     QString token, scope, label;
+};
+
+class LibraryUndoRequests {
+public:
+    const QString &token() const { return m_token; }
+    void trashStarted(quint64 id) { m_trash.insert(id); }
+    void undoStarted(quint64 id) { m_undo.insert(id, m_token); }
+    bool complete(quint64 id, const OperationOutcome &outcome);
+    void dismiss() { m_token.clear(); }
+
+private:
+    QString m_token;
+    QSet<quint64> m_trash;
+    QHash<quint64, QString> m_undo;
 };
 
 bool opensGroup(const Item &row);

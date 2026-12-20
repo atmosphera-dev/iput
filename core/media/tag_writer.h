@@ -6,6 +6,7 @@
 #include "model/track_tags.h"
 
 #include <QByteArray>
+#include <functional>
 #include <optional>
 
 namespace iput::core {
@@ -21,6 +22,20 @@ struct ReadTagsResult {
     QByteArray cover;
     int mp4MediaType = 0;
 };
+
+struct TagPatch {
+    std::optional<QString> title, album, genre;
+    std::optional<QStringList> artists, albumArtists;
+    std::optional<int> trackNumber, discNumber;
+    ArtworkIntent artwork;
+};
+
+Container patchableTagContainer(const QString &path);
+// Only publishes a verified copy of the exact generation identified by expectedHash.
+// beforePublish is the worker's last cancellation checkpoint.
+std::optional<MediaError> patchMediaTags(const QString &path, const QByteArray &expectedHash,
+                                         const TagPatch &patch,
+                                         const std::function<bool()> &beforePublish = {});
 
 CoverFormat coverFormat(const QByteArray &bytes);
 std::optional<ReadTagsResult> readTags(const QString &path,

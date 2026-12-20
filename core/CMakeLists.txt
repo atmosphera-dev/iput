@@ -10,6 +10,7 @@ add_library(iput-core STATIC
     device/plug_action.cpp
     device/scsi_sysinfo.cpp
     files/rename.cpp
+    files/trash.cpp
     library/library_index.cpp
     library/library_policy.cpp
     library/m3u8.cpp
@@ -28,6 +29,7 @@ add_library(iput-core STATIC
     media/probe.cpp
     media/probe_cache.cpp
     media/process_runner.cpp
+    media/tag_preservation.cpp
     media/tag_writer.cpp
     planner/planner.cpp
     staging/media_kind.cpp

@@ -1369,6 +1369,42 @@ QDBusObjectPath FakeService::RescanLibrary() {
     return scanLibrary({});
 }
 
+QDBusObjectPath FakeService::RemoveLibraryItems(const QStringList &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QDBusObjectPath FakeService::RestoreLibraryItems(const QStringList &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QDBusObjectPath FakeService::TrashLibraryItems(const QStringList &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QDBusObjectPath FakeService::UndoLibraryTrash(const QString &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QDBusObjectPath FakeService::EditLibraryItem(const QString &, const QVariantMap &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QDBusObjectPath FakeService::FixLibraryMetadata(const QString &, const QStringList &,
+                                                const QVariantMap &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QVariantMap FakeService::GetLibraryFixCounts(const QVariantMap &context) {
+    libraryFixCountQueries.append(context);
+    return {{u"view"_s, 0u}, {u"all"_s, 0u}};
+}
+
 QDBusObjectPath FakeService::scanLibrary(const QString &pendingFolder) {
     auto *job = startJob(u"scan"_s, noObject());
     if (!job) {

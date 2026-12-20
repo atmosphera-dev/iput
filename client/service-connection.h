@@ -45,6 +45,14 @@ public:
     quint64 listLibrary(const QString &view, const QVariantMap &query = {});
     quint64 browse(const BrowseTarget &target, const QString &view, const BrowseQuery &query = {});
     quint64 rescanLibrary();
+    quint64 removeLibraryItems(const QStringList &ids);
+    quint64 restoreLibraryItems(const QStringList &paths);
+    quint64 trashLibraryItems(const QStringList &ids);
+    quint64 undoLibraryTrash(const QString &token);
+    quint64 editLibraryItem(const QString &id, const QVariantMap &fields);
+    quint64 fixLibraryMetadata(const QString &scope, const QStringList &ids,
+                               const QVariantMap &context = {});
+    quint64 getLibraryFixCounts(const QVariantMap &context);
 
     quint64 listStaging(const QString &device, const QString &view, const QVariantMap &query = {});
     quint64 stage(const QString &device, const QStringList &libraryItemIds);

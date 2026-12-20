@@ -18,6 +18,9 @@ enum class MediaFailure {
     EncodeFailed,
     ArtworkFailed,
     TagWriteFailed,
+    MetadataNotPreservable,
+    TrashUnavailable,
+    RestoreConflict,
     VerifyFailed,
     OutputInvalid,
     Io
@@ -25,7 +28,8 @@ enum class MediaFailure {
 
 struct MediaError {
     MediaFailure kind;
-    QString diagnostic; // For logging only, not a user reason.
+    QString diagnostic;   // For logging only, not a user reason.
+    QString recoveryPath; // A file retained when rollback could not safely finish.
 };
 
 enum class MediaOperation {

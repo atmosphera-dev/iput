@@ -39,6 +39,13 @@ void printUsage(FILE *stream) {
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
         << "       iput library remove <folder>\n"
         << "       iput library list\n"
+        << "       iput library edit <kind:id> [--title ...] [--artist ...] [--album ...]\n"
+        << "           [--album-artist ...] [--track N] [--disc N] [--cover <path>]\n"
+        << "       iput library fix-metadata <kind:id>... | --all\n"
+        << "       iput library fix-metadata --view <view> [--type <type>] [--folder <id>]\n"
+        << "           [--in <id> | --group <kind:id>]\n"
+        << "       iput library remove <kind:id>... | restore <path>...\n"
+        << "       iput library trash <kind:id>... | undo <undo-token>\n"
         << "       iput browse library <view> [--type music|music-videos] [--folder <id>] "
            "[--in <id> | --group <kind:id>] "
            "[--paths]\n"
@@ -587,6 +594,40 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::RemoveLibrary:
         id = service.removeLibraryFolder(QDir::current().absoluteFilePath(args.values.first()));
         break;
+    case Command::EditLibraryItem: {
+        auto fields = args.fields;
+        if (fields.contains(u"coverPath"_s)) {
+            fields.insert(u"coverPath"_s, QDir::current().absoluteFilePath(
+                                              fields.value(u"coverPath"_s).toString()));
+        }
+        return jobExitCode(followJob(
+            service, [&] { return service.editLibraryItem(args.values.first(), fields); }));
+    }
+    case Command::FixLibraryMetadata: {
+        QVariantMap context;
+        if (args.cleanupScope == u"view"_s) {
+            context = browseArguments({BrowseTarget::Surface::Library, {}}, args.browse.query);
+            context.insert(u"view"_s, args.browse.view);
+        }
+        return jobExitCode(followJob(service, [&] {
+            return service.fixLibraryMetadata(args.cleanupScope, args.values, context);
+        }));
+    }
+    case Command::RemoveLibraryItems:
+        return jobExitCode(
+            followJob(service, [&] { return service.removeLibraryItems(args.values); }));
+    case Command::RestoreLibraryItems: {
+        QStringList paths;
+        for (const auto &value : args.values)
+            paths.append(QDir::current().absoluteFilePath(value));
+        return jobExitCode(followJob(service, [&] { return service.restoreLibraryItems(paths); }));
+    }
+    case Command::TrashLibraryItems:
+        return jobExitCode(
+            followJob(service, [&] { return service.trashLibraryItems(args.values); }, true));
+    case Command::UndoLibraryTrash:
+        return jobExitCode(
+            followJob(service, [&] { return service.undoLibraryTrash(args.values.first()); }));
     case Command::ListLibrary:
         return printBrowse(service, {}, browseRequest(u"folders"_s));
     case Command::Browse:

@@ -25,7 +25,27 @@ BrowserModel::BrowserModel(QObject *parent)
         endResetModel();
         syncPreviewContext(true);
     });
+    connect(&m_session.connection(), &ServiceConnection::intentFinished, this,
+            [this](quint64 id, const QVariant &reply, const QString &error, const QString &) {
+                if (!m_countsRequest || id != m_countsRequest)
+                    return;
+                m_countsRequest = 0;
+                const auto counts = error.isEmpty() ? reply.toMap() : QVariantMap{};
+                const auto view = counts.value(u"view"_s).toUInt();
+                const auto all = counts.value(u"all"_s).toUInt();
+                if (view != m_fixView || all != m_fixAll) {
+                    m_fixView = view;
+                    m_fixAll = all;
+                    emit libraryFixCountsChanged();
+                }
+            });
+    connect(&m_session.connection(), &ServiceConnection::operationFinished, this,
+            [this](quint64 id, const OperationOutcome &outcome, const QString &) {
+                if (m_libraryUndo.complete(id, outcome))
+                    emit undoMessageChanged();
+            });
     connect(&m_browser, &Browser::changed, this, [this] {
+        refreshLibraryFixCounts();
         syncPreviewContext();
         m_edit.revalidate();
         m_save.revalidate();
@@ -154,6 +174,8 @@ QString BrowserModel::readError() const {
 }
 
 QString BrowserModel::undoMessage() const {
+    if (library())
+        return m_libraryUndo.token().isEmpty() ? QString{} : u"Moved to Trash"_s;
     return m_device && !m_undo.token(library(), m_device->undoToken()).isEmpty()
                ? m_device->undoText()
                : QString();
@@ -428,6 +450,24 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         m_save.begin(index, id);
         return;
     }
+    if (library() && action != Add) {
+        const auto intent = rowIntent(RowAction(action), *row, describe(*row));
+        if (!intent)
+            return;
+        auto &connection = m_session.connection();
+        if (action == Remove)
+            m_session.watchIntent(connection.removeLibraryItems(intent->ids),
+                                  u"Remove from library"_s);
+        else if (action == CleanUp)
+            m_session.watchIntent(connection.fixLibraryMetadata(intent->scope, intent->ids),
+                                  u"Fix Metadata"_s);
+        else if (action == Trash) {
+            const auto request = connection.trashLibraryItems(intent->ids);
+            m_libraryUndo.trashStarted(request);
+            m_session.watchIntent(request, u"Move to Trash"_s);
+        }
+        return;
+    }
     if (!m_device)
         return;
     const auto intent = rowIntent(RowAction(action), *row, describe(*row));
@@ -452,6 +492,14 @@ void BrowserModel::act(Action action, int index, const QString &id) {
 }
 
 void BrowserModel::undo() {
+    if (library()) {
+        if (!m_libraryUndo.token().isEmpty()) {
+            const auto request = m_session.connection().undoLibraryTrash(m_libraryUndo.token());
+            m_libraryUndo.undoStarted(request);
+            m_session.watchIntent(request, u"Undo Trash"_s);
+        }
+        return;
+    }
     if (!m_device)
         return;
     if (auto intent = m_undo.intent(library(), ready(), m_device->undoToken()))
@@ -459,6 +507,11 @@ void BrowserModel::undo() {
 }
 
 void BrowserModel::dismissUndo() {
+    if (library()) {
+        m_libraryUndo.dismiss();
+        emit undoMessageChanged();
+        return;
+    }
     if (m_device) {
         m_undo.dismiss(library(), m_device->undoToken());
         emit undoMessageChanged();
@@ -466,6 +519,12 @@ void BrowserModel::dismissUndo() {
 }
 
 void BrowserModel::cleanUpAll() {
+    if (library()) {
+        if (m_fixAll)
+            m_session.watchIntent(m_session.connection().fixLibraryMetadata(u"all"_s, {}),
+                                  u"Fix All Metadata"_s);
+        return;
+    }
     if (!m_device)
         return;
     if (auto intent = cleanupIntent(m_device->canCleanUp(), m_device->fixAllLabel()))
@@ -473,10 +532,33 @@ void BrowserModel::cleanUpAll() {
 }
 
 void BrowserModel::cleanUpCategory() {
+    if (library()) {
+        if (m_fixView)
+            m_session.watchIntent(m_session.connection().fixLibraryMetadata(
+                                      u"view"_s, {}, m_browser.libraryFixContext()),
+                                  u"Fix Metadata"_s);
+        return;
+    }
     if (!m_device)
         return;
     if (auto intent = cleanupIntent(m_device->canCleanUp(), categoryCleanUpLabel(), view()))
         m_device->cleanUp(intent->scope, intent->ids, intent->label);
+}
+
+void BrowserModel::refreshLibraryFixCounts() {
+    const auto context = m_browser.libraryFixContext();
+    m_countsRequest =
+        ready() && !context.isEmpty() ? m_session.connection().getLibraryFixCounts(context) : 0;
+    if (!m_countsRequest && (m_fixView || m_fixAll)) {
+        m_fixView = m_fixAll = 0;
+        emit libraryFixCountsChanged();
+    }
+}
+
+void BrowserModel::submitLibraryEdit(const QString &id, const QVariantMap &fields,
+                                     const QString &label) {
+    if (library() && ready())
+        m_session.watchIntent(m_session.connection().editLibraryItem(id, fields), label);
 }
 
 bool BrowserModel::isFolderSource() const {

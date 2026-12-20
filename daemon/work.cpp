@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "work.h"
+#include "files/media_generation.h"
+#include "files/trash.h"
 #include "presentation.h"
 #include "sync.h"
 #include "backup/backup.h"
@@ -143,6 +145,8 @@ Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVari
                         {u"state"_s, list.available ? u"none"_s : u"offline"_s}};
         if (library) {
             row.insert(u"available"_s, list.available);
+            row.insert(u"canRemove"_s, true);
+            row.insert(u"memberIds"_s, QStringList{list.path});
             if (list.available)
                 row.insert(u"stageMembers"_s, stageMembers);
             row.insert(u"folder"_s, list.folder);
@@ -242,6 +246,27 @@ Result rememberLibraryLink(Settings &settings, const QString &root, const QStrin
     return settings.save(state);
 }
 
+Result migrateEditedLibraryLinks(Settings &settings, const LibraryIndex &index) {
+    auto links = settings.value.value(u"LibraryLinks"_s).toObject();
+    if (links.isEmpty())
+        return {};
+    const auto remaps = index.editedIds();
+    bool changed = false;
+    for (auto it = remaps.cbegin(); it != remaps.cend(); ++it) {
+        const auto old = links.take(it.key());
+        if (old.isUndefined())
+            continue;
+        if (!links.contains(it.value()))
+            links.insert(it.value(), old);
+        changed = true;
+    }
+    if (!changed)
+        return {};
+    auto state = settings.value;
+    state.insert(u"LibraryLinks"_s, links);
+    return settings.save(state);
+}
+
 QMap<QString, QByteArray> rewriteFingerprints(const Settings &settings, const QDir &root,
                                               const QString &relative) {
     QMap<QString, QByteArray> hashes;
@@ -306,6 +331,23 @@ QStringList verifiedLinks(const QStringList &ids, const QJsonObject &links,
     return result;
 }
 
+std::optional<QString> eligibleSaveOrigin(const LibrarySnapshot &snapshot,
+                                          const QStringList &links) {
+    std::optional<QString> result;
+    for (const auto &item : snapshot.items) {
+        if (!item.available || !links.contains(item.id))
+            continue;
+        const OpenMediaGeneration original(item.path);
+        if (item.contentHash.isEmpty() ||
+            sha256File(original.descriptorPath()) != item.contentHash || !original.unchanged())
+            continue;
+        if (result && *result != item.id)
+            return std::nullopt;
+        result = item.id;
+    }
+    return result;
+}
+
 QJsonArray strings(const QSet<QString> &values) {
     QJsonArray array;
     auto list = values.values();
@@ -354,18 +396,445 @@ QVariantMap trackRow(const QString &id, const TrackTags &tags, quint64 bytes, qu
             {u"artwork"_s, artwork}};
 }
 
+namespace {
+
+TagPatch libraryCleanupPatch(const LibraryItem &item, const ArtistAliases &aliases) {
+    const auto proposal = cleanTrackTags({item.tags, QFileInfo(item.path).fileName(), aliases, {}},
+                                         CleanupSurface::Library);
+    const auto &tags = proposal.tags;
+    TagPatch patch;
+    if (tags.title != item.tags.title)
+        patch.title = tags.title;
+    if (tags.album != item.tags.album)
+        patch.album = tags.album;
+    if (tags.genre != item.tags.genre)
+        patch.genre = tags.genre;
+    if (tags.artists != item.tags.artists)
+        patch.artists = tags.artists;
+    if (tags.albumArtists != item.tags.albumArtists)
+        patch.albumArtists = tags.albumArtists;
+    if (tags.trackNumber != item.tags.trackNumber)
+        patch.trackNumber = tags.trackNumber;
+    return patch;
+}
+
+bool hasTagPatch(const TagPatch &patch) {
+    return patch.title || patch.album || patch.genre || patch.artists || patch.albumArtists ||
+           patch.trackNumber || patch.discNumber || patch.artwork.mode != ArtworkIntent::Preserve;
+}
+
+bool libraryCanPatch(const LibraryItem &item) {
+    return item.available && patchableTagContainer(item.path) != Container::Unknown &&
+           QFileInfo(item.path).isWritable();
+}
+
+void setLibraryTagCapabilities(QVariantMap &row, const LibraryItem &item,
+                               const ArtistAliases &aliases) {
+    const auto editable = libraryCanPatch(item);
+    row.insert(u"canEdit"_s, editable);
+    row.insert(u"canFix"_s, editable);
+    row.insert(u"needsFix"_s, editable && hasTagPatch(libraryCleanupPatch(item, aliases)));
+    row.insert(u"artists"_s, item.tags.artists);
+    row.insert(u"albumArtists"_s, item.tags.albumArtists);
+}
+
+std::optional<TagPatch> parseLibraryTagPatch(const QVariantMap &fields) {
+    TagPatch patch;
+    for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+        const auto &key = it.key();
+        const auto type = it.value().metaType().id();
+        if (type == QMetaType::QString && (key == u"title"_s || key == u"album"_s)) {
+            const auto value = it.value().toString();
+            if (value.contains(u'\0'))
+                return std::nullopt;
+            (key == u"title"_s ? patch.title : patch.album) = value;
+        } else if (type == QMetaType::QStringList &&
+                   (key == u"artist"_s || key == u"albumArtist"_s)) {
+            const auto values = it.value().toStringList();
+            if (std::any_of(values.cbegin(), values.cend(),
+                            [](const auto &v) { return v.isEmpty() || v.contains(u'\0'); }))
+                return std::nullopt;
+            (key == u"artist"_s ? patch.artists : patch.albumArtists) = values;
+        } else if (type == QMetaType::UInt && (key == u"trackNumber"_s || key == u"discNumber"_s)) {
+            const auto value = it.value().toUInt();
+            if (value > 32767)
+                return std::nullopt;
+            (key == u"trackNumber"_s ? patch.trackNumber : patch.discNumber) = int(value);
+        } else if (type == QMetaType::QString && key == u"coverPath"_s) {
+            const auto path = it.value().toString();
+            if (!absolutePath(path))
+                return std::nullopt;
+            QFile file(path);
+            if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly))
+                return std::nullopt;
+            const auto bytes = file.read(16 * 1024 * 1024 + 1);
+            if (coverFormat(bytes) == CoverFormat::Unknown)
+                return std::nullopt;
+            patch.artwork = {ArtworkIntent::Replace, bytes};
+        } else {
+            return std::nullopt;
+        }
+    }
+    return hasTagPatch(patch) ? std::optional(patch) : std::nullopt;
+}
+
+} // namespace
+
 QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork,
                             const MediaProcess &process) {
     auto tags = item.tags;
     tags.kind = item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
     auto row = trackRow(item.id, tags, quint64(item.sizeBytes), quint64(item.durationMs), artwork);
     row.insert(u"available"_s, item.available);
+    row.insert(u"canRemove"_s, true);
+    row.insert(u"canTrash"_s, item.available);
     setLibrarySource(row, item.sourceStatus, item.unverified);
     row.insert(u"folder"_s, item.folder);
     row.insert(u"path"_s, item.path);
     if (item.available && item.kind != LibraryKind::Movie)
         setPreviewMedia(row, item.path, {}, process);
     return row;
+}
+
+WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &settings,
+                                    const LibraryReaders &readers, const QStringList &staging,
+                                    const LibraryMetadataRequest &request,
+                                    const std::atomic_bool &cancel, const Report &report) {
+    WorkResult out;
+    const bool edit = !request.editId.isEmpty();
+    const auto patch = edit ? parseLibraryTagPatch(request.fields) : std::nullopt;
+    if (edit && !patch) {
+        out.result = {u"InvalidArgument"_s, u"Invalid library edit fields or artwork"_s};
+        return out;
+    }
+    const LibraryIndex index(paths.library(), readers, deviceMedia(cancel, u"Library metadata"_s),
+                             false, staging, configuredLibraryFolders(settings));
+    QString error;
+    const auto snapshot = index.snapshot(&error);
+    if (!snapshot) {
+        qWarning().noquote() << "Library metadata:" << error;
+        out.result = failed(userReason(MediaFailure::Io, MediaOperation::Inspect));
+        return out;
+    }
+    const auto aliases = artistAliases(settings);
+    QStringList ids{request.editId};
+    if (!edit) {
+        Rows tracks;
+        QMap<QString, QVariantMap> byPath;
+        for (const auto &item : snapshot->items) {
+            if (item.kind == LibraryKind::Movie)
+                continue;
+            auto tags = item.tags;
+            tags.kind =
+                item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
+            auto row = trackRow(item.id, tags, item.sizeBytes, item.durationMs);
+            row.insert(u"folder"_s, item.folder);
+            row.insert(u"available"_s, item.available);
+            setLibraryTagCapabilities(row, item, aliases);
+            tracks.append(row);
+            byPath.insert(item.path, row);
+        }
+        const auto selected = libraryFixSelection(
+            tracks, playlistRows(snapshot->playlists, byPath, QDir(), true),
+            libraryFolderRows(*snapshot), request.scope, request.ids, request.context);
+        if (!selected) {
+            out.result = {u"InvalidArgument"_s, u"Invalid library metadata scope"_s};
+            return out;
+        }
+        ids = *selected;
+    }
+    ItemOutcomes failures;
+    bool refresh = false;
+    uint done = 0, successful = 0;
+    QString resultCode = u"LibraryFileSkipped"_s;
+    for (const auto &id : ids) {
+        if (cancel.load())
+            break;
+        const auto item = std::find_if(snapshot->items.cbegin(), snapshot->items.cend(),
+                                       [&](const auto &row) { return row.id == id; });
+        if (item == snapshot->items.cend()) {
+            failures.skip(id, {}, {}, u"Library item not found"_s);
+            resultCode = u"NotFound"_s;
+            continue;
+        }
+        auto failure = !item->available
+                           ? std::optional(MediaError{MediaFailure::Unreadable, {}})
+                           : patchMediaTags(item->path, item->contentHash,
+                                            edit ? *patch : libraryCleanupPatch(*item, aliases),
+                                            [&] { return !cancel.load(); });
+        if (!failure) {
+            refresh = true;
+            error.clear();
+            if (!index.reindexEditedFile(*item, &error))
+                failure = MediaError{MediaFailure::Io, error};
+        }
+        if (failure) {
+            if (!failure->diagnostic.isEmpty())
+                qWarning().noquote() << "Library metadata:" << failure->diagnostic;
+            if (failure->kind == MediaFailure::MetadataNotPreservable)
+                resultCode = u"MetadataNotPreservable"_s;
+            failures.skip(id, failure->recoveryPath.isEmpty() ? item->path : failure->recoveryPath,
+                          item->tags.title, userReason(failure->kind, MediaOperation::Inspect), {},
+                          mediaFailureKey(failure->kind));
+        } else {
+            ++successful;
+        }
+        report({item->tags.title, ++done, uint(ids.size())});
+    }
+    if (refresh) {
+        const std::atomic_bool finish{false};
+        out = refreshLibrary(paths, settings, false, finish, {}, {}, readers, staging);
+        out.pendingLibraryScans.clear();
+        out.libraryLinksChanged = successful != 0;
+    }
+    if (out.result.ok())
+        out.result = cancel.load() ? cancelled()
+                                   : outcomeResult(failures, resultCode, successful,
+                                                   OutcomeDetailDestination::Message);
+    return out;
+}
+
+namespace {
+
+struct LibraryTrashEntry {
+    QString path, canonical, folder, trash;
+    QByteArray hash;
+};
+
+QJsonObject trashEntryJson(const LibraryTrashEntry &entry) {
+    return {{u"path"_s, entry.path},
+            {u"canonical"_s, entry.canonical},
+            {u"folder"_s, entry.folder},
+            {u"trash"_s, entry.trash},
+            {u"hash"_s, QString::fromLatin1(entry.hash.toHex())}};
+}
+
+LibraryTrashEntry readTrashEntry(const QJsonObject &entry) {
+    return {entry.value(u"path"_s).toString(), entry.value(u"canonical"_s).toString(),
+            entry.value(u"folder"_s).toString(), entry.value(u"trash"_s).toString(),
+            QByteArray::fromHex(entry.value(u"hash"_s).toString().toLatin1())};
+}
+
+Result saveTrashBatch(Settings &journal, const QString &token, const QJsonArray &entries) {
+    auto next = journal.value;
+    if (entries.isEmpty())
+        next.remove(token);
+    else
+        next.insert(token, entries);
+    return journal.saveDurable(next);
+}
+
+std::optional<MediaError> trashLibraryItem(const LibraryItem &item, const LibraryIndex &index,
+                                           Settings &journal, const QString &token,
+                                           QJsonArray &batch) {
+    if (!item.available || item.unverified || QFileInfo(item.path).isSymLink())
+        return MediaError{MediaFailure::Unreadable, {}};
+    const auto canonical = libraryCanonicalPath(item.path);
+    LibraryTrashEntry entry{item.path, canonical, item.folder, {}, {}};
+    if (const auto failure =
+            trashVerifiedFile(item.path, item.contentHash, entry.trash, entry.hash))
+        return failure;
+    auto candidate = batch;
+    candidate.append(trashEntryJson(entry));
+    if (const auto saved = saveTrashBatch(journal, token, candidate); !saved.ok()) {
+        if (const auto rollback = restoreVerifiedTrashFile(entry.trash, entry.path, entry.hash)) {
+            qWarning().noquote() << "Library Trash rollback:" << rollback->diagnostic;
+            return MediaError{MediaFailure::Io, saved.message,
+                              rollback->recoveryPath.isEmpty() ? entry.trash
+                                                               : rollback->recoveryPath};
+        }
+        return MediaError{MediaFailure::Io, saved.message};
+    }
+    batch = std::move(candidate);
+    QString error;
+    if (!index.excludeItem(item, &error))
+        return MediaError{MediaFailure::Io, error};
+    return std::nullopt;
+}
+
+QString libraryFileFailureCode(const ItemOutcomes &failures) {
+    if (failures.skipped.isEmpty())
+        return {};
+    const auto reason = failures.skipped.first().reasonKind;
+    const bool same = std::all_of(failures.skipped.cbegin(), failures.skipped.cend(),
+                                  [&](const auto &row) { return row.reasonKind == reason; });
+    if (same && reason == mediaFailureKey(MediaFailure::TrashUnavailable))
+        return u"TrashUnavailable"_s;
+    if (same && reason == mediaFailureKey(MediaFailure::RestoreConflict))
+        return u"RestoreConflict"_s;
+    return u"LibraryFileSkipped"_s;
+}
+
+std::optional<MediaError> restoreLibraryTrashEntry(const LibraryTrashEntry &entry,
+                                                   const LibraryIndex &index,
+                                                   const LibrarySnapshot &snapshot) {
+    const auto root = std::find_if(snapshot.folders.cbegin(), snapshot.folders.cend(),
+                                   [&](const auto &folder) { return folder.path == entry.folder; });
+    if (root == snapshot.folders.cend() || !root->available || !absolutePath(entry.path) ||
+        !absolutePath(entry.trash) || libraryCanonicalPath(entry.path) != entry.canonical ||
+        !LibraryPolicy().admits(entry.path, entry.folder, root->kind) || entry.hash.isEmpty())
+        return MediaError{MediaFailure::Io, {}};
+    const auto source = QFileInfo(entry.trash);
+    // A durable token may outlive a successful rename if the daemon died before
+    // indexing or consuming it. Never overwrite; accept only the same bytes.
+    if (source.exists()) {
+        if (const auto failed = restoreVerifiedTrashFile(entry.trash, entry.path, entry.hash))
+            return failed;
+    } else if (QFileInfo(entry.path).isSymLink() || sha256File(entry.path) != entry.hash) {
+        return MediaError{MediaFailure::Unreadable, {}};
+    }
+    QString error;
+    if (!index.restoreItem(entry.path, &error) &&
+        !index.indexFile(entry.folder, entry.path, &error))
+        return MediaError{MediaFailure::Io, error};
+    return std::nullopt;
+}
+
+WorkResult undoLibraryTrash(const Paths &paths, const QJsonObject &settings,
+                            const LibraryReaders &readers, const QStringList &staging,
+                            const LibraryIndex &index, const LibrarySnapshot &snapshot,
+                            Settings &journal, const QString &token, const std::atomic_bool &cancel,
+                            const Report &report) {
+    WorkResult out;
+    const auto entries = journal.value.value(token).toArray();
+    if (entries.isEmpty()) {
+        out.result = {u"NotFound"_s, u"Undo token is unknown or already used"_s};
+        return out;
+    }
+    ItemOutcomes failures;
+    QJsonArray remaining;
+    uint finished = 0, done = 0;
+    for (const auto &value : entries) {
+        if (cancel.load()) {
+            remaining.append(value);
+            continue;
+        }
+        const auto entry = readTrashEntry(value.toObject());
+        if (const auto error = restoreLibraryTrashEntry(entry, index, snapshot)) {
+            if (!error->diagnostic.isEmpty())
+                qWarning().noquote() << "Library Undo:" << error->diagnostic;
+            failures.skip({}, error->recoveryPath.isEmpty() ? entry.path : error->recoveryPath, {},
+                          userReason(error->kind, MediaOperation::Inspect), {},
+                          mediaFailureKey(error->kind));
+            remaining.append(value);
+        } else {
+            ++finished;
+        }
+        report({entry.path, ++done, uint(entries.size())});
+    }
+    if (finished) {
+        const std::atomic_bool finish{false};
+        out = refreshLibrary(paths, settings, false, finish, {}, {}, readers, staging);
+        if (const auto saved = saveTrashBatch(journal, token, remaining); !saved.ok()) {
+            qWarning().noquote() << "Library Undo:" << saved.message;
+            out.result = failed(userReason(MediaFailure::Io, MediaOperation::Inspect));
+        }
+    }
+    if (out.result.ok())
+        out.result = cancel.load() ? cancelled()
+                                   : outcomeResult(failures, libraryFileFailureCode(failures),
+                                                   finished, OutcomeDetailDestination::Message);
+    return out;
+}
+
+} // namespace
+
+WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
+                                const LibraryReaders &readers, const QStringList &staging,
+                                LibraryFileAction action, QStringList items,
+                                const std::atomic_bool &cancel, const Report &report,
+                                Settings::Flush journalFlush) {
+    WorkResult out;
+    const auto process = deviceMedia(cancel, u"Library file action"_s);
+    const LibraryIndex index(paths.library(), readers, process, false, staging,
+                             configuredLibraryFolders(settings));
+    QString detail;
+    const auto snapshot = index.snapshot(&detail);
+    if (!snapshot) {
+        qWarning().noquote() << "Library file action:" << detail;
+        out.result = failed(userReason(MediaFailure::Io, MediaOperation::Scan));
+        return out;
+    }
+    Settings journal(QDir(paths.data).filePath(u"library-trash.json"_s), SettingsFile::DeviceState,
+                     std::move(journalFlush));
+    const bool trash = action == LibraryFileAction::Trash;
+    if (trash || action == LibraryFileAction::UndoTrash) {
+        if (const auto loaded = journal.load(); !loaded.ok()) {
+            qWarning().noquote() << "Library Trash:" << loaded.message;
+            out.result = failed(userReason(MediaFailure::Io, MediaOperation::Inspect));
+            return out;
+        }
+    }
+    if (action == LibraryFileAction::UndoTrash)
+        return undoLibraryTrash(paths, settings, readers, staging, index, *snapshot, journal,
+                                items.first(), cancel, report);
+    const auto token = trash ? QUuid::createUuid().toString(QUuid::WithoutBraces) : QString{};
+    QJsonArray batch;
+    items.removeDuplicates();
+    ItemOutcomes failures;
+    uint done = 0, successful = 0;
+    for (const auto &value : items) {
+        if (cancel.load())
+            break;
+        const LibraryItem *item = nullptr;
+        bool changed = false;
+        auto failure = MediaFailure::Unreadable;
+        QString recoveryPath;
+        detail.clear();
+        if (action == LibraryFileAction::Restore) {
+            changed = index.restoreItem(value, &detail).has_value();
+        } else {
+            const auto found = std::find_if(snapshot->items.cbegin(), snapshot->items.cend(),
+                                            [&](const auto &entry) { return entry.id == value; });
+            if (found != snapshot->items.cend()) {
+                item = &*found;
+                if (trash) {
+                    if (const auto error = trashLibraryItem(*item, index, journal, token, batch)) {
+                        failure = error->kind;
+                        detail = error->diagnostic;
+                        recoveryPath = error->recoveryPath;
+                    } else {
+                        changed = true;
+                    }
+                } else {
+                    changed = index.excludeItem(*item, &detail);
+                }
+            } else if (!trash) {
+                const auto playlist =
+                    std::find_if(snapshot->playlists.cbegin(), snapshot->playlists.cend(),
+                                 [&](const auto &entry) { return entry.path == value; });
+                if (playlist != snapshot->playlists.cend())
+                    changed = index.excludePlaylist(*playlist, &detail);
+            }
+        }
+        if (changed) {
+            ++successful;
+        } else {
+            if (!detail.isEmpty())
+                qWarning().noquote() << "Library file action:" << detail;
+            if (!trash && !detail.isEmpty())
+                failure = MediaFailure::Io;
+            failures.skip(value,
+                          !recoveryPath.isEmpty() ? recoveryPath
+                          : item                  ? item->path
+                                                  : QString{},
+                          item ? item->tags.title : value,
+                          userReason(failure, MediaOperation::Scan), {}, mediaFailureKey(failure));
+        }
+        report({item ? item->tags.title : value, ++done, uint(items.size())});
+    }
+    if (successful || !batch.isEmpty()) {
+        const std::atomic_bool finish{false};
+        out = refreshLibrary(paths, settings, false, finish, {}, {}, readers, staging);
+        out.pendingLibraryScans.clear();
+    }
+    if (!batch.isEmpty())
+        out.undo = token;
+    if (out.result.ok())
+        out.result = cancel.load() ? cancelled()
+                                   : outcomeResult(failures, libraryFileFailureCode(failures),
+                                                   successful, OutcomeDetailDestination::Message);
+    return out;
 }
 
 void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount,
@@ -895,7 +1364,8 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                     ? trackThumbnail(paths, item.path, kind,
                                      readTags(item.path).value_or(ReadTagsResult{}).cover, process)
                     : QString();
-            const auto row = libraryTrackRow(item, artwork, process);
+            auto row = libraryTrackRow(item, artwork, process);
+            setLibraryTagCapabilities(row, item, artistAliases(settings));
             out.tracks.append(row);
             byPath.insert(item.path, row);
         }
@@ -1542,6 +2012,7 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         }
         row.insert(u"libraryIds"_s,
                    verifiedLinks(libraryIds.value(it.key()), links, it->fingerprint));
+        row.insert(u"canSave"_s, eligible && row.value(u"state"_s) != u"will-be-removed"_s);
         row.insert(u"stageEligible"_s, eligible);
         row.insert(u"synced"_s,
                    protectedTrack ||
@@ -1871,6 +2342,14 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             m_undo.erase(batch);
     } else if (operation == Operation::Save) {
         uint done = 0;
+        const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
+        const auto links = m_state.value.value(u"LibraryLinks"_s).toObject();
+        const auto byPath = reverseStagingLinks(m_state.value);
+        const LibraryIndex provenance(
+            m_paths.library(), {}, {}, true, request.libraryStagingRoots.value_or(QStringList{}),
+            request.libraryStagingRoots
+                ? std::optional(configuredLibraryFolders(request.appSettings))
+                : std::nullopt);
         StagingNameAllocator names(QDir::cleanPath(request.argument));
         for (const auto &id : request.ids) {
             if (cancel.load()) {
@@ -1878,6 +2357,31 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 break;
             }
             report({id, done, uint(request.ids.size())});
+            const auto path = staging.filePath(id);
+            const auto originIds = byPath.value(id);
+            if (!originIds.isEmpty() && mediaKindForStagingPath(id) &&
+                m_staging->containsItem(id)) {
+                const auto source = OpenMediaGeneration(path);
+                const auto fingerprint = sha256File(source.descriptorPath());
+                const auto verified = verifiedLinks(originIds, links, fingerprint);
+                if (!verified.isEmpty()) {
+                    const auto snapshot = provenance.snapshot();
+                    const auto origin =
+                        snapshot ? eligibleSaveOrigin(*snapshot, verified) : std::nullopt;
+                    if (!origin || !source.unchanged()) {
+                        out.saveSkips.skip(
+                            id, path, QFileInfo(id).completeBaseName(),
+                            u"No unambiguous available library original was found"_s);
+                    } else {
+                        result = rememberLibraryLink(m_state, staging.path(), *origin, id, true);
+                        if (!result.ok())
+                            break;
+                        ++out.processedCount;
+                    }
+                    report({id, ++done, uint(request.ids.size())});
+                    continue;
+                }
+            }
             const auto saved = m_staging->publishToLibrary(
                 id, request.argument, index, &error, &names, deviceMedia(cancel, u"Save"_s, id));
             if (cancel.load() && !saved) {
@@ -1885,9 +2389,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 break;
             }
             if (!saved) {
-                out.saveSkips.skip(
-                    id, QDir(m_state.value.value(u"StagingPath"_s).toString()).filePath(id),
-                    QFileInfo(id).completeBaseName(), error);
+                out.saveSkips.skip(id, path, QFileInfo(id).completeBaseName(), error);
                 report({id, ++done, uint(request.ids.size())});
                 continue;
             }
@@ -1907,8 +2409,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 continue;
             }
             out.libraryChanged = true;
-            result = rememberLibraryLink(m_state, m_state.value.value(u"StagingPath"_s).toString(),
-                                         item->id, id, true);
+            result = rememberLibraryLink(m_state, staging.path(), item->id, id, true);
             if (!result.ok())
                 break;
             ++out.processedCount;
@@ -2685,6 +3186,12 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         m_verifiedInitial.clear();
         out.properties.insert(u"HasInitialBackup"_s, false);
         out.result = result;
+        return out;
+    }
+    if (const auto migration =
+            migrateEditedLibraryLinks(m_state, LibraryIndex(m_paths.library(), {}, {}, true));
+        !migration.ok()) {
+        out.result = migration;
         return out;
     }
     const auto recoveryCheckFailed = [&] {

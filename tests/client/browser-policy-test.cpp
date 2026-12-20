@@ -43,6 +43,38 @@ Item item(const QString &id, const QString &kind = u"song"_s, bool available = t
 class BrowserPolicyTest final : public QObject {
     Q_OBJECT
 private slots:
+    void libraryUndoKeepsTheRightToken() {
+        LibraryUndoRequests requests;
+        requests.trashStarted(10);
+        requests.trashStarted(20);
+        QVERIFY(requests.complete(10, {.state = u"done"_s, .undoToken = u"A"_s}));
+        QVERIFY(!requests.complete(20, {.state = u"failed"_s}));
+        QCOMPARE(requests.token(), u"A"_s);
+        requests.undoStarted(30);
+        QVERIFY(!requests.complete(30, {.state = u"failed"_s}));
+        QCOMPARE(requests.token(), u"A"_s);
+        requests.undoStarted(40);
+        requests.trashStarted(50);
+        QVERIFY(requests.complete(50, {.state = u"done"_s, .undoToken = u"B"_s}));
+        QVERIFY(!requests.complete(40, {.state = u"done"_s}));
+        QCOMPARE(requests.token(), u"B"_s);
+        requests.undoStarted(60);
+        QVERIFY(requests.complete(60, {.state = u"done"_s}));
+        QVERIFY(requests.token().isEmpty());
+    }
+
+    void removeLibraryGroupsUsesMemberIds() {
+        for (const auto &kind : {u"album"_s, u"artist"_s, u"playlist"_s}) {
+            const QStringList members = kind == u"playlist"_s ? QStringList{u"/list.m3u8"_s}
+                                                              : QStringList{u"one"_s, u"two"_s};
+            const Item group{
+                .id = u"test"_s, .kind = kind, .canRemove = true, .memberIds = members};
+            const auto intent =
+                rowIntent(RowAction::Remove, group, describeRow(group, true, true, false, false));
+            QVERIFY(intent);
+            QCOMPARE(intent->ids, members);
+        }
+    }
     void waitsForPublishedBrowse() {
         BrowseFixture read;
         auto &browser = read.browser;

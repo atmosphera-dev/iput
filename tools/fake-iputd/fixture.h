@@ -122,6 +122,15 @@ public:
     Rows ListLibrary(const QString &view, const QVariantMap &query);
     Rows BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary);
     QDBusObjectPath RescanLibrary();
+    QDBusObjectPath RemoveLibraryItems(const QStringList &ids);
+    QDBusObjectPath RestoreLibraryItems(const QStringList &paths);
+    QDBusObjectPath TrashLibraryItems(const QStringList &ids);
+    QDBusObjectPath UndoLibraryTrash(const QString &token);
+    QDBusObjectPath EditLibraryItem(const QString &id, const QVariantMap &fields);
+    QDBusObjectPath FixLibraryMetadata(const QString &scope, const QStringList &ids,
+                                       const QVariantMap &context);
+    QVariantMap GetLibraryFixCounts(const QVariantMap &context);
+    QList<QVariantMap> libraryFixCountQueries;
 
 signals:
     void SettingsChanged(const QString &revision);

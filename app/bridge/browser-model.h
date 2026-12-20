@@ -43,6 +43,7 @@ class BrowserRow {
     IPUT_ROW_ROLE(bool, canPreview)
     IPUT_ROW_ROLE(bool, video)
     IPUT_ROW_ROLE(bool, needsInfo)
+    IPUT_ROW_ROLE(bool, needsFix)
     IPUT_ROW_ROLE(bool, showSize)
     IPUT_ROW_ROLE(double, progress)
 #undef IPUT_ROW_ROLE
@@ -81,6 +82,7 @@ class BrowserActions {
     IPUT_ACTION_ROLE(save)
     IPUT_ACTION_ROLE(remove)
     IPUT_ACTION_ROLE(cleanUp)
+    IPUT_ACTION_ROLE(trash)
 #undef IPUT_ACTION_ROLE
 
 public:
@@ -124,6 +126,8 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
     Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
     Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
+    Q_PROPERTY(uint libraryFixViewCount READ libraryFixViewCount NOTIFY libraryFixCountsChanged)
+    Q_PROPERTY(uint libraryFixAllCount READ libraryFixAllCount NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(PreviewPlayer *preview READ preview WRITE setPreview NOTIFY previewPlayerChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY
                    previewVisibilityChanged)
@@ -145,7 +149,8 @@ public:
         Edit = int(IPut::Client::RowAction::Edit),
         Save = int(IPut::Client::RowAction::Save),
         Remove = int(IPut::Client::RowAction::Remove),
-        CleanUp = int(IPut::Client::RowAction::CleanUp)
+        CleanUp = int(IPut::Client::RowAction::CleanUp),
+        Trash = int(IPut::Client::RowAction::Trash)
     };
     Q_ENUM(Action)
 
@@ -189,6 +194,9 @@ public:
     bool sortedByArtist() const { return m_browser.sortedByArtist(); }
     QString categoryCleanUpLabel() const { return m_browser.categoryCleanUpLabel(); }
     QString undoMessage() const;
+    uint libraryFixViewCount() const { return m_fixView; }
+    uint libraryFixAllCount() const { return m_fixAll; }
+    void submitLibraryEdit(const QString &id, const QVariantMap &fields, const QString &label);
     PreviewPlayer *preview() const { return m_preview; }
     void setPreview(PreviewPlayer *preview);
     bool previewVisible() const { return m_previewVisible; }
@@ -229,6 +237,7 @@ public:
 signals:
     void changed();
     void undoMessageChanged();
+    void libraryFixCountsChanged();
     void defaultDeviceChanged();
     void deviceChanged();
     void destinationsChanged();
@@ -246,6 +255,7 @@ private:
     void pickTarget(const QString &path);
     void syncDevice();
     void updateActions();
+    void refreshLibraryFixCounts();
     QString previewContextKey() const;
     void syncPreviewContext(bool rowsReplaced = false);
     QList<iput::preview::PreviewEntry> previewEntries() const;
@@ -254,6 +264,9 @@ private:
     AppSession &m_session;
     IPut::Client::Browser m_browser;
     IPut::Client::UndoBanner m_undo;
+    IPut::Client::LibraryUndoRequests m_libraryUndo;
+    quint64 m_countsRequest = 0;
+    uint m_fixView = 0, m_fixAll = 0;
     EditDraft m_edit;
     SaveDraft m_save;
     QPointer<DeviceHandle> m_defaultDevice, m_device;

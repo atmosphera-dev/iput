@@ -54,6 +54,88 @@ class LibraryIndexTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void exclusionSurvivesDanglingAlias() {
+        const QTemporaryDir dir;
+        const auto physical = dir.filePath(u"physical"_s);
+        const auto alias = dir.filePath(u"alias"_s);
+        QVERIFY(QDir().mkpath(physical));
+        QVERIFY(QFile::link(physical, alias));
+        QVERIFY(writeFile(QDir(physical).filePath(u"song.mp3"_s), "original"));
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(alias, FolderKind::Music));
+        const auto rows = index.items();
+        QVERIFY(rows && rows->size() == 1);
+        QVERIFY(index.excludeItem(rows->first()));
+        QVERIFY(QDir(dir.path()).rename(u"physical"_s, u"away"_s));
+        QVERIFY(QFileInfo(alias).isSymLink() && !QFileInfo(alias).exists());
+        QCOMPARE(libraryCanonicalPath(rows->first().path), QDir(physical).filePath(u"song.mp3"_s));
+        QVERIFY(index.items()->isEmpty());
+        QVERIFY(QDir(dir.path()).rename(u"away"_s, u"physical"_s));
+        QVERIFY(index.scanFolder(alias, FolderKind::Music));
+        QVERIFY(index.items()->isEmpty());
+    }
+
+    void editRefreshesSymlinkSpellingsAndCollapsesIds() {
+        const QTemporaryDir dir;
+        const auto physical = dir.filePath(u"physical"_s);
+        const auto alias = dir.filePath(u"alias"_s);
+        QVERIFY(QDir().mkpath(physical));
+        QVERIFY(QFile::link(physical, alias));
+        const auto song = QDir(physical).filePath(u"song.mp3"_s);
+        QVERIFY(writeFile(song, "A"));
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(physical, FolderKind::Music));
+        QVERIFY(index.scanFolder(alias, FolderKind::Music));
+        const auto a = index.items();
+        QVERIFY(a && a->size() == 2);
+        QVERIFY(writeFile(song, "B"));
+        QVERIFY(index.reindexEditedFile(a->last()));
+        const auto b = index.items();
+        QVERIFY(b && b->size() == 2);
+        QVERIFY(writeFile(song, "C"));
+        QVERIFY(index.reindexEditedFile(b->first()));
+        const auto c = index.items();
+        QVERIFY(c && c->size() == 2);
+        const auto redirects = index.editedIds();
+        for (qsizetype i = 0; i < c->size(); ++i) {
+            QCOMPARE(c->at(i).contentHash, sha256File(song));
+            QCOMPARE(redirects.value(a->at(i).id), c->at(i).id);
+            QCOMPARE(redirects.value(b->at(i).id), c->at(i).id);
+        }
+    }
+
+    void editReindexesOverlappingRoots() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto outer = dir.filePath(u"music"_s);
+        const auto inner = dir.filePath(u"music/album"_s);
+        QVERIFY(QDir().mkpath(inner));
+        const auto path = dir.filePath(u"music/album/Track.mp3"_s);
+        const auto m3u = dir.filePath(u"music/album/Tracks.m3u8"_s);
+        QVERIFY(writeFile(path, "original"));
+        QVERIFY(writeFile(m3u, "Track.mp3\nTrack.mp3\n"));
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(outer, FolderKind::All));
+        QVERIFY(index.scanFolder(inner, FolderKind::Music));
+        const auto original = index.snapshot();
+        QVERIFY(original && original->items.size() == 1);
+        const auto previous = original->items.first();
+        QVERIFY(writeFile(path, "edited"));
+        QString error;
+        const auto edited = index.reindexEditedFile(previous, &error);
+        QVERIFY2(edited, qPrintable(error));
+        QVERIFY(edited->id != previous.id);
+        QCOMPARE(edited->id, libraryItemId(sha256File(path), path));
+        const auto updated = index.snapshot();
+        QVERIFY(updated && updated->items.size() == 1 && updated->playlists.size() == 1);
+        QCOMPARE(updated->items.first().id, edited->id);
+        const auto entries = updated->playlists.first().content.entries;
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries.first().localPath, path);
+        QCOMPARE(entries.last().localPath, path);
+        QVERIFY(!index.reindexEditedFile(previous, &error));
+    }
+
     void identityAndKind() {
         const QByteArray hash(32, 'a');
         QVERIFY(libraryItemId(hash, u"/a.mp3"_s) != libraryItemId(hash, u"/b.mp3"_s));

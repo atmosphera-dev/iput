@@ -240,11 +240,7 @@ void Browser::reload() {
     m_reload.start();
 }
 
-void Browser::startRead() {
-    if (!ready() || m_view.isEmpty())
-        return;
-    const BrowseTarget target{m_surface, m_device.path.isEmpty() ? QDBusObjectPath{}
-                                                                 : QDBusObjectPath(m_device.path)};
+BrowseRequest Browser::currentRequest() const {
     BrowseQuery query;
     query.folder = folderScope();
     query.contentType = contentType();
@@ -252,7 +248,24 @@ void Browser::startRead() {
         query.groupKind = m_path.last().kind;
         query.groupId = m_path.last().id;
     }
-    const auto request = browseRequest(m_view, query);
+    return browseRequest(m_view, query);
+}
+
+QVariantMap Browser::libraryFixContext() const {
+    if (!library() || m_view.isEmpty() || m_view == u"folders"_s)
+        return {};
+    const auto request = currentRequest();
+    auto context = browseArguments({BrowseTarget::Surface::Library, {}}, request.query);
+    context.insert(u"view"_s, request.view);
+    return context;
+}
+
+void Browser::startRead() {
+    if (!ready() || m_view.isEmpty())
+        return;
+    const BrowseTarget target{m_surface, m_device.path.isEmpty() ? QDBusObjectPath{}
+                                                                 : QDBusObjectPath(m_device.path)};
+    const auto request = currentRequest();
     m_requestContext = m_context;
     m_request = m_read(target, request.view, request.query);
 }

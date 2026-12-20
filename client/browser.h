@@ -71,6 +71,8 @@ public:
     const QList<BrowseLocation> &path() const { return m_path; }
     QString folderScope() const;
     QString contentType() const;
+    BrowseRequest currentRequest() const;
+    QVariantMap libraryFixContext() const;
     QList<Choice> viewChoices() const;
     QList<BrowseFolderChoice> folderChoices(const Browser *folders) const;
     bool canBack() const { return m_path.size() > 1; }

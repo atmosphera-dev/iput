@@ -676,9 +676,16 @@ Rows groups(const Rows &tracks, bool artists, bool library) {
         if (library) {
             const bool available = entry.value(u"available"_s, true).toBool() &&
                                    row.value(u"available"_s, true).toBool();
+            if (row.value(u"needsFix"_s).toBool()) {
+                auto fixes = entry.value(u"fixIds"_s).toStringList();
+                fixes.append(row.value(u"id"_s).toString());
+                entry.insert(u"fixIds"_s, fixes);
+            }
             auto ids = entry.value(u"stageIds"_s).toStringList();
             ids.append(row.value(u"id"_s).toString());
             entry.insert(u"stageIds"_s, ids);
+            entry.insert(u"memberIds"_s, ids);
+            entry.insert(u"canRemove"_s, true);
             entry.insert(u"available"_s, available);
             const auto state = row.value(u"state"_s).toString();
             if (state == u"on-device"_s || state == u"will-be-added"_s)
@@ -790,7 +797,7 @@ std::optional<QStringList> cleanupSelection(const Rows &tracks, const Rows &play
 }
 
 Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
-              const QVariantMap &query, bool library) {
+              const QVariantMap &query, bool library, QStringList *fixIds) {
     const auto parent = query.value(u"parent"_s).toString();
     const auto folder = query.value(u"folder"_s).toString();
     const auto groupKind = query.value(u"groupKind"_s).toString();
@@ -839,6 +846,13 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
                     });
                 row.insert(u"pendingAdds"_s, uint(pending));
             }
+            if (library && view == u"playlists"_s) {
+                QStringList fixes;
+                for (const auto &member : orderedMembers(selected, members))
+                    if (member.value(u"needsFix"_s).toBool())
+                        fixes.append(member.value(u"id"_s).toString());
+                row.insert(u"fixIds"_s, fixes);
+            }
             rows.append(row);
         }
     } else if (view == u"artists"_s || view == u"albums"_s)
@@ -853,6 +867,22 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
         }
     }
     for (auto &row : rows) {
+        const auto fixes = row.take(u"fixIds"_s).toStringList();
+        if (library) {
+            if (!fixes.isEmpty()) {
+                row.insert(u"needsFix"_s, true);
+                row.insert(u"canFix"_s, true);
+            }
+            for (const auto &key :
+                 {u"canEdit"_s, u"canFix"_s, u"canRemove"_s, u"canTrash"_s, u"needsFix"_s})
+                if (!row.contains(key))
+                    row.insert(key, false);
+            if (fixIds) {
+                fixIds->append(fixes);
+                if (fixes.isEmpty() && row.value(u"needsFix"_s).toBool())
+                    fixIds->append(row.value(u"id"_s).toString());
+            }
+        }
         row.remove(u"itemIds"_s);
         row.remove(u"folder"_s);
         row.remove(u"sourcePath"_s);
@@ -866,6 +896,42 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
     const auto count =
         std::min<qsizetype>(rows.size() - first, query.value(u"limit"_s, uint(-1)).toUInt());
     return rows.mid(first, count);
+}
+
+std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &playlists,
+                                               const Rows &folders, const QString &scope,
+                                               const QStringList &ids, QVariantMap context) {
+    QStringList result;
+    if (scope == u"view"_s) {
+        const auto view = context.take(u"view"_s);
+        if (!ids.isEmpty() || view.metaType().id() != QMetaType::QString || view == u"folders"_s ||
+            !validItemRequest(view.toString(), context, true, true))
+            return std::nullopt;
+        // Select the full current Browse scope, not just a loaded page.
+        itemView(tracks, playlists, folders, view.toString(), context, true, &result);
+    } else if ((scope == u"all"_s && ids.isEmpty() && context.isEmpty()) ||
+               (scope == u"items"_s && !ids.isEmpty() && context.isEmpty())) {
+        if (scope == u"items"_s) {
+            for (const auto &id : ids) {
+                if (std::any_of(tracks.cbegin(), tracks.cend(),
+                                [&](const auto &row) { return row.value(u"id"_s) == id; }))
+                    continue;
+                for (const auto &kind : {u"album"_s, u"artist"_s, u"playlist"_s}) {
+                    const QVariantMap group{{u"groupKind"_s, kind}, {u"groupId"_s, id}};
+                    itemView(tracks, playlists, folders, u"members"_s, group, true, &result);
+                }
+            }
+        }
+        for (const auto &row : tracks) {
+            const auto id = row.value(u"id"_s).toString();
+            if (row.value(u"needsFix"_s).toBool() && (scope == u"all"_s || ids.contains(id)))
+                result.append(id);
+        }
+    } else {
+        return std::nullopt;
+    }
+    result.removeDuplicates();
+    return result;
 }
 
 } // namespace iput::daemon
