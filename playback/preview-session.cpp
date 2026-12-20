@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "preview-session.h"
+#include "worker-supervisor.h"
 
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -57,7 +58,8 @@ private:
 } // namespace
 
 PreviewSession::PreviewSession(QObject *parent, OpenMediaFile openMedia)
-    : QObject(parent), m_openMedia(std::move(openMedia)) {
+    : QObject(parent), m_openMedia(std::move(openMedia)),
+      m_supervisor(std::make_unique<WorkerSupervisor>()) {
     m_updates.setInterval(16);
     m_updates.setTimerType(Qt::PreciseTimer);
     connect(&m_updates, &QTimer::timeout, this, &PreviewSession::applySnapshot);
@@ -65,8 +67,11 @@ PreviewSession::PreviewSession(QObject *parent, OpenMediaFile openMedia)
 
 PreviewSession::~PreviewSession() {
     cancelWatch();
-    m_worker.reset();
-    m_audio->shutdown();
+    m_pendingStart = false;
+    if (m_worker)
+        m_supervisor->retire(m_worker);
+    m_supervisor->stop(std::move(m_audio));
+    WorkerSupervisor::releaseWhenRunning(m_supervisor);
 }
 
 const PreviewEntry *PreviewSession::currentEntry() const {
@@ -183,7 +188,8 @@ void PreviewSession::startEntry(int index) {
 void PreviewSession::startPlayback(bool play) {
     const auto &entry = *currentEntry();
     cancelWatch();
-    m_worker.reset();
+    if (m_worker)
+        m_supervisor->retire(m_worker);
     m_error.clear();
     m_audioUnavailableReason.clear();
     m_loading = true;
@@ -197,7 +203,8 @@ void PreviewSession::startPlayback(bool play) {
     const auto oldPosition = std::exchange(m_position, 0);
     const bool hadFrame = !m_frame.isNull();
     m_frame = {};
-    m_worker = std::make_unique<PreviewWorker>(m_request, m_openMedia, m_audio);
+    m_pendingStart = true;
+    tryStartWorker();
     startWatch();
     m_updates.start();
     emit mediaChanged();
@@ -207,6 +214,13 @@ void PreviewSession::startPlayback(bool play) {
     notifyPosition(oldPosition);
     if (hadFrame)
         emit frameChanged();
+}
+
+void PreviewSession::tryStartWorker() {
+    if (!m_pendingStart || m_supervisor->draining() >= WorkerSupervisor::maxDraining)
+        return;
+    m_pendingStart = false;
+    m_worker = std::make_unique<PreviewWorker>(m_request, m_openMedia, m_audio);
 }
 
 void PreviewSession::play() {
@@ -231,7 +245,8 @@ void PreviewSession::togglePlayPause() {
 void PreviewSession::setPlaying(bool play) {
     if (!source().isEmpty() && m_request.play != play) {
         m_request.play = play;
-        m_worker->request(m_request);
+        if (m_worker)
+            m_worker->request(m_request);
         emit stateChanged();
     }
 }
@@ -244,7 +259,8 @@ void PreviewSession::seek(qint64 milliseconds) {
     m_request.seekMs = clampPreviewSeek(milliseconds, m_duration);
     m_seekedToEnd = m_request.seekMs == m_duration;
     ++m_request.seek;
-    m_worker->request(m_request);
+    if (m_worker)
+        m_worker->request(m_request);
     const auto oldPosition = std::exchange(m_position, m_request.seekMs);
     m_updates.start();
     notifyPosition(oldPosition);
@@ -317,7 +333,9 @@ void PreviewSession::stop() {
     m_updates.stop();
     cancelWatch();
     m_request = {.media = m_request.media + 1};
-    m_worker.reset();
+    m_pendingStart = false;
+    if (m_worker)
+        m_supervisor->retire(m_worker);
     m_audio->reset(m_request.media);
     m_contextKey.clear();
     m_entries.clear();
@@ -371,6 +389,9 @@ void PreviewSession::cancelWatch() {
 }
 
 void PreviewSession::applySnapshot() {
+    tryStartWorker();
+    if (!m_worker)
+        return;
     const auto snapshot = m_worker->takeSnapshot();
     const auto isCurrent = [this, &snapshot] {
         return snapshot->media == m_request.media && snapshot->seek == m_request.seek;

@@ -646,6 +646,7 @@ struct PreviewWorker::State {
     std::mutex mutex;
     std::condition_variable changed;
     std::atomic<bool> cancelled = false;
+    std::atomic<bool> finished = false;
     quint64 revision = 1;
     PlaybackRequest request;
     std::optional<PlaybackSnapshot> snapshot;
@@ -657,13 +658,17 @@ PreviewWorker::PreviewWorker(PlaybackRequest request, OpenMediaFile openMedia,
       m_thread(run, m_state, std::move(openMedia), std::weak_ptr(output)) {}
 
 PreviewWorker::~PreviewWorker() {
+    cancel();
+    if (m_thread.joinable())
+        m_thread.join();
+}
+
+void PreviewWorker::cancel() {
     {
         const std::scoped_lock lock(m_state->mutex);
         m_state->cancelled = true;
     }
     m_state->changed.notify_one();
-    // Only the thread's state may outlive the handle, never the GUI session.
-    m_thread.detach();
 }
 
 void PreviewWorker::request(const PlaybackRequest &request) {
@@ -680,8 +685,16 @@ std::optional<PlaybackSnapshot> PreviewWorker::takeSnapshot() {
     return std::exchange(m_state->snapshot, std::nullopt);
 }
 
+bool PreviewWorker::finished() const {
+    return m_state->finished.load(std::memory_order_acquire);
+}
+
 void PreviewWorker::run(std::shared_ptr<State> state, OpenMediaFile openMedia,
                         std::weak_ptr<PreviewAudio> output) {
+    struct FinishSignal {
+        State &state;
+        ~FinishSignal() { state.finished.store(true, std::memory_order_release); }
+    } finishSignal{*state};
     std::unique_ptr<Session> session;
     quint64 revision = 0;
     for (;;) {

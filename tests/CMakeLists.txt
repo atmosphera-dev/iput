@@ -97,12 +97,21 @@ if(IPUT_BUILD_APP)
         PkgConfig::IPUT_TEST_SDL2 Qt6::Test)
     iput_add_isolated_test(NAME iput-av-owners COMMAND $<TARGET_FILE:tst_av_owners>)
 
+    add_executable(tst_worker_supervisor tst_worker_supervisor.cpp)
+    set_target_properties(tst_worker_supervisor PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_worker_supervisor PRIVATE iput-playback Qt6::Test)
+    iput_add_isolated_test(NAME iput-worker-supervisor COMMAND
+        $<TARGET_FILE:tst_worker_supervisor>)
+
     iput_add_isolated_test(NAME check-preview-ffmpeg-writes COMMAND
         "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-ffmpeg-writes.cmake")
     iput_add_isolated_test(NAME check-preview-raii COMMAND
         "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-raii.cmake")
+    iput_add_isolated_test(NAME check-preview-no-detach COMMAND
+        "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach.cmake")
 
     add_executable(tst_scaled_frame_bounds tst_scaled_frame_bounds.cpp)
     set_target_properties(tst_scaled_frame_bounds PROPERTIES AUTOMOC ON)

@@ -100,6 +100,7 @@ private slots:
     void decodeAudio();
     void blockedReadCanBeAbandoned();
     void blockedReadDoesNotHoldDestruction();
+    void pendingLatestRequestStartsWhenDrained();
     void volumeClamp();
     void mutePolicy();
     void volumeScalesPcm();
@@ -250,6 +251,57 @@ void PreviewPlayerTest::blockedReadDoesNotHoldDestruction() {
     QVERIFY(gate->held);
     gate->release();
     QTRY_VERIFY(gate->closed);
+}
+
+void PreviewPlayerTest::pendingLatestRequestStartsWhenDrained() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") == u"no-audio-device"_s)
+        QSKIP("The pending-start handoff uses the SDL output lane.");
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto stalled = scratch.filePath(u"stalled.wav"_s);
+    const auto local = scratch.filePath(u"local.wav"_s);
+    const auto first = scratch.filePath(u"first.wav"_s);
+    const auto latest = scratch.filePath(u"latest.wav"_s);
+    QByteArray error;
+    for (const auto &path : {stalled, local, first, latest}) {
+        QVERIFY2(
+            iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s,
+                                path == latest ? u"sine=duration=1"_s : u"sine=duration=6"_s, path},
+                               error),
+            error.constData());
+    }
+    const auto stalledGate = std::make_shared<ReadGate>();
+    const auto localGate = std::make_shared<ReadGate>();
+    stalledGate->armed = true;
+    localGate->armed = true;
+    const auto open = [=](const QString &path) -> std::unique_ptr<QFile> {
+        if (path == stalled)
+            return std::make_unique<GatedFile>(path, stalledGate);
+        if (path == local)
+            return std::make_unique<GatedFile>(path, localGate);
+        return std::make_unique<QFile>(path);
+    };
+    const auto release = qScopeGuard([&] {
+        stalledGate->release();
+        localGate->release();
+    });
+    PreviewSession player(nullptr, open);
+    player.playFrom(context, {entry(stalled, u"s"_s)}, 0);
+    QTRY_VERIFY(stalledGate->held);
+    player.playFrom(context, {entry(local, u"l"_s)}, 0);
+    QTRY_VERIFY(localGate->held);
+    player.playFrom(context, {entry(first, u"f"_s)}, 0);
+    player.playFrom(context, {entry(latest, u"last"_s)}, 0);
+    QCOMPARE(player.source(), latest);
+    QVERIFY(player.loading());
+    QVERIFY(!player.playing());
+    QCoreApplication::processEvents();
+    QVERIFY(player.loading());
+    stalledGate->release();
+    localGate->release();
+    QTRY_VERIFY_WITH_TIMEOUT(player.playing() && player.source() == latest, 5000);
+    QVERIFY(player.errorText().isEmpty());
+    player.stop();
 }
 
 void PreviewPlayerTest::volumeClamp() {
