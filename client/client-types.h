@@ -99,6 +99,7 @@ QVariant unpack(const QVariant &value);
 void mergeProperties(QVariantMap &snapshot, const QVariantMap &changed,
                      const QStringList &invalidated);
 QList<Item> decodeItems(const QVariantList &rows);
+void presentRowMarker(Item &row, bool syncing);
 BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summary);
 QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query);
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties);

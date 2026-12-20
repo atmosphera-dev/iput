@@ -53,27 +53,24 @@ ColumnLayout {
                     required property var modelData
                     Layout.fillHeight: false
                     text: modelData.name
+                    Accessible.name: text
+                    AppToolTip { text: tab.text; visible: tab.hovered || tab.visualFocus }
                     checkable: false
                     opacity: bar.offlineVideos && modelData.key === "music-videos" ? Theme.offlineOpacity : 1
                     topPadding: Theme.headerPadding
                     bottomPadding: topPadding
                     leftPadding: Theme.rowPadding
                     rightPadding: leftPadding
-                    contentItem: RowLayout {
-                        spacing: Theme.gap
+                    implicitWidth: 48
+                    contentItem: Item {
+                        implicitWidth: Theme.tabIcon
+                        implicitHeight: Theme.tabIcon
                         Impl.IconImage {
-                            Layout.preferredWidth: Theme.tabIcon
-                            Layout.preferredHeight: Theme.tabIcon
+                            anchors.centerIn: parent
+                            width: Theme.tabIcon
+                            height: width
                             source: Theme.assets + "i-" + tab.modelData.detail + ".svg"
-                            color: label.color
-                        }
-                        Text {
-                            id: label
-                            text: tab.text
                             color: tab.modelData.key === bar.selected ? Theme.ink : Theme.muted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.bodySize
-                            font.bold: tab.modelData.key === bar.selected
                         }
                     }
                     background: Rectangle {

@@ -330,6 +330,7 @@ ColumnLayout {
         footerActions: [
             ActionButton {
                 text: stagingItems.categoryCleanUpLabel
+                glyph: Theme.assets + "i-wand.svg"
                 visible: text !== ""
                 quiet: true
                 enabled: screen.device?.canCleanUp ?? false
@@ -337,6 +338,7 @@ ColumnLayout {
             },
             ActionButton {
                 text: screen.device?.fixAllLabel ?? ""
+                glyph: Theme.assets + "i-sparkles.svg"
                 visible: text !== "" && (screen.device?.canCleanUp ?? false)
                 quiet: true
                 onClicked: stagingItems.cleanUpAll()
@@ -374,6 +376,7 @@ ColumnLayout {
         Layout.alignment: Qt.AlignHCenter
         Layout.bottomMargin: Theme.pageBottom
         text: "Reconnect"
+        glyph: Theme.assets + "i-plug-connected.svg"
         onClicked: AppSession.reconnect()
     }
 
@@ -422,6 +425,7 @@ ColumnLayout {
                     required property int index
                     width: destinations.width
                     text: modelData.title
+                    glyph: Theme.assets + "i-folder-down.svg"
                     enabled: saveDialog.draft.active
                     keyboardCurrent: ListView.isCurrentItem && destinations.activeFocus
                     onClicked: saveDialog.draft.submit(destination.index, destination.modelData.id)

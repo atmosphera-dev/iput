@@ -29,6 +29,8 @@ RowLayout {
         required property color sample
         property string material
         readonly property bool selected: sample === picker.value
+        Accessible.name: text + (material === "" ? "" : ", " + material)
+        App.AppToolTip { text: option.Accessible.name; visible: option.hovered || option.visualFocus }
         implicitWidth: Theme.swatchOption
         Layout.minimumWidth: Theme.swatchOption
         Layout.maximumWidth: Theme.swatchOption
@@ -54,24 +56,6 @@ RowLayout {
                     border.width: Theme.outlineWidth
                     border.color: option.visualFocus ? AccentColors.mark(option.palette.highlight, Theme.page) : Theme.ink
                 }
-            }
-            Text {
-                Layout.fillWidth: true
-                text: option.text
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-                color: Theme.ink
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.swatchTextSize
-                font.bold: option.selected
-            }
-            Text {
-                Layout.fillWidth: true
-                text: option.material
-                horizontalAlignment: Text.AlignHCenter
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.tinySize
             }
         }
         Keys.onReturnPressed: option.click()
@@ -105,6 +89,7 @@ RowLayout {
         App.ActionButton {
             Layout.leftMargin: Theme.rowPadding
             text: "More colors..."
+            glyph: Theme.assets + "i-palette.svg"
             onClicked: {
                 if (selection.begin())
                     more.open()

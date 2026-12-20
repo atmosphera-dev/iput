@@ -25,6 +25,7 @@ ColumnLayout {
             ChoiceRadio {
                 id: radio
                 text: option.modelData.name
+                glyph: Theme.assets + ["i-circle.svg", "i-app-window.svg", "i-player-eject.svg"][option.index]
                 enabled: !option.disabled
                 checked: choices.value === option.modelData.key
                 font.bold: choices.detailed

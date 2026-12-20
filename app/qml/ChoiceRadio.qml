@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
 import IPut.App
 
 RadioButton {
     id: radio
     property bool displayOnly: false
+    property url glyph
     checkable: false
     autoExclusive: false
     implicitHeight: Theme.radioHeight
@@ -32,12 +34,19 @@ RadioButton {
             visible: radio.checked
         }
     }
-    contentItem: Text {
-        leftPadding: radio.indicator.width + radio.spacing
-        verticalAlignment: Text.AlignVCenter
-        color: radio.enabled || radio.displayOnly ? Theme.ink : Theme.muted
-        text: radio.text
-        font: radio.font
+    Accessible.name: text
+    AppToolTip { text: radio.text; visible: !radio.displayOnly && (radio.hovered || radio.visualFocus) }
+    contentItem: Item {
+        implicitWidth: Theme.tabIcon + radio.spacing + radio.indicator.width
+        implicitHeight: Theme.tabIcon
+        Impl.IconImage {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.tabIcon
+            height: width
+            source: radio.glyph
+            color: radio.enabled || radio.displayOnly ? Theme.ink : Theme.muted
+        }
     }
     Keys.onReturnPressed: radio.click()
     Keys.onEnterPressed: radio.click()

@@ -79,7 +79,6 @@ ColumnLayout {
                             fillMode: Image.PreserveAspectFit
                         }
                     }
-                    Text { text: choice.text; color: choice.displayInk; font: choice.font }
                 }
             }
         }
@@ -95,6 +94,8 @@ ColumnLayout {
             property DeviceHandle sourceDevice: null
             property bool selected: sourceDevice === screen.device
             checkable: false
+            Accessible.name: text
+            AppToolTip { text: section.text; visible: section.hovered || section.visualFocus }
             padding: Theme.rowPadding
             topPadding: Theme.headerPadding
             bottomPadding: topPadding
@@ -115,7 +116,6 @@ ColumnLayout {
                     color: Theme.muted
                     source: Theme.assets + "i-folder.svg"
                 }
-                Text { text: section.text; color: section.selected ? Theme.ink : Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize; font.bold: section.selected }
             }
             background: Rectangle {
                 color: Theme.clear
@@ -291,7 +291,7 @@ ColumnLayout {
                             committedKind: folder.entry.folderKind
                             onPicked: value => screen.folders.changeVideoKind(folder.entry.id, value)
                         },
-                        ActionButton { text: "Remove"; quiet: true; onClicked: screen.folders.removeFolder(folder.entry.id) }
+                        ActionButton { text: "Remove"; glyph: Theme.assets + "i-folder-minus.svg"; quiet: true; onClicked: screen.folders.removeFolder(folder.entry.id) }
                     ]
                 }
             }

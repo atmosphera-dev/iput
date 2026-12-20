@@ -14,6 +14,7 @@ T.Button {
     property color surface: quiet ? Theme.clear : Theme.field
     property color foreground: Theme.ink
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
+    display: T.AbstractButton.IconOnly
     property string tooltip: display === T.AbstractButton.IconOnly ? text : ""
     readonly property color displayInk: enabled ? foreground : Theme.disabledInk
 

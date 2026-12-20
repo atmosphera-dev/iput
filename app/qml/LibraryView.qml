@@ -87,6 +87,7 @@ ColumnLayout {
                     entry: rowInfo
                     actions: ActionButton {
                         text: libraryFolder.entry.openLabel ?? ""
+                        glyph: Theme.assets + "i-folder-open.svg"
                         quiet: true
                         enabled: libraryItems.ready && libraryItems.canOpenFolder(libraryFolder.entry)
                         onClicked: libraryItems.openFolder(libraryFolder.index, libraryFolder.entry.id, screen.folders)
@@ -111,7 +112,7 @@ ColumnLayout {
                      ? "Add a folder with your music or music videos to start adding them to your iPod." : ""
         action: screen.folders.empty ? addFolder : screen.folders.readError !== "" ? retryFolders : null
         Component { id: addFolder; AddFolderControl { folders: screen.folders } }
-        Component { id: retryFolders; ActionButton { text: "Retry"; onClicked: screen.folders.reload() } }
+        Component { id: retryFolders; ActionButton { text: "Retry"; glyph: Theme.assets + "i-refresh.svg"; onClicked: screen.folders.reload() } }
     }
     ItemList {
         id: libraryList

@@ -21,9 +21,19 @@ ColumnLayout {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.labelSize
     }
+    RowLayout {
+        Layout.fillWidth: true
+        Text {
+            Layout.fillWidth: true
+            text: pickButton.text
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.ink
+            font: pickButton.font
+            Accessible.ignored: true
+        }
     ActionButton {
         id: pickButton
-        Layout.fillWidth: true
         large: true
         rightPadding: Theme.zero
         topPadding: Theme.zero
@@ -36,15 +46,6 @@ ColumnLayout {
                 Layout.preferredHeight: Theme.pickerMiniHeight
                 bodyColor: picker.selectedDevice?.bodyColor || Theme.defaultBody
                 wheelColor: picker.selectedDevice?.wheelColor || Theme.wheel
-            }
-            Text {
-                Layout.fillWidth: true
-                Layout.minimumWidth: Theme.zero
-                text: pickButton.text
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                color: Theme.ink
-                font: pickButton.font
             }
             Item {
                 Layout.minimumWidth: height
@@ -62,6 +63,7 @@ ColumnLayout {
         }
         onClicked: choicesPopup.openFor(Theme.pickerMaxWidth)
         Keys.onDownPressed: choicesPopup.openFor(Theme.pickerMaxWidth)
+    }
     }
     ChoicePopup {
         id: choicesPopup
