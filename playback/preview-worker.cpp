@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "preview-worker.h"
+#include "av-owners.h"
 #include "preview-audio.h"
 #include "preview-logic.h"
 
@@ -64,19 +65,7 @@ public:
         : m_file(std::move(file)), m_cancelled(cancelled), m_media(request.media),
           m_output(std::move(output)) {}
 
-    ~Session() {
-        av_packet_free(&m_packet);
-        av_frame_free(&m_frame);
-        avcodec_free_context(&m_video);
-        avcodec_free_context(&m_audio);
-        avformat_close_input(&m_format);
-        if (m_io)
-            av_freep(&m_io->buffer);
-        avio_context_free(&m_io);
-        sws_freeContext(m_scale);
-        swr_free(&m_resample);
-        av_channel_layout_uninit(&m_inputLayout);
-    }
+    ~Session() = default;
 
     bool open(bool video);
     bool jump(qint64 ms, quint64 serial);
@@ -85,7 +74,7 @@ public:
     bool idle() const { return m_error || m_ended || (m_ready && !m_playing); }
 
 private:
-    bool openStream(AVMediaType type, AVCodecContext *&codec, AVStream *&stream);
+    bool openStream(AVMediaType type, CodecContext &codec, AVStream *&stream);
     bool interrupted() const { return m_cancelled.load(std::memory_order_relaxed); }
     static int read(void *arg, uint8_t *buffer, int bytes);
     static int64_t seekFile(void *arg, int64_t offset, int whence);
@@ -113,17 +102,17 @@ private:
     std::optional<AudioFormat> m_audioFormat;
     bool m_audioAvailable = false;
     QString m_audioUnavailableReason, m_audioOutputError;
-    AVIOContext *m_io = nullptr;
-    AVFormatContext *m_format = nullptr;
-    AVPacket *m_packet = nullptr;
-    AVFrame *m_frame = nullptr;
-    AVCodecContext *m_video = nullptr;
-    AVCodecContext *m_audio = nullptr;
+    IOContext m_io;
+    FormatContext m_format;
+    PacketPtr m_packet;
+    FramePtr m_frame;
+    CodecContext m_video;
+    CodecContext m_audio;
     AVStream *m_videoStream = nullptr;
     AVStream *m_audioStream = nullptr;
-    SwsContext *m_scale = nullptr;
-    SwrContext *m_resample = nullptr;
-    AVChannelLayout m_inputLayout{};
+    SwsContextPtr m_scale;
+    SwrContextPtr m_resample;
+    ChannelLayoutPtr m_inputLayout;
     AVSampleFormat m_inputFormat = AV_SAMPLE_FMT_NONE;
     int m_inputRate = 0;
     int m_rotation = 0;
@@ -185,8 +174,8 @@ int64_t Session::seekFile(void *arg, int64_t offset, int whence) {
     return ok ? offset + base : AVERROR(EIO);
 }
 
-bool Session::openStream(AVMediaType type, AVCodecContext *&codec, AVStream *&stream) {
-    int best = av_find_best_stream(m_format, type, -1, -1, nullptr, 0);
+bool Session::openStream(AVMediaType type, CodecContext &codec, AVStream *&stream) {
+    int best = av_find_best_stream(m_format.get(), type, -1, -1, nullptr, 0);
     if (type == AVMEDIA_TYPE_VIDEO && best >= 0 &&
         (m_format->streams[best]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
         best = -1;
@@ -205,15 +194,15 @@ bool Session::openStream(AVMediaType type, AVCodecContext *&codec, AVStream *&st
     const auto *decoder = avcodec_find_decoder(stream->codecpar->codec_id);
     if (!decoder)
         return false;
-    codec = avcodec_alloc_context3(decoder);
+    codec.reset(avcodec_alloc_context3(decoder));
     if (!codec)
         return false;
     codec->pkt_timebase = stream->time_base;
     if (type == AVMEDIA_TYPE_VIDEO)
         codec->thread_count = 2;
-    if (avcodec_parameters_to_context(codec, stream->codecpar) < 0 ||
-        avcodec_open2(codec, decoder, nullptr) < 0) {
-        avcodec_free_context(&codec);
+    if (avcodec_parameters_to_context(codec.get(), stream->codecpar) < 0 ||
+        avcodec_open2(codec.get(), decoder, nullptr) < 0) {
+        codec.reset();
         return false;
     }
     return true;
@@ -225,24 +214,25 @@ bool Session::open(bool video) {
         m_file->isSequential() || interrupted())
         return false;
     constexpr int bufferBytes = 32768;
-    auto *buffer = static_cast<uint8_t *>(av_malloc(bufferBytes));
-    if (!buffer)
+    m_io = makeIOContext(bufferBytes, this, read, seekFile);
+    if (!m_io)
         return false;
-    m_io = avio_alloc_context(buffer, bufferBytes, 0, this, read, nullptr, seekFile);
-    if (!m_io) {
-        av_free(buffer);
-        return false;
-    }
-    m_format = avformat_alloc_context();
+    m_format.reset(avformat_alloc_context());
     if (!m_format)
         return false;
-    m_format->pb = m_io;
+    m_format->pb = m_io.get();
     m_format->flags |= AVFMT_FLAG_CUSTOM_IO;
     m_format->io_open = nestedOpen;
     m_format->interrupt_callback = {
         [](void *p) -> int { return static_cast<Session *>(p)->interrupted(); }, this};
-    if (avformat_open_input(&m_format, nullptr, nullptr, nullptr) < 0 || interrupted() ||
-        avformat_find_stream_info(m_format, nullptr) < 0 || interrupted())
+    auto *opened = m_format.release();
+    if (avformat_open_input(&opened, nullptr, nullptr, nullptr) < 0) {
+        if (opened)
+            m_format.reset(opened);
+        return false;
+    }
+    m_format.reset(opened);
+    if (interrupted() || avformat_find_stream_info(m_format.get(), nullptr) < 0 || interrupted())
         return false;
     m_origin = m_format->start_time == AV_NOPTS_VALUE ? 0 : m_format->start_time;
     m_duration = std::max<qint64>(0, m_format->duration);
@@ -263,8 +253,8 @@ bool Session::open(bool video) {
                 m_rotation = int(std::lround(degrees / 90)) * 90;
         }
     }
-    m_frame = av_frame_alloc();
-    m_packet = av_packet_alloc();
+    m_frame.reset(av_frame_alloc());
+    m_packet.reset(av_packet_alloc());
     return m_frame && m_packet;
 }
 
@@ -279,13 +269,14 @@ bool Session::jump(qint64 ms, quint64 serial) {
         target >= m_duration && target > 0 ? target - std::min<qint64>(target, 50000) : target;
     m_position = target;
     if (interrupted() ||
-        av_seek_frame(m_format, -1, m_start + m_origin, AVSEEK_FLAG_BACKWARD) < 0 || interrupted())
+        av_seek_frame(m_format.get(), -1, m_start + m_origin, AVSEEK_FLAG_BACKWARD) < 0 ||
+        interrupted())
         return false;
     if (m_audio)
-        avcodec_flush_buffers(m_audio);
+        avcodec_flush_buffers(m_audio.get());
     if (m_video)
-        avcodec_flush_buffers(m_video);
-    swr_free(&m_resample);
+        avcodec_flush_buffers(m_video.get());
+    m_resample.reset();
     m_audioFrames.clear();
     m_videoFrames.clear();
     m_audioEnd = m_videoEnd = m_audioTail = m_start;
@@ -306,7 +297,7 @@ qint64 Session::frameTime(const AVStream *stream, qint64 fallback) const {
 bool Session::decodeVideo() {
     auto period = av_rescale_q(m_frame->duration, m_videoStream->time_base, AV_TIME_BASE_Q);
     if (period <= 0) {
-        const auto rate = av_guess_frame_rate(m_format, m_videoStream, m_frame);
+        const auto rate = av_guess_frame_rate(m_format.get(), m_videoStream, m_frame.get());
         period = rate.num > 0 ? av_rescale_q(1, av_inv_q(rate), AV_TIME_BASE_Q) : 40000;
     }
     const auto time = frameTime(m_videoStream, m_videoEnd);
@@ -314,19 +305,20 @@ bool Session::decodeVideo() {
     if (end <= m_start && m_start > 0)
         return true;
 
-    const auto validated = validatedVideoSize(m_frame);
+    const auto validated = validatedVideoSize(m_frame.get());
     if (!validated)
         return false;
     const auto width = validated->width, height = validated->height;
     m_resolution = u"%1x%2"_s.arg(width).arg(height);
-    const auto sar = av_guess_sample_aspect_ratio(m_format, m_videoStream, m_frame);
+    const auto sar = av_guess_sample_aspect_ratio(m_format.get(), m_videoStream, m_frame.get());
     const auto displayWidth = width * (sar.num > 0 && sar.den > 0 ? av_q2d(sar) : 1.0);
     const auto scale = std::min({1.0, 1280.0 / displayWidth, 720.0 / height});
     const QSize size(std::max(1, int(std::lround(displayWidth * scale))),
                      std::max(1, int(std::lround(height * scale))));
-    m_scale = sws_getCachedContext(m_scale, width, height, AVPixelFormat(m_frame->format),
-                                   size.width(), size.height(), AV_PIX_FMT_RGB32, SWS_BILINEAR,
-                                   nullptr, nullptr, nullptr);
+    auto *updated = sws_getCachedContext(
+        m_scale.release(), width, height, AVPixelFormat(m_frame->format), size.width(),
+        size.height(), AV_PIX_FMT_RGB32, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    m_scale.reset(updated);
     if (!m_scale)
         return false;
     auto scaled = allocateScaledFrame(size);
@@ -338,7 +330,7 @@ bool Session::decodeVideo() {
     int stride[4] = {scaled.bytesPerLine};
     uint8_t *output[4] = {scaledData, nullptr, nullptr, nullptr};
     const int scaledLines =
-        sws_scale(m_scale, m_frame->data, m_frame->linesize, 0, height, output, stride);
+        sws_scale(m_scale.get(), m_frame->data, m_frame->linesize, 0, height, output, stride);
     if (scaledLines != size.height())
         return false;
     PreviewFrame picture;
@@ -355,25 +347,35 @@ bool Session::decodeVideo() {
 bool Session::configureResampler(const SampleCount &input) {
     const auto fmt = AVSampleFormat(m_frame->format);
     const auto rate = input.rate;
-    if (m_resample && m_inputFormat == fmt && m_inputRate == rate &&
-        av_channel_layout_compare(&m_inputLayout, &m_frame->ch_layout) == 0)
+    if (m_resample && m_inputLayout && m_inputFormat == fmt && m_inputRate == rate &&
+        av_channel_layout_compare(m_inputLayout.get(), &m_frame->ch_layout) == 0)
         return true;
-    swr_free(&m_resample);
-    av_channel_layout_uninit(&m_inputLayout);
-    const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-    if (fmt == AV_SAMPLE_FMT_NONE || !av_channel_layout_check(&m_frame->ch_layout) ||
-        av_channel_layout_copy(&m_inputLayout, &m_frame->ch_layout) < 0 ||
-        swr_alloc_set_opts2(&m_resample, &stereo, AV_SAMPLE_FMT_FLT, PreviewAudio::rate,
-                            &m_inputLayout, fmt, rate, 0, nullptr) < 0 ||
-        swr_init(m_resample) < 0)
+    m_resample.reset();
+    m_inputLayout = makeChannelLayout();
+    if (!m_inputLayout)
         return false;
+    const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+    SwrContext *allocated = nullptr;
+    if (fmt == AV_SAMPLE_FMT_NONE || !av_channel_layout_check(&m_frame->ch_layout) ||
+        av_channel_layout_copy(m_inputLayout.get(), &m_frame->ch_layout) < 0 ||
+        swr_alloc_set_opts2(&allocated, &stereo, AV_SAMPLE_FMT_FLT, PreviewAudio::rate,
+                            m_inputLayout.get(), fmt, rate, 0, nullptr) < 0) {
+        if (allocated)
+            m_resample.reset(allocated);
+        return false;
+    }
+    m_resample.reset(allocated);
+    if (!m_resample || swr_init(m_resample.get()) < 0) {
+        m_resample.reset();
+        return false;
+    }
     m_inputFormat = fmt;
     m_inputRate = rate;
     return true;
 }
 
 bool Session::decodeAudio() {
-    const auto input = validatedSampleCount(m_frame);
+    const auto input = validatedSampleCount(m_frame.get());
     if (!input)
         return false;
     const auto time = frameTime(m_audioStream, m_audioEnd);
@@ -388,8 +390,9 @@ bool Session::decodeAudio() {
         return true;
     if (!configureResampler(*input))
         return false;
-    const auto delay = swr_get_delay(m_resample, AV_TIME_BASE);
-    const auto capacity = validatedPcmCapacity(swr_get_out_samples(m_resample, input->samples));
+    const auto delay = swr_get_delay(m_resample.get(), AV_TIME_BASE);
+    const auto capacity =
+        validatedPcmCapacity(swr_get_out_samples(m_resample.get(), input->samples));
     if (!capacity)
         return false;
     auto pcm = allocatePcm(*capacity, PreviewAudio::channels);
@@ -399,7 +402,7 @@ bool Session::decodeAudio() {
     if (!output)
         return false;
     const int produced =
-        swr_convert(m_resample, &output, pcm.capacity,
+        swr_convert(m_resample.get(), &output, pcm.capacity,
                     const_cast<const uint8_t **>(m_frame->extended_data), input->samples);
     const auto producedFrames = validatedProducedFrames(produced, pcm.capacity);
     if (!producedFrames)
@@ -413,13 +416,13 @@ bool Session::decode(AVCodecContext *codec, const AVPacket *packet) {
     if (avcodec_send_packet(codec, packet) < 0)
         return false;
     while (!interrupted()) {
-        const int status = avcodec_receive_frame(codec, m_frame);
+        const int status = avcodec_receive_frame(codec, m_frame.get());
         if (status == AVERROR(EAGAIN) || status == AVERROR_EOF)
             return true;
         if (status < 0)
             return false;
-        const bool ok = codec == m_video ? decodeVideo() : decodeAudio();
-        av_frame_unref(m_frame);
+        const bool ok = codec == m_video.get() ? decodeVideo() : decodeAudio();
+        av_frame_unref(m_frame.get());
         if (!ok)
             return false;
     }
@@ -443,12 +446,12 @@ void Session::bufferedDecode() {
             (startup == PrerollAction::NormalPlayback && m_audioFrames.size() >= 24) ||
             (!m_video && m_audioEnd - m_position > audioAheadUs))
             break;
-        const int status = av_read_frame(m_format, m_packet);
+        const int status = av_read_frame(m_format.get(), m_packet.get());
         if (interrupted())
             return;
         if (status == AVERROR_EOF) {
-            m_error =
-                (m_video && !decode(m_video, nullptr)) || (m_audio && !decode(m_audio, nullptr));
+            m_error = (m_video && !decode(m_video.get(), nullptr)) ||
+                      (m_audio && !decode(m_audio.get(), nullptr));
             m_eof = true;
             break;
         }
@@ -457,10 +460,10 @@ void Session::bufferedDecode() {
             break;
         }
         if (m_video && m_packet->stream_index == m_videoStream->index)
-            m_error = !decode(m_video, m_packet);
+            m_error = !decode(m_video.get(), m_packet.get());
         if (m_audio && m_packet->stream_index == m_audioStream->index)
-            m_error = !decode(m_audio, m_packet);
-        av_packet_unref(m_packet);
+            m_error = !decode(m_audio.get(), m_packet.get());
+        av_packet_unref(m_packet.get());
     }
 }
 
