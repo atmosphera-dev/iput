@@ -5,7 +5,24 @@
 #include <QString>
 #include <QUrl>
 
+#include <cstdio>
+#include <exception>
+#include <utility>
+
 namespace iput::preview {
+
+template <typename Function> bool containBoundary(const char *name, Function &&function) noexcept {
+    try {
+        std::forward<Function>(function)();
+        return true;
+    } catch (const std::exception &error) {
+        std::fprintf(stderr, "iput preview: %s boundary failed: %s\n", name, error.what());
+        return false;
+    } catch (...) {
+        std::fprintf(stderr, "iput preview: %s boundary failed: unknown exception\n", name);
+        return false;
+    }
+}
 
 struct PreviewEntry {
     QString id, path, title, artist, album;

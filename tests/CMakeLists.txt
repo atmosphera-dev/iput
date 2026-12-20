@@ -84,6 +84,63 @@ if(IPUT_BUILD_APP)
         FILES ${IPUT_APP_ICON_FILES})
     iput_add_isolated_test(NAME iput-app-icon COMMAND $<TARGET_FILE:tst_app_icon>)
 
+    pkg_check_modules(IPUT_TEST_LIBAV REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+    pkg_check_modules(IPUT_TEST_SDL2 REQUIRED IMPORTED_TARGET sdl2)
+    add_executable(tst_av_buffers tst_av_buffers.cpp)
+    set_target_properties(tst_av_buffers PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_av_buffers PRIVATE iput-playback PkgConfig::IPUT_TEST_LIBAV Qt6::Test)
+    iput_add_isolated_test(NAME iput-av-buffers COMMAND $<TARGET_FILE:tst_av_buffers>)
+
+    add_executable(tst_av_owners tst_av_owners.cpp)
+    set_target_properties(tst_av_owners PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_av_owners PRIVATE iput-playback PkgConfig::IPUT_TEST_LIBAV
+        PkgConfig::IPUT_TEST_SDL2 Qt6::Test)
+    iput_add_isolated_test(NAME iput-av-owners COMMAND $<TARGET_FILE:tst_av_owners>)
+
+    add_executable(tst_worker_supervisor tst_worker_supervisor.cpp)
+    set_target_properties(tst_worker_supervisor PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_worker_supervisor PRIVATE iput-playback Qt6::Test)
+    iput_add_isolated_test(NAME iput-worker-supervisor COMMAND
+        $<TARGET_FILE:tst_worker_supervisor>)
+
+    iput_add_isolated_test(NAME check-preview-ffmpeg-writes COMMAND
+        "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-ffmpeg-writes.cmake")
+    iput_add_isolated_test(NAME check-preview-raii COMMAND
+        "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-raii.cmake")
+    iput_add_isolated_test(NAME check-preview-no-detach COMMAND
+        "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-no-detach.cmake")
+
+    add_executable(tst_scaled_frame_bounds tst_scaled_frame_bounds.cpp)
+    set_target_properties(tst_scaled_frame_bounds PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_scaled_frame_bounds PRIVATE iput-playback
+        PkgConfig::IPUT_TEST_LIBAV Qt6::Test)
+    iput_add_isolated_test(NAME iput-scaled-frame-bounds COMMAND
+        $<TARGET_FILE:tst_scaled_frame_bounds>)
+    set_tests_properties(iput-scaled-frame-bounds PROPERTIES TIMEOUT 300)
+
+    add_executable(tst_preview_570_autoplay tst_preview_570_autoplay.cpp)
+    set_target_properties(tst_preview_570_autoplay PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_preview_570_autoplay PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(tst_preview_570_autoplay PRIVATE iput-playback Qt6::Test)
+    iput_add_isolated_test(NAME iput-preview-570-autoplay COMMAND
+        $<TARGET_FILE:tst_preview_570_autoplay>)
+    set_tests_properties(iput-preview-570-autoplay PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
+
+    add_executable(tst_video_surface_handoff tst_video_surface_handoff.cpp
+        ../app/preview/video-surface.cpp)
+    set_target_properties(tst_video_surface_handoff PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_video_surface_handoff PRIVATE
+        "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
+    target_link_libraries(tst_video_surface_handoff PRIVATE iput-app-test-bridge Qt6::Test)
+    iput_add_isolated_test(NAME iput-video-surface-handoff COMMAND
+        $<TARGET_FILE:tst_video_surface_handoff>)
+    set_tests_properties(iput-video-surface-handoff PROPERTIES TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/video-surface.cpp)
     set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
     target_include_directories(tst_preview_player PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
@@ -187,6 +244,15 @@ if(IPUT_BUILD_APP)
         "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-highlight-fixtures"
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source.cmake"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source-test.cmake")
+
+    add_executable(tst_preview_autoplay_soak tst_preview_autoplay_soak.cpp)
+    set_target_properties(tst_preview_autoplay_soak PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_preview_autoplay_soak PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(tst_preview_autoplay_soak PRIVATE iput-playback Qt6::Test)
+    iput_add_isolated_test(NAME iput-preview-autoplay-soak COMMAND
+        $<TARGET_FILE:tst_preview_autoplay_soak>)
+    set_tests_properties(iput-preview-autoplay-soak PROPERTIES TIMEOUT 300
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 endif()
 
 add_subdirectory(media)

@@ -35,30 +35,43 @@ void VideoSurface::setPlayer(PreviewPlayer *player) {
 
 void VideoSurface::refreshFrame() {
     if (!m_player || m_player->session().frame().isNull()) {
-        m_image = {};
-    } else {
-        const auto &frame = m_player->session().frame();
-        // Retain the decoded pixels without copying them into the UI. QImage releases the
-        // shared QByteArray when the renderer drops its last reference.
-        auto *pixels = new QByteArray(frame.pixels);
-        QImage image(
-            reinterpret_cast<const uchar *>(pixels->constData()), frame.size.width(),
-            frame.size.height(), frame.size.width() * 4, QImage::Format_RGB32,
-            [](void *data) { delete static_cast<QByteArray *>(data); }, pixels);
-        m_image = frame.rotation ? image.transformed(QTransform().rotate(frame.rotation))
-                                 : std::move(image);
+        publishImage({});
+        return;
+    }
+    const auto &frame = m_player->session().frame();
+    // Retain the decoded pixels without copying them into the UI. QImage releases the
+    // shared aligned buffer when the renderer drops its last reference.
+    auto *pixels = new AlignedBytes(frame.pixels);
+    QImage image(
+        reinterpret_cast<const uchar *>(pixels->constData()), frame.size.width(),
+        frame.size.height(), frame.bytesPerLine, QImage::Format_RGB32,
+        [](void *data) { delete static_cast<AlignedBytes *>(data); }, pixels);
+    publishImage(frame.rotation ? image.transformed(QTransform().rotate(frame.rotation))
+                                : std::move(image));
+}
+
+void VideoSurface::publishImage(QImage image) {
+    auto next = std::make_shared<const QImage>(std::move(image));
+    {
+        const std::lock_guard lock(m_imageMutex);
+        m_image = std::move(next);
     }
     update();
 }
 
 void VideoSurface::paint(QPainter *painter) {
-    if (m_image.isNull())
+    std::shared_ptr<const QImage> image;
+    {
+        const std::lock_guard lock(m_imageMutex);
+        image = m_image;
+    }
+    if (!image || image->isNull())
         return;
-    const auto fitted = QSizeF(m_image.size()).scaled(width(), height(), Qt::KeepAspectRatio);
+    const auto fitted = QSizeF(image->size()).scaled(width(), height(), Qt::KeepAspectRatio);
     QRectF target(QPointF{}, fitted);
     target.moveCenter(boundingRect().center());
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
-    painter->drawImage(target, m_image);
+    painter->drawImage(target, *image);
 }
 
 } // namespace iput::preview

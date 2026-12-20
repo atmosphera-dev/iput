@@ -41,6 +41,31 @@ mock iPod and the verified `IPUT_MOCK_CONTROL_SNAPSHOT` set, run
 `ctest --test-dir build-dev --output-on-failure -L real-device` explicitly.
 The eject test unmounts the mock iPod; remount it before repeating the lane.
 
+### Sanitizer lane
+
+The sanitizer lane runs in the project VM, never on the host. It builds into
+its own directory (`build-sanitize-address` or `build-sanitize-thread`) with
+`TMPDIR` inside that directory, then runs the full CTest suite with
+`halt_on_error=1`:
+
+```sh
+scripts/run-sanitizers address
+scripts/run-sanitizers thread
+```
+
+`address` enables AddressSanitizer with UndefinedBehaviorSanitizer; `thread`
+enables ThreadSanitizer. The `IPUT_SANITIZE` CMake cache variable selects the
+same flags directly when configuring a separate build directory. The thread
+lane loads the reviewed suppressions for uninstrumented Qt, GLib, glycin and
+FFmpeg libraries from `scripts/tsan.supp`, and preloads a small
+`pthread_clockjoin_np` translation (`scripts/tsan_clockjoin.c`) so TSan sees
+Qt 6.9+ QThread joins. Before CTest it runs a lane self-test that deliberately
+races a shared `QHash` and a buffer passed to `sws_scale`, proving the
+suppressions still report app races. This lane includes
+`tst_preview_autoplay_soak`, which drives the preview engine through Autoplay
+transitions with generated media. It excludes the `real-device` tests, like
+the ordinary gate.
+
 ### Daemon and CLI only
 
 The desktop app builds by default. To omit it, use a separate build directory:

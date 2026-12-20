@@ -1,0 +1,53 @@
+# Reviewed suppressions for the ThreadSanitizer lane.
+#
+# run-sanitizers also sets ignore_noninstrumented_modules=1 so TSan does not
+# model synchronization inside uninstrumented modules. called_from_lib matches
+# a racing access made by the named library, so races in app code that merely
+# calls the library still report (verified by tsan_lane_self_test.cpp).
+
+# QtTest's watchdog thread races with the main thread on its stack flag.
+# called_from_lib:libQt6Test.so turns this into an unlock-mutex failure in every
+# QtTest binary, so keep the narrow frame pattern.
+race:*libQt6Test*
+
+# Uninstrumented libraries with their own internal threads or atomics.
+# libQt6Core is intentionally not listed with called_from_lib: TSan's libignore
+# stalls QProcess's failed-exec error pipe (tst_process_runner diagnostics).
+called_from_lib:libQt6DBus.so
+called_from_lib:libQt6Qml.so
+called_from_lib:libQt6Gui.so
+called_from_lib:libQt6Quick.so
+called_from_lib:libdbus-1.so
+called_from_lib:libglib-2.0.so
+called_from_lib:libgobject-2.0.so
+called_from_lib:libglycin-2.so
+called_from_lib:libgio-2.0.so
+called_from_lib:libgdk_pixbuf-2.0.so
+called_from_lib:libSDL3.so
+called_from_lib:libavcodec.so
+called_from_lib:libavformat.so
+called_from_lib:libavutil.so
+called_from_lib:libswscale.so
+called_from_lib:libswresample.so
+
+# Qt queued calls and signals hand off through Qt's own futex locks inside
+# libQt6Core; TSan cannot see them, so reports whose stacks include Qt's
+# callable dispatch are false positives on app lambdas run by QObject::event.
+race:*qobjectdefs_impl.h*
+
+# QtDBus serializes queued signal arguments on its connection thread.
+race:*QDBusMetaType::marshall*
+
+# PreviewAudio's SDL callback and feed/clear synchronize through
+# SDL_LockAudioDevice inside uninstrumented libSDL3.
+race:*PreviewAudio::render*
+
+# libstdc++ condition_variable wait/destroy reports through Qt thread teardown.
+race:*condition_variable::~condition_variable*
+mutex:*condition_variable*
+
+# PreviewWatch is cancelled and released to Qt deleteLater (it may block in
+# filesystem registration); WorkerSupervisor retired workers are reaped by the
+# process-wide reaper. Both are intentionally unjoined at process exit.
+thread:*PreviewSession*
+thread:*WorkerSupervisor*
