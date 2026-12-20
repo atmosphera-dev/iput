@@ -116,6 +116,7 @@ public:
     void rememberAlias(const QString &oldArtist, const QString &artist);
 
     QString GetSettings(QString &revision);
+    QVariantMap GetMemoryReport();
     QString UpdateSettings(const QString &expected, const QString &patch);
     QDBusObjectPath AddLibraryFolder(const QString &path, const QString &kind);
     void RemoveLibraryFolder(const QString &path);

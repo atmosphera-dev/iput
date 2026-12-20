@@ -20,6 +20,10 @@
     <property name="Jobs" type="ao" access="read">
       <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QDBusObjectPath&gt;"/>
     </property>
+    <method name="GetMemoryReport">
+      <arg name="report" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
     <method name="GetSettings">
       <arg name="json" type="s" direction="out"/>
       <arg name="revision" type="s" direction="out"/>
