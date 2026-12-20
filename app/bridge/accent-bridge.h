@@ -24,7 +24,7 @@ public:
     Q_INVOKABLE QColor sharedMark(const QVariant &accent, QColor firstSurface,
                                   QColor secondSurface) const;
     Q_INVOKABLE QColor sidebarAccent(const QVariant &accent, QColor deviceSelected) const;
-    Q_INVOKABLE QColor storageVideo(const QVariant &accent, QColor music, QColor free,
+    Q_INVOKABLE QColor storageVideo(const QVariant &accent, QColor music, QColor track,
                                     QColor fallback) const;
     Q_INVOKABLE QColor swatchEdge(const QVariant &sample, double tintAmount) const;
 };
