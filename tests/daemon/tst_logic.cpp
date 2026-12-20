@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "logic.h"
+#include "iput-dbus-contract.h"
 #include "presentation.h"
 #include "settings.h"
 #include "work.h"
@@ -1596,11 +1597,11 @@ void LogicTest::snapshotBrowseWhileWorkersBlocked() {
         QDBusConnection::disconnectFromBus(u"snapshot-first"_s);
         QDBusConnection::disconnectFromBus(u"snapshot-second"_s);
     });
-    const auto root = u"/org/iput/IPut1"_s;
+    const auto root = QString(iput::dbus::Root);
     const auto device = root + u"/devices/"_s + guid;
     const auto browse = u"BrowseLibrary"_s;
-    const auto rootIf = u"org.iput.IPut1"_s;
-    const auto deviceIf = u"org.iput.IPut1.Device1"_s;
+    const auto rootIf = QString(iput::dbus::RootInterface);
+    const auto deviceIf = QString(iput::dbus::DeviceInterface);
     const auto props = u"org.freedesktop.DBus.Properties"_s;
     const auto call = [&](const QDBusConnection &client, const QString &path, const QString &iface,
                           const QString &method, const QVariantList &args = {}) {
@@ -1611,7 +1612,7 @@ void LogicTest::snapshotBrowseWhileWorkersBlocked() {
     QTRY_COMPARE(indexVisits.load(), 1);
     QDBusPendingCallWatcher early(call(second, root, rootIf, browse, {u"songs"_s, QVariantMap{}}));
     QTRY_VERIFY(early.isFinished());
-    QCOMPARE(early.reply().errorName(), u"org.iput.IPut1.Error.NotReady"_s);
+    QCOMPARE(early.reply().errorName(), QString(iput::dbus::NotReady));
     QCOMPARE(early.reply().errorMessage(), u"The library is still loading"_s);
     indexRelease.release();
     QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
@@ -1638,7 +1639,7 @@ void LogicTest::snapshotBrowseWhileWorkersBlocked() {
     QDBusPendingCallWatcher rootProperties(call(second, root, props, u"GetAll"_s, {rootIf}));
     QDBusPendingCallWatcher deviceProperties(call(second, device, props, u"GetAll"_s, {deviceIf}));
     QDBusPendingCallWatcher cached(call(second, root, rootIf, browse, page));
-    QDBusPendingCallWatcher cancel(call(second, jobPath, u"org.iput.IPut1.Job1"_s, u"Cancel"_s));
+    QDBusPendingCallWatcher cancel(call(second, jobPath, iput::dbus::JobInterface, u"Cancel"_s));
     for (const auto watcher : {&rootProperties, &deviceProperties, &cached, &cancel}) {
         QTRY_VERIFY(watcher->isFinished());
         QVERIFY2(!watcher->isError(), qPrintable(watcher->error().message()));

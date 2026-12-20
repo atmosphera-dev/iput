@@ -91,7 +91,7 @@ public:
             if (failWrite || expectedRevisions.last() != revision) {
                 failWrite = false;
                 revision = u"external"_s;
-                return bus.send(request.createErrorReply(u"org.iput.IPut1.Error.Conflict"_s,
+                return bus.send(request.createErrorReply(iput::dbus::ErrorPrefix + u"Conflict"_s,
                                                          u"Stale revision"_s));
             }
             revision = QString::number(patches.size());
@@ -235,7 +235,7 @@ private slots:
             m_stub->deferJob = true;
         } else
             QTRY_COMPARE(m_stub->pendingJob.type(), QDBusMessage::MethodCallMessage);
-        auto signal = QDBusMessage::createSignal(job, u"org.iput.IPut1.Job1"_s, u"Finished"_s);
+        auto signal = QDBusMessage::createSignal(job, iput::dbus::JobInterface, u"Finished"_s);
         signal << u"done"_s << QString{} << u"Completed from Finished"_s;
         QVERIFY(m_server.send(signal));
         QTRY_COMPARE(finished.size(), 1);
@@ -255,7 +255,7 @@ private slots:
         } else if (changed) {
             auto updates = QDBusMessage::createSignal(job, u"org.freedesktop.DBus.Properties"_s,
                                                       u"PropertiesChanged"_s);
-            updates << u"org.iput.IPut1.Job1"_s << props << QStringList{};
+            updates << QString(iput::dbus::JobInterface) << props << QStringList{};
             QVERIFY(m_server.send(updates));
         } else {
             QVERIFY(m_server.send(m_stub->pendingJob.createReply(QVariant::fromValue(props))));
@@ -295,7 +295,8 @@ private slots:
         QCOMPARE(notices.notices().first().message, u"Finished, result unknown."_s);
         notices.collect(skipped, u"Prepare"_s, u":1.3"_s);
         QCOMPARE(notices.notices().size(), 2);
-        const auto failed = intentOutcome(u"org.iput.IPut1.Error.Busy"_s, u"A job is busy"_s, true);
+        const auto failed =
+            intentOutcome(iput::dbus::ErrorPrefix + u"Busy"_s, u"A job is busy"_s, true);
         notices.collect(failed, u"Retry"_s, u":1.3"_s);
         QCOMPARE(notices.notices().last().message, u"A job is busy"_s);
     }

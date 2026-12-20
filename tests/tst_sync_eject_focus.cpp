@@ -146,7 +146,7 @@ struct DeviceViewFixture {
 
     IPut::Client::ServiceConnection connection{QDBusConnection::sessionBus()};
     AppSession session{connection};
-    DeviceHandle device{session, u"/org/iput/IPut1/devices/000A270021000001"_s, 1};
+    DeviceHandle device{session, iput::dbus::Devices + u"000A270021000001"_s, 1};
     PreviewPlayer player;
     BrowserModel folders;
     AppFiles files;

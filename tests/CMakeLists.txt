@@ -58,6 +58,14 @@ foreach(check IN ITEMS test-daemon-readiness test-daemon-readiness-self-test)
     iput_add_isolated_test(NAME "${check}" COMMAND $<TARGET_FILE:Python3::Interpreter>
         "${CMAKE_CURRENT_SOURCE_DIR}/check-daemon-readiness.py" "${CMAKE_CURRENT_SOURCE_DIR}" ${args})
 endforeach()
+foreach(check IN ITEMS test-dbus-names test-dbus-names-self-test)
+    set(args)
+    if(check STREQUAL "test-dbus-names-self-test")
+        list(APPEND args --self-test)
+    endif()
+    iput_add_isolated_test(NAME "${check}" COMMAND $<TARGET_FILE:Python3::Interpreter>
+        "${CMAKE_CURRENT_SOURCE_DIR}/check-dbus-names.py" "${PROJECT_SOURCE_DIR}" ${args})
+endforeach()
 iput_add_isolated_test(NAME test-bus-activation COMMAND
     "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-activation.cmake")
 add_test(NAME test-bus-long-paths COMMAND "${CMAKE_COMMAND}"

@@ -40,6 +40,8 @@ The default gate excludes `real-device`. In the project VM with its mounted
 mock iPod and the verified `IPUT_MOCK_CONTROL_SNAPSHOT` set, run
 `ctest --test-dir build-dev --output-on-failure -L real-device` explicitly.
 The eject test unmounts the mock iPod; remount it before repeating the lane.
+Before running the standalone Python VM harnesses, source
+`build-dev/dbus/iput-test-dbus.env` from the CMake build.
 
 ### Sanitizer lane
 
@@ -88,7 +90,10 @@ Shared accent and contrast math lives in `colors/`.
 ## Packaging
 
 The desktop application ID is `io.github.alexindigo.IPut`. The daemon's D-Bus
-API remains `org.iput.IPut1`.
+API uses `io.github.alexindigo.IPut.Service`. CMake generates the activation file,
+the installed interface XML, and `iputd.service` from the contract in `dbus/`.
+Stop iPut and uninstall packages using the previous name before installing this
+version; the daemon does not provide an alias for the previous API name.
 Full packages take the launcher and the hicolor icons from CMake's install tree.
 The neutral icon is Plastic Light; at runtime Plastic is the default style and
 the icon follows the desktop color scheme.

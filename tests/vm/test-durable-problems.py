@@ -17,13 +17,13 @@ import uuid
 from contextlib import contextmanager
 from functools import partial
 
+from daemon_launch import DEVICE_INTERFACE as DEVICE_IFACE
+from daemon_launch import JOB_INTERFACE as JOB_IFACE
 from daemon_launch import ROOT, SERVICE, launch_daemon
 
 
 GUID = "000A270021397D25"
 DEVICE = f"{ROOT}/devices/{GUID}"
-DEVICE_IFACE = SERVICE + ".Device1"
-JOB_IFACE = SERVICE + ".Job1"
 REASON = "Cannot identify a readable MP3 or AAC/M4A container"
 
 

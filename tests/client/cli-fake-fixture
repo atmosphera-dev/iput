@@ -6,8 +6,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/daemon-launch.sh"
 
 cli=$1
 fake=$2
-service=org.iput.IPut1
-root=/org/iput/IPut1
+service=$IPUT_TEST_DBUS_SERVICE
+root=$IPUT_TEST_DBUS_ROOT
 online=000A270021000001
 device_path=$root/devices/$online
 wizard=000A270021397D25
@@ -53,7 +53,7 @@ property() {
     dbus-send --session --print-reply --dest="$test_daemon_owner" "$1" \
         org.freedesktop.DBus.Properties.Get "string:$2" "string:$3"
 }
-device_property() { property "$device_path" "$service.Device1" "$1"; }
+device_property() { property "$device_path" "$IPUT_TEST_DBUS_DEVICE" "$1"; }
 job_count() {
     dbus-send --session --print-reply --dest="$test_daemon_owner" "$root" \
         org.freedesktop.DBus.ObjectManager.GetManagedObjects |
@@ -246,7 +246,7 @@ expect 'Staging item not found' err
 run 0 remove "$other" "$staged_playlist"
 token=$(awk -F '\t' '$1 == "undo-token" { print $2 }' "$work/out")
 [[ -n $token && $token != different-device-token ]]
-property "$root/devices/$other" "$service.Device1" UndoToken | grep 'different-device-token'
+property "$root/devices/$other" "$IPUT_TEST_DBUS_DEVICE" UndoToken | grep 'different-device-token'
 run 0 browse "$other" playlists
 absent $'\tfor Athena\t'
 run 0 browse "$other" songs
@@ -352,7 +352,7 @@ run 0 setup "$wizard"
 expect 'complete'
 run 1 setup "$wizard" step meet
 expect 'Setup is already complete.' err
-property "$root/devices/$wizard" "$service.Device1" NeedsSetup | grep 'boolean false'
+property "$root/devices/$wizard" "$IPUT_TEST_DBUS_DEVICE" NeedsSetup | grep 'boolean false'
 
 start_fake --state wizard --fail-folder-browse
 run 0 setup "$wizard" next
@@ -361,7 +361,7 @@ run 0 setup "$wizard"
 expect $'plug-in\tfinish\tno\tCould not load this list.'
 run 1 setup "$wizard" finish
 expect 'Could not load this list.' err
-property "$root/devices/$wizard" "$service.Device1" NeedsSetup | grep 'boolean true'
+property "$root/devices/$wizard" "$IPUT_TEST_DBUS_DEVICE" NeedsSetup | grep 'boolean true'
 
 start_fake --state idle --stage-terminal cancelled
 run 1 stage "$online" "$song" "$valid_path"
@@ -403,9 +403,9 @@ device_property State | grep -F 'string "ready"'
 start_fake --state syncing
 run 1 eject "$online"
 expect 'Eject is unavailable while a sync is running' err
-test_daemon_wait_property "$device_path" "$service.Device1" State ready
+test_daemon_wait_property "$device_path" "$IPUT_TEST_DBUS_DEVICE" State ready
 device_property State | grep -F 'string "ready"'
-property "$root/jobs/1" "$service.Job1" State | grep -F 'string "done"'
+property "$root/jobs/1" "$IPUT_TEST_DBUS_JOB" State | grep -F 'string "done"'
 device_property CanEject | grep -F 'boolean true'
 
 start_fake --state idle
@@ -415,6 +415,6 @@ start_fake --state syncing
 run 0 status --verbose
 expect 'Sync: stoppable'
 run 0 stop "$online"
-test_daemon_wait_property "$device_path" "$service.Device1" State ready
-property "$root/jobs/1" "$service.Job1" State | grep -F 'string "cancelled"'
+test_daemon_wait_property "$device_path" "$IPUT_TEST_DBUS_DEVICE" State ready
+property "$root/jobs/1" "$IPUT_TEST_DBUS_JOB" State | grep -F 'string "cancelled"'
 device_property CanStopSync | grep -F 'boolean false'

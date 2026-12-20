@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.h"
 #include "drafts.h"
+#include "iput-dbus-contract.h"
 #include "row-actions.h"
 
 #include <QtTest>
@@ -142,7 +143,7 @@ private slots:
         browser.setContext(Surface::Staging, 1, true, Device);
         browser.selectView(u"songs"_s);
         QTRY_COMPARE(read.calls.size(), 1);
-        browser.complete(1, {}, false, browseNotReady(u"org.iput.IPut1.Error.NotReady"_s));
+        browser.complete(1, {}, false, browseNotReady(iput::dbus::NotReady));
         QCOMPARE(browser.state(), Browser::State::Loading);
         QVERIFY(Browser::readError(browser.state()).isEmpty());
         browser.invalidateLists(u"/device/other"_s);

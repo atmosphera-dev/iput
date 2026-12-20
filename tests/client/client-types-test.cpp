@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client-types.h"
+#include "iput-dbus-contract.h"
 
 #include <QDBusObjectPath>
 #include <QDBusVariant>
@@ -343,11 +344,12 @@ void ClientTypesTest::detectTerminalJobs() {
 }
 
 void ClientTypesTest::decodeJobResultProperties() {
-    const auto failed = jobResultFromProperties({{"State", "failed"},
-                                                 {"ErrorCode", "org.iput.IPut1.Error.NoSpace"},
-                                                 {"Message", "Not enough space"}});
+    const auto failed =
+        jobResultFromProperties({{"State", "failed"},
+                                 {"ErrorCode", iput::dbus::ErrorPrefix + u"NoSpace"_s},
+                                 {"Message", "Not enough space"}});
     QCOMPARE(failed.state, QStringLiteral("failed"));
-    QCOMPARE(failed.errorCode, QStringLiteral("org.iput.IPut1.Error.NoSpace"));
+    QCOMPARE(failed.errorCode, iput::dbus::ErrorPrefix + u"NoSpace"_s);
     QCOMPARE(failed.message, QStringLiteral("Not enough space"));
 
     const QVariantMap doneProperties{{"State", "done"}, {"ErrorCode", ""}, {"Message", ""}};

@@ -11,8 +11,12 @@ from contextlib import contextmanager
 from time import monotonic
 
 
-SERVICE = "org.iput.IPut1"
-ROOT = "/org/iput/IPut1"
+# Isolated CTest injects these. Standalone VM runs source dbus/iput-test-dbus.env
+# from their build directory before invoking the harness.
+SERVICE = os.environ["IPUT_TEST_DBUS_SERVICE"]
+ROOT = os.environ["IPUT_TEST_DBUS_ROOT"]
+DEVICE_INTERFACE = os.environ["IPUT_TEST_DBUS_DEVICE"]
+JOB_INTERFACE = os.environ["IPUT_TEST_DBUS_JOB"]
 BUS = "org.freedesktop.DBus"
 BUS_PATH = "/org/freedesktop/DBus"
 TIMEOUT = 45

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cli-arguments.h"
 #include "browser.h"
+#include "iput-dbus-contract.h"
 #include "item-handles.h"
 #include "row-actions.h"
 #include "service-connection.h"
@@ -74,7 +75,8 @@ void printUsage(FILE *stream) {
         << "--type is Library-only and filters to songs or music videos. Without it, "
            "the view keeps its usual media selection.\n"
         << "With --folder, --in infers the group kind from albums, artists or playlists.\n"
-        << "Browse scopes do not limit later stage commands; handles address whole objects.\n";
+        << "Browse scopes do not limit later stage commands; handles address whole objects.\n"
+        << "Daemon session bus service: " << iput::dbus::Service << '\n';
 }
 
 int failure(const QString &error, const QString &message = {}) {

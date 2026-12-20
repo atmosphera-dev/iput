@@ -340,7 +340,8 @@ private slots:
             auto *tag = media.tag();
             tag->setItem("\251ART", TagLib::MP4::Item(TagLib::StringList{"One", "Two"}));
             tag->setItem("aART", TagLib::MP4::Item(TagLib::StringList{"Various", "Guests"}));
-            tag->setItem("----:org.iput:opaque", TagLib::MP4::Item(TagLib::StringList("marker")));
+            tag->setItem("----:example.org:opaque",
+                         TagLib::MP4::Item(TagLib::StringList("marker")));
             TagLib::MP4::CoverArtList list;
             list.append(TagLib::MP4::CoverArt(TagLib::MP4::CoverArt::PNG,
                                               TagLib::ByteVector(cover.data(), cover.size())));
