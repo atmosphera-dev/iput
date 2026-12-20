@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+run_ordinary_cases() {
+    local test_bin=$1 functions case_name excluded
+    shift
+    local -a cases=()
+    functions=$("$test_bin" -functions)
+    while IFS= read -r case_name; do
+        case_name=${case_name%()}
+        for excluded in "$@"; do
+            [[ $excluded != "$case_name" ]] || continue 2
+        done
+        cases+=("$case_name")
+    done <<< "$functions"
+    if ((${#cases[@]} == 0)); then
+        printf 'No ordinary device queue test functions found\n' >&2
+        return 1
+    fi
+    exec "$test_bin" "${cases[@]}"
+}
+
+run_ordinary_cases "$@"

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+build_dir=$1
+runner=$2
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$script_dir/test-bus-daemon"
+
+make_special_dir() {
+    local base candidate template='iput bus,=%é.XXXXXXXX'
+    # The test must exercise real sockets under the special path, not the
+    # launcher's long-path fallback. Use the same short default as the launcher.
+    for candidate in "${TMPDIR:-$build_dir}" "$build_dir" "$(default_bus_base)"; do
+        base=$(cd -- "$candidate" && pwd -P) || continue
+        if ! socket_path_too_long "$base/$template/iput-test.XXXXXXXX"; then
+            mktemp -d -- "$base/$template"
+            return
+        fi
+    done
+    printf 'No short temporary base for D-Bus special-path test\n' >&2
+    return 1
+}
+
+check_buses_in() {
+    local expected=$1 bus address path
+    [[ $DBUS_SESSION_BUS_ADDRESS != "$DBUS_SYSTEM_BUS_ADDRESS" ]] || return 1
+    for bus in session system; do
+        if [[ $bus == session ]]; then
+            address=$DBUS_SESSION_BUS_ADDRESS
+        else
+            address=$DBUS_SYSTEM_BUS_ADDRESS
+        fi
+        path=${address#unix:path=}
+        path=${path%%,guid=*}
+        printf -v path '%b' "${path//%/\\x}"
+        if [[ $address != unix:path=* || $path != "$expected"/iput-test.????????/dbus-?????????? || ! -S $path ]]; then
+            printf 'Expected a %s socket under %s, got %s\n' "$bus" "$expected" "$address" >&2
+            return 1
+        fi
+        dbus-send --"$bus" --print-reply --dest=org.freedesktop.DBus \
+            /org/freedesktop/DBus org.freedesktop.DBus.GetId
+        printf '%s GetId passed: %s\n' "$bus" "$address"
+    done
+}
+
+special=$(make_special_dir)
+trap 'rm -rf -- "$special"' EXIT
+export -f check_buses_in
+TMPDIR=$special "$script_dir/test-env" "$build_dir" "$runner" \
+    "--dbus-daemon=$script_dir/test-bus-daemon" "--config-file=$script_dir/test-session-bus.conf" -- \
+    bash -ec 'check_buses_in "$1"' bash "$special"
+
+# Verify byte encoding independently of the daemon's own address formatting.
+encoded=$(dbus_address_escape 'AaZz09/-_.* ,=%é;?+@')
+if [[ $encoded != 'AaZz09/-_.*%20%2C%3D%25%C3%A9%3B%3F%2B%40' ]]; then
+    printf 'Unexpected D-Bus address escaping: %s\n' "$encoded" >&2
+    exit 1
+fi

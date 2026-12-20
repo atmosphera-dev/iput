@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.28)
 
-# Keep the launcher and shared bus options supplied by tests/CMakeLists.txt.
-math(EXPR last_arg "${CMAKE_ARGC} - 1")
-foreach(arg RANGE 4 ${last_arg})
-    list(APPEND bus_command "${CMAKE_ARGV${arg}}")
-endforeach()
+set(bus_command "${DBUS_RUN_SESSION}"
+    "--dbus-daemon=${CMAKE_CURRENT_LIST_DIR}/test-bus-daemon"
+    "--config-file=${CMAKE_CURRENT_LIST_DIR}/test-session-bus.conf" --)
 
 execute_process(COMMAND id -ru OUTPUT_VARIABLE uid OUTPUT_STRIP_TRAILING_WHITESPACE
     COMMAND_ERROR_IS_FATAL ANY)
@@ -25,6 +23,12 @@ if(NOT default_base STREQUAL "")
 endif()
 string(LENGTH "${default_base}/iput-bus-${uid}/dbus-XXXXXXXXXX" default_bytes)
 if(default_base STREQUAL "" OR default_bytes GREATER 99)
+    # An unset outer TMPDIR must still keep guest sockets on disk when the
+    # build root fits. Deeper packaging builds retain the system fallback.
+    set(default_base "${BUILD_DIR}")
+    string(LENGTH "${default_base}/iput-bus-${uid}/dbus-XXXXXXXXXX" default_bytes)
+endif()
+if(default_bytes GREATER 99)
     set(default_env "--unset=IPUT_TEST_BUS_DEFAULT_TMPDIR")
     # Discover the system default without creating a temporary file there.
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=TMPDIR
@@ -36,10 +40,12 @@ else()
 endif()
 
 function(check_bus label env_arg expected_base expect_fallback)
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "${default_env}" "${env_arg}" ${bus_command}
+    # Exercise the standalone launcher even if invoked from a wrapped test.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=IPUT_TEST_BUS_SOCKET_DIR
+        "${default_env}" "${env_arg}" ${bus_command}
         bash -ec [=[
             dbus-send --session --print-reply --dest=org.freedesktop.DBus \
-                /org/freedesktop/DBus org.freedesktop.DBus.GetId
+                /org/freedesktop/DBus org.freedesktop.DBus.GetId >/dev/null
             address=${DBUS_SESSION_BUS_ADDRESS#unix:path=}
             address=${address%%,guid=*}
             printf -v path '%b' "${address//%/\\x}"
@@ -47,8 +53,9 @@ function(check_bus label env_arg expected_base expect_fallback)
                 printf 'Expected a D-Bus socket in %s, got %s\n' "$1" "$DBUS_SESSION_BUS_ADDRESS" >&2
                 exit 1
             fi
+            printf 'Socket: %s\n' "$(realpath -- "$path")"
         ]=] bash "${expected_base}/iput-bus-${uid}"
-        WORKING_DIRECTORY "${work}" RESULT_VARIABLE status ERROR_VARIABLE error)
+        WORKING_DIRECTORY "${work}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT status STREQUAL "0")
         message(SEND_ERROR "${label}: D-Bus socket check failed (${status}):\n${error}")
     elseif(expect_fallback AND NOT error MATCHES "D-Bus test socket path exceeds 99 bytes; falling back to ")
@@ -56,7 +63,7 @@ function(check_bus label env_arg expected_base expect_fallback)
     elseif(NOT expect_fallback AND NOT error STREQUAL "")
         message(SEND_ERROR "${label}: unexpected stderr:\n${error}")
     else()
-        message(STATUS "${label}: D-Bus GetId passed\n${error}")
+        message(STATUS "${label}: D-Bus GetId passed\n${output}${error}")
     endif()
 endfunction()
 
