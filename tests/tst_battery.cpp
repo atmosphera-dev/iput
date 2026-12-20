@@ -30,8 +30,11 @@ private slots:
         for (const auto *status : {"Unknown", "Not charging", "", "Unexpected"})
             QCOMPARE(parsePowerSupplyValues("41", status),
                      (BatteryReading{41, BatteryState::Unknown}));
-        for (const auto *capacity : {"", "-1", "101", "25%", "80.5", "4294967296", "7 2"})
-            QCOMPARE(parsePowerSupplyValues(capacity, "Charging"), BatteryReading{});
+        for (const auto *capacity : {"", "-1", "101", "25%", "80.5", "4294967296", "7 2"}) {
+            QCOMPARE(parsePowerSupplyValues(capacity, "Charging"),
+                     (BatteryReading{-1, BatteryState::Charging}));
+            QCOMPARE(parsePowerSupplyValues(capacity, ""), BatteryReading{});
+        }
     }
 
     void readAttributes() {
@@ -39,12 +42,20 @@ private slots:
         QVERIFY(root.isValid());
         QCOMPARE(readSysfsBattery({}), BatteryReading{});
         QCOMPARE(readSysfsBattery(root.path()), BatteryReading{});
+        // apple_mfi_fastcharge exposes only charge_type and scope.
+        QVERIFY(writeAttribute(root.filePath(u"charge_type"_s), "Trickle\n"));
+        QCOMPARE(readSysfsBattery(root.path()), BatteryReading{});
         QVERIFY(writeAttribute(root.filePath(u"capacity"_s), "82\n"));
         QCOMPARE(readSysfsBattery(root.path()), (BatteryReading{82, BatteryState::Unknown}));
         QVERIFY(writeAttribute(root.filePath(u"status"_s), "Charging\n"));
         QCOMPARE(readSysfsBattery(root.path()), (BatteryReading{82, BatteryState::Charging}));
         QVERIFY(writeAttribute(root.filePath(u"present"_s), "0\n"));
         QCOMPARE(readSysfsBattery(root.path()), BatteryReading{});
+
+        const QTemporaryDir statusOnly;
+        QVERIFY(statusOnly.isValid());
+        QVERIFY(writeAttribute(statusOnly.filePath(u"status"_s), "Charging\n"));
+        QCOMPARE(readSysfsBattery(statusOnly.path()), (BatteryReading{-1, BatteryState::Charging}));
     }
 
     void resolveOnlyMatchingSupply() {

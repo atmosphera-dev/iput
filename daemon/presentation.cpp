@@ -138,7 +138,7 @@ QString batteryText(const core::BatteryReading &reading) {
 QString batteryDetail(const core::BatteryReading &reading) {
     const auto text = batteryText(reading);
     if (text.isEmpty())
-        return {};
+        return reading.state == core::BatteryState::Charging ? u"Charging"_s : QString();
     if (reading.state == core::BatteryState::Charging)
         return u"Charging (%1)"_s.arg(text);
     if (reading.state == core::BatteryState::Charged)
@@ -147,10 +147,10 @@ QString batteryDetail(const core::BatteryReading &reading) {
 }
 
 QString batteryIconName(const core::BatteryReading &reading) {
-    if (reading.percent < 0)
-        return {};
     if (reading.state == core::BatteryState::Charging)
         return u"battery-charging"_s;
+    if (reading.percent < 0)
+        return {};
     if (reading.percent >= 80)
         return u"battery-4"_s;
     if (reading.percent >= 55)
@@ -164,20 +164,18 @@ QString batteryIconName(const core::BatteryReading &reading) {
 
 QVariantMap batteryProperties(const core::BatteryReading &reading) {
     auto state = u"unknown"_s;
-    if (reading.percent >= 0) {
-        switch (reading.state) {
-        case core::BatteryState::Unknown:
-            break;
-        case core::BatteryState::Charging:
-            state = u"charging"_s;
-            break;
-        case core::BatteryState::Charged:
-            state = u"charged"_s;
-            break;
-        case core::BatteryState::Discharging:
-            state = u"discharging"_s;
-            break;
-        }
+    switch (reading.state) {
+    case core::BatteryState::Unknown:
+        break;
+    case core::BatteryState::Charging:
+        state = u"charging"_s;
+        break;
+    case core::BatteryState::Charged:
+        state = u"charged"_s;
+        break;
+    case core::BatteryState::Discharging:
+        state = u"discharging"_s;
+        break;
     }
     return {{u"BatteryPercent"_s, reading.percent},
             {u"BatteryState"_s, state},

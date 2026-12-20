@@ -105,6 +105,28 @@ private slots:
         QCOMPARE(properties.value(u"BatteryIcon"_s), attached ? u"battery-charging"_s : QString());
     }
 
+    void batteryOption() {
+        using iput::core::BatteryReading;
+        using iput::core::BatteryState;
+        QCOMPARE(parseBatteryOption(u"unknown"_s), BatteryReading{});
+        QCOMPARE(parseBatteryOption(u"charging"_s), (BatteryReading{-1, BatteryState::Charging}));
+        QCOMPARE(parseBatteryOption(u"0"_s), (BatteryReading{0, BatteryState::Discharging}));
+        QCOMPARE(parseBatteryOption(u"100"_s), (BatteryReading{100, BatteryState::Discharging}));
+        for (const auto &bad : {u""_s, u"101"_s, u"-1"_s, u"50%"_s, u"full"_s})
+            QVERIFY(!parseBatteryOption(bad));
+
+        FakeService service(QDBusConnection::sessionBus());
+        service.setBattery({});
+        QVERIFY(service.start(u"idle"_s));
+        const auto *device = blueDevice(service);
+        QVERIFY(device);
+        const auto properties = service.GetManagedObjects()
+                                    .value(device->path())
+                                    .value(QString::fromLatin1(iput::dbus::DeviceInterface));
+        QCOMPARE(properties.value(u"BatteryPercent"_s), -1);
+        QCOMPARE(properties.value(u"BatteryState"_s), u"unknown"_s);
+    }
+
     void backupPreviewPublishesLiveProgress() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"backup"_s));

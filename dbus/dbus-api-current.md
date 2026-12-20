@@ -104,10 +104,10 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
 | Property | `UnplugWarning` | `s` | - | Separate unplug warning, empty if not needed or already included in `StatusText` |
 | Property | `BatteryPercent` | `i` | - | Charge from 0 to 100, or -1 when unknown or disconnected |
-| Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging` |
+| Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging`; reported even when the charge is unknown |
 | Property | `BatteryText` | `s` | - | Compact display text, e.g. `82%`; empty if charge is unknown |
-| Property | `BatteryDetail` | `s` | - | Detail, e.g. `Charging (82%)`, `Charged (100%)`, or `Battery 82%`; empty if charge is unknown |
-| Property | `BatteryIcon` | `s` | - | Tabler icon stem: `battery-charging`, `battery-4` (80+), `battery-3` (55+), `battery-2` (30+), `battery-1` (10+), `battery` (below 10); empty if charge is unknown |
+| Property | `BatteryDetail` | `s` | - | Detail, e.g. `Charging (82%)`, `Charged (100%)`, or `Battery 82%`; `Charging` if charging with unknown charge; otherwise empty if charge is unknown |
+| Property | `BatteryIcon` | `s` | - | Tabler icon stem: `battery-charging`, `battery-4` (80+), `battery-3` (55+), `battery-2` (30+), `battery-1` (10+), `battery` (below 10); `battery-charging` if charging with unknown charge; otherwise empty if charge is unknown |
 | Property | `PlanSummary` | `s` | - | Short status while syncing; otherwise planned and live changes, including pending track and playlist removals even while disconnected |
 | Property | `ConversionProgress` | `d` | - | Batch fraction 0..1, -1 when inactive or unknown |
 | Property | `UndoText` | `s` | - | Display text for the latest Trash operation, otherwise empty |
