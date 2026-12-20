@@ -123,6 +123,9 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `AddText` | `s` | - | Formatted Add action for the device |
 | Property | `CapacityBytes` | `t` | - | Last known capacity |
 | Property | `FreeBytes` | `t` | - | Last known free space |
+| Property | `TrackCount` | `u` | - | Last known number of iPod database tracks |
+| Property | `MusicCount` | `u` | - | Last known number of music tracks |
+| Property | `VideoCount` | `u` | - | Last known number of music videos |
 | Property | `MusicBytes` | `t` | - | Last known music size |
 | Property | `VideoBytes` | `t` | - | Last known music video size |
 | Property | `BodyColor` | `s` | - | `#RRGGBB` |

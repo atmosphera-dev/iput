@@ -442,6 +442,14 @@ struct GpodDatabase::State {
 GpodDatabase::GpodDatabase() = default;
 GpodDatabase::~GpodDatabase() = default;
 
+QString classicDatabasePath(const QString &mountPoint) {
+    const auto mount = QFile::encodeName(mountPoint);
+    if (!pathOf(itdb_get_itunescdb_path(mount.constData())).isEmpty())
+        return {};
+    const auto path = pathOf(itdb_get_itunesdb_path(mount.constData()));
+    return plainFile(QFileInfo(path)) ? path : QString{};
+}
+
 QString GpodDatabase::open(const QString &mountPoint, DatabaseMode mode,
                            const QString &expectedGuid) {
     close();
