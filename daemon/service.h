@@ -87,6 +87,7 @@ private:
     QMap<QString, quint64> m_forgotten;
     Rows m_tracks, m_playlists, m_folders;
     quint64 m_libraryVersion = 0;
+    std::shared_ptr<MediaWorkGate> m_mediaGate;
     std::unique_ptr<Worker> m_library, m_libraryScanner;
     QStringList m_startupScans;
     QTimer m_idle;

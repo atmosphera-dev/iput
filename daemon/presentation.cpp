@@ -257,6 +257,8 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
                (shortForm ? QString() : u"..."_s);
     case UpdateLibrary:
         return items(u"Updating library"_s);
+    case WaitingMedia:
+        return shortForm ? u"Waiting for media work"_s : u"Waiting for media work..."_s;
     case Eject:
         return shortForm ? u"Ejecting iPod"_s : u"Ejecting iPod..."_s;
     case None:

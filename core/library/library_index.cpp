@@ -689,16 +689,16 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
             return fail(error, u"Library scan cancelled"_s);
         const auto file = info.absoluteFilePath();
         if (detail::isPlaylist(info)) {
-            QFile playlist(file);
-            const auto bytes =
-                playlist.open(QIODevice::ReadOnly) ? playlist.readAll() : QByteArray{};
-            if (!playlist.isOpen() || playlist.error() != QFileDevice::NoError) {
-                unreadable.skip(file, file, info.completeBaseName(), playlist.errorString());
+            auto playlist = readPlaylistBytes(file);
+            if (!playlist) {
+                const auto reason =
+                    playlist.error == BoundedReadError::TooLarge ? u"TooLarge"_s : QString{};
+                unreadable.skip(file, file, info.completeBaseName(), playlist.message, {}, reason);
             } else {
-                const auto parsed = parseM3u8(bytes, info.absolutePath());
+                const auto parsed = parseM3u8(playlist.bytes, info.absolutePath());
                 if (recordPlaylistIssues(info, parsed, unreadable, skipped) &&
                     isLocalPlaylist(parsed))
-                    playlists.append({file, bytes});
+                    playlists.append({file, std::move(playlist.bytes)});
             }
         } else {
             const auto inspection = inspectItem(file, kind, m_readers, m_media);
@@ -961,12 +961,14 @@ std::optional<LibraryItem> LibraryIndex::restoreItem(const QString &path, QStrin
         if (m_policy.admits(candidate, root.path, root.kind)) {
             const auto suffix = QFileInfo(candidate).suffix().toLower();
             if (suffix == u"m3u"_s || suffix == u"m3u8"_s) {
-                QFile file(candidate);
-                if (!file.open(QIODevice::ReadOnly))
+                const auto playlist = readPlaylistBytes(candidate);
+                if (!playlist) {
+                    fail(error, playlist.message);
                     continue;
-                const auto bytes = file.readAll();
+                }
+                const auto &bytes = playlist.bytes;
                 const auto list = parseM3u8(bytes, QFileInfo(candidate).absolutePath());
-                if (file.error() != QFileDevice::NoError || !isLocalPlaylist(list))
+                if (!isLocalPlaylist(list))
                     continue;
                 const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
                 const SqliteStore db(m_dbPath);

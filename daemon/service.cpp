@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "service.h"
+#include "media-work-gate.h"
 #include "root_adaptor.h"
 #include "presentation.h"
 
@@ -76,7 +77,8 @@ Result removeLibraryFolderSetting(Settings &settings, const QString &folder) {
 Service::Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders readers)
     : ManagedRoot(bus), m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
       m_settings(m_paths.config + u"/settings.json"_s, SettingsFile::AppSettings),
-      m_library(std::make_unique<Worker>()) {
+      m_mediaGate(std::make_shared<MediaWorkGate>(QThread::idealThreadCount())),
+      m_library(std::make_unique<Worker>(m_mediaGate)) {
     qDBusRegisterMetaType<Rows>();
     qDBusRegisterMetaType<ObjectPaths>();
     new RootAdaptor(this);
@@ -186,8 +188,8 @@ DeviceObject *Service::addDevice(const QString &guid) {
         });
         return item;
     };
-    auto *device =
-        new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this, m_libraryReaders);
+    auto *device = new DeviceObject(m_bus, m_paths, guid, std::move(callbacks), this,
+                                    m_libraryReaders, m_mediaGate);
     device->setDiscoveryAvailable(m_watcher.available());
     if (!device->exportObject()) {
         delete device;
@@ -498,7 +500,7 @@ void Service::refreshLibraryViews() {
         return;
     }
     if (!m_library)
-        m_library = std::make_unique<Worker>();
+        m_library = std::make_unique<Worker>(m_mediaGate);
     m_libraryBusy = true;
     pendingCalls(1);
     m_library->submit(
@@ -572,7 +574,7 @@ QDBusObjectPath Service::scanLibrary(const QString &path) {
         return noObject();
     }
     if (!m_libraryScanner)
-        m_libraryScanner = std::make_unique<Worker>();
+        m_libraryScanner = std::make_unique<Worker>(m_mediaGate);
     m_libraryBusy = true;
     job->start();
     m_libraryScanner->submit(
@@ -694,7 +696,7 @@ void Service::RemoveLibraryFolder(const QString &path) {
     if (reconcileConfiguredFolders())
         emit LibraryChanged();
     if (!m_library)
-        m_library = std::make_unique<Worker>();
+        m_library = std::make_unique<Worker>(m_mediaGate);
     m_libraryBusy = true;
     const auto call = deferReply();
     pendingCalls(1);

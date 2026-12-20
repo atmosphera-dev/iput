@@ -37,6 +37,7 @@ add_iput_core_test(plug_action)
 add_iput_core_test(device_look)
 add_iput_core_test(battery)
 add_iput_core_test(m3u8)
+add_iput_core_test(bounded_read)
 add_iput_core_test(scsi_sysinfo)
 add_iput_core_test(device_identity)
 add_iput_core_test(backup)
@@ -66,6 +67,10 @@ foreach(check IN ITEMS test-dbus-names test-dbus-names-self-test)
     iput_add_isolated_test(NAME "${check}" COMMAND $<TARGET_FILE:Python3::Interpreter>
         "${CMAKE_CURRENT_SOURCE_DIR}/check-dbus-names.py" "${PROJECT_SOURCE_DIR}" ${args})
 endforeach()
+iput_add_isolated_test(NAME check-one-pass-io COMMAND $<TARGET_FILE:Python3::Interpreter>
+    "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}")
+iput_add_isolated_test(NAME check-one-pass-io-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
+    "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}" --self-test)
 iput_add_isolated_test(NAME test-bus-activation COMMAND
     "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-activation.cmake")
 add_test(NAME test-bus-long-paths COMMAND "${CMAKE_COMMAND}"
