@@ -5,7 +5,7 @@ import IPut.App
 Item {
     id: art
     required property DeviceHandle device
-    property color connector: Theme.connectorDefault
+    required property color connector
     readonly property string statusText: device?.statusText ?? ""
     readonly property string batteryDetail: device?.lcdIcon === "battery" ? device.batteryDetail : ""
     readonly property string detail: [statusText, batteryDetail].filter(value => value !== "").join("\n")

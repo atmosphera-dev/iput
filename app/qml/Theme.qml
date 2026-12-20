@@ -13,7 +13,6 @@ QtObject {
     readonly property color railRule: "#343A46" // --rail-rule
     readonly property color railEdge: "#2E333D" // .dark .rail
     readonly property color brandOrange: "#FF5000" // iPod cable artwork
-    readonly property color connectorDefault: "#FA5000" // supplied unplugged SVG
     readonly property color lcdInk: "#202B3D" // supplied lit LCD artwork
     readonly property color appSelected: "#2C313B" // .src.app.sel
     readonly property color deviceSelected: "#2A3B4A" // --acc-rail

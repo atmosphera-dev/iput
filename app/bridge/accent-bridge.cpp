@@ -41,6 +41,12 @@ QColor AccentBridge::mark(const QVariant &accent, QColor surface) const {
     return QColor::fromRgba(Colors::mark(resolve(accent).rgba(), surface.rgba()));
 }
 
+QColor AccentBridge::sharedMark(const QVariant &accent, QColor firstSurface,
+                                QColor secondSurface) const {
+    return QColor::fromRgba(
+        Colors::sharedMark(resolve(accent).rgba(), firstSurface.rgba(), secondSurface.rgba()));
+}
+
 QColor AccentBridge::sidebarAccent(const QVariant &accent, QColor deviceSelected) const {
     return QColor::fromRgba(Colors::sidebarAccent(resolve(accent).rgba(), deviceSelected.rgba()));
 }

@@ -21,6 +21,8 @@ public:
     Q_INVOKABLE QColor ring(const QVariant &accent) const;
     Q_INVOKABLE QColor tint(const QVariant &accent, double opacity) const;
     Q_INVOKABLE QColor mark(const QVariant &accent, QColor surface) const;
+    Q_INVOKABLE QColor sharedMark(const QVariant &accent, QColor firstSurface,
+                                  QColor secondSurface) const;
     Q_INVOKABLE QColor sidebarAccent(const QVariant &accent, QColor deviceSelected) const;
     Q_INVOKABLE QColor storageVideo(const QVariant &accent, QColor music, QColor free,
                                     QColor fallback) const;
