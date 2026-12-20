@@ -536,9 +536,10 @@ void Service::checkLibraryAvailability() {
         this,
         [paths = m_paths, readers = m_libraryReaders, settings = m_settings.value,
          staging = stagingLocations().keys(),
-         rows = std::move(indexedRows)](const auto &cancel, const auto &report) {
-            return refreshLibraryAvailability(paths, readers, settings, staging, rows, cancel,
-                                              report);
+         cached = LibraryBrowseCache{std::move(indexedRows), m_tracks, m_playlists}](
+            const auto &cancel, const auto &report) {
+            return refreshLibrary(paths, settings, false, cancel, report, {}, readers, staging, {},
+                                  false, &cached);
         },
         [this, version = m_libraryVersion](WorkResult out) {
             m_checkingLibraryAvailability = false;

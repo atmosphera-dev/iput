@@ -416,6 +416,21 @@ private slots:
         QCOMPARE(items->first().id, updated->id);
     }
 
+    void fileSourceStatus() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(u"Track.mp3"_s);
+        QCOMPARE(sourceStatusFor(path, false), SourceStatus::Offline);
+        QCOMPARE(sourceStatusFor(path, true), SourceStatus::Missing);
+        QCOMPARE(sourceStatusFor(dir.path(), true), SourceStatus::Unreadable);
+        QVERIFY(writeFile(path, "a track"));
+        QCOMPARE(sourceStatusFor(path, true), SourceStatus::Available);
+        if (geteuid() != 0) {
+            QVERIFY(QFile::setPermissions(path, {}));
+            QCOMPARE(sourceStatusFor(path, true), SourceStatus::Unreadable);
+        }
+    }
+
     void admissionAndCoverage() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

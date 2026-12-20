@@ -18,8 +18,8 @@ struct StagedPlaylist {
 };
 using StagedPlaylists = QMap<QString, StagedPlaylist>;
 using PlaylistIds = QMap<QString, quint64>;
-enum class PlaylistStageDecision { Write, WritePartial, Preserve };
-PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers);
+enum class PlaylistStageDecision { Write, WritePartial, Preserve, Reject };
+PlaylistStageDecision playlistStageDecision(bool existing, bool failedMembers, bool hasMembers);
 QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist,
                                      const core::StagingSnapshot &staging,
                                      const core::UncertainStagingRegions &regions = {});

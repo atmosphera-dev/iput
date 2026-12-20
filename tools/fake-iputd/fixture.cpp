@@ -1031,7 +1031,8 @@ void FakeService::seedLibrary() {
         const auto id = libraryItemId(bytesKey, path);
         m_library.items.append({id, path, bytesKey,
                                 video ? LibraryKind::MusicVideo : LibraryKind::Music, tags,
-                                qint64(seconds) * 1000, qint64(bytes), folder != nas, folder});
+                                qint64(seconds) * 1000, qint64(bytes), folder != nas, folder, false,
+                                folder == nas ? SourceStatus::Offline : SourceStatus::Available});
         if (!image.isEmpty())
             m_artwork.insert(id, QDir(IPUT_MOCK_ART).filePath(image + u".svg"_s));
         return path;
@@ -1062,7 +1063,12 @@ void FakeService::seedLibrary() {
     }
     const auto playlistVideo = add(u"Shadow of the Moon"_s, blackmores, {}, u"t2"_s, 315, 42500000,
                                    music, MediaKind::MusicVideo);
-    LibraryPlaylist list{QDir(music).filePath(u"for Athena.m3u8"_s), {}, true, music};
+    LibraryPlaylist list{QDir(music).filePath(u"for Athena.m3u8"_s),
+                         {},
+                         true,
+                         music,
+                         false,
+                         SourceStatus::Available};
     for (const auto &path : {second, first, second, playlistVideo})
         list.content.entries.append({{}, path, {}});
     m_library.playlists.append(list);
@@ -1096,7 +1102,7 @@ bool FakeService::start(const QString &state) {
             tags.kind = MediaKind::Music;
             const auto hash = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256);
             m_library.items.append({libraryItemId(hash, path), path, hash, LibraryKind::Music, tags,
-                                    30000, 1000, true, folder});
+                                    30000, 1000, true, folder, false, SourceStatus::Available});
         };
         add(collisionPath, u"CLI file title"_s, u"CLI file artist"_s, u"CLI file title album"_s,
             music);
@@ -1194,7 +1200,8 @@ QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
                           : target->kind == FolderKind::Movies ? LibraryKind::Movie
                                                                : LibraryKind::MusicVideo;
         m_library.items.append({id, path, hash, kind, tags, row.value(u"durationMs"_s).toLongLong(),
-                                row.value(u"sizeBytes"_s).toLongLong(), true, folder});
+                                row.value(u"sizeBytes"_s).toLongLong(), true, folder, false,
+                                SourceStatus::Available});
         m_artwork.insert(id, row.value(u"artwork"_s).toString());
     }
     return id;

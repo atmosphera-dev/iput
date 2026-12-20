@@ -368,6 +368,9 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     } else if (state == u"unverified"_s) {
         marker = u"Updating library"_s;
         icon = u"sync"_s;
+    } else if (state == u"unreadable"_s) {
+        marker = u"Unreadable"_s;
+        icon = u"folder-off"_s;
     } else if (state == u"missing"_s || state == u"offline"_s) {
         marker = state == u"missing"_s ? u"Missing"_s : u"Offline"_s;
         icon = u"folder-off"_s;
@@ -390,8 +393,8 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     const auto previewPath = row.value(u"previewPath"_s).toString();
     const bool canPreview = (kind == u"song"_s || kind == u"music-video"_s) &&
                             state != u"offline"_s && state != u"missing"_s &&
-                            state != u"unverified"_s && state != u"will-be-removed"_s &&
-                            !previewPath.isEmpty();
+                            state != u"unverified"_s && state != u"unreadable"_s &&
+                            state != u"will-be-removed"_s && !previewPath.isEmpty();
     result.insert(u"canPreview"_s, canPreview);
     result.insert(u"previewPath"_s, canPreview ? previewPath : QString());
     result.insert(u"videoResolution"_s, kind == u"music-video"_s

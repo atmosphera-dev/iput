@@ -250,16 +250,16 @@ private:
     QSet<QString> m_uncertainPlaylists;
 };
 
+struct LibraryBrowseCache {
+    Rows folders, tracks, playlists;
+};
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
                           const QString &onlyFolder = {}, core::LibraryReaders readers = {},
                           const QStringList &stagingRoots = {},
-                          const core::LibraryWrite &write = {}, bool reconcile = false);
+                          const core::LibraryWrite &write = {}, bool reconcile = false,
+                          const LibraryBrowseCache *cached = nullptr);
 core::LibraryFolderKinds configuredLibraryFolders(const QJsonObject &settings);
-WorkResult refreshLibraryAvailability(const Paths &paths, const core::LibraryReaders &readers,
-                                      const QJsonObject &settings, const QStringList &stagingRoots,
-                                      const Rows &cached, const std::atomic_bool &cancel,
-                                      const Report &report);
 WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &folder,
                                          const std::atomic_bool &cancel, const Report &report,
                                          const QJsonObject &settings = {},

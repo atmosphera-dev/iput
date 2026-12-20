@@ -8,10 +8,12 @@
 #include "../media/ffmpeg_fixture.h"
 
 #include <QFile>
+#include <QDBusPendingCallWatcher>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <unistd.h>
 
 using namespace Qt::StringLiterals;
 using namespace iput::daemon;
@@ -51,6 +53,7 @@ private slots:
     void removedRootIssuesStayOutOfLibraryProblems_data();
     void removedRootIssuesStayOutOfLibraryProblems();
     void scanNeitherListsNorProbesStagingRoot();
+    void browseRefreshesLivenessWithoutPruning();
 };
 
 void LibraryUpgradeTest::republishesBeforeAutomaticScan() {
@@ -222,6 +225,90 @@ void LibraryUpgradeTest::scanNeitherListsNorProbesStagingRoot() {
     QVERIFY2(scanned.result.ok(), qPrintable(scanned.result.message));
     QCOMPARE(probed, QStringList{track});
     QCOMPARE(scanned.tracks.size(), 1);
+}
+
+void LibraryUpgradeTest::browseRefreshesLivenessWithoutPruning() {
+    if (geteuid() == 0)
+        QSKIP("Requires an unprivileged test user");
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const Paths paths{temp.filePath(u"config"_s), temp.filePath(u"data"_s),
+                      temp.filePath(u"cache"_s), temp.filePath(u"staging"_s)};
+    const auto music = temp.filePath(u"music"_s);
+    const auto track = music + u"/Present.mp3"_s;
+    const auto gone = music + u"/Gone.mp3"_s;
+    const auto list = music + u"/List.m3u8"_s;
+    QVERIFY(QDir().mkdir(music));
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s, track}, error),
+        error.constData());
+    QVERIFY(QFile::copy(track, gone));
+    QFile playlist(list);
+    QVERIFY(playlist.open(QIODevice::WriteOnly));
+    QCOMPARE(playlist.write("Present.mp3\n"), 12);
+    playlist.close();
+    QVERIFY(Settings(paths.config + u"/settings.json"_s)
+                .save({{u"libraryFolders"_s,
+                        QJsonArray{QJsonObject{{u"path"_s, music}, {u"kind"_s, u"music"_s}}}}})
+                .ok());
+    const LibraryIndex index(paths.library(), {}, {}, false, {paths.staging});
+    QVERIFY(index.scanFolder(music, FolderKind::Music));
+    auto bus = QDBusConnection::sessionBus();
+    Service service(paths, bus);
+    const auto unregister =
+        qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"liveness"_s);
+    const auto close = qScopeGuard([] { QDBusConnection::disconnectFromBus(u"liveness"_s); });
+    QSignalSpy publications(&service, &Service::LibraryChanged);
+    QVERIFY(service.start());
+    QTRY_VERIFY(!publications.isEmpty());
+    const auto browse = [&] {
+        auto call = QDBusMessage::createMethodCall(
+            bus.baseService(), QString::fromLatin1(iput::dbus::Root),
+            QString::fromLatin1(iput::dbus::RootInterface), u"BrowseLibrary"_s);
+        call << u"songs"_s << QVariantMap{};
+        return client.asyncCall(call);
+    };
+    const auto assertUnavailable = [](const QVariantMap &row, const QString &status) {
+        QCOMPARE(row.value(u"sourceStatus"_s).toString(), status);
+        QVERIFY(!row.value(u"add"_s).toBool());
+        QVERIFY(!row.value(u"canPreview"_s).toBool());
+        QVERIFY(!row.contains(u"stageIds"_s));
+    };
+    QVERIFY(QDir().rename(music, music + u"-detached"_s));
+    QDBusPendingCallWatcher offline(browse());
+    QTRY_VERIFY(offline.isFinished());
+    QVERIFY(!offline.isError());
+    QTRY_COMPARE(publications.count(), 2);
+    for (const auto &row : service.ListLibrary(u"songs"_s, {}))
+        assertUnavailable(row, u"offline"_s);
+    QVERIFY(QDir().rename(music + u"-detached"_s, music));
+    QVERIFY(QFile::remove(gone));
+    QVERIFY(QFile::remove(list));
+    const auto perms = QFile::permissions(track);
+    const auto restore = qScopeGuard([&] { QFile::setPermissions(track, perms); });
+    QVERIFY(QFile::setPermissions(track, {}));
+    QDBusPendingCallWatcher changed(browse());
+    QTRY_VERIFY(changed.isFinished());
+    QVERIFY(!changed.isError());
+    QTRY_COMPARE(publications.count(), 3);
+    const auto rows = service.ListLibrary(u"songs"_s, {});
+    QCOMPARE(rows.size(), 2);
+    for (const auto &row : rows) {
+        const bool missing = row.value(u"title"_s) == u"Gone"_s;
+        assertUnavailable(row, missing ? u"missing"_s : u"unreadable"_s);
+        if (missing)
+            QCOMPARE(row.value(u"marker"_s).toString(), u"Missing"_s);
+    }
+    const auto playlists = service.ListLibrary(u"playlists"_s, {});
+    QCOMPARE(playlists.size(), 1);
+    assertUnavailable(playlists.first(), u"missing"_s);
+    QVERIFY(QFile::setPermissions(track, perms));
+    QVERIFY(service.RescanLibrary() != noObject());
+    QTRY_COMPARE(publications.count(), 4);
+    QCOMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
+    QVERIFY(service.ListLibrary(u"playlists"_s, {}).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(LibraryUpgradeTest)
