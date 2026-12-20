@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Reject legacy iPut namespaces outside the existing app-ID migration."""
+"""Reject legacy iPut namespaces and names derived from SERVICE in tests."""
 
 import argparse
 import os
@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 LEGACY = re.compile(rb"org[.]iput|/org[/]iput")
 LEGACY_APP = re.compile(rb"org[.]iput[.]IPut(?:-plastic-light(?:[.]png)?)?(?![\w./-])")
 APP_MIGRATION = {Path("app/app-icon.cpp"), Path("tests/tst_app_icon.cpp")}
+DERIVED_TEST_NAME = re.compile(rb"\bSERVICE\s*\+\s*['\"]\.")
 
 
 def violations(root):
@@ -27,7 +28,12 @@ def violations(root):
                 continue
             if relative == Path("CHANGELOG.md"):
                 continue
-            for line_number, line in enumerate(path.read_bytes().splitlines(), 1):
+            contents = path.read_bytes()
+            if relative.parts[0] == "tests":
+                for match in DERIVED_TEST_NAME.finditer(contents):
+                    line_number = contents.count(b"\n", 0, match.start()) + 1
+                    yield f"{relative}:{line_number}: use the D-Bus contract instead of composing a name from SERVICE"
+            for line_number, line in enumerate(contents.splitlines(), 1):
                 if relative in APP_MIGRATION:
                     line = LEGACY_APP.sub(b"", line)
                 if LEGACY.search(line):
@@ -47,13 +53,24 @@ def self_test():
         (root / "rogue.py").write_bytes(b'ROOT = "/' + legacy.replace(b".", b"/") + b'/IPut1"\n')
         activation = legacy.decode() + ".IPut1.service"
         (root / activation).touch()
+        test = root / "tests/derived.py"
+        test.parent.mkdir()
+        test.write_bytes(
+            b"from daemon_launch import DEVICE_INTERFACE, SERVICE\n"
+            b"interface = DEVICE_INTERFACE\n"
+            b'bad_interface = SERVICE' b' + ".Foo"\n'
+            b"bad_name = (SERVICE\n" b"    + '.Bar')\n"
+        )
         found = list(violations(root))
         assert set(found) == {
             "app/app-icon.cpp:2: legacy namespace",
             "rogue.py:1: legacy namespace",
             f"{activation}: legacy namespace in file name",
+            "tests/derived.py:3: use the D-Bus contract instead of composing a name from SERVICE",
+            "tests/derived.py:4: use the D-Bus contract instead of composing a name from SERVICE",
         }, found
-        print(f"Rejected planted {legacy.decode()} literal, object path, and activation file name.")
+        print(f"Rejected planted {legacy.decode()} literal, object path, activation file name, "
+              "and names derived from SERVICE in tests.")
 
 
 def main():
