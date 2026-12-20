@@ -18,6 +18,11 @@ struct BrowserDevice {
     bool disconnected = false;
 };
 
+struct BrowseLocation {
+    QString kind, id, title;
+    bool operator==(const BrowseLocation &) const = default;
+};
+
 QString libraryTarget(const QString &picked, const QStringList &paths, const QString &fallback);
 const Item *indexedRow(const QList<Item> &rows, qsizetype index, const QString &id);
 bool hasAvailableFolder(const QList<Item> &rows);
@@ -35,14 +40,18 @@ public:
 
     void setContext(BrowseTarget::Surface surface, quint64 session, bool sessionReady,
                     BrowserDevice device);
-    void selectView(const QString &view);
+    void selectView(const QString &view); // Default view for dedicated list models.
+    void selectTab(const QString &view);
     void invalidateLists(const QString &device);
     void invalidateFolders();
     void reload();
     void complete(quint64 request, BrowseResult result, bool ok, bool notReady = false);
     bool canOpenFolder(const Item &row) const;
+    void openFolder(qsizetype index, const QString &id, const Browser &source);
+    void openGroup(qsizetype index, const QString &id);
     void openGroup(qsizetype index, const QString &id, const Browser &source);
     void back();
+    void navigateTo(qsizetype index);
 
     bool library() const { return m_surface == BrowseTarget::Surface::Library; }
     bool ready() const;
@@ -51,8 +60,11 @@ public:
     State state() const { return m_state; }
     static QString readError(State state);
     const QString &view() const { return m_view; }
-    const QString &groupTitle() const { return m_groupTitle; }
-    bool inGroup() const { return !m_parent.isEmpty(); }
+    const QList<BrowseLocation> &path() const { return m_path; }
+    QString folderScope() const;
+    bool canBack() const { return m_path.size() > 1; }
+    bool inGroup() const;
+    QString groupTitle() const { return inGroup() ? m_path.last().title : QString(); }
     const QList<Item> &rows() const { return m_result.rows; }
     const QString &summary() const { return m_result.summary; }
     QString categoryCleanUpLabel() const;
@@ -67,8 +79,11 @@ signals:
     void undoContextChanged();
 
 private:
+    BrowseLocation rootLocation() const;
+    qsizetype scopeSize() const;
     QString effectiveView() const;
-    void resetContext(bool clearGroup);
+    void changePath(QList<BrowseLocation> path);
+    void resetRead();
     void startRead();
     void publish(BrowseResult result, State state);
 
@@ -79,7 +94,8 @@ private:
     quint64 m_session = 0, m_context = 0;
     quint64 m_request = 0, m_requestContext = 0;
     bool m_sessionReady = false;
-    QString m_explicitView, m_view, m_parent, m_groupTitle;
+    QString m_defaultView, m_view;
+    QList<BrowseLocation> m_path;
     State m_state = State::Idle;
     BrowseResult m_result;
 };

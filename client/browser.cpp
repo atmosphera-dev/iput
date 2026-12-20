@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.h"
-#include "row-actions.h"
+#include "choices.h"
 #include "service-connection.h"
 
 #include <algorithm>
@@ -48,7 +48,7 @@ Browser::Browser(ServiceConnection &service)
             });
 }
 
-Browser::Browser(Read read) : m_read(std::move(read)) {
+Browser::Browser(Read read) : m_read(std::move(read)), m_view(u"albums"_s), m_path{rootLocation()} {
     m_reload.setSingleShot(true);
     connect(&m_reload, &QTimer::timeout, this, &Browser::startRead);
 }
@@ -57,30 +57,56 @@ bool Browser::ready() const {
     return m_sessionReady && (m_device.path.isEmpty() ? library() : m_device.ready);
 }
 
+BrowseLocation Browser::rootLocation() const {
+    return library() ? BrowseLocation{u"root"_s, u"library"_s, u"Library"_s}
+                     : BrowseLocation{u"root"_s, u"staging"_s, u"Staging"_s};
+}
+
+QString Browser::folderScope() const {
+    return m_path.size() > 1 && m_path.at(1).kind == u"folder"_s ? m_path.at(1).id : QString();
+}
+
+qsizetype Browser::scopeSize() const {
+    return folderScope().isEmpty() ? 1 : 2;
+}
+
+bool Browser::inGroup() const {
+    return m_path.size() == scopeSize() + 2;
+}
+
 QString Browser::effectiveView() const {
-    if (!m_explicitView.isEmpty() || library())
-        return m_explicitView;
+    const auto scope = scopeSize();
+    if (m_path.size() > scope)
+        return m_path.at(scope).id;
+    if (scope == 2)
+        return u"albums"_s;
+    if (!m_defaultView.isEmpty())
+        return m_defaultView;
+    if (library())
+        return u"albums"_s;
     return m_device.disconnected ? u"playlists"_s : u"music-videos"_s;
 }
 
 void Browser::setContext(BrowseTarget::Surface surface, quint64 session, bool sessionReady,
                          BrowserDevice device) {
     const bool wasReady = ready();
-    const bool newTarget = m_surface != surface || m_session != session ||
-                           m_device.path != device.path ||
-                           m_device.incarnation != device.incarnation;
+    const bool newSource = m_surface != surface || m_session != session;
+    const bool newDevice =
+        m_device.path != device.path || m_device.incarnation != device.incarnation;
     const bool attachedChanged = m_device.disconnected != device.disconnected;
     m_surface = surface;
     m_session = session;
     m_sessionReady = sessionReady;
     m_device = std::move(device);
+    if (newSource || (!library() && newDevice))
+        m_path = {rootLocation()};
     const auto view = effectiveView();
     const bool viewChanged = view != m_view;
     m_view = view;
-    if (newTarget)
+    if (newSource || newDevice)
         emit undoContextChanged();
-    if (newTarget || viewChanged || wasReady != ready()) {
-        resetContext(newTarget || viewChanged);
+    if (newSource || newDevice || viewChanged || wasReady != ready()) {
+        resetRead();
     } else if (attachedChanged) {
         // A physically detached iPod can still have staging rows. Keep those and the chosen
         // group visible for an explicit tab, but don't accept a read from before the transition.
@@ -90,12 +116,21 @@ void Browser::setContext(BrowseTarget::Surface surface, quint64 session, bool se
 }
 
 void Browser::selectView(const QString &view) {
-    m_explicitView = view;
-    const auto selected = effectiveView();
-    if (m_view == selected)
+    m_defaultView = view;
+    if (!canBack() && m_view == effectiveView())
         return;
-    m_view = selected;
-    resetContext(true);
+    m_path = {rootLocation()};
+    m_view = effectiveView();
+    resetRead();
+}
+
+void Browser::selectTab(const QString &view) {
+    const auto title = choiceLabel(ChoiceKind::MediaView, view);
+    if (title.isEmpty())
+        return;
+    auto path = m_path.first(scopeSize());
+    path.append({u"tab"_s, view, title});
+    changePath(std::move(path));
 }
 
 void Browser::invalidateLists(const QString &device) {
@@ -104,7 +139,7 @@ void Browser::invalidateLists(const QString &device) {
 }
 
 void Browser::invalidateFolders() {
-    if (m_view == u"folders"_s)
+    if (m_view == u"folders"_s || !folderScope().isEmpty())
         reload();
 }
 
@@ -117,8 +152,15 @@ void Browser::startRead() {
         return;
     const BrowseTarget target{m_surface, m_device.path.isEmpty() ? QDBusObjectPath{}
                                                                  : QDBusObjectPath(m_device.path)};
+    BrowseQuery query;
+    query.folder = folderScope();
+    if (inGroup()) {
+        query.groupKind = m_path.last().kind;
+        query.groupId = m_path.last().id;
+    }
+    const auto request = browseRequest(m_view, query);
     m_requestContext = m_context;
-    m_request = m_read(target, inGroup() ? u"members"_s : m_view, {m_parent, {}, {}});
+    m_request = m_read(target, request.view, request.query);
 }
 
 void Browser::complete(quint64 request, BrowseResult result, bool ok, bool notReady) {
@@ -133,32 +175,56 @@ void Browser::complete(quint64 request, BrowseResult result, bool ok, bool notRe
 }
 
 bool Browser::canOpenFolder(const Item &row) const {
-    return ready() && row.kind == u"folder"_s && row.available;
+    return library() && ready() && row.kind == u"folder"_s && row.available && !row.id.isEmpty();
+}
+
+void Browser::openFolder(qsizetype index, const QString &id, const Browser &source) {
+    const auto *row = indexedRow(source.rows(), index, id);
+    if (!source.library() || !row || !canOpenFolder(*row))
+        return;
+    changePath({rootLocation(), {u"folder"_s, row->id, row->title}});
+}
+
+void Browser::openGroup(qsizetype index, const QString &id) {
+    const auto *row = indexedRow(rows(), index, id);
+    const auto kind = browseGroupKind(m_view);
+    if (!ready() || !row || id.isEmpty() || kind.isEmpty() || row->kind != kind || inGroup())
+        return;
+    auto path = m_path;
+    if (path.size() == scopeSize())
+        path.append({u"tab"_s, m_view, choiceLabel(ChoiceKind::MediaView, m_view)});
+    path.append({row->kind, row->id, row->title});
+    changePath(std::move(path));
 }
 
 void Browser::openGroup(qsizetype index, const QString &id, const Browser &source) {
-    const auto *row = indexedRow(source.rows(), index, id);
-    if (!ready() || !row || !opensGroup(*row) || (&source != this && !canOpenFolder(*row)))
-        return;
-    if (m_parent == row->id && m_groupTitle == row->title)
-        return;
-    m_parent = row->id;
-    m_groupTitle = row->title;
-    resetContext(false);
+    // Keep the existing bridge working until it calls the two entry points directly.
+    if (&source != this || m_view == u"folders"_s)
+        openFolder(index, id, source);
+    else
+        openGroup(index, id);
 }
 
 void Browser::back() {
-    if (inGroup())
-        resetContext(true);
+    navigateTo(m_path.size() - 2);
 }
 
-void Browser::resetContext(bool clearGroup) {
+void Browser::navigateTo(qsizetype index) {
+    if (index >= 0 && index < m_path.size() - 1)
+        changePath(m_path.first(index + 1));
+}
+
+void Browser::changePath(QList<BrowseLocation> path) {
+    if (m_path == path)
+        return;
+    m_path = std::move(path);
+    m_view = effectiveView();
+    resetRead();
+}
+
+void Browser::resetRead() {
     ++m_context;
     m_request = 0;
-    if (clearGroup) {
-        m_parent.clear();
-        m_groupTitle.clear();
-    }
     publish({}, ready() && !m_view.isEmpty() ? State::Loading : State::Idle);
     reload();
 }
@@ -179,7 +245,7 @@ QString Browser::categoryCleanUpLabel() const {
 }
 
 bool Browser::sortedByArtist() const {
-    return m_view == u"albums"_s && !rows().isEmpty() && m_groupTitle.isEmpty();
+    return m_view == u"albums"_s && !rows().isEmpty() && !inGroup();
 }
 
 } // namespace IPut::Client

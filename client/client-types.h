@@ -57,6 +57,15 @@ struct BrowseQuery {
     bool operator==(const BrowseQuery &) const = default;
 };
 
+struct BrowseRequest {
+    QString view;
+    BrowseQuery query;
+};
+
+// The selected category stays separate from the on-wire members view.
+BrowseRequest browseRequest(const QString &view, const BrowseQuery &query = {});
+QString browseGroupKind(const QString &view);
+
 struct BrowseResult {
     QList<Item> rows;
     QString summary;
