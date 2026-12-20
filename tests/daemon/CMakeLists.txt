@@ -28,9 +28,17 @@ target_link_libraries(tst_daemon_library_upgrade PRIVATE iput-daemon Qt6::Test P
 iput_add_isolated_test(NAME iput-daemon-library-upgrade COMMAND
     $<TARGET_FILE:tst_daemon_library_upgrade>)
 
+add_library(iput-test-daemon-launch STATIC ../support/daemon-launch.cpp ../support/daemon-launch.h)
+set_target_properties(iput-test-daemon-launch PROPERTIES AUTOMOC ON)
+target_include_directories(iput-test-daemon-launch PUBLIC ../support)
+target_link_libraries(iput-test-daemon-launch PUBLIC Qt6::DBus PRIVATE Qt6::Test iput-dbus-contract)
+target_link_libraries(tst_daemon_logic PRIVATE iput-test-daemon-launch)
+target_link_libraries(tst_daemon_library_staging PRIVATE iput-test-daemon-launch)
+target_link_libraries(tst_daemon_library_upgrade PRIVATE iput-test-daemon-launch)
+
 add_executable(tst_daemon_profile_upgrade tst_profile_upgrade.cpp)
 set_target_properties(tst_daemon_profile_upgrade PROPERTIES AUTOMOC ON)
-target_link_libraries(tst_daemon_profile_upgrade PRIVATE iput-daemon Qt6::Test)
+target_link_libraries(tst_daemon_profile_upgrade PRIVATE iput-daemon Qt6::Test iput-test-daemon-launch)
 target_compile_definitions(tst_daemon_profile_upgrade PRIVATE
     IPUT_UPGRADE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/profiles"
     IPUT_UPGRADE_DAEMON="$<TARGET_FILE:iputd>")

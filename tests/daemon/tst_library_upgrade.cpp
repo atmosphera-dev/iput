@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iput-dbus-contract.h"
+#include "daemon-launch.h"
 #include "library/sqlite_store.h"
 #include "library/local_scan.h"
 #include "media/probe.h"
@@ -21,6 +22,13 @@ using namespace iput::core;
 using iput::core::detail::SqliteStore;
 
 namespace {
+QDBusMessage waitForOwnLibrary(const QDBusConnection &server) {
+    const auto name = u"library-upgrade-client"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+    const auto close = qScopeGuard([&] { QDBusConnection::disconnectFromBus(name); });
+    return iput::test::waitForLibrary(client, server.baseService());
+}
+
 bool seedLegacy(const QString &dbPath, const QString &music, const QString &staging) {
     const SqliteStore db(dbPath);
     if (!db.exec("CREATE TABLE folders(path TEXT PRIMARY KEY, video_kind INTEGER NOT NULL, "
@@ -83,9 +91,9 @@ void LibraryUpgradeTest::republishesBeforeAutomaticScan() {
     const auto unblock = qScopeGuard([&] { allowScan.release(); });
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
-    QSignalSpy publications(&service, &Service::LibraryChanged);
     QSignalSpy jobs(&service, &Service::JobAdded);
     QVERIFY(service.start());
+    QCOMPARE(waitForOwnLibrary(bus).type(), QDBusMessage::ReplyMessage);
     QTRY_COMPARE(jobs.count(), 1);
     const auto legacy = service.ListLibrary(u"songs"_s, {});
     QCOMPARE(legacy.size(), 2);
@@ -101,9 +109,8 @@ void LibraryUpgradeTest::republishesBeforeAutomaticScan() {
     QVERIFY(before);
     QVERIFY(!resolveStageSelection(*before, {staged}, true));
     QVERIFY(!resolveStageSelection(*before, {staged}, false));
-    const auto count = publications.count();
     allowScan.release();
-    QTRY_VERIFY(publications.count() > count);
+    QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
     const auto rows = service.ListLibrary(u"songs"_s, {});
     QCOMPARE(rows.size(), 1);
     QVERIFY(rows.first().value(u"add"_s).toBool());
@@ -180,9 +187,8 @@ void LibraryUpgradeTest::removedRootIssuesStayOutOfLibraryProblems() {
         }});
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
-    QSignalSpy publications(&service, &Service::LibraryChanged);
     QVERIFY(service.start());
-    QTRY_VERIFY(!publications.isEmpty());
+    QCOMPARE(waitForOwnLibrary(bus).type(), QDBusMessage::ReplyMessage);
     const auto root = service.interfaces().value(QString::fromLatin1(iput::dbus::RootInterface));
     const auto problems = root.value(u"LibraryProblems"_s).value<Rows>();
     QCOMPARE(problems.size(), 1);
@@ -260,9 +266,7 @@ void LibraryUpgradeTest::browseRefreshesLivenessWithoutPruning() {
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
     const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"liveness"_s);
     const auto close = qScopeGuard([] { QDBusConnection::disconnectFromBus(u"liveness"_s); });
-    QSignalSpy publications(&service, &Service::LibraryChanged);
     QVERIFY(service.start());
-    QTRY_VERIFY(!publications.isEmpty());
     const auto browse = [&] {
         auto call = QDBusMessage::createMethodCall(
             bus.baseService(), QString::fromLatin1(iput::dbus::Root),
@@ -276,11 +280,23 @@ void LibraryUpgradeTest::browseRefreshesLivenessWithoutPruning() {
         QVERIFY(!row.value(u"canPreview"_s).toBool());
         QVERIFY(!row.contains(u"stageIds"_s));
     };
+    const auto songStatuses = [&] {
+        QMap<QString, QString> statuses;
+        for (const auto &row : service.ListLibrary(u"songs"_s, {}))
+            statuses.insert(row.value(u"title"_s).toString(),
+                            row.value(u"sourceStatus"_s).toString());
+        return statuses;
+    };
+    const QMap<QString, QString> availableStatuses{{u"Gone"_s, u"available"_s},
+                                                   {u"Present"_s, u"available"_s}};
+    QTRY_COMPARE(songStatuses(), availableStatuses);
     QVERIFY(QDir().rename(music, music + u"-detached"_s));
-    QDBusPendingCallWatcher offline(browse());
-    QTRY_VERIFY(offline.isFinished());
-    QVERIFY(!offline.isError());
-    QTRY_COMPARE(publications.count(), 2);
+    // The first wire browse must trigger the refresh after the rename, not race it.
+    QCOMPARE(iput::test::waitForLibrary(client, bus.baseService(), u"songs"_s).type(),
+             QDBusMessage::ReplyMessage);
+    const QMap<QString, QString> offlineStatuses{{u"Gone"_s, u"offline"_s},
+                                                 {u"Present"_s, u"offline"_s}};
+    QTRY_COMPARE(songStatuses(), offlineStatuses);
     for (const auto &row : service.ListLibrary(u"songs"_s, {}))
         assertUnavailable(row, u"offline"_s);
     QVERIFY(QDir().rename(music + u"-detached"_s, music));
@@ -292,7 +308,9 @@ void LibraryUpgradeTest::browseRefreshesLivenessWithoutPruning() {
     QDBusPendingCallWatcher changed(browse());
     QTRY_VERIFY(changed.isFinished());
     QVERIFY(!changed.isError());
-    QTRY_COMPARE(publications.count(), 3);
+    const QMap<QString, QString> changedStatuses{{u"Gone"_s, u"missing"_s},
+                                                 {u"Present"_s, u"unreadable"_s}};
+    QTRY_COMPARE(songStatuses(), changedStatuses);
     const auto rows = service.ListLibrary(u"songs"_s, {});
     QCOMPARE(rows.size(), 2);
     for (const auto &row : rows) {
@@ -309,9 +327,8 @@ void LibraryUpgradeTest::browseRefreshesLivenessWithoutPruning() {
     QCOMPARE(playlists.first().value(u"path"_s).toString(), list);
     QVERIFY(QFile::setPermissions(track, perms));
     QVERIFY(service.RescanLibrary() != noObject());
-    QTRY_COMPARE(publications.count(), 4);
-    QCOMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
-    QVERIFY(service.ListLibrary(u"playlists"_s, {}).isEmpty());
+    QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
+    QTRY_VERIFY(service.ListLibrary(u"playlists"_s, {}).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(LibraryUpgradeTest)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iput-dbus-contract.h"
+#include "daemon-launch.h"
 #include "device-object.h"
 #include "job-object.h"
 #include "library/sqlite_store.h"
@@ -110,14 +111,14 @@ void LibraryStagingTest::rejectsUnavailableSourcesOverDBus() {
     const auto release = qScopeGuard([&] { scan.release(); });
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
-    QSignalSpy publications(&service, &Service::LibraryChanged);
     QVERIFY(service.start());
     const auto device = QString::fromLatin1(iput::dbus::Devices) + guid;
     auto *object = qobject_cast<DeviceObject *>(bus.objectRegisteredAt(device));
     QVERIFY(object);
-    QSignalSpy stagingLoaded(object, &DeviceObject::StagingChanged);
-    QTRY_VERIFY(!publications.isEmpty());
-    QTRY_VERIFY(!stagingLoaded.isEmpty());
+    QCOMPARE(iput::test::waitForLibrary(client, bus.baseService()).type(),
+             QDBusMessage::ReplyMessage);
+    QCOMPARE(iput::test::waitForStaging(client, bus.baseService(), device).type(),
+             QDBusMessage::ReplyMessage);
     QTRY_COMPARE(object->property("ActiveJob").value<QDBusObjectPath>(), noObject());
     for (const auto &request :
          {std::pair{u"Stage"_s, id}, std::pair{u"Stage"_s, playlist},

@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "daemon-launch.h"
 #include "iput-dbus-contract.h"
 #include "library/library_index.h"
 #include "settings.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
-#include <QDBusVariant>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QProcess>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
+#include <sys/stat.h>
 
 using namespace Qt::StringLiterals;
 using namespace iput;
@@ -27,14 +29,6 @@ QByteArray readBytes(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
 }
 
-QVariant busProperty(const QDBusConnection &bus, const QString &path, const QString &interface,
-                     const QString &name) {
-    auto call = QDBusMessage::createMethodCall(dbus::Service, path,
-                                               u"org.freedesktop.DBus.Properties"_s, u"Get"_s);
-    call << interface << name;
-    const QDBusReply<QDBusVariant> reply = bus.call(call);
-    return reply.isValid() ? reply.value().variant() : QVariant{};
-}
 } // namespace
 
 class ProfileUpgradeTest : public QObject {
@@ -43,10 +37,16 @@ class ProfileUpgradeTest : public QObject {
 private slots:
     void opensReleasedProfile_data();
     void opensReleasedProfile();
-    void libraryChanged() { ++m_libraryPublications; }
+    void captureInvalidation(const QDBusMessage &message) {
+        m_publication = message;
+        emit invalidationCaptured();
+    }
+
+signals:
+    void invalidationCaptured();
 
 private:
-    uint m_libraryPublications = 0;
+    QDBusMessage m_publication;
 };
 
 void ProfileUpgradeTest::opensReleasedProfile_data() {
@@ -89,11 +89,15 @@ void ProfileUpgradeTest::opensReleasedProfile() {
     const auto rootInterface = QString::fromLatin1(dbus::RootInterface);
     const auto device = QString::fromLatin1(dbus::Devices) + guid;
     const auto deviceInterface = QString::fromLatin1(dbus::DeviceInterface);
-    QVERIFY(bus.connect(dbus::Service, root, rootInterface, u"LibraryChanged"_s, this,
-                        SLOT(libraryChanged())));
+    const bool probe = qEnvironmentVariableIsSet("IPUT_PROFILE_AMPLIFY");
+    m_publication = {};
+    if (probe)
+        QVERIFY(bus.connect({}, root, rootInterface, u"LibraryChanged"_s, this,
+                            SLOT(captureInvalidation(QDBusMessage))));
     const auto unsubscribe = qScopeGuard([&] {
-        bus.disconnect(dbus::Service, root, rootInterface, u"LibraryChanged"_s, this,
-                       SLOT(libraryChanged()));
+        if (probe)
+            bus.disconnect({}, root, rootInterface, u"LibraryChanged"_s, this,
+                           SLOT(captureInvalidation(QDBusMessage)));
     });
     auto env = QProcessEnvironment::systemEnvironment();
     for (const auto &key : {u"CONFIG"_s, u"DATA"_s, u"CACHE"_s})
@@ -106,28 +110,60 @@ void ProfileUpgradeTest::opensReleasedProfile() {
                                 settingsPath + u".last-good"_s,
                                 statePath + u".last-good"_s};
     QList<QByteArray> firstStart;
+    QString oldOwner;
+    const auto executable = QString::fromUtf8(IPUT_UPGRADE_DAEMON);
     for (const int start : {1, 2}) {
-        QProcess daemon;
-        daemon.setProcessEnvironment(env);
-        m_libraryPublications = 0;
-        daemon.start(QString::fromUtf8(IPUT_UPGRADE_DAEMON), {});
-        QVERIFY(daemon.waitForStarted());
-        const auto reap = qScopeGuard([&] {
-            daemon.kill();
-            daemon.waitForFinished();
-        });
-        QTRY_VERIFY(m_libraryPublications > 0);
-        QCOMPARE(busProperty(bus, root, rootInterface, u"SettingsProblem"_s), QVariant(QString{}));
-        QCOMPARE(busProperty(bus, device, deviceInterface, u"Guid"_s).toString(), guid);
-        QCOMPARE(busProperty(bus, device, deviceInterface, u"Name"_s).toString(),
+        QStringList args{executable};
+        QObject delivery;
+        QFile gate(dir.filePath(u"restart-gate"_s));
+        bool delivered = false;
+        if (probe && start == 2) {
+            // Requeue the first owner's real invalidation after stop() drains events.
+            // Gate the second exec until that stale delivery, without any timed sleeps.
+            QVERIFY(::mkfifo(QFile::encodeName(gate.fileName()).constData(), 0600) == 0);
+            QVERIFY(gate.open(QIODevice::ReadWrite | QIODevice::Unbuffered));
+            args = {u"/usr/bin/bash"_s, u"-c"_s,         uR"(read -r go < "$1" && exec "$2")"_s,
+                    u"gated-iputd"_s,   gate.fileName(), executable};
+            const auto stale = m_publication;
+            QMetaObject::invokeMethod(
+                &delivery,
+                [&, stale] {
+                    const auto owner =
+                        bus.interface()->serviceOwner(QString::fromLatin1(dbus::Service));
+                    QCOMPARE(owner.error().name(), u"org.freedesktop.DBus.Error.NameHasNoOwner"_s);
+                    QCOMPARE(stale.service(), oldOwner);
+                    captureInvalidation(stale);
+                    delivered = true;
+                    QCOMPARE(gate.write("go\n"), 3);
+                },
+                Qt::QueuedConnection);
+        }
+        auto daemon = test::launchDaemon(args, env);
+        QVERIFY(!daemon.owner().isEmpty());
+        if (probe && start == 1) {
+            // Observe a genuine old-owner message for the probe, not for readiness.
+            oldOwner = daemon.owner();
+            if (m_publication.service() != oldOwner) {
+                QEventLoop loop;
+                connect(this, &ProfileUpgradeTest::invalidationCaptured, &loop, &QEventLoop::quit);
+                QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+                loop.exec();
+            }
+            QCOMPARE(m_publication.service(), oldOwner);
+        } else if (probe) {
+            QVERIFY(delivered);
+            QVERIFY(daemon.owner() != oldOwner);
+        }
+        QCOMPARE(daemon.property(root, rootInterface, u"SettingsProblem"_s), QVariant(QString{}));
+        QCOMPARE(daemon.property(device, deviceInterface, u"Guid"_s).toString(), guid);
+        QCOMPARE(daemon.property(device, deviceInterface, u"Name"_s).toString(),
                  u"Keepsake "_s + release);
-        QCOMPARE(busProperty(bus, device, deviceInterface, u"BodyColor"_s).toString(),
-                 u"#123456"_s);
-        QCOMPARE(busProperty(bus, device, deviceInterface, u"WheelColor"_s).toString(),
+        QCOMPARE(daemon.property(device, deviceInterface, u"BodyColor"_s).toString(), u"#123456"_s);
+        QCOMPARE(daemon.property(device, deviceInterface, u"WheelColor"_s).toString(),
                  u"#abcdef"_s);
-        QCOMPARE(busProperty(bus, device, deviceInterface, u"PlugAction"_s).toString(),
+        QCOMPARE(daemon.property(device, deviceInterface, u"PlugAction"_s).toString(),
                  u"nothing"_s);
-        QCOMPARE(busProperty(bus, device, deviceInterface, u"NeedsSetup"_s), QVariant(false));
+        QCOMPARE(daemon.property(device, deviceInterface, u"NeedsSetup"_s), QVariant(false));
         const auto snapshot = core::LibraryIndex(paths.library(), {}, {}, true).snapshot();
         QVERIFY(snapshot);
         QMap<QString, core::FolderKind> folders;
@@ -150,10 +186,7 @@ void ProfileUpgradeTest::opensReleasedProfile() {
         QCOMPARE(persistedState.value(u"InitialImport"_s), QJsonValue(true));
         QCOMPARE(persistedState.value(u"Imported"_s).toArray(),
                  QJsonArray{u"Music/Imported song.mp3"_s});
-        daemon.terminate();
-        QVERIFY(daemon.waitForFinished());
-        QTRY_VERIFY(
-            !bus.interface()->isServiceRegistered(QString::fromLatin1(dbus::Service)).value());
+        daemon.stop();
         QList<QByteArray> bytes;
         for (const auto &path : persisted) {
             bytes.append(readBytes(path));
