@@ -5,7 +5,7 @@
 # for iPut itself; CMake builds separately in makepkg's source directory.
 
 pkgname=iput
-pkgver=0.1.9
+pkgver=0.1.10
 pkgrel=1
 pkgdesc='iPod sync tool for music and music videos'
 url='https://github.com/atmosphera-dev/iput'

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.10] - 2026-12-20
+
+The daemon's D-Bus API is now `io.github.alexindigo.IPut.Service`, replacing `org.iput.IPut1`. Device and job interfaces are now `io.github.alexindigo.IPut.Device` and `io.github.alexindigo.IPut.Job`, with object paths under `/io/github/alexindigo/IPut/Service`. Scripts that use the old names or paths must update (`f4d3129`).
+
+Uninstall the old package before installing this release, or restart `iputd.service` after upgrading (`systemctl --user restart iputd.service`) so the old daemon does not keep running under the old name.
+
 ## [0.1.9] - 2026-12-20
 
 ### Desktop
