@@ -43,6 +43,7 @@ class CliIndexedPathsTest : public QObject {
 
 private slots:
     void listsTrackAndPlaylistPaths();
+    void filtersMixedArtistMembersByContentType();
 };
 
 void CliIndexedPathsTest::listsTrackAndPlaylistPaths() {
@@ -68,6 +69,56 @@ void CliIndexedPathsTest::listsTrackAndPlaylistPaths() {
              error.constData());
     checkPaths(u"songs"_s, track, "song");
     checkPaths(u"playlists"_s, playlist, "playlist");
+}
+
+void CliIndexedPathsTest::filtersMixedArtistMembersByContentType() {
+    const auto folder = QDir::home().filePath(u"Mixed Artist"_s);
+    QVERIFY(QDir().mkpath(folder));
+    const auto song = QDir(folder).filePath(u"Song.mp3"_s);
+    const auto clip = QDir(folder).filePath(u"Clip.mp4"_s);
+    const auto otherClip = QDir(folder).filePath(u"Other Clip.mp4"_s);
+    QByteArray output, error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                 u"-metadata"_s, u"artist=Band"_s, song},
+                                error),
+             error.constData());
+    for (const auto &path : {clip, otherClip}) {
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s,
+                                     u"testsrc2=size=96x64:rate=25:duration=0.2"_s, u"-c:v"_s,
+                                     u"libx264"_s, u"-metadata"_s,
+                                     path == clip ? u"artist=Band"_s : u"artist=Other"_s, path},
+                                    error),
+                 error.constData());
+    }
+
+    auto daemon = iput::test::launchDaemon({QString::fromUtf8(IPUT_INDEXED_SERVICE)},
+                                           QProcessEnvironment::systemEnvironment());
+    QVERIFY(!daemon.owner().isEmpty());
+    QVERIFY2(runCli({u"browse"_s, u"library"_s, u"songs"_s}, output, error), error.constData());
+    QVERIFY2(runCli({u"library"_s, u"add"_s, folder, u"--kind"_s, u"all"_s}, output, error),
+             error.constData());
+    const QStringList browse{u"browse"_s, u"library"_s, u"artists"_s};
+    const QStringList group{u"--group"_s, u"artist:Band"_s, u"--paths"_s};
+    QVERIFY2(runCli(browse + group, output, error), error.constData());
+    QVERIFY(output.contains(song.toUtf8()));
+    QVERIFY(output.contains(clip.toUtf8()));
+    QVERIFY(!output.contains(otherClip.toUtf8()));
+
+    QVERIFY2(runCli(browse + QStringList{u"--type"_s, u"music-videos"_s} + group, output, error),
+             error.constData());
+    auto lines = output.trimmed().split('\n');
+    QCOMPARE(lines.size(), 2);
+    QVERIFY(lines.last().startsWith("music-video:"));
+    QCOMPARE(QString::fromUtf8(lines.last().split('\t').last()), clip);
+
+    QVERIFY2(runCli({u"browse"_s, u"library"_s, u"artists"_s, u"--type"_s, u"music-videos"_s,
+                     u"--group"_s, u"artist:Band"_s},
+                    output, error),
+             error.constData());
+    lines = output.trimmed().split('\n');
+    QCOMPARE(lines.size(), 2);
+    QVERIFY(lines.last().startsWith("music-video:"));
+    QCOMPARE(lines.last().split('\t').at(1), QByteArray("Clip"));
 }
 
 QTEST_GUILESS_MAIN(CliIndexedPathsTest)
