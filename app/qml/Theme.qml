@@ -161,6 +161,7 @@ QtObject {
     readonly property int rowPadding: 12 // .row, .st, .tab
     readonly property int rowGap: 16 // .row
     readonly property int rowRadius: 6 // .row.hov
+    readonly property real libraryRowTintOpacity: 0.13
     readonly property int thumbWidth: 64 // .thumb
     readonly property int thumbHeight: 36 // .thumb
     readonly property int coverSize: 48 // .cover

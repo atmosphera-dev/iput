@@ -44,9 +44,10 @@ FocusScope {
     }
     Rectangle {
         anchors.fill: parent
-        color: row.previewPlaying ? AccentColors.tint(row.palette.highlight, Theme.playingTintOpacity) : Theme.hover
+        color: row.library && row.reveal ? AccentColors.tint(row.palette.highlight, Theme.libraryRowTintOpacity)
+            : row.previewPlaying ? AccentColors.tint(row.palette.highlight, Theme.playingTintOpacity) : Theme.hover
         radius: Theme.rowRadius
-        visible: hover.hovered || row.previewPlaying
+        visible: (row.library ? row.reveal : hover.hovered) || row.previewPlaying
     }
     Rectangle {
         anchors.fill: parent
