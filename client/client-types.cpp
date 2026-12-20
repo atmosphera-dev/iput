@@ -157,6 +157,8 @@ QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query
         arguments.insert("groupKind", query.groupKind);
     if (!query.groupId.isEmpty())
         arguments.insert("groupId", query.groupId);
+    if (!query.contentType.isEmpty())
+        arguments.insert("contentType", query.contentType);
     return arguments;
 }
 

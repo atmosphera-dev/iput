@@ -35,6 +35,22 @@ bool browseNotReady(const QString &error) {
     return error == u"org.iput.IPut1.Error.NotReady"_s;
 }
 
+namespace {
+BrowseLocation typeLocation(const ContentType &type) {
+    return {u"contentType"_s, type.id, type.title, {}};
+}
+
+const Item *catalogFolder(const Browser *folders, const QString &id) {
+    if (!folders || !folders->library() || folders->view() != u"folders"_s)
+        return nullptr;
+    const auto &rows = folders->rows();
+    const auto row = std::find_if(rows.cbegin(), rows.cend(), [&](const auto &entry) {
+        return entry.kind == u"folder"_s && entry.id == id;
+    });
+    return row == rows.cend() ? nullptr : &*row;
+}
+} // namespace
+
 Browser::Browser(ServiceConnection &service)
     : Browser(
           [&service](const BrowseTarget &target, const QString &view, const BrowseQuery &query) {
@@ -48,7 +64,8 @@ Browser::Browser(ServiceConnection &service)
             });
 }
 
-Browser::Browser(Read read) : m_read(std::move(read)), m_view(u"albums"_s), m_path{rootLocation()} {
+Browser::Browser(Read read) : m_read(std::move(read)), m_path{rootLocation()} {
+    m_view = effectiveView();
     m_reload.setSingleShot(true);
     connect(&m_reload, &QTimer::timeout, this, &Browser::startRead);
 }
@@ -58,12 +75,47 @@ bool Browser::ready() const {
 }
 
 BrowseLocation Browser::rootLocation() const {
-    return library() ? BrowseLocation{u"root"_s, u"library"_s, u"Library"_s}
-                     : BrowseLocation{u"root"_s, u"staging"_s, u"Staging"_s};
+    if (library() && m_defaultView.isEmpty())
+        return typeLocation(ContentTypeRegistry::all().first());
+    return library() ? BrowseLocation{u"root"_s, u"library"_s, u"Library"_s, {}}
+                     : BrowseLocation{u"root"_s, u"staging"_s, u"Staging"_s, {}};
+}
+
+const BrowseLocation *Browser::folderLocation() const {
+    return m_path.size() > 1 && m_path.at(1).kind == u"folder"_s ? &m_path.at(1) : nullptr;
 }
 
 QString Browser::folderScope() const {
-    return m_path.size() > 1 && m_path.at(1).kind == u"folder"_s ? m_path.at(1).id : QString();
+    const auto *folder = folderLocation();
+    return folder ? folder->id : QString();
+}
+
+QString Browser::contentType() const {
+    return m_path.first().kind == u"contentType"_s ? m_path.first().id : QString();
+}
+
+QList<Choice> Browser::viewChoices() const {
+    const auto *type = ContentTypeRegistry::find(contentType());
+    return type ? contentViews(*type) : QList<Choice>{};
+}
+
+QList<BrowseFolderChoice> Browser::folderChoices(const Browser *folders) const {
+    const auto *type = ContentTypeRegistry::find(contentType());
+    if (!type)
+        return {};
+    QList<BrowseFolderChoice> result{{{}, u"All folders"_s, u"folders"_s, {}, true}};
+    if (!folders || !folders->library() || folders->view() != u"folders"_s)
+        return result;
+    for (const auto &row : folders->rows()) {
+        if (row.kind != u"folder"_s || row.id.isEmpty())
+            continue;
+        const bool holdsType = folderHoldsContentType(*type, row.folderKind);
+        result.append(
+            {row.id, row.title, row.available ? u"folder"_s : u"folder-off"_s,
+             row.available && !holdsType ? u"Not available for this content type"_s : row.reason,
+             row.available && holdsType});
+    }
+    return result;
 }
 
 qsizetype Browser::scopeSize() const {
@@ -78,8 +130,8 @@ QString Browser::effectiveView() const {
     const auto scope = scopeSize();
     if (m_path.size() > scope)
         return m_path.at(scope).id;
-    if (scope == 2)
-        return u"albums"_s;
+    if (const auto *type = ContentTypeRegistry::find(contentType()))
+        return type->views.first();
     if (!m_defaultView.isEmpty())
         return m_defaultView;
     if (library())
@@ -116,12 +168,16 @@ void Browser::setContext(BrowseTarget::Surface surface, quint64 session, bool se
 }
 
 void Browser::selectView(const QString &view) {
-    m_defaultView = view;
-    if (!canBack() && m_view == effectiveView())
+    if (m_defaultView == view && !canBack() && m_view == view && contentType().isEmpty())
         return;
-    m_path = {rootLocation()};
-    m_view = effectiveView();
-    resetRead();
+    m_defaultView = view;
+    const auto path = QList<BrowseLocation>{rootLocation()};
+    if (m_path == path && m_view != effectiveView()) {
+        m_view = effectiveView();
+        resetRead();
+    } else {
+        changePath(path);
+    }
 }
 
 void Browser::selectTab(const QString &view) {
@@ -129,8 +185,42 @@ void Browser::selectTab(const QString &view) {
     if (title.isEmpty())
         return;
     auto path = m_path.first(scopeSize());
-    path.append({u"tab"_s, view, title});
+    if (library()) {
+        const auto target = legacyTabTarget(view);
+        if (!target || m_view == u"folders"_s)
+            return;
+        path[0] = typeLocation(*ContentTypeRegistry::find(target->contentType));
+    }
+    path.append({library() ? u"view"_s : u"tab"_s, view, title, {}});
     changePath(std::move(path));
+}
+
+void Browser::selectContentType(const QString &id, const Browser *folders) {
+    const auto *type = ContentTypeRegistry::find(id);
+    if (!library() || m_view == u"folders"_s || !type || id == contentType())
+        return;
+    QList<BrowseLocation> path{typeLocation(*type)};
+    if (const auto *folder = folderLocation()) {
+        const auto *current = catalogFolder(folders, folder->id);
+        const auto kind = current ? current->folderKind : folders ? QString() : folder->folderKind;
+        if (folderHoldsContentType(*type, kind))
+            path.append({folder->kind, folder->id, current ? current->title : folder->title, kind});
+    }
+    m_defaultView.clear();
+    changePath(std::move(path));
+}
+
+void Browser::selectViewChoice(const QString &view) {
+    const auto *type = ContentTypeRegistry::find(contentType());
+    if (!type || !type->views.contains(view))
+        return;
+    auto path = m_path.first(scopeSize());
+    path.append({u"view"_s, view, choiceLabel(ChoiceKind::MediaView, view), {}});
+    changePath(std::move(path));
+}
+
+QString Browser::viewLocationKind() const {
+    return contentType().isEmpty() ? u"tab"_s : u"view"_s;
 }
 
 void Browser::invalidateLists(const QString &device) {
@@ -154,6 +244,7 @@ void Browser::startRead() {
                                                                  : QDBusObjectPath(m_device.path)};
     BrowseQuery query;
     query.folder = folderScope();
+    query.contentType = contentType();
     if (inGroup()) {
         query.groupKind = m_path.last().kind;
         query.groupId = m_path.last().id;
@@ -182,7 +273,28 @@ void Browser::openFolder(qsizetype index, const QString &id, const Browser &sour
     const auto *row = indexedRow(source.rows(), index, id);
     if (!source.library() || !row || !canOpenFolder(*row))
         return;
-    changePath({rootLocation(), {u"folder"_s, row->id, row->title}});
+    changeFolder(row);
+}
+
+void Browser::selectFolder(const QString &id, const Browser *folders) {
+    const auto *type = ContentTypeRegistry::find(contentType());
+    if (!type || !ready())
+        return;
+    if (id.isEmpty()) {
+        changeFolder(nullptr);
+    } else if (const auto *row = catalogFolder(folders, id);
+               row && canOpenFolder(*row) && folderHoldsContentType(*type, row->folderKind)) {
+        changeFolder(row);
+    }
+}
+
+void Browser::changeFolder(const Item *row) {
+    QList<BrowseLocation> path{m_path.first()};
+    if (row)
+        path.append({u"folder"_s, row->id, row->title, row->folderKind});
+    if (m_path.size() > scopeSize())
+        path.append(m_path.at(scopeSize()));
+    changePath(std::move(path));
 }
 
 void Browser::openGroup(qsizetype index, const QString &id) {
@@ -192,8 +304,8 @@ void Browser::openGroup(qsizetype index, const QString &id) {
         return;
     auto path = m_path;
     if (path.size() == scopeSize())
-        path.append({u"tab"_s, m_view, choiceLabel(ChoiceKind::MediaView, m_view)});
-    path.append({row->kind, row->id, row->title});
+        path.append({viewLocationKind(), m_view, choiceLabel(ChoiceKind::MediaView, m_view), {}});
+    path.append({row->kind, row->id, row->title, {}});
     changePath(std::move(path));
 }
 
