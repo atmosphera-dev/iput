@@ -32,7 +32,14 @@ scripts/run-ci-local
 
 `scripts/run-ci-local` builds and runs the tests itself. For a filtered test
 run, pass one CTest regular expression to `scripts/run-tests`.
-Tests run without `TMPDIR` and use isolated D-Bus sessions that cannot activate installed services.
+Ordinary test executables use fresh HOME/XDG directories and
+private session and system buses with no host service activation. They work
+with or without `TMPDIR`; the test runner needs `dbus-run-session` and `dbus-daemon`.
+
+The default gate excludes `real-device`. In the project VM with its mounted
+mock iPod and the verified `IPUT_MOCK_CONTROL_SNAPSHOT` set, run
+`ctest --test-dir build-dev --output-on-failure -L real-device` explicitly.
+The eject test unmounts the mock iPod; remount it before repeating the lane.
 
 ### Daemon and CLI only
 
@@ -41,7 +48,7 @@ The desktop app builds by default. To omit it, use a separate build directory:
 ```sh
 cmake -S . -B build-cli -G Ninja -DIPUT_BUILD_APP=OFF
 cmake --build build-cli
-ctest --test-dir build-cli --output-on-failure
+ctest --test-dir build-cli --output-on-failure -LE real-device
 ```
 
 This configuration does not require Qt Qml, Qt Quick, libav development files

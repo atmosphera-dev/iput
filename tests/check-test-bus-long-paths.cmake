@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.28)
 
-# Keep the launcher and shared bus options supplied by tests/CMakeLists.txt.
-math(EXPR last_arg "${CMAKE_ARGC} - 1")
-foreach(arg RANGE 4 ${last_arg})
-    list(APPEND bus_command "${CMAKE_ARGV${arg}}")
-endforeach()
+set(bus_command "${DBUS_RUN_SESSION}"
+    "--dbus-daemon=${CMAKE_CURRENT_LIST_DIR}/test-bus-daemon"
+    "--config-file=${CMAKE_CURRENT_LIST_DIR}/test-session-bus.conf" --)
 
 execute_process(COMMAND id -ru OUTPUT_VARIABLE uid OUTPUT_STRIP_TRAILING_WHITESPACE
     COMMAND_ERROR_IS_FATAL ANY)
@@ -25,6 +23,12 @@ if(NOT default_base STREQUAL "")
 endif()
 string(LENGTH "${default_base}/iput-bus-${uid}/dbus-XXXXXXXXXX" default_bytes)
 if(default_base STREQUAL "" OR default_bytes GREATER 99)
+    # An unset outer TMPDIR must still keep guest sockets on disk when the
+    # build root fits. Deeper packaging builds retain the system fallback.
+    set(default_base "${BUILD_DIR}")
+    string(LENGTH "${default_base}/iput-bus-${uid}/dbus-XXXXXXXXXX" default_bytes)
+endif()
+if(default_bytes GREATER 99)
     set(default_env "--unset=IPUT_TEST_BUS_DEFAULT_TMPDIR")
     # Discover the system default without creating a temporary file there.
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=TMPDIR

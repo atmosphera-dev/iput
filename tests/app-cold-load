@@ -4,9 +4,6 @@ set -euo pipefail
 
 app=$1
 shift
-export XDG_RUNTIME_DIR
-XDG_RUNTIME_DIR=$(mktemp -d "$PWD/iput-app-runtime.XXXXXXXX")
-export XDG_DATA_HOME="$XDG_RUNTIME_DIR/data"
 log="$XDG_RUNTIME_DIR/app.log"
 "$@" &
 daemon=$!
@@ -18,7 +15,6 @@ cleanup() {
     fi
     kill "$daemon" 2>/dev/null || :
     wait "$daemon" 2>/dev/null || :
-    rm -rf -- "$XDG_RUNTIME_DIR"
 }
 trap cleanup EXIT
 

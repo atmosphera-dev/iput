@@ -1,9 +1,26 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+
+function(iput_add_isolated_test)
+    cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME;SESSION_CONFIG" "COMMAND")
+    if(NOT test_NAME OR NOT test_COMMAND OR test_UNPARSED_ARGUMENTS OR test_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "Expected iput_add_isolated_test(NAME name [SESSION_CONFIG file] COMMAND ...)")
+    endif()
+    set(tests_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    if(NOT test_SESSION_CONFIG)
+        set(test_SESSION_CONFIG "${tests_dir}/test-session-bus.conf")
+    endif()
+    set(iput_test_bus_args "--dbus-daemon=${tests_dir}/test-bus-daemon"
+        "--config-file=${test_SESSION_CONFIG}")
+    add_test(NAME "${test_NAME}" COMMAND "${tests_dir}/test-env" "${PROJECT_BINARY_DIR}"
+        "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- ${test_COMMAND})
+endfunction()
+
 function(add_iput_core_test unit)
     add_executable(tst_${unit} tst_${unit}.cpp)
     set_target_properties(tst_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_${unit} PRIVATE iput-core Qt6::Test)
-    add_test(NAME iput-${unit} COMMAND tst_${unit})
+    iput_add_isolated_test(NAME iput-${unit} COMMAND $<TARGET_FILE:tst_${unit}>)
 endfunction()
 
 add_iput_core_test(media_kind)
@@ -26,22 +43,16 @@ add_iput_core_test(gpod_roundtrip)
 add_executable(tst_accent_colors colors/tst_accent_colors.cpp)
 set_target_properties(tst_accent_colors PROPERTIES AUTOMOC ON)
 target_link_libraries(tst_accent_colors PRIVATE iput-colors Qt6::Test)
-add_test(NAME iput-accent-colors COMMAND tst_accent_colors)
-
-find_program(DBUS_RUN_SESSION dbus-run-session)
-set(iput_test_bus_daemon "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
-set(iput_test_bus_args "${iput_test_bus_daemon}"
-    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/test-session-bus.conf")
+iput_add_isolated_test(NAME iput-accent-colors COMMAND $<TARGET_FILE:tst_accent_colors>)
 
 add_test(NAME test-bus-isolation COMMAND "${CMAKE_COMMAND}"
-    "-DTESTS_DIR=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-isolation.cmake")
-if(DBUS_RUN_SESSION)
-    add_test(NAME test-bus-activation COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
-        "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-activation.cmake")
-    add_test(NAME test-bus-long-paths COMMAND "${CMAKE_COMMAND}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-long-paths.cmake" --
-        "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --)
-endif()
+    "-DTESTS_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DBUILD_DIR=${PROJECT_BINARY_DIR}"
+    "-DCTEST=${CMAKE_CTEST_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-isolation.cmake")
+iput_add_isolated_test(NAME test-bus-activation COMMAND
+    "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-activation.cmake")
+add_test(NAME test-bus-long-paths COMMAND "${CMAKE_COMMAND}"
+    "-DDBUS_RUN_SESSION=${DBUS_RUN_SESSION}" "-DBUILD_DIR=${PROJECT_BINARY_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-long-paths.cmake")
 
 if(IPUT_BUILD_APP)
     add_executable(tst_accent_bridge colors/tst_accent_bridge.cpp
@@ -49,7 +60,7 @@ if(IPUT_BUILD_APP)
     set_target_properties(tst_accent_bridge PROPERTIES AUTOMOC ON)
     target_include_directories(tst_accent_bridge PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge")
     target_link_libraries(tst_accent_bridge PRIVATE iput-colors Qt6::Quick Qt6::Test)
-    add_test(NAME iput-accent-bridge COMMAND tst_accent_bridge)
+    iput_add_isolated_test(NAME iput-accent-bridge COMMAND $<TARGET_FILE:tst_accent_bridge>)
     set_tests_properties(iput-accent-bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(tst_app_icon tst_app_icon.cpp ../app/app-icon.h ../app/app-icon.cpp)
@@ -57,7 +68,7 @@ if(IPUT_BUILD_APP)
     target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app" "${PROJECT_BINARY_DIR}/app")
     target_compile_definitions(tst_app_icon PRIVATE IPUT_TEST_DESKTOP_ENTRY="${PROJECT_BINARY_DIR}/app/org.iput.IPut.desktop")
     target_link_libraries(tst_app_icon PRIVATE iput-dbus-contract Qt6::DBus Qt6::Quick Qt6::Test)
-    add_test(NAME iput-app-icon COMMAND tst_app_icon)
+    iput_add_isolated_test(NAME iput-app-icon COMMAND $<TARGET_FILE:tst_app_icon>)
 
     add_executable(tst_preview_player tst_preview_player.cpp ../app/preview/video-surface.cpp)
     set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
@@ -70,17 +81,10 @@ if(IPUT_BUILD_APP)
             # proves the intentional failure/degradation, not silent song playback.
             set(preview_cases missingAudioOutput decodeVideo)
         endif()
-        if(DBUS_RUN_SESSION)
-            block()
-                # dbus-run-session accepts exactly one config file.
-                set(iput_test_bus_args "${iput_test_bus_daemon}"
-                    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf")
-                add_test(NAME iput-preview-player-${backend} COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
-                    ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1 $<TARGET_FILE:tst_preview_player> ${preview_cases})
-            endblock()
-        else()
-            add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player ${preview_cases})
-        endif()
+        iput_add_isolated_test(NAME iput-preview-player-${backend}
+            SESSION_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf"
+            COMMAND ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1
+                $<TARGET_FILE:tst_preview_player> ${preview_cases})
         set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 30
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
     endforeach()
@@ -101,22 +105,20 @@ if(IPUT_BUILD_APP)
     target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
     target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick PRIVATE iput-colors)
 
-    if(DBUS_RUN_SESSION)
-        add_executable(tst_portal_chooser tst_portal_chooser.cpp)
-        set_target_properties(tst_portal_chooser PROPERTIES AUTOMOC ON)
-        target_link_libraries(tst_portal_chooser PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
-        add_test(NAME iput-portal-chooser COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- $<TARGET_FILE:tst_portal_chooser>)
-        set_tests_properties(iput-portal-chooser PROPERTIES TIMEOUT 30)
+    add_executable(tst_portal_chooser tst_portal_chooser.cpp)
+    set_target_properties(tst_portal_chooser PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_portal_chooser PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
+    iput_add_isolated_test(NAME iput-portal-chooser COMMAND $<TARGET_FILE:tst_portal_chooser>)
+    set_tests_properties(iput-portal-chooser PROPERTIES TIMEOUT 30)
 
-        foreach(state IN ITEMS idle syncing disconnected backup null wizard failed-import scanning-library)
-            add_test(NAME iput-app-cold-load-${state}
-                COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- bash
-                    "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"
-                    $<TARGET_FILE:iput-app> $<TARGET_FILE:fake-iputd> --state ${state})
-            set_tests_properties(iput-app-cold-load-${state} PROPERTIES TIMEOUT 30)
-        endforeach()
-        set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
-    endif()
+    foreach(state IN ITEMS idle syncing disconnected backup null wizard failed-import scanning-library)
+        iput_add_isolated_test(NAME iput-app-cold-load-${state}
+            COMMAND bash
+                "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"
+                $<TARGET_FILE:iput-app> $<TARGET_FILE:fake-iputd> --state ${state})
+        set_tests_properties(iput-app-cold-load-${state} PROPERTIES TIMEOUT 30)
+    endforeach()
+    set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 
     add_executable(tst_sync_eject_focus tst_sync_eject_focus.cpp ../app/preview/video-surface.cpp)
     set_target_properties(tst_sync_eject_focus PROPERTIES AUTOMOC ON)
@@ -125,7 +127,7 @@ if(IPUT_BUILD_APP)
         IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
     target_link_libraries(tst_sync_eject_focus PRIVATE iput-app-test-bridge Qt6::Test)
     add_dependencies(tst_sync_eject_focus iput-app)
-    add_test(NAME iput-app-sync-eject-focus COMMAND tst_sync_eject_focus)
+    iput_add_isolated_test(NAME iput-app-sync-eject-focus COMMAND $<TARGET_FILE:tst_sync_eject_focus>)
     set_tests_properties(iput-app-sync-eject-focus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(tst_app_switch tst_app_switch.cpp)
@@ -134,7 +136,7 @@ if(IPUT_BUILD_APP)
         IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
     target_link_libraries(tst_app_switch PRIVATE iput-app-test-bridge Qt6::Test)
     add_dependencies(tst_app_switch iput-app)
-    add_test(NAME iput-app-switch COMMAND tst_app_switch)
+    iput_add_isolated_test(NAME iput-app-switch COMMAND $<TARGET_FILE:tst_app_switch>)
     set_tests_properties(iput-app-switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     foreach(unit IN ITEMS video_card_geometry volume_popup)
@@ -146,7 +148,7 @@ if(IPUT_BUILD_APP)
         target_link_libraries(tst_${unit} PRIVATE iput-app-test-bridge Qt6::Test)
         add_dependencies(tst_${unit} iput-app)
         string(REPLACE "_" "-" test_name "iput-${unit}")
-        add_test(NAME ${test_name} COMMAND tst_${unit})
+        iput_add_isolated_test(NAME ${test_name} COMMAND $<TARGET_FILE:tst_${unit}>)
         set_tests_properties(${test_name} PROPERTIES TIMEOUT 30
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;SDL_AUDIODRIVER=dummy")
     endforeach()
@@ -183,3 +185,4 @@ add_test(NAME iput-configure-without-qt-test COMMAND "${CMAKE_COMMAND}"
     -S "${PROJECT_SOURCE_DIR}" -B "${CMAKE_CURRENT_BINARY_DIR}/without-qt-test"
     -G "${CMAKE_GENERATOR}" "-DQt6_DIR=${Qt6_DIR}"
     "-DIPUT_BUILD_APP=${IPUT_BUILD_APP}" -DBUILD_TESTING=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Qt6Test=TRUE)
+set_tests_properties(iput-configure-without-qt-test PROPERTIES ENVIRONMENT "TMPDIR=${PROJECT_BINARY_DIR}")

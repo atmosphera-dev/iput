@@ -12,27 +12,47 @@ socket_path_too_long() {
     (( ${#path} > max_socket_path_bytes ))
 }
 
-# The long-path tests override this when they unset or replace TMPDIR.
-# Keep the system fallback for runs such as makepkg where TMPDIR is unset.
-default_base=${IPUT_TEST_BUS_DEFAULT_TMPDIR:-/tmp}
-base=${TMPDIR:-$default_base}
-dir=$base/iput-bus-$UID
-if [[ -n ${TMPDIR:-} ]] && socket_path_too_long "$dir"; then
-    printf 'D-Bus test socket path exceeds %s bytes; falling back to %q: %q\n' "$max_socket_path_bytes" "$default_base" "$dir" >&2
-    dir=$default_base/iput-bus-$UID
-fi
-if socket_path_too_long "$dir"; then
-    printf 'D-Bus test socket path exceeds %s bytes: %q\n' "$max_socket_path_bytes" "$dir/dbus-XXXXXXXXXX" >&2
-    exit 1
-fi
-if ! mkdir -m 700 -- "$dir" 2>/dev/null; then
-    if [[ ! -d $dir || -L $dir || ! -O $dir || $(stat -c '%a' -- "$dir") != 700 ]]; then
-        printf 'Cannot use private D-Bus socket directory: %s\n' "$dir" >&2
-        exit 1
+default_bus_base() {
+    printf '%s\n' "${IPUT_TEST_BUS_DEFAULT_TMPDIR:-/tmp}"
+}
+
+socket_address() {
+    local dir=$1
+    dir=${dir//%/%25}
+    dir=${dir//,/%2C}
+    dir=${dir//;/%3B}
+    dir=${dir//=/%3D}
+    printf 'unix:dir=%s\n' "$dir"
+}
+
+session_socket_dir() {
+    local default_base base dir
+    default_base=$(default_bus_base)
+    base=${TMPDIR:-$default_base}
+    dir=$base/iput-bus-$UID
+    if [[ -n ${TMPDIR:-} ]] && socket_path_too_long "$dir"; then
+        printf 'D-Bus test socket path exceeds %s bytes; falling back to %q: %q\n' "$max_socket_path_bytes" "$default_base" "$dir" >&2
+        dir=$default_base/iput-bus-$UID
     fi
+    if socket_path_too_long "$dir"; then
+        printf 'D-Bus test socket path exceeds %s bytes: %q\n' "$max_socket_path_bytes" "$dir/dbus-XXXXXXXXXX" >&2
+        return 1
+    fi
+    if ! mkdir -m 700 -- "$dir" 2>/dev/null; then
+        if [[ ! -d $dir || -L $dir || ! -O $dir || $(stat -c '%a' -- "$dir") != 700 ]]; then
+            printf 'Cannot use private D-Bus socket directory: %s\n' "$dir" >&2
+            return 1
+        fi
+    fi
+    printf '%s\n' "$dir"
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    # test-env owns a unique directory for both sockets. The low-level
+    # long-path tests exercise the standalone fallback above.
+    dir=${IPUT_TEST_BUS_SOCKET_DIR:-}
+    if [[ -z $dir ]]; then
+        dir=$(session_socket_dir)
+    fi
+    exec dbus-daemon --address="$(socket_address "$dir")" "$@"
 fi
-dir=${dir//%/%25}
-dir=${dir//,/%2C}
-dir=${dir//;/%3B}
-dir=${dir//=/%3D}
-exec dbus-daemon --address="unix:dir=$dir" "$@"
