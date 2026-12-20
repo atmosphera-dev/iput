@@ -80,7 +80,9 @@ QtObject {
     readonly property int minimumHeight: 600 // desktop layout: list remains scrollable
     readonly property int railWidth: 76
     readonly property real railDeviceShare: 0.55 // allow many devices to scroll without hiding Settings
-    readonly property int brandIcon: 30 // .brand svg
+    readonly property int brandTargetWidth: 56
+    readonly property int brandTargetHeight: 30
+    readonly property int wordmarkWidth: 42 // 75% of the approved mock's wordmark
     readonly property int appIconPreview: 40 // app icon choice: show artwork at a readable size
     readonly property int appIconSlot: appIconPreview + 2 * gap
     readonly property int railIcon: 26 // .src .ico, .src .mini

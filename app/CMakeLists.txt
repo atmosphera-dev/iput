@@ -42,7 +42,8 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES ${artwork} assets/header-ipod-1x.png assets/header-ipod-2x.png
-    assets/null-state-ipod-1x.png assets/null-state-ipod-2x.png data/eoe-colors.json)
+     assets/null-state-ipod-1x.png assets/null-state-ipod-2x.png
+     assets/wordmark.png assets/wordmark@2x.png data/eoe-colors.json)
 target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/bridge" "${CMAKE_CURRENT_SOURCE_DIR}/preview" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(iput-app PRIVATE iput-client iput-colors iput-dbus-contract iput-playback Qt6::DBus Qt6::Quick Qt6::QuickControls2)
 

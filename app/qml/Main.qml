@@ -97,9 +97,7 @@ ApplicationWindow {
             selectedDevice: window.selectedDevice
             page: window.page
             folderCount: AppSession.librarySummary
-            appIconSource: icons.source
             onDevicePicked: guid => window.showDevice(guid)
-            onHomePicked: window.page = 0
             onLibraryPicked: window.page = 1
             onSettingsPicked: window.page = 2
             onCloseRequested: window.close()
