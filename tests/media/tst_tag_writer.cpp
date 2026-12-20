@@ -3,14 +3,19 @@
 #include "media/music_video.h"
 #include "media/artwork.h"
 #include "media/device_admission.h"
+#include "media/conversion_cache.h"
+#include "media/mp4_boxes.h"
 #include "media/probe.h"
+#include "media/tag_preservation.h"
 #include "media/tag_writer.h"
 
 #include <QFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QtEndian>
 #include <limits>
+#include <sys/wait.h>
 #include <taglib/attachedpictureframe.h>
 #include <taglib/id3v2tag.h>
 #include <taglib/mp4file.h>
@@ -33,12 +38,172 @@ QByteArray fileBytes(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+bool writeFixture(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+QByteArray syncSafeSize(quint32 size) {
+    QByteArray result(4, '\0');
+    for (int i = 3; i >= 0; --i, size >>= 7)
+        result[i] = size & 127;
+    return result;
+}
+
+QByteArray id3Frame(const QByteArray &id, const QByteArray &data) {
+    return id + syncSafeSize(data.size()) + QByteArray(2, '\0') + data;
+}
+
+bool addDuplicateMp4Atom(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    qint64 start = 0, end = file.size();
+    QList<qint64> parents;
+    for (const auto *type : {"moov", "udta", "meta", "ilst", "\251ART"}) {
+        bool found = false;
+        while (start < end) {
+            const auto box = readMp4Box(file, start, end);
+            if (!box)
+                return false;
+            if (box->type == type) {
+                parents.append(start);
+                start = box->payload + (box->type == "meta" ? 4 : 0);
+                end = box->end;
+                found = true;
+                break;
+            }
+            start = box->end;
+        }
+        if (!found)
+            return false;
+    }
+    file.close();
+    auto bytes = fileBytes(path);
+    const auto last = parents.takeLast();
+    const auto duplicate = bytes.mid(last, end - last);
+    bytes.insert(end, duplicate);
+    for (const auto pos : parents) {
+        auto *data = bytes.data() + pos;
+        qToBigEndian<quint32>(qFromBigEndian<quint32>(data) + duplicate.size(), data);
+    }
+    return writeFixture(path, bytes);
+}
+
 } // namespace
 
 class TagWriterTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void preservingMp3PatchAndFault() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(u"song.mp3"_s);
+        const auto image = dir.filePath(u"cover.jpg"_s);
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                     u"-id3v2_version"_s, u"0"_s, path},
+                                    error),
+                 error.constData());
+        QVERIFY2(imageFixture(image, error), error.constData());
+        const auto cover = fileBytes(image);
+        const auto frames = id3Frame("TIT2", QByteArray("\0original", 9)) +
+                            id3Frame("TPE1", QByteArray("\0One\0Two", 8)) +
+                            id3Frame("TPE2", QByteArray("\0Album one\0Album two", 20)) +
+                            id3Frame("TSOT", QByteArray("\0sort title", 11)) +
+                            id3Frame("ZABC", "unknown frame") +
+                            id3Frame("TXXX", QByteArray("\0A\0hello", 8)) +
+                            id3Frame("TXXX", QByteArray("\0B\0world", 8)) +
+                            id3Frame("COMM", QByteArray("\0engA\0hello", 11)) +
+                            id3Frame("COMM", QByteArray("\0engB\0world", 11)) +
+                            id3Frame("APIC", QByteArray("\0image/jpeg\0\x03\0", 14) + cover);
+        const auto initial =
+            QByteArray("ID3\x04\0\0", 6) + syncSafeSize(frames.size()) + frames + fileBytes(path);
+        QVERIFY(writeFixture(path, initial));
+        const auto copy = dir.filePath(u"before.mp3"_s);
+        QVERIFY(QFile::copy(path, copy));
+
+        const auto fault = ::fork();
+        QVERIFY(fault >= 0);
+        if (fault == 0) {
+            patchMediaTags(path, sha256File(path), {.title = u"interrupted"_s}, []() -> bool {
+                ::_exit(42); // Process dies after the verified write, before publication.
+            });
+            ::_exit(1);
+        }
+        int status = 0;
+        QCOMPARE(::waitpid(fault, &status, 0), fault);
+        QVERIFY(WIFEXITED(status));
+        QCOMPARE(WEXITSTATUS(status), 42);
+        QCOMPARE(fileBytes(path), initial);
+
+        const auto failure = patchMediaTags(path, sha256File(path), {.title = u"changed"_s});
+        QVERIFY(!failure);
+        QVERIFY(preservationDiff(copy, path, Container::Mp3, {"TIT2"}));
+        const auto tags = readTags(path);
+        QVERIFY(tags);
+        QCOMPARE(tags->tags.title, u"changed"_s);
+        QCOMPARE(tags->tags.artists, (QStringList{u"One"_s, u"Two"_s}));
+        QCOMPARE(tags->tags.albumArtists, (QStringList{u"Album one"_s, u"Album two"_s}));
+        QCOMPARE(tags->tags.sortTitle, u"sort title"_s);
+        QCOMPARE(tags->cover, cover);
+    }
+
+    void preservingMp4PatchAndDuplicateRejection() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(u"clip.m4v"_s);
+        const auto image = dir.filePath(u"cover.png"_s);
+        const auto metadata = dir.filePath(u"chapters.txt"_s);
+        QByteArray error;
+        QVERIFY(writeFixture(metadata, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\n"
+                                       "START=0\nEND=100\ntitle=First chapter\n"));
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"color=black:s=96x64:d=0.2"_s,
+                                     u"-i"_s, metadata, u"-map_chapters"_s, u"1"_s, u"-c:v"_s,
+                                     u"libx264"_s, u"-f"_s, u"mp4"_s, path},
+                                    error),
+                 error.constData());
+        QVERIFY2(imageFixture(image, error), error.constData());
+        const auto cover = fileBytes(image);
+        TrackTags tags;
+        tags.artists = {u"One"_s, u"Two"_s};
+        tags.albumArtists = {u"Various"_s, u"Guests"_s};
+        // Seed the fixture through TagLib without staging video normalization.
+        const auto native = QFile::encodeName(path);
+        {
+            TagLib::MP4::File media(native.constData(), false);
+            auto *tag = media.tag();
+            tag->setItem("\251ART", TagLib::MP4::Item(TagLib::StringList{"One", "Two"}));
+            tag->setItem("aART", TagLib::MP4::Item(TagLib::StringList{"Various", "Guests"}));
+            tag->setItem("----:org.iput:opaque", TagLib::MP4::Item(TagLib::StringList("marker")));
+            TagLib::MP4::CoverArtList list;
+            list.append(TagLib::MP4::CoverArt(TagLib::MP4::CoverArt::PNG,
+                                              TagLib::ByteVector(cover.data(), cover.size())));
+            tag->setItem("covr", TagLib::MP4::Item(list));
+            QVERIFY(media.save());
+        }
+        const auto copy = dir.filePath(u"before.m4v"_s);
+        QVERIFY(QFile::copy(path, copy));
+        QVERIFY(!patchMediaTags(path, sha256File(path), {.title = u"edited title"_s}));
+        QVERIFY(preservationDiff(copy, path, Container::Mp4, {"\251nam"}));
+        const auto read = readTags(path);
+        QVERIFY(read);
+        QCOMPARE(read->tags.title, u"edited title"_s);
+        QCOMPARE(read->tags.artists, tags.artists);
+        QCOMPARE(read->tags.albumArtists, tags.albumArtists);
+        QCOMPARE(read->cover, cover);
+
+        QVERIFY(addDuplicateMp4Atom(path));
+        const auto duplicate = fileBytes(path);
+        const auto failure = patchMediaTags(path, sha256File(path), {.title = u"reject"_s});
+        QVERIFY(failure);
+        QCOMPARE(failure->kind, MediaFailure::MetadataNotPreservable);
+        QCOMPARE(fileBytes(path), duplicate);
+        QVERIFY(
+            QDir(dir.path()).entryList({u".iput-edit-*"_s}, QDir::Files | QDir::Hidden).isEmpty());
+    }
+
     void rejectsUnknownCover() {
         QCOMPARE(coverFormat("not an image"), CoverFormat::Unknown);
         QCOMPARE(coverFormat(QByteArray::fromHex("ffd8ff")), CoverFormat::Unknown);

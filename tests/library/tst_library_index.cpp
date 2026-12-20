@@ -54,6 +54,38 @@ class LibraryIndexTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void editReindexesOverlappingRoots() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto outer = dir.filePath(u"music"_s);
+        const auto inner = dir.filePath(u"music/album"_s);
+        QVERIFY(QDir().mkpath(inner));
+        const auto path = dir.filePath(u"music/album/Track.mp3"_s);
+        const auto m3u = dir.filePath(u"music/album/Tracks.m3u8"_s);
+        QVERIFY(writeFile(path, "original"));
+        QVERIFY(writeFile(m3u, "Track.mp3\nTrack.mp3\n"));
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(outer, FolderKind::All));
+        QVERIFY(index.scanFolder(inner, FolderKind::Music));
+        const auto original = index.snapshot();
+        QVERIFY(original && original->items.size() == 1);
+        const auto previous = original->items.first();
+        QVERIFY(writeFile(path, "edited"));
+        QString error;
+        const auto edited = index.reindexEditedFile(previous, &error);
+        QVERIFY2(edited, qPrintable(error));
+        QVERIFY(edited->id != previous.id);
+        QCOMPARE(edited->id, libraryItemId(sha256File(path), path));
+        const auto updated = index.snapshot();
+        QVERIFY(updated && updated->items.size() == 1 && updated->playlists.size() == 1);
+        QCOMPARE(updated->items.first().id, edited->id);
+        const auto entries = updated->playlists.first().content.entries;
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries.first().localPath, path);
+        QCOMPARE(entries.last().localPath, path);
+        QVERIFY(!index.reindexEditedFile(previous, &error));
+    }
+
     void identityAndKind() {
         const QByteArray hash(32, 'a');
         QVERIFY(libraryItemId(hash, u"/a.mp3"_s) != libraryItemId(hash, u"/b.mp3"_s));

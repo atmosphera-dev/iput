@@ -104,6 +104,9 @@ public:
     bool removeFolder(const QString &path, QString *error = nullptr) const;
     std::optional<LibraryItem> indexFile(const QString &folder, const QString &path,
                                          QString *error = nullptr) const;
+    // Reindex all verified occurrences of an edited path in one library write.
+    std::optional<LibraryItem> reindexEditedFile(const LibraryItem &previous,
+                                                 QString *error = nullptr) const;
     std::optional<QList<LibraryFolder>> folders(QString *error = nullptr) const;
     std::optional<QList<LibraryItem>> items(QString *error = nullptr) const;
     std::optional<QList<LibraryPlaylist>> playlists(QString *error = nullptr) const;

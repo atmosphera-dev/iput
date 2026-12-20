@@ -839,6 +839,75 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
     return item;
 }
 
+std::optional<LibraryItem> LibraryIndex::reindexEditedFile(const LibraryItem &previous,
+                                                           QString *error) const {
+    const SqliteStore db(m_dbPath);
+    if (!initialize(db, error) || !db.exec("BEGIN IMMEDIATE")) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
+    QList<LibraryItem> updated;
+    {
+        auto rows = db.prepare("SELECT folders.path, folders.video_kind, folders.volume_root "
+                               "FROM items JOIN folders ON folders.path=items.folder "
+                               "WHERE items.id=? AND items.path=? AND items.hash=?");
+        if (!rows || !SqliteStore::bind(rows.get(), 1, previous.id) ||
+            !SqliteStore::bind(rows.get(), 2, previous.path) ||
+            !SqliteStore::bind(rows.get(), 3, previous.contentHash)) {
+            fail(error, db.error());
+            return std::nullopt;
+        }
+        int rc;
+        while ((rc = sqlite3_step(rows.get())) == SQLITE_ROW) {
+            const auto folder = SqliteStore::text(rows.get(), 0);
+            if (m_configured && !m_configured->contains(folder))
+                continue;
+            const auto kind = m_configured
+                                  ? m_configured->value(folder)
+                                  : static_cast<FolderKind>(sqlite3_column_int(rows.get(), 1));
+            if (!online(folder, SqliteStore::text(rows.get(), 2)) ||
+                !m_policy.admits(previous.path, folder, kind))
+                continue;
+            auto inspection = inspectItem(previous.path, kind, m_readers, m_media);
+            if (inspection.error || !inspection.item ||
+                !m_policy.admits(previous.path, folder, kind, inspection.item->kind)) {
+                fail(error, inspection.error
+                                ? scanIssueReason(inspectionFailureKey(*inspection.error),
+                                                  ScanIssueKind::Unreadable)
+                                : u"Cannot read edited library item"_s);
+                return std::nullopt;
+            }
+            inspection.item->folder = folder;
+            updated.append(std::move(*inspection.item));
+        }
+        if (rc != SQLITE_DONE) {
+            fail(error, db.error());
+            return std::nullopt;
+        }
+    }
+    const auto edited = std::find_if(updated.cbegin(), updated.cend(), [&](const auto &item) {
+        return item.folder == previous.folder;
+    });
+    if (edited == updated.cend() ||
+        std::any_of(updated.cbegin(), updated.cend(),
+                    [&](const auto &item) { return item.id != edited->id; })) {
+        fail(error, u"The edited library item changed while reindexing"_s);
+        return std::nullopt;
+    }
+    const auto stamp = generation(db, true);
+    if (!stamp ||
+        !std::all_of(
+            updated.cbegin(), updated.cend(),
+            [&](const auto &item) { return putItem(db, item.folder, item, *stamp, *stamp); }) ||
+        !db.exec("COMMIT")) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
+    // Library playlists persist local paths; the next snapshot projects those
+    // same ordered entries against the new item ID without rewriting any m3u.
+    return *edited;
+}
+
 namespace {
 std::optional<QList<LibraryFolder>>
 readFolders(const SqliteStore &db, QString *error, const LibraryReaders &readers,

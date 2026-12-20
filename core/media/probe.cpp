@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/probe.h"
+#include "media/mp4_boxes.h"
 #include "media/primary_stream.h"
 
 #include <QFile>
@@ -20,6 +21,29 @@
 #include <numeric>
 
 namespace iput::core {
+
+std::optional<Mp4Box> readMp4Box(QFile &file, qint64 start, qint64 end) {
+    if (end - start < 8 || !file.seek(start))
+        return std::nullopt;
+    const auto header = file.read(8);
+    if (header.size() != 8)
+        return std::nullopt;
+    quint64 size = qFromBigEndian<quint32>(header.constData());
+    qint64 head = 8;
+    if (size == 1) {
+        const auto extended = file.read(8);
+        if (extended.size() != 8)
+            return std::nullopt;
+        size = qFromBigEndian<quint64>(extended.constData());
+        head = 16;
+    } else if (size == 0) {
+        size = static_cast<quint64>(end - start);
+    }
+    if (size < quint64(head) || size > quint64(end - start))
+        return std::nullopt;
+    return Mp4Box{header.mid(4), start + head, start + static_cast<qint64>(size)};
+}
+
 namespace {
 
 using namespace Qt::StringLiterals;
@@ -151,27 +175,11 @@ struct Mp4Boxes {
 bool walkBoxes(QFile &file, qint64 start, qint64 end, Mp4Boxes &result,
                const QByteArray &parent = {}) {
     while (start < end) {
-        if (end - start < 8 || !file.seek(start))
+        const auto box = readMp4Box(file, start, end);
+        if (!box)
             return false;
-        const auto header = file.read(8);
-        if (header.size() != 8)
-            return false;
-        quint64 size = qFromBigEndian<quint32>(header.constData());
-        const auto type = header.mid(4);
-        qint64 head = 8;
-        if (size == 1) {
-            const auto extended = file.read(8);
-            if (extended.size() != 8)
-                return false;
-            size = qFromBigEndian<quint64>(extended.constData());
-            head = 16;
-        } else if (size == 0) {
-            size = static_cast<quint64>(end - start);
-        }
-        if (size < quint64(head) || size > quint64(end - start))
-            return false;
-        const qint64 next = start + static_cast<qint64>(size);
-        qint64 payload = start + head;
+        const auto &[type, boxPayload, next] = *box;
+        auto payload = boxPayload;
         if (parent.isEmpty() && type == "moov") {
             if (result.moov)
                 return false;

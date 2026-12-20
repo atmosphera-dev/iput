@@ -28,6 +28,7 @@ add_library(iput-core STATIC
     media/probe.cpp
     media/probe_cache.cpp
     media/process_runner.cpp
+    media/tag_preservation.cpp
     media/tag_writer.cpp
     planner/planner.cpp
     staging/media_kind.cpp

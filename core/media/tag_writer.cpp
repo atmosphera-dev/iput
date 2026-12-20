@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/tag_writer.h"
+#include "files/media_generation.h"
 #include "media/compatibility.h"
+#include "media/conversion_cache.h"
 #include "media/music_video.h"
+#include "media/tag_preservation.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QTemporaryFile>
 #include <taglib/attachedpictureframe.h>
 #include <taglib/fileref.h>
 #include <taglib/id3v2header.h>
@@ -19,6 +24,7 @@
 #include <taglib/tpropertymap.h>
 
 #include <array>
+#include <cstdio>
 #include <limits>
 
 namespace iput::core {
@@ -424,6 +430,210 @@ bool tagsMatch(const TrackTags &actual, const TrackTags &expected) {
     return actual.kind == expected.kind && actual.trackNumber == expected.trackNumber &&
            actual.discNumber == expected.discNumber && actual.compilation == expected.compilation &&
            actual.genre == expected.genre;
+}
+
+namespace {
+
+constexpr std::array patchTextFields{
+    std::pair{&TagPatch::title, TextField{&TrackTags::title, "TIT2", "\251nam", "TITLE"}},
+    std::pair{&TagPatch::album, TextField{&TrackTags::album, "TALB", "\251alb", "ALBUM"}},
+    std::pair{&TagPatch::genre, TextField{&TrackTags::genre, "TCON", "\251gen", "GENRE"}},
+};
+constexpr std::array patchCreditFields{&TagPatch::artists, &TagPatch::albumArtists};
+
+QSet<QByteArray> intendedFields(const TagPatch &patch, Container container) {
+    const bool mp3 = container == Container::Mp3;
+    QSet<QByteArray> result;
+    for (const auto &[edit, field] : patchTextFields) {
+        if (patch.*edit)
+            result.insert(mp3 ? field.id3 : field.mp4);
+    }
+    for (size_t i = 0; i < creditFields.size(); ++i) {
+        if (patch.*patchCreditFields[i])
+            result.insert(mp3 ? creditFields[i].id3 : creditFields[i].mp4);
+    }
+    if (patch.trackNumber)
+        result.insert(mp3 ? "TRCK" : "trkn");
+    if (patch.discNumber)
+        result.insert(mp3 ? "TPOS" : "disk");
+    if (patch.artwork.mode != ArtworkIntent::Preserve)
+        result.insert(mp3 ? "APIC" : "covr");
+    return result;
+}
+
+void setId3Number(TL::ID3v2::Tag &tag, const char *id, int value) {
+    const auto previous = id3Text(tag, id);
+    const auto slash = previous.indexOf(u'/');
+    const auto total = slash < 0 ? QString{} : previous.mid(slash);
+    setId3Text(tag, id, value || !total.isEmpty() ? QString::number(value) + total : QString{});
+}
+
+bool patchMp3(const QByteArray &path, const TagPatch &patch) {
+    TL::MPEG::File file(path.constData(), false);
+    if (!file.isValid() || file.readOnly() ||
+        (!file.hasID3v2Tag() && (file.hasID3v1Tag() || file.hasAPETag())))
+        return false;
+    auto *tag = file.ID3v2Tag(true);
+    for (const auto &[edit, field] : patchTextFields) {
+        if (const auto &value = patch.*edit)
+            setId3Text(*tag, field.id3, *value);
+    }
+    for (size_t i = 0; i < creditFields.size(); ++i) {
+        if (const auto &values = patch.*patchCreditFields[i]) {
+            const auto id = creditFields[i].id3;
+            tag->removeFrames(id);
+            if (!values->isEmpty()) {
+                auto *frame = new TL::ID3v2::TextIdentificationFrame(id, TL::String::UTF16);
+                frame->setText(writeCredits(*values));
+                tag->addFrame(frame);
+            }
+        }
+    }
+    if (patch.trackNumber)
+        setId3Number(*tag, "TRCK", *patch.trackNumber);
+    if (patch.discNumber)
+        setId3Number(*tag, "TPOS", *patch.discNumber);
+    if (patch.artwork.mode != ArtworkIntent::Preserve) {
+        tag->removeFrames("APIC");
+        if (patch.artwork.mode == ArtworkIntent::Replace)
+            setId3Cover(*tag, patch.artwork.bytes);
+    }
+    const auto version = tag->header()->majorVersion() == 3 ? TL::ID3v2::v3 : TL::ID3v2::v4;
+    return file.save(TL::MPEG::File::ID3v2, TL::File::StripNone, version, TL::File::DoNotDuplicate);
+}
+
+void setMp4List(MP::Tag &tag, const char *id, const QStringList &values) {
+    if (values.isEmpty())
+        tag.removeItem(id);
+    else
+        tag.setItem(id, MP::Item(writeCredits(values)));
+}
+
+void setMp4Number(MP::Tag &tag, const char *id, int value) {
+    const auto total = tag.contains(id) ? tag.item(id).toIntPair().second : 0;
+    if (value || total)
+        tag.setItem(id, MP::Item(value, total));
+    else
+        tag.removeItem(id);
+}
+
+bool patchMp4(const QByteArray &path, const TagPatch &patch) {
+    MP::File file(path.constData(), false);
+    auto *tag = file.tag();
+    if (!file.isValid() || file.readOnly() || !tag)
+        return false;
+    for (const auto &[edit, field] : patchTextFields) {
+        if (const auto &value = patch.*edit)
+            setMp4List(*tag, field.mp4, singleCredit(*value));
+    }
+    for (size_t i = 0; i < creditFields.size(); ++i) {
+        if (const auto &values = patch.*patchCreditFields[i])
+            setMp4List(*tag, creditFields[i].mp4, *values);
+    }
+    if (patch.trackNumber)
+        setMp4Number(*tag, "trkn", *patch.trackNumber);
+    if (patch.discNumber)
+        setMp4Number(*tag, "disk", *patch.discNumber);
+    if (patch.artwork.mode == ArtworkIntent::Remove)
+        tag->removeItem("covr");
+    else if (patch.artwork.mode == ArtworkIntent::Replace) {
+        const auto &bytes = patch.artwork.bytes;
+        const auto format =
+            coverFormat(bytes) == CoverFormat::Png ? MP::CoverArt::PNG : MP::CoverArt::JPEG;
+        MP::CoverArtList images;
+        images.append(MP::CoverArt(format, TL::ByteVector(bytes.data(), unsigned(bytes.size()))));
+        tag->setItem("covr", MP::Item(images));
+    }
+    return file.save();
+}
+
+bool patchMatches(const ReadTagsResult &read, const TagPatch &patch) {
+    for (const auto &[edit, field] : patchTextFields) {
+        if ((patch.*edit) && read.tags.*field.value != *(patch.*edit))
+            return false;
+    }
+    for (size_t i = 0; i < creditFields.size(); ++i) {
+        const auto &values = patch.*patchCreditFields[i];
+        if (values && read.tags.*(creditFields[i].value) != *values)
+            return false;
+    }
+    return (!patch.trackNumber || read.tags.trackNumber == *patch.trackNumber) &&
+           (!patch.discNumber || read.tags.discNumber == *patch.discNumber) &&
+           (patch.artwork.mode == ArtworkIntent::Preserve || read.cover == patch.artwork.bytes);
+}
+
+bool copyToTemporary(const QString &source, QTemporaryFile &temp) {
+    QFile input(source);
+    if (!input.open(QIODevice::ReadOnly) || !temp.open())
+        return false;
+    while (!input.atEnd()) {
+        const auto bytes = input.read(128 * 1024);
+        if (bytes.isEmpty() || temp.write(bytes) != bytes.size())
+            return false;
+    }
+    if (!temp.flush())
+        return false;
+    temp.close();
+    return true;
+}
+} // namespace
+
+Container patchableTagContainer(const QString &path) {
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == QStringLiteral("mp3"))
+        return Container::Mp3;
+    if (suffix == QStringLiteral("m4a") || suffix == QStringLiteral("mp4") ||
+        suffix == QStringLiteral("m4v"))
+        return Container::Mp4;
+    return Container::Unknown;
+}
+
+std::optional<MediaError> patchMediaTags(const QString &path, const QByteArray &expectedHash,
+                                         const TagPatch &patch,
+                                         const std::function<bool()> &beforePublish) {
+    const auto container = patchableTagContainer(path);
+    if (container == Container::Unknown)
+        return MediaError{MediaFailure::UnsupportedContainer, {}};
+    const auto validNumber = [container](const std::optional<int> &value) {
+        return !value || (*value >= 0 && (container == Container::Mp3 || *value <= 32767));
+    };
+    if (!validNumber(patch.trackNumber) || !validNumber(patch.discNumber) ||
+        (patch.artwork.mode == ArtworkIntent::Replace &&
+         coverFormat(patch.artwork.bytes) == CoverFormat::Unknown))
+        return MediaError{MediaFailure::MetadataNotPreservable, {}};
+    const QFileInfo info(path);
+    if (!info.isAbsolute() || info.isSymLink() || !info.isWritable() || path.contains(u'\0'))
+        return MediaError{MediaFailure::Io, {}};
+    const OpenMediaGeneration original(path);
+    const auto source = original.descriptorPath();
+    if (!original.identity || expectedHash.isEmpty() || sha256File(source) != expectedHash)
+        return MediaError{MediaFailure::VerifyFailed, {}};
+    const auto intended = intendedFields(patch, container);
+    if (intended.isEmpty())
+        return std::nullopt;
+    QTemporaryFile temp(info.absoluteDir().filePath(QStringLiteral(".iput-edit-XXXXXX")));
+    if (!copyToTemporary(source, temp))
+        return MediaError{MediaFailure::Io, {}};
+    const auto native = QFile::encodeName(temp.fileName());
+    const bool written =
+        container == Container::Mp3 ? patchMp3(native, patch) : patchMp4(native, patch);
+    if (!written)
+        return MediaError{MediaFailure::MetadataNotPreservable, {}};
+    QFile pending(temp.fileName());
+    if (!pending.open(QIODevice::ReadOnly) || !pending.setPermissions(info.permissions()) ||
+        ::fsync(pending.handle()) != 0)
+        return MediaError{MediaFailure::Io, {}};
+    const auto read = readTags(temp.fileName(), container);
+    if (!read || !patchMatches(*read, patch) ||
+        !preservationDiff(source, temp.fileName(), container, intended))
+        return MediaError{MediaFailure::MetadataNotPreservable, {}};
+    if (beforePublish && !beforePublish())
+        return MediaError{MediaFailure::Cancelled, {}};
+    if (!original.unchanged() || QFileInfo(path).isSymLink())
+        return MediaError{MediaFailure::VerifyFailed, {}};
+    if (::rename(native.constData(), QFile::encodeName(path).constData()) != 0)
+        return MediaError{MediaFailure::Io, {}};
+    return std::nullopt;
 }
 
 } // namespace iput::core

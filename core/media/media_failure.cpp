@@ -26,6 +26,8 @@ constexpr std::array entries{
     Entry{MediaFailure::ArtworkFailed, u"artwork-failed", u"Could not read or create cover art"},
     Entry{MediaFailure::TagWriteFailed, u"tag-write-failed",
           u"Cannot write staging tags and artwork"},
+    Entry{MediaFailure::MetadataNotPreservable, u"metadata-not-preservable",
+          u"iPut can't edit this file without losing other metadata"},
     Entry{MediaFailure::VerifyFailed, u"verify-failed", u"Could not verify the media file"},
     Entry{MediaFailure::OutputInvalid, u"output-invalid", u"The resulting media file is invalid"},
     Entry{MediaFailure::Io, u"io", u"Could not access the media file"},
