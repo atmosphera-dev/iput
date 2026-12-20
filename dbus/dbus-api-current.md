@@ -130,7 +130,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Method | `StagePaths` | `as` | `o` | absolute indexed media paths -> stage job |
 | Method | `Unstage` | `as` | `o` | staging-relative paths -> Trash job; read its UndoToken |
 | Method | `UndoUnstage` | `s` | `-` | undo token |
-| Method | `SaveToLibrary` | `ass` | `o` | staging-relative media paths, absolute library folder -> save job |
+| Method | `SaveToLibrary` | `ass` | `o` | staging-relative media paths, absolute library folder -> save job; reattach verified originals without copying |
 | Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
 | Method | `SyncAndEject` | `-` | `o` | one `sync` job covering sync and eject; admitted like `Sync`; eject runs only if sync succeeds and the job reports any eject failure |
 | Method | `StopSync` | `-` | `-` | requests cancellation of the running sync before publication; `Busy` with `No sync can be stopped now` otherwise |

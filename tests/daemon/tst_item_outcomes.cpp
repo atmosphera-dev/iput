@@ -530,7 +530,8 @@ private slots:
         QCOMPARE(std::count_if(
                      indexed->cbegin(), indexed->cend(),
                      [&](const auto &row) { return row.folder == savedPath && row.available; }),
-                 2);
+                 0);
+        QCOMPARE(saved.processedCount, 2);
     }
 };
 

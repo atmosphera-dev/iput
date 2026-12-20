@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Library file mutation contracts on a private bus with the real daemon."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,7 +11,10 @@ from runpy import run_path
 from daemon_launch import ROOT, SERVICE, launch_daemon
 
 fixture = run_path(str(Path(__file__).with_name("test-durable-problems.py")))
-finish_job, unpack = (fixture[name] for name in ("finish_job", "unpack"))
+finish_job, unpack, wait_for = (fixture[name] for name in ("finish_job", "unpack", "wait_for"))
+GUID = "000A27000000F00D"
+DEVICE = f"{ROOT}/devices/{GUID}"
+DEVICE_IFACE = SERVICE + ".Device1"
 
 
 def call(daemon, method, *args):
@@ -87,8 +91,48 @@ def test_trashless_volume(executable, root):
         track.unlink(missing_ok=True)
 
 
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+
+
+def test_save(executable):
+    library = Path.home() / "Library"
+    original = library / "original.mp3"
+    staging = Path.home() / "Staging"
+    (staging / "Music").mkdir(parents=True)
+    write_json(staging / ".iput/device.json", dict(guid=GUID, serial="", model=""))
+    write_json(Path(os.environ["XDG_CONFIG_HOME"]) / f"iput/devices/{GUID}.json",
+               dict(name="Save Test", setupCompleted=True))
+    state = Path(os.environ["XDG_DATA_HOME"]) / f"iput/devices/{GUID}.json"
+    write_json(state, dict(StagingPath=str(staging)))
+    with launch_daemon([executable], os.environ) as daemon:
+        [row] = [item for item in songs(daemon) if item["path"] == str(original)]
+        wait_for(lambda: daemon.property(DEVICE, DEVICE_IFACE, "ActiveJob"),
+                 lambda active: active == "/")
+        [path] = daemon.call(DEVICE, DEVICE_IFACE, "Stage", "as", "1", row["id"])
+        finish_job(daemon, path)
+        [staged] = json.loads(state.read_text())["LibraryLinks"].values()
+        before = {path: path.read_bytes() for path in library.rglob("*.mp3")}
+        [path] = daemon.call(DEVICE, DEVICE_IFACE, "SaveToLibrary", "ass", "1",
+                             staged["path"], str(library))
+        finish_job(daemon, path)
+        assert {path: path.read_bytes() for path in library.rglob("*.mp3")} == before
+        assert songs(daemon)[0]["id"] == row["id"]
+
+        new_item = staging / "Music/Genuine import.mp3"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=frequency=700:duration=0.3", "-metadata", "title=Genuine import",
+                        new_item], check=True, timeout=30)
+        [path] = daemon.call(DEVICE, DEVICE_IFACE, "SaveToLibrary", "ass", "1",
+                             "Music/Genuine import.mp3", str(library))
+        finish_job(daemon, path)
+        assert len(list(library.rglob("*.mp3"))) == len(before) + 1
+
+
 if __name__ == "__main__":
     test_exclusions(sys.argv[1])
     test_trash(sys.argv[1])
     if root := os.environ.get("IPUT_TEST_TRASHLESS_VOLUME"):
         test_trashless_volume(sys.argv[1], root)
+    test_save(sys.argv[1])

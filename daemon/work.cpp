@@ -308,6 +308,23 @@ QStringList verifiedLinks(const QStringList &ids, const QJsonObject &links,
     return result;
 }
 
+std::optional<QString> eligibleSaveOrigin(const LibrarySnapshot &snapshot,
+                                          const QStringList &links) {
+    std::optional<QString> result;
+    for (const auto &item : snapshot.items) {
+        if (!item.available || !links.contains(item.id))
+            continue;
+        const OpenMediaGeneration original(item.path);
+        if (item.contentHash.isEmpty() ||
+            sha256File(original.descriptorPath()) != item.contentHash || !original.unchanged())
+            continue;
+        if (result && *result != item.id)
+            return std::nullopt;
+        result = item.id;
+    }
+    return result;
+}
+
 QJsonArray strings(const QSet<QString> &values) {
     QJsonArray array;
     auto list = values.values();
@@ -2105,6 +2122,14 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             m_undo.erase(batch);
     } else if (operation == Operation::Save) {
         uint done = 0;
+        const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
+        const auto links = m_state.value.value(u"LibraryLinks"_s).toObject();
+        const auto byPath = reverseStagingLinks(m_state.value);
+        const LibraryIndex provenance(
+            m_paths.library(), {}, {}, true, request.libraryStagingRoots.value_or(QStringList{}),
+            request.libraryStagingRoots
+                ? std::optional(configuredLibraryFolders(request.appSettings))
+                : std::nullopt);
         StagingNameAllocator names(QDir::cleanPath(request.argument));
         for (const auto &id : request.ids) {
             if (cancel.load()) {
@@ -2112,6 +2137,31 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 break;
             }
             report({id, done, uint(request.ids.size())});
+            const auto path = staging.filePath(id);
+            const auto originIds = byPath.value(id);
+            if (!originIds.isEmpty() && mediaKindForStagingPath(id) &&
+                m_staging->containsItem(id)) {
+                const auto source = OpenMediaGeneration(path);
+                const auto fingerprint = sha256File(source.descriptorPath());
+                const auto verified = verifiedLinks(originIds, links, fingerprint);
+                if (!verified.isEmpty()) {
+                    const auto snapshot = provenance.snapshot();
+                    const auto origin =
+                        snapshot ? eligibleSaveOrigin(*snapshot, verified) : std::nullopt;
+                    if (!origin || !source.unchanged()) {
+                        out.saveSkips.skip(
+                            id, path, QFileInfo(id).completeBaseName(),
+                            u"No unambiguous available library original was found"_s);
+                    } else {
+                        result = rememberLibraryLink(m_state, staging.path(), *origin, id, true);
+                        if (!result.ok())
+                            break;
+                        ++out.processedCount;
+                    }
+                    report({id, ++done, uint(request.ids.size())});
+                    continue;
+                }
+            }
             const auto saved = m_staging->publishToLibrary(
                 id, request.argument, index, &error, &names, deviceMedia(cancel, u"Save"_s, id));
             if (cancel.load() && !saved) {
@@ -2119,9 +2169,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 break;
             }
             if (!saved) {
-                out.saveSkips.skip(
-                    id, QDir(m_state.value.value(u"StagingPath"_s).toString()).filePath(id),
-                    QFileInfo(id).completeBaseName(), error);
+                out.saveSkips.skip(id, path, QFileInfo(id).completeBaseName(), error);
                 report({id, ++done, uint(request.ids.size())});
                 continue;
             }
@@ -2141,8 +2189,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 continue;
             }
             out.libraryChanged = true;
-            result = rememberLibraryLink(m_state, m_state.value.value(u"StagingPath"_s).toString(),
-                                         item->id, id, true);
+            result = rememberLibraryLink(m_state, staging.path(), item->id, id, true);
             if (!result.ok())
                 break;
             ++out.processedCount;
