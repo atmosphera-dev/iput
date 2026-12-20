@@ -166,22 +166,37 @@ void migrateLegacyLauncher(const QString &dataHome) {
     const auto legacyAppId = u"org.iput.IPut"_s;
     const auto path = userDesktopEntryPath(dataHome, legacyAppId);
     const QFileInfo entry(path);
+    QString keptIcon;
     if (entry.exists() || entry.isSymLink()) {
         QFile desktop(path);
-        if (!entry.isSymLink() && entry.isFile() && desktop.open(QIODevice::ReadOnly)) {
-            const auto fields = desktopEntryFields(desktop.readAll().split('\n'));
-            if (desktop.error() == QFileDevice::NoError && fields.managed) {
-                if (!desktop.remove())
-                    qWarning().noquote() << "Could not remove the legacy desktop entry:" << path;
-            } else {
-                qInfo().noquote() << "Leaving the unmanaged legacy desktop entry:" << path;
-            }
-        } else {
+        if (entry.isSymLink() || !entry.isFile() || !desktop.open(QIODevice::ReadOnly)) {
             qInfo().noquote() << "Leaving the unreadable or non-regular legacy desktop entry:"
                               << path;
+            return;
+        }
+        const auto lines = desktop.readAll().split('\n');
+        if (desktop.error() != QFileDevice::NoError) {
+            qWarning().noquote() << "Could not read the legacy desktop entry:" << path;
+            return;
+        }
+        const auto fields = desktopEntryFields(lines);
+        if (fields.managed) {
+            if (!desktop.remove()) {
+                qWarning().noquote() << "Could not remove the legacy desktop entry:" << path;
+                return;
+            }
+        } else {
+            qInfo().noquote() << "Leaving the unmanaged legacy desktop entry:" << path;
+            if (fields.icon >= 0) {
+                const auto &line = lines.at(fields.icon);
+                keptIcon = QString::fromUtf8(line.sliced(line.indexOf('=') + 1).trimmed());
+            }
         }
     }
 
+    // A named icon can be resolved at any size; an absolute path names one file.
+    const bool absoluteIcon = QDir::isAbsolutePath(keptIcon);
+    const auto keptFile = absoluteIcon ? QDir::cleanPath(keptIcon) : keptIcon + u".png"_s;
     const QDir hicolor(dataHome + u"/icons/hicolor"_s);
     for (const auto &size :
          hicolor.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
@@ -191,9 +206,11 @@ void migrateLegacyLauncher(const QString &dataHome) {
         for (const auto &icon :
              apps.entryList({legacyAppId + u"*.png"_s},
                             QDir::Files | QDir::NoSymLinks | QDir::CaseSensitive)) {
-            if (!QFile::remove(apps.filePath(icon)))
-                qWarning().noquote()
-                    << "Could not remove the legacy launcher icon:" << apps.filePath(icon);
+            const auto iconPath = apps.filePath(icon);
+            if ((absoluteIcon ? QDir::cleanPath(iconPath) : icon) == keptFile)
+                continue;
+            if (!QFile::remove(iconPath))
+                qWarning().noquote() << "Could not remove the legacy launcher icon:" << iconPath;
         }
     }
 }

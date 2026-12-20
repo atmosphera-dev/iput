@@ -142,17 +142,31 @@ void AppIconTest::preservesCustomizedDesktopEntry() {
 void AppIconTest::migrateLegacyLauncher_data() {
     QTest::addColumn<QByteArray>("desktop");
     QTest::addColumn<bool>("managed");
-    QTest::newRow("managed") << QByteArray("[Desktop Entry]\r\nX-IPut-Managed=true\r\n") << true;
+    QTest::addColumn<QString>("preservedIcon");
+    QTest::newRow("managed") << QByteArray("[Desktop Entry]\r\nIcon=org.iput.IPut\r\n"
+                                           "X-IPut-Managed=true\r\n")
+                             << true << QString{};
     QTest::newRow("unmanaged") << QByteArray("[Desktop Entry]\nName=Custom iPut\n"
                                              "[Desktop Action Custom]\nX-IPut-Managed=true\n")
-                               << false;
+                               << false << QString{};
+    QTest::newRow("unmanaged-base-icon")
+        << QByteArray("[Desktop Entry]\nIcon=org.iput.IPut\n") << false << u"org.iput.IPut"_s;
+    QTest::newRow("unmanaged-variant-icon")
+        << QByteArray("[Desktop Entry]\r\nIcon=org.iput.IPut-plastic-light\r\n") << false
+        << u"org.iput.IPut-plastic-light"_s;
+    QTest::newRow("unmanaged-absolute-icon")
+        << QByteArray("[Desktop Entry]\nIcon=@DATA_HOME@/icons/hicolor/64x64/apps/"
+                      "org.iput.IPut-plastic-light.png\n")
+        << false << u"64x64/apps/org.iput.IPut-plastic-light.png"_s;
 }
 
 void AppIconTest::migrateLegacyLauncher() {
     QFETCH(QByteArray, desktop);
     QFETCH(bool, managed);
+    QFETCH(QString, preservedIcon);
     QTemporaryDir data;
     QVERIFY(data.isValid());
+    desktop.replace("@DATA_HOME@", data.path().toUtf8());
     const auto write = [](const QString &path, const QByteArray &content) {
         QFile file(path);
         return QDir().mkpath(QFileInfo(file).absolutePath()) && file.open(QIODevice::WriteOnly) &&
@@ -162,12 +176,14 @@ void AppIconTest::migrateLegacyLauncher() {
     const auto oldEntry = userDesktopEntryPath(data.path(), oldId);
     const auto newEntry = userDesktopEntryPath(data.path(), appId);
     const auto oldIcon = launcherIconPath(data.path(), oldId, 16);
-    const auto oldVariant = launcherIconPath(data.path(), oldId + u"-plastic-light"_s, 64);
+    const auto oldVariantName = oldId + u"-plastic-light"_s;
+    const auto oldSmallVariant = launcherIconPath(data.path(), oldVariantName, 16);
+    const auto oldVariant = launcherIconPath(data.path(), oldVariantName, 64);
     const auto newIcon = launcherIconPath(data.path(), appId, 16);
     const auto otherIcon = launcherIconPath(data.path(), u"other.app"_s, 16);
     QVERIFY(write(oldEntry, desktop));
     QVERIFY(write(newEntry, renderDesktopEntry(appId, {})));
-    for (const auto &icon : {oldIcon, oldVariant, newIcon, otherIcon})
+    for (const auto &icon : {oldIcon, oldSmallVariant, oldVariant, newIcon, otherIcon})
         QVERIFY(write(icon, "png"));
 
     iput::app::migrateLegacyLauncher(data.path());
@@ -177,8 +193,11 @@ void AppIconTest::migrateLegacyLauncher() {
         QVERIFY(entry.open(QIODevice::ReadOnly));
         QCOMPARE(entry.readAll(), desktop);
     }
-    QVERIFY(!QFileInfo::exists(oldIcon));
-    QVERIFY(!QFileInfo::exists(oldVariant));
+    QCOMPARE(QFileInfo::exists(oldIcon), preservedIcon == oldId);
+    QCOMPARE(QFileInfo::exists(oldSmallVariant), preservedIcon == oldVariantName);
+    QCOMPARE(QFileInfo::exists(oldVariant),
+             preservedIcon == oldVariantName ||
+                 preservedIcon == u"64x64/apps/org.iput.IPut-plastic-light.png"_s);
     QVERIFY(QFileInfo::exists(newEntry));
     QVERIFY(QFileInfo::exists(newIcon));
     QVERIFY(QFileInfo::exists(otherIcon));
