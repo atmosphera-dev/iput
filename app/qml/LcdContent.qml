@@ -9,6 +9,7 @@ Item {
     required property string glyph
     required property string caption
     required property int charge
+    property bool reducedMotion: Theme.reducedMotion
     readonly property real unit: height / 1020
     readonly property real stateIconSize: 720 * unit
     readonly property bool battery: glyph === "battery"
@@ -25,19 +26,25 @@ Item {
             Layout.preferredWidth: lcd.battery ? 606 * lcd.unit : lcd.syncing ? 526 * lcd.unit : lcd.stateIconSize
             Layout.preferredHeight: lcd.battery ? 286 * lcd.unit : lcd.syncing ? 526 * lcd.unit : lcd.stateIconSize
             Image {
-                id: svgGlyph
                 anchors.fill: parent
                 fillMode: Image.PreserveAspectFit
-                visible: lcd.battery || lcd.syncing
-                source: lcd.battery ? DeviceArtwork.battery(lcd.charge, Theme.lcdInk)
-                    : lcd.syncing ? DeviceArtwork.syncArrows(Theme.lcdInk) : ""
+                visible: lcd.battery
+                source: lcd.battery ? DeviceArtwork.battery(lcd.charge, Theme.lcdInk) : ""
+            }
+            Image {
+                id: syncGlyph
+                anchors.fill: parent
+                fillMode: Image.PreserveAspectFit
+                visible: lcd.syncing
+                source: lcd.syncing ? DeviceArtwork.syncArrows(Theme.lcdInk) : ""
                 RotationAnimator {
-                    target: svgGlyph
-                    running: lcd.visible && lcd.syncing && !Theme.reducedMotion
+                    target: syncGlyph
+                    running: lcd.visible && lcd.syncing && !lcd.reducedMotion
                     loops: Animation.Infinite
                     from: 0
                     to: 360
                     duration: Theme.lcdRotationDuration
+                    onStopped: syncGlyph.rotation = 0
                 }
             }
             Impl.IconImage {

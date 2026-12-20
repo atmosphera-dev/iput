@@ -9,6 +9,9 @@
 #include "settings-bridge.h"
 #include "video-surface.h"
 
+#include <QBuffer>
+#include <QFile>
+#include <QImageReader>
 #include <QMetaProperty>
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
@@ -24,6 +27,53 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+const QColor lcdInk(u"#202B3D"_s);
+
+QByteArray svgBytes(const QUrl &source) {
+    return QByteArray::fromBase64(source.toString().section(u',', 1).toLatin1());
+}
+
+QImage renderSvg(const QByteArray &svg) {
+    QBuffer input;
+    input.setData(svg);
+    input.open(QIODevice::ReadOnly);
+    return QImageReader(&input, "svg").read().convertToFormat(QImage::Format_ARGB32);
+}
+
+template <typename Predicate> QRect pixelBounds(const QImage &image, Predicate includes) {
+    QRect bounds;
+    for (int y = 0; y < image.height(); ++y) {
+        const auto *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            if (includes(row[x], x, y))
+                bounds |= QRect(x, y, 1, 1);
+        }
+    }
+    return bounds;
+}
+
+QVariantMap batteryProperties(int percent) {
+    const auto caption = u"%1%"_s.arg(percent);
+    return {{u"Guid"_s, u"000A270021000001"_s},
+            {u"State"_s, u"ready"_s},
+            {u"BatteryPercent"_s, percent},
+            {u"BatteryState"_s, u"discharging"_s},
+            {u"BatteryText"_s, caption},
+            {u"BatteryDetail"_s, u"Battery "_s + caption},
+            {u"BatteryIcon"_s, percent == 80 ? u"battery-4"_s : u"battery-1"_s}};
+}
+
+QQuickItem *lcdContent(QQuickItem *item) {
+    if (item->metaObject()->indexOfProperty("glyph") >= 0 &&
+        item->metaObject()->indexOfProperty("charge") >= 0)
+        return item;
+    for (auto *child : item->childItems()) {
+        if (auto *lcd = lcdContent(child))
+            return lcd;
+    }
+    return nullptr;
+}
+
 // Load the app's real QML from the build tree. Leave /iput URLs in qrc so the
 // views use the same packaged artwork as the executable.
 class AppFiles : public QQmlAbstractUrlInterceptor {
@@ -131,6 +181,198 @@ private slots:
                                      EditDraft, SaveDraft, PreviewPlayer, SetupWizard,
                                      iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
+    }
+
+    void cropsMatchDonorGeometry_data() {
+        QTest::addColumn<QString>("donorName");
+        QTest::addColumn<bool>("transformed");
+        QTest::newRow("battery") << u"battery"_s << false;
+        QTest::newRow("sync") << u"sync"_s << false;
+        QTest::newRow("nested-battery") << u"battery"_s << true;
+    }
+
+    void cropsMatchDonorGeometry() {
+        QFETCH(QString, donorName);
+        QFETCH(bool, transformed);
+        QFile source(u":/iput/assets/ipod_top_screen_%1.svg"_s.arg(donorName));
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        auto donor = source.readAll();
+        const bool battery = donorName == u"battery";
+        const QRect crop = battery ? QRect(721, 495, 606, 286) : QRect(761, 541, 526, 526);
+        const auto layer = u"screen-"_s + donorName;
+        DeviceArtwork artwork;
+        QByteArray svg;
+        if (transformed) {
+            donor.replace("<g id=\"ipod\">", "<g id=\"ipod\" transform=\"translate(-13 19)\">");
+            donor.replace("<g id=\"screen-group\">",
+                          "<g id=\"screen-group\" transform=\"translate(205 230) scale(.8 .64)\">");
+            donor.replace("<g id=\"screen-battery\">",
+                          "<g transform=\"rotate(9 1024 638)\">"
+                          "<g id=\"screen-battery\" transform=\"translate(3 -4)\">");
+            donor.replace("<!-- Editable percentage label -->", "</g>");
+            svg = DeviceArtworkSvg::draw(donor, {}, {}, layer, u"721 495 606 286"_s);
+        } else {
+            svg = svgBytes(battery ? artwork.battery(58, lcdInk) : artwork.syncArrows(lcdInk));
+        }
+
+        // The donor glyph groups contain no nested groups. Render against the same
+        // donor with only that group removed: the chassis and caption cancel out.
+        auto withoutGlyph = donor;
+        const auto begin = donor.indexOf("<g id=\"" + layer.toUtf8() + '"');
+        QVERIFY(begin >= 0);
+        const auto end = donor.indexOf("</g>", begin);
+        QVERIFY(end > begin);
+        withoutGlyph.remove(begin, end + 4 - begin);
+
+        const auto full = renderSvg(donor);
+        const auto background = renderSvg(withoutGlyph);
+        const auto cropped = renderSvg(svg);
+        QCOMPARE(full.size(), QSize(2048, 2048));
+        QCOMPARE(background.size(), full.size());
+        QCOMPARE(cropped.size(), crop.size());
+        const auto expected = pixelBounds(full, [&](QRgb pixel, int x, int y) {
+            return qBlue(background.pixel(x, y)) - qBlue(pixel) >= 64;
+        });
+        const auto actual = pixelBounds(cropped, [](QRgb pixel, int, int) {
+                                return qAlpha(pixel) >= 128;
+                            }).translated(crop.topLeft());
+        QVERIFY(!expected.isEmpty() && !actual.isEmpty());
+        const auto matches = [](QPoint a, QPoint b) {
+            return qAbs(a.x() - b.x()) <= 1 && qAbs(a.y() - b.y()) <= 1;
+        };
+        if (!matches(actual.topLeft(), expected.topLeft()) ||
+            !matches(actual.bottomRight(), expected.bottomRight()))
+            QCOMPARE(actual, expected);
+    }
+
+    void liveBatteryUpdatesHeader() {
+        DeviceViewFixture fixture;
+        int changes = 0;
+        int percent = 80;
+        connect(&fixture.device, &DeviceHandle::changed, this, [&] {
+            ++changes;
+            QCOMPARE(fixture.device.lcdIcon(), u"battery"_s);
+            QCOMPARE(fixture.device.lcdCharge(), percent);
+            QCOMPARE(fixture.device.lcdText(), u"%1%"_s.arg(percent));
+            QCOMPARE(fixture.device.batteryDetail(), u"Battery %1%"_s.arg(percent));
+        });
+        fixture.device.update(batteryProperties(percent), {});
+        QCOMPARE(changes, 1);
+        QVERIFY(fixture.device.ready());
+        QCOMPARE(fixture.device.connectionState(), u"ready"_s);
+        fixture.window.resize(200, 200);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, QColor(Qt::black)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = lcdContent(fixture.page);
+        QVERIFY(lcd);
+        const auto checkHeader = [&] {
+            QTRY_COMPARE(lcd->property("charge").toInt(), percent);
+            QCOMPARE(lcd->property("caption").toString(), u"%1%"_s.arg(percent));
+            QCOMPARE(fixture.page->property("batteryDetail").toString(),
+                     u"Battery %1%"_s.arg(percent));
+            verifyReadyImage(imageWithSource(lcd, DeviceArtwork().battery(percent, lcdInk)));
+        };
+        checkHeader();
+        QVERIFY(!QTest::currentTestFailed());
+        const auto oldSource = DeviceArtwork().battery(percent, lcdInk);
+        percent = 20;
+        fixture.device.update(batteryProperties(percent), {});
+        QCOMPARE(changes, 2);
+        checkHeader();
+        QVERIFY(!imageWithSource(lcd, oldSource));
+    }
+
+    void centersLcdInFrameViewport_data() {
+        QTest::addColumn<QSize>("headerSize");
+        QTest::addColumn<QPointF>("origin");
+        QTest::newRow("square") << QSize(200, 200) << QPointF(36.82, 28.03);
+        QTest::newRow("landscape") << QSize(320, 200) << QPointF(96.82, 28.03);
+        QTest::newRow("portrait") << QSize(200, 320) << QPointF(36.82, 88.03);
+    }
+
+    void centersLcdInFrameViewport() {
+        QFETCH(QSize, headerSize);
+        QFETCH(QPointF, origin);
+        DeviceViewFixture fixture;
+        fixture.device.update(batteryProperties(80), {});
+        fixture.window.resize(headerSize);
+        const QColor connector(Qt::black);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, connector}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *header = fixture.page;
+        auto *lcd = lcdContent(header);
+        QVERIFY(lcd);
+        QCOMPARE(QSizeF(header->implicitWidth(), header->implicitHeight()), QSizeF(200, 200));
+        // Match the real loaded frame without depending on the viewport's object tree.
+        const auto frame =
+            DeviceArtwork().frame(u"lit"_s, QColor(u"#79C6EE"_s), QColor(u"#F7F9FB"_s), connector);
+        verifyReadyImage(imageWithSource(header, frame));
+        QVERIFY(!QTest::currentTestFailed());
+        const auto rect = lcd->mapRectToItem(header, lcd->boundingRect());
+        const auto expected = QRectF(origin, QSizeF(126.37, 99.61));
+        if (qAbs(rect.x() - expected.x()) > 0.5 || qAbs(rect.y() - expected.y()) > 0.5 ||
+            qAbs(rect.width() - expected.width()) > 0.5 ||
+            qAbs(rect.height() - expected.height()) > 0.5)
+            QCOMPARE(rect, expected);
+    }
+
+    void syncRotationDoesNotLeakIntoBattery() {
+        DeviceViewFixture fixture;
+        fixture.window.resize(260, 204);
+        fixture.window.setColor(Qt::white);
+        fixture.show(u"LcdContent"_s, {{u"glyph"_s, u"battery"_s},
+                                       {u"caption"_s, u"80%"_s},
+                                       {u"charge"_s, 80},
+                                       {u"reducedMotion"_s, true}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = fixture.page;
+        const auto battery = DeviceArtwork().battery(80, lcdInk);
+        const auto arrows = DeviceArtwork().syncArrows(lcdInk);
+        const auto scene = [&] { return fixture.window.grabWindow(); };
+        verifyReadyImage(imageWithSource(lcd, battery));
+        QVERIFY(!QTest::currentTestFailed());
+        const auto idle = scene();
+        QVERIFY(!idle.isNull());
+
+        QVERIFY(lcd->setProperty("glyph", u"sync"_s));
+        QVERIFY(lcd->setProperty("caption", u"2 of 7"_s));
+        auto *sync = imageWithSource(lcd, arrows);
+        verifyReadyImage(sync);
+        QVERIFY(!QTest::currentTestFailed());
+        const auto upright = scene();
+        QVERIFY(!upright.isNull() && upright != idle);
+        QCOMPARE(upright.size(), fixture.window.size());
+        auto *slot = sync->parentItem();
+        const auto glyphRect = slot->mapRectToScene(slot->boundingRect()).toAlignedRect();
+        QVERIFY(!glyphRect.isEmpty() && upright.rect().contains(glyphRect));
+        const int captionTop = glyphRect.bottom() + 3;
+        const QRect captionRect(0, captionTop, upright.width(), upright.height() - captionTop);
+        const auto hasRotated = [&] {
+            const auto frame = scene();
+            if (frame.size() != upright.size())
+                return false;
+            int different = 0;
+            for (int y = glyphRect.top(); y <= glyphRect.bottom(); ++y) {
+                for (int x = glyphRect.left(); x <= glyphRect.right(); ++x)
+                    different += frame.pixel(x, y) != upright.pixel(x, y);
+            }
+            return different > 200 && frame.copy(captionRect) == upright.copy(captionRect);
+        };
+        QVERIFY(lcd->setProperty("reducedMotion", false));
+        QTRY_VERIFY(hasRotated());
+        QVERIFY(lcd->setProperty("glyph", u"battery"_s));
+        QVERIFY(lcd->setProperty("caption", u"80%"_s));
+        verifyReadyImage(imageWithSource(lcd, battery));
+        QTRY_COMPARE(scene(), idle);
+
+        QVERIFY(lcd->setProperty("glyph", u"sync"_s));
+        QVERIFY(lcd->setProperty("caption", u"2 of 7"_s));
+        verifyReadyImage(imageWithSource(lcd, arrows));
+        QTRY_VERIFY(hasRotated());
+        QVERIFY(lcd->setProperty("reducedMotion", true));
+        QTRY_COMPARE(scene(), upright);
     }
 
     void dialogActionsUsePackagedGlyphsAndRouteClicks() {

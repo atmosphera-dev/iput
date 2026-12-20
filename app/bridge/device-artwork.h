@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QByteArray>
 #include <QColor>
+#include <QHash>
 #include <QObject>
 #include <QUrl>
 #include <QtQmlIntegration/qqmlintegration.h>
+
+namespace DeviceArtworkSvg {
+using Attributes = QHash<QString, QHash<QString, QString>>;
+QByteArray draw(const QByteArray &svg, const Attributes &overrides, const QString &skip = {},
+                const QString &layer = {}, const QString &viewBox = {});
+} // namespace DeviceArtworkSvg
 
 class DeviceArtwork final : public QObject {
     Q_OBJECT

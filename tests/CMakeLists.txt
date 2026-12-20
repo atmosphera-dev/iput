@@ -145,7 +145,8 @@ if(IPUT_BUILD_APP)
     target_link_libraries(tst_sync_eject_focus PRIVATE iput-app-test-bridge Qt6::Test)
     add_dependencies(tst_sync_eject_focus iput-app)
     iput_add_isolated_test(NAME iput-app-sync-eject-focus COMMAND $<TARGET_FILE:tst_sync_eject_focus>)
-    set_tests_properties(iput-app-sync-eject-focus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(iput-app-sync-eject-focus PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
 
     add_executable(tst_app_switch tst_app_switch.cpp)
     set_target_properties(tst_app_switch PROPERTIES AUTOMOC ON)

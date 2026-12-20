@@ -2,14 +2,15 @@
 #include "device-artwork.h"
 
 #include <QFile>
-#include <QHash>
+#include <QList>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
 namespace {
-using Attributes = QHash<QString, QHash<QString, QString>>;
+using DeviceArtworkSvg::Attributes;
 
 void writeElement(QXmlStreamReader &reader, QXmlStreamWriter &writer, const Attributes &overrides) {
     writer.writeStartElement(reader.qualifiedName().toString());
@@ -26,15 +27,14 @@ void writeElement(QXmlStreamReader &reader, QXmlStreamWriter &writer, const Attr
     for (auto it = replacements.cbegin(); it != replacements.cend(); ++it)
         writer.writeAttribute(it.key(), it.value());
 }
+} // namespace
 
 // Qt Svg renders the inline SVG attributes, not the browser CSS variables.
 // Keep the source artwork intact and override only the named elements of a copy.
-QUrl svgImage(const QString &fileName, const Attributes &overrides, const QString &skip = {},
-              const QString &layer = {}, const QString &viewBox = {}) {
-    QFile file(u":/iput/assets/"_s + fileName + u".svg"_s);
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
-    QXmlStreamReader reader(&file);
+QByteArray DeviceArtworkSvg::draw(const QByteArray &svg, const Attributes &overrides,
+                                  const QString &skip, const QString &layer,
+                                  const QString &viewBox) {
+    QXmlStreamReader reader(svg);
     QByteArray image;
     QXmlStreamWriter writer(&image);
     if (!layer.isEmpty()) {
@@ -43,25 +43,50 @@ QUrl svgImage(const QString &fileName, const Attributes &overrides, const QStrin
         writer.writeAttribute(u"viewBox"_s, viewBox);
     }
     int depth = 0;
+    bool found = layer.isEmpty();
+    QList<QString> ancestors;
     while (!reader.atEnd()) {
         switch (reader.readNext()) {
         case QXmlStreamReader::StartElement: {
             const auto id = reader.attributes().value(u"id");
-            if (!layer.isEmpty() && depth == 0 && id != layer)
-                break;
+            if (!layer.isEmpty() && depth == 0) {
+                if (found)
+                    break;
+                if (id != layer) {
+                    ancestors.append(reader.attributes().value(u"transform").toString());
+                    break;
+                }
+            }
             if (reader.name() == u"style" || (!skip.isEmpty() && id == skip)) {
                 reader.skipCurrentElement();
                 break;
+            }
+            if (!found) {
+                found = true;
+                // Keep the selected layer in its donor coordinate system.
+                for (const auto &transform : std::as_const(ancestors)) {
+                    if (!transform.isEmpty()) {
+                        writer.writeStartElement(u"g"_s);
+                        writer.writeAttribute(u"transform"_s, transform);
+                    }
+                }
             }
             writeElement(reader, writer, overrides);
             ++depth;
             break;
         }
         case QXmlStreamReader::EndElement:
-            if (depth > 0) {
+            if (!found) {
+                ancestors.removeLast();
+            } else if (depth > 0) {
                 writer.writeEndElement();
-                if (--depth == 0 && !layer.isEmpty())
+                if (--depth == 0 && !layer.isEmpty()) {
+                    for (const auto &transform : std::as_const(ancestors)) {
+                        if (!transform.isEmpty())
+                            writer.writeEndElement();
+                    }
                     writer.writeEndElement();
+                }
             }
             break;
         case QXmlStreamReader::Characters:
@@ -72,7 +97,17 @@ QUrl svgImage(const QString &fileName, const Attributes &overrides, const QStrin
             break;
         }
     }
-    if (image.isEmpty() || reader.hasError())
+    return !found || reader.hasError() ? QByteArray{} : image;
+}
+
+namespace {
+QUrl svgImage(const QString &fileName, const Attributes &overrides, const QString &skip = {},
+              const QString &layer = {}, const QString &viewBox = {}) {
+    QFile file(u":/iput/assets/"_s + fileName + u".svg"_s);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const auto image = DeviceArtworkSvg::draw(file.readAll(), overrides, skip, layer, viewBox);
+    if (image.isEmpty())
         return {};
     return QUrl(u"data:image/svg+xml;base64,"_s + QString::fromLatin1(image.toBase64()));
 }
