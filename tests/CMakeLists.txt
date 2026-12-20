@@ -33,6 +33,9 @@ add_test(NAME test-bus-isolation COMMAND "${CMAKE_COMMAND}"
 if(DBUS_RUN_SESSION)
     add_test(NAME test-bus-activation COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
         "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-activation.cmake")
+    add_test(NAME test-bus-long-paths COMMAND "${CMAKE_COMMAND}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-long-paths.cmake" --
+        "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --)
 endif()
 
 if(IPUT_BUILD_APP)
