@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iput-dbus-contract.h"
+#include "job-tracker.h"
 #include "service-connection.h"
 
 #include <QDBusError>
@@ -58,6 +59,35 @@ class ClientJobsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void removalResolvesOnceAndRejectsStaleReply() {
+        JobTracker job;
+        QVariantMap running{{"State", "running"}};
+        QVERIFY(job.applyReply(running));
+        QVERIFY(job.result().state.isEmpty());
+        QVERIFY(job.onRemoved({}));
+        QVERIFY(job.removed());
+        QCOMPARE(job.result().state, unknownJobResult().state);
+        QVERIFY(!job.applyReply(running));
+        QVERIFY(!job.onRemoved({{"State", "done"}}));
+        job.observeResult({u"done"_s, {}, {}});
+        QCOMPARE(job.result().state, unknownJobResult().state);
+    }
+
+    void removalPreservesTerminalResult() {
+        JobTracker fromState;
+        QVERIFY(fromState.onRemoved({{"State", "done"}, {"SkippedCount", 2u}}));
+        QCOMPARE(fromState.result().state, u"done"_s);
+        QCOMPARE(fromState.result().skippedCount, 2u);
+
+        JobTracker fromFinished;
+        fromFinished.observeResult({u"cancelled"_s, u"Cancelled"_s, u"Original result"_s});
+        QVariantMap running{{"State", "running"}};
+        QVERIFY(fromFinished.applyReply(running));
+        QCOMPARE(running.value("State").toString(), u"cancelled"_s);
+        QVERIFY(fromFinished.onRemoved({}));
+        QCOMPARE(fromFinished.result().message, u"Original result"_s);
+    }
+
     void missingJobRefreshesDevices() {
         auto server = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"iput-stub"_s);
         QVERIFY(server.isConnected());

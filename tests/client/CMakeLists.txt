@@ -55,6 +55,13 @@ iput_add_isolated_test(NAME iput-cli-fake-fixture COMMAND
     bash "${CMAKE_CURRENT_SOURCE_DIR}/cli-fake-fixture" $<TARGET_FILE:iput> $<TARGET_FILE:fake-iputd>)
 set_tests_properties(iput-cli-fake-fixture PROPERTIES TIMEOUT 90)
 
+foreach(order IN ITEMS before after finished)
+    iput_add_isolated_test(NAME iput-cli-job-removal-${order} COMMAND
+        $<TARGET_FILE:Python3::Interpreter> "${CMAKE_CURRENT_SOURCE_DIR}/cli-job-removal.py"
+        $<TARGET_FILE:iput> $<TARGET_FILE:fake-iputd> ${order})
+    set_tests_properties(iput-cli-job-removal-${order} PROPERTIES TIMEOUT 30)
+endforeach()
+
 add_executable(iput-cli-indexed-paths-test cli-indexed-paths-test.cpp)
 set_target_properties(iput-cli-indexed-paths-test PROPERTIES AUTOMOC ON)
 target_link_libraries(iput-cli-indexed-paths-test PRIVATE iput-test-daemon-launch Qt6::Test)

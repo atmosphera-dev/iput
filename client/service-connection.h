@@ -2,6 +2,7 @@
 #pragma once
 
 #include "client-types.h"
+#include "job-tracker.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -96,6 +97,8 @@ private slots:
     void inventoryChanged(const QDBusObjectPath &path, const QDBusMessage &message);
     void onLibraryChanged(const QDBusMessage &message);
     void onStagingChanged(const QDBusMessage &message);
+    void onInterfacesRemoved(const QDBusObjectPath &path, const QStringList &interfaces,
+                             const QDBusMessage &message);
     void onJobFinished(const QString &state, const QString &errorCode, const QString &text,
                        const QDBusMessage &message);
 
@@ -116,7 +119,7 @@ private:
     bool fromOwner(const QDBusMessage &message) const;
     void readProperties(const QString &path);
     void refreshDeviceState();
-    void finishMissingJob(const QString &path);
+    void removeJob(const QString &path, const QVariantMap &observed = {});
     void reconcileInventory();
     void observeDeviceJob(const QVariantMap &device);
     void rememberTerminal(const QString &path);
@@ -134,7 +137,7 @@ private:
     QSet<QString> m_followedJobs, m_retainedJobs;
     QSet<QString> m_reportedJobs;
     QHash<QString, QList<quint64>> m_jobIntents, m_settingsRefreshes;
-    QHash<QString, JobResult> m_results;
+    QHash<QString, JobTracker> m_jobs;
     QHash<QString, QHash<QString, JobResult>> m_retiredResults;
     QString m_lastOwner;
     QHash<quint64, bool> m_intents;
