@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "preview-audio.h"
+#include "qml-warning-test.h"
 #include "preview-logic.h"
 #include "preview-session.h"
 #include "video-surface.h"
@@ -164,7 +165,7 @@ struct PreviewSessionTestAccess {
 };
 } // namespace iput::preview
 
-class PreviewPlayerTest : public QObject {
+class PreviewPlayerTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:

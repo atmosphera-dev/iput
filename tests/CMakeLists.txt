@@ -75,6 +75,26 @@ add_test(NAME test-bus-special-paths COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check-
     "${PROJECT_BINARY_DIR}" "${DBUS_RUN_SESSION}")
 
 if(IPUT_BUILD_APP)
+    add_library(iput-qml-warnings STATIC support/qml-warnings.cpp)
+    target_link_libraries(iput-qml-warnings PUBLIC Qt6::Core)
+    target_include_directories(iput-qml-warnings PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    add_library(iput-qml-warning-test STATIC support/qml-warning-test.h)
+    set_target_properties(iput-qml-warning-test PROPERTIES AUTOMOC ON)
+    target_link_libraries(iput-qml-warning-test PUBLIC iput-qml-warnings Qt6::Test)
+
+    set(cold_load_warnings "${CMAKE_CURRENT_SOURCE_DIR}/support/cold-load-qml-warnings.cpp")
+    target_sources(iput-app PRIVATE "${cold_load_warnings}")
+    target_link_libraries(iput-app PRIVATE iput-qml-warnings)
+
+    add_executable(tst_qml_warnings support/tst_qml_warnings.cpp "${cold_load_warnings}")
+    set_target_properties(tst_qml_warnings PROPERTIES AUTOMOC ON)
+    target_compile_definitions(tst_qml_warnings PRIVATE
+        IPUT_DEAD_CONNECTION="${CMAKE_CURRENT_SOURCE_DIR}/support/DeadConnection.qml")
+    target_link_libraries(tst_qml_warnings PRIVATE iput-qml-warning-test Qt6::Quick)
+    iput_add_isolated_test(NAME iput-qml-warnings-self-test COMMAND bash
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/check-qml-warnings" $<TARGET_FILE:tst_qml_warnings>)
+    set_tests_properties(iput-qml-warnings-self-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(tst_accent_bridge colors/tst_accent_bridge.cpp
         ../app/bridge/accent-bridge.cpp ../app/bridge/accent-bridge.h)
     set_target_properties(tst_accent_bridge PROPERTIES AUTOMOC ON)
@@ -269,6 +289,12 @@ if(IPUT_BUILD_APP)
         $<TARGET_FILE:tst_preview_autoplay_soak>)
     set_tests_properties(iput-preview-autoplay-soak PROPERTIES TIMEOUT 300
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
+
+    foreach(unit IN ITEMS accent_bridge app_switch av_buffers av_owners preview_570_autoplay
+            preview_autoplay_soak preview_player scaled_frame_bounds sync_eject_focus
+            video_card_geometry video_surface_handoff volume_popup worker_supervisor)
+        target_link_libraries(tst_${unit} PRIVATE iput-qml-warning-test)
+    endforeach()
 endif()
 
 add_subdirectory(media)

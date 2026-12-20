@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "preview-audio.h"
+#include "qml-warning-test.h"
 #include "preview-worker.h"
 #include "worker-supervisor.h"
 
@@ -54,7 +55,7 @@ std::unique_ptr<PreviewWorker> blockedWorker(const std::shared_ptr<OpenGate> &ga
 }
 } // namespace
 
-class WorkerSupervisorTest : public QObject {
+class WorkerSupervisorTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:

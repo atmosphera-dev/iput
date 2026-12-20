@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "accent-bridge.h"
+#include "qml-warning-test.h"
 
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
@@ -29,15 +30,16 @@ class AppFiles : public QQmlAbstractUrlInterceptor {
 };
 } // namespace
 
-class AppSwitchTest : public QObject {
+class AppSwitchTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
-private slots:
-    void initTestCase() {
+private:
+    void setUpTestCase() override {
         qmlRegisterTypesAndRevisions<AccentBridge>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
+private slots:
     void retainsGlyphGeometry_data() {
         QTest::addColumn<bool>("mirrored");
         QTest::newRow("left-to-right") << false;

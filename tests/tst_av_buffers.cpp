@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "av-buffers.h"
+#include "qml-warning-test.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -9,7 +10,7 @@ extern "C" {
 
 using namespace iput::preview;
 
-class AvBuffersTest : public QObject {
+class AvBuffersTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:

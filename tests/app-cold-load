@@ -3,6 +3,7 @@
 set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/support/daemon-launch.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/support/qml-warning-log.sh"
 
 app=$1
 app_id=$2
@@ -29,7 +30,11 @@ if [[ ${IPUT_CHECK_LIVE_ICON:-} == 1 ]]; then
         "$XDG_DATA_DIRS/icons/hicolor/48x48/apps/$app_id-plastic-light.png"
 fi
 unset QML_DISABLE_DISK_CACHE QML_FORCE_DISK_CACHE QML_DISK_CACHE
-QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 "$app" --quit-after-load 2>&1 | tee "$log"
+export QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 IPUT_TEST_QML_WARNINGS=1
+load_status=0
+"$app" --quit-after-load 2>"$log" || load_status=$?
+test_qml_warning_log "$log"
+(( load_status == 0 ))
 if grep -Fq 'Binding loop detected' "$log"; then
     exit 1
 fi
@@ -48,7 +53,8 @@ if [[ ${IPUT_CHECK_LIVE_ICON:-} == 1 ]]; then
     plastic="$user_icons/64x64/apps/$app_id-plastic-light.png"
     neon="$user_icons/64x64/apps/$app_id-neon-light.png"
     rm -- "$plastic"
-    QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 "$app" &
+    live_log="$XDG_RUNTIME_DIR/app-live.log"
+    "$app" 2>"$live_log" &
     running_app=$!
     for ((attempt = 0; attempt < 100; ++attempt)); do
         [[ -f $plastic ]] && break
@@ -69,4 +75,8 @@ if [[ ${IPUT_CHECK_LIVE_ICON:-} == 1 ]]; then
     grep -Fx "Icon=$app_id-neon-light" "$launcher"
     cmp "$icon_dir/neon-light/64.png" "$neon"
     cmp "$icon_dir/plastic-light/64.png" "$plastic"
+    kill "$running_app"
+    wait "$running_app" 2>/dev/null || :
+    unset running_app
+    test_qml_warning_log "$live_log"
 fi

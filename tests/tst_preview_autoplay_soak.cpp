@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/ffmpeg_fixture.h"
+#include "qml-warning-test.h"
 #include "preview-session.h"
 
 #include <QFile>
@@ -42,11 +43,13 @@ bool writeFile(const QString &path, const QByteArray &contents) {
 }
 } // namespace
 
-class PreviewAutoplaySoakTest : public QObject {
+class PreviewAutoplaySoakTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
+private:
+    void setUpTestCase() override;
+
 private slots:
-    void initTestCase();
     void autoplayAcrossMediaChanges();
     void cancelReloadAndClose();
 
@@ -66,7 +69,7 @@ QString PreviewAutoplaySoakTest::generate(const QString &name, const QStringList
     return output;
 }
 
-void PreviewAutoplaySoakTest::initTestCase() {
+void PreviewAutoplaySoakTest::setUpTestCase() {
     m_scratch = std::make_unique<QTemporaryDir>();
     QVERIFY(m_scratch->isValid());
 

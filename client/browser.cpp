@@ -369,8 +369,13 @@ void Browser::publish(BrowseResult result, State state) {
         emit rowsAboutToChange();
     m_result = std::move(result);
     m_state = state;
-    if (replaceRows)
-        emit rowsChanged();
+    if (replaceRows) {
+        const bool contextChanged = m_rowsContext != m_context;
+        // Clearing old rows during navigation does not publish the new context yet.
+        if (!rows().isEmpty())
+            m_rowsContext = m_context;
+        emit rowsReplaced(contextChanged);
+    }
     emit changed();
 }
 

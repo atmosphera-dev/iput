@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/qml-warning-log.sh"
+
+probe=$1
+log="$XDG_RUNTIME_DIR/warning-probe.log"
+expect_test_failure() {
+    local status=0
+    "$probe" "$1" >"$log" 2>&1 || status=$?
+    if [[ $status != 1 ]] || ! grep -F 'iPut test: QML warning:' "$log" | grep -Fq "$2"; then
+        cat "$log" >&2
+        return 1
+    fi
+    printf '%s rejected as expected (exit %s)\n' "$1" "$status"
+}
+expect_test_failure deadConnection 'no signal of the target matches the name'
+expect_test_failure categoryOnly 'category-only probe'
+expect_test_failure resourceLocation 'resource-location probe'
+"$probe" unrelated
+
+# The same opt-in startup hook used by the app must tag the warning on stderr
+# even when the Qt process itself exits 0, so cold-load can reject the log.
+IPUT_TEST_QML_WARNINGS=1 "$probe" --stderr 2>"$log"
+if test_qml_warning_log "$log" 2>"$log.check"; then
+    cat "$log.check" >&2
+    exit 1
+fi
+grep -Fq 'no signal of the target matches the name' "$log"
+echo 'cold-load stderr rejected the planted connection as expected'

@@ -89,7 +89,7 @@ public:
 
 signals:
     void rowsAboutToChange();
-    void rowsChanged();
+    void rowsReplaced(bool contextChanged);
     void changed();
     void undoContextChanged();
 
@@ -116,6 +116,7 @@ private:
     QList<BrowseLocation> m_path;
     State m_state = State::Idle;
     BrowseResult m_result;
+    quint64 m_rowsContext = 0;
 };
 
 } // namespace IPut::Client

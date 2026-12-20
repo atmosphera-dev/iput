@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/ffmpeg_fixture.h"
+#include "qml-warning-test.h"
 #include "preview-window-fixture.h"
 
 #include <QTemporaryDir>
@@ -22,7 +23,7 @@ CardRects cardRects(QObject *dialog) {
 }
 } // namespace
 
-class VideoCardGeometryTest : public QObject {
+class VideoCardGeometryTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:

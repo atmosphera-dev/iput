@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "video-surface.h"
+#include "qml-warning-test.h"
 #include "av-buffers.h"
 
 #include <QPainter>
@@ -20,7 +21,7 @@ struct VideoSurfaceTestAccess {
 };
 } // namespace iput::preview
 
-class VideoSurfaceHandoffTest : public QObject {
+class VideoSurfaceHandoffTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:
