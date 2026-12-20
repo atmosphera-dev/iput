@@ -9,10 +9,12 @@ root=/org/iput/IPut1
 online=000A270021000001
 device_path=$root/devices/$online
 wizard=000A270021397D25
+work=$(mktemp -d "${TMPDIR:-/tmp}/iput-cli.XXXXXXXX")
+export HOME="$work/home"
+mkdir -- "$HOME"
 music=$HOME/Music
 collision="$music/"$'CLI:\tfile\\q.mp3'
 escaped_collision="$music/"'CLI:\tfile\\q.mp3'
-work=$(mktemp -d "${TMPDIR:?}/iput-cli.XXXXXXXX")
 daemon=
 stop_fake() {
     if [[ -n $daemon ]]; then

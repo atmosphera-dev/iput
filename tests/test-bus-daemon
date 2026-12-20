@@ -2,8 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
-# The default session config ignores TMPDIR when choosing its socket directory.
-dir=${TMPDIR:-$PWD}
+# Keep sockets in an owner-only directory, using the CTest working directory
+# if TMPDIR is unset. Concurrent test buses each choose their own socket name.
+dir=${TMPDIR:-$PWD}/.iput-bus-$UID
+if ! mkdir -m 700 -- "$dir" 2>/dev/null; then
+    if [[ ! -d $dir || -L $dir || ! -O $dir || $(stat -c '%a' -- "$dir") != 700 ]]; then
+        printf 'Cannot use private D-Bus socket directory: %s\n' "$dir" >&2
+        exit 1
+    fi
+fi
 dir=${dir//%/%25}
 dir=${dir//,/%2C}
 dir=${dir//;/%3B}

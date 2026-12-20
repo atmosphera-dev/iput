@@ -24,7 +24,16 @@ add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
 
 find_program(DBUS_RUN_SESSION dbus-run-session)
-set(iput_test_bus_args "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
+set(iput_test_bus_daemon "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
+set(iput_test_bus_args "${iput_test_bus_daemon}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/test-session-bus.conf")
+
+add_test(NAME test-bus-isolation COMMAND "${CMAKE_COMMAND}"
+    "-DTESTS_DIR=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-isolation.cmake")
+if(DBUS_RUN_SESSION)
+    add_test(NAME test-bus-activation COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
+        "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-activation.cmake")
+endif()
 
 if(IPUT_BUILD_APP)
     add_executable(tst_app_icon tst_app_icon.cpp ../app/app-icon.h ../app/app-icon.cpp)
@@ -46,9 +55,13 @@ if(IPUT_BUILD_APP)
             set(preview_cases missingAudioOutput decodeVideo)
         endif()
         if(DBUS_RUN_SESSION)
-            add_test(NAME iput-preview-player-${backend} COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args}
-                "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf" --
-                ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1 $<TARGET_FILE:tst_preview_player> ${preview_cases})
+            block()
+                # dbus-run-session accepts exactly one config file.
+                set(iput_test_bus_args "${iput_test_bus_daemon}"
+                    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf")
+                add_test(NAME iput-preview-player-${backend} COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
+                    ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1 $<TARGET_FILE:tst_preview_player> ${preview_cases})
+            endblock()
         else()
             add_test(NAME iput-preview-player-${backend} COMMAND tst_preview_player ${preview_cases})
         endif()

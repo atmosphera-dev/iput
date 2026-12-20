@@ -32,6 +32,7 @@ scripts/run-ci-local
 
 `scripts/run-ci-local` builds and runs the tests itself. For a filtered test
 run, pass one CTest regular expression to `scripts/run-tests`.
+Tests run without `TMPDIR` and use isolated D-Bus sessions that cannot activate installed services.
 
 ### Daemon and CLI only
 
