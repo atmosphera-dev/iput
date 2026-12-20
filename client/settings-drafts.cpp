@@ -49,6 +49,10 @@ QJsonObject appIconPatch(const QString &key) {
     return choicePatch(ChoiceKind::AppIcon, u"appIconStyle"_s, key);
 }
 
+QJsonObject syncEjectLinkPatch(bool linked) {
+    return {{u"linkSyncEject"_s, linked}};
+}
+
 void RenameDraft::edit(const SettingsContext &context, const QString &value) {
     if (!context.valid())
         return;

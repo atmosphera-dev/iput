@@ -23,6 +23,7 @@ private slots:
     void fixMetadataAndEdit();
     void selectDevice();
     void encodePlugActionPatch();
+    void syncAndEjectCommands();
     void renderJobProgress();
     void renderJobCompletion();
     void mixedStageResults();
@@ -279,6 +280,35 @@ void CliArgumentsTest::selectDevice() {
     QCOMPARE(resolveDevice(devices, "000000000000CCCC").path, QStringLiteral("/c"));
     QCOMPARE(resolveDevice(devices, "Unique").path, QStringLiteral("/c"));
     QVERIFY(resolveDevice(devices, "unique").match == DeviceMatch::NotFound);
+}
+
+void CliArgumentsTest::syncAndEjectCommands() {
+    const auto linked = parseArguments({"sync", "My iPod", "--eject"});
+    QCOMPARE(linked.command, Command::SyncAndEject);
+    QCOMPARE(linked.device, QStringLiteral("My iPod"));
+    QVERIFY(linked.values.isEmpty());
+    QCOMPARE(parseArguments({"sync", "AABB"}).command, Command::Sync);
+    for (const auto &value : {QStringLiteral("on"), QStringLiteral("off")}) {
+        const auto link = parseArguments({"link-eject", "AABB", value});
+        QCOMPARE(link.command, Command::LinkEject);
+        QCOMPARE(link.device, QStringLiteral("AABB"));
+        QCOMPARE(link.values, QStringList{value});
+    }
+    for (const auto &args : QList<QStringList>{{"sync", "AABB", "--eject", "--eject"},
+                                               {"sync", "AABB", "--ejct"},
+                                               {"sync", "AABB", "eject"},
+                                               {"sync", "--eject"},
+                                               {"sync", "--eject", "AABB"},
+                                               {"link-eject", "AABB"},
+                                               {"link-eject", "AABB", "yes"},
+                                               {"link-eject", "AABB", "on", "off"},
+                                               {"link-eject", "--on", "AABB"}})
+        QVERIFY2(parseArguments(args).command == Command::Invalid, qPrintable(args.join(' ')));
+    QCOMPARE(syncEjectLinkLine({{"SyncEjectLinked", true}}),
+             QStringLiteral("Sync + Eject: linked"));
+    QCOMPARE(syncEjectLinkLine({{"SyncEjectLinked", false}}),
+             QStringLiteral("Sync + Eject: not linked"));
+    QCOMPARE(syncEjectLinkLine({}), QStringLiteral("Sync + Eject: not linked"));
 }
 
 void CliArgumentsTest::encodePlugActionPatch() {

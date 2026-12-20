@@ -163,6 +163,7 @@ private slots:
     void folderContextLoss();
     void coverContextAndNotices();
     void settingsWriterReadback();
+    void syncAndEjectIntents();
 };
 
 void PortalChooserTest::options() {
@@ -591,6 +592,29 @@ void PortalChooserTest::settingsWriterReadback() {
     QTRY_COMPARE(device->accent(), u"wheel"_s);
     QTRY_COMPARE(device->videoFraming(), u"whole"_s);
     QTRY_COMPARE(test.app.appIconStyle(), u"drawing"_s);
+    QCOMPARE(test.app.notices()->count(), 0);
+}
+
+void PortalChooserTest::syncAndEjectIntents() {
+    AppFixture test;
+    QVERIFY(test.start(u"idle"_s));
+    DeviceHandle *device = nullptr;
+    QTRY_VERIFY((device = test.app.selectedDevice(u"000A270021000001"_s)) &&
+                device->settingsReady());
+    QVERIFY(device->canSync());
+    QVERIFY(device->canSyncAndEject());
+    QVERIFY(!device->syncEjectLinked());
+    device->setSyncEjectLinked(true);
+    QTRY_VERIFY(device->syncEjectLinked());
+    QTRY_VERIFY(!device->hasPendingSettings());
+    device->syncAndEject();
+    QTRY_COMPARE(device->connectionState(), u"syncing"_s);
+    QVERIFY(!device->canSyncAndEject());
+    QTRY_COMPARE(device->connectionState(), u"safe-to-unplug"_s);
+    QVERIFY(!device->canSyncAndEject());
+    QVERIFY(device->syncEjectLinked());
+    device->setSyncEjectLinked(false);
+    QTRY_VERIFY(!device->syncEjectLinked());
     QCOMPARE(test.app.notices()->count(), 0);
 }
 

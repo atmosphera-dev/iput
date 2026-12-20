@@ -15,6 +15,7 @@ private slots:
     void mergePartialProperties();
     void decodeBattery();
     void restoreHintUsesGuid();
+    void syncEjectFacts();
     void displayProblemReason();
     void decodeItemRows();
     void decodeCleanupRows();
@@ -90,6 +91,17 @@ void ClientTypesTest::restoreHintUsesGuid() {
     device["RecoveryAction"] = "retry-prepare";
     QVERIFY(restoreHint(device).isEmpty());
     QVERIFY(restoreHint({}).isEmpty());
+}
+
+void ClientTypesTest::syncEjectFacts() {
+    QVERIFY(!syncEjectLinked({}));
+    QVERIFY(!canSyncAndEject({}));
+    QVERIFY(syncEjectLinked({{"SyncEjectLinked", true}}));
+    QVERIFY(!syncEjectLinked({{"SyncEjectLinked", false}, {"CanSync", true}}));
+    for (const bool canSync : {false, true}) {
+        const QVariantMap device{{"CanSync", canSync}, {"SyncEjectLinked", !canSync}};
+        QCOMPARE(canSyncAndEject(device), canSync);
+    }
 }
 
 void ClientTypesTest::displayProblemReason() {

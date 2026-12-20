@@ -87,6 +87,10 @@ BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summa
 QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query);
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties);
 QString restoreHint(const QVariantMap &device);
+// The device setting that shows Sync and Eject as one Sync + Eject action.
+bool syncEjectLinked(const QVariantMap &device);
+// The daemon admits SyncAndEject exactly when it admits Sync.
+bool canSyncAndEject(const QVariantMap &device);
 QString problemDisplayReason(const QVariantMap &row);
 QVariantMap libraryQuery(QVariantMap query);
 QStringList sortedDevicePaths(const ObjectProperties &devices);

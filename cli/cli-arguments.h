@@ -17,8 +17,10 @@ enum class Command {
     Devices,
     Log,
     Sync,
+    SyncAndEject,
     Eject,
     PlugAction,
+    LinkEject,
     AddLibrary,
     RemoveLibrary,
     Stage,
@@ -63,6 +65,7 @@ struct ResolvedDevice {
 Arguments parseArguments(const QStringList &args);
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector);
 QString plugActionPatch(const QString &action);
+QString syncEjectLinkLine(const QVariantMap &device);
 QString jobProgressLine(const QString &path, const QVariantMap &properties);
 QString jobCompletionLine(const QString &path, const Client::JobResult &result);
 int jobExitCode(const Client::JobResult &result);

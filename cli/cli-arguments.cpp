@@ -213,6 +213,8 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::Remove, device, operands};
         if (verb == "save" && operands.size() >= 2)
             return {Command::Save, device, operands};
+        if (verb == "sync" && operands == QStringList{"--eject"})
+            return {Command::SyncAndEject, device, {}};
     }
     for (const auto &value : values) {
         if (value.startsWith("--"))
@@ -251,6 +253,8 @@ Arguments parseArguments(const QStringList &args) {
         if (verb == "plug-action" &&
             QStringList{"nothing", "open", "sync-eject"}.contains(operands.first()))
             return {Command::PlugAction, device, operands};
+        if (verb == "link-eject" && QStringList{"on", "off"}.contains(operands.first()))
+            return {Command::LinkEject, device, operands};
     }
     return {};
 }
@@ -273,6 +277,11 @@ ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QStr
 QString plugActionPatch(const QString &action) {
     return QString::fromUtf8(
         QJsonDocument(QJsonObject{{"plugAction", action}}).toJson(QJsonDocument::Compact));
+}
+
+QString syncEjectLinkLine(const QVariantMap &device) {
+    return Client::syncEjectLinked(device) ? QStringLiteral("Sync + Eject: linked")
+                                           : QStringLiteral("Sync + Eject: not linked");
 }
 
 QString jobProgressLine(const QString &path, const QVariantMap &properties) {

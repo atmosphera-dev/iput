@@ -724,6 +724,10 @@ quint64 ServiceConnection::sync(const QString &device) {
     return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Sync(); });
 }
 
+quint64 ServiceConnection::syncAndEject(const QString &device) {
+    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.SyncAndEject(); });
+}
+
 quint64 ServiceConnection::eject(const QString &device) {
     return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Eject(); });
 }
