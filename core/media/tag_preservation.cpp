@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/tag_preservation.h"
+#include "io/one-pass-io.h"
 #include "media/mp4_boxes.h"
 
 #include <QCryptographicHash>
 #include <QFile>
 #include <QMap>
 #include <QtEndian>
+#include <algorithm>
 
 namespace iput::core {
 namespace {
@@ -35,25 +37,12 @@ std::optional<MediaRanges> mp4MediaRanges(QFile &file) {
     return result;
 }
 
-bool recordChunks(QFile &file, const Mp4Box &box, const QByteArray &track, const MediaRanges &media,
-                  Inventory &inventory) {
-    if (inventory.chunks.contains(track) || box.end - box.payload < 8 || !file.seek(box.payload))
-        return false;
-    const auto header = file.read(8);
-    const qint64 width = box.type == "co64" ? 8 : 4;
-    if (header.size() != 8 || header.first(4) != QByteArray(4, '\0') ||
-        (box.end - box.payload - 8) % width != 0)
-        return false;
-    const auto count = qFromBigEndian<quint32>(header.constData() + 4);
-    if (count != (box.end - box.payload - 8) / width)
-        return false;
-    auto &chunks = inventory.chunks[track];
-    for (quint32 i = 0; i < count; ++i) {
-        const auto bytes = file.read(width);
-        if (bytes.size() != width)
-            return false;
-        const quint64 offset = width == 8 ? qFromBigEndian<quint64>(bytes.constData())
-                                          : qFromBigEndian<quint32>(bytes.constData());
+bool appendChunkOffsets(QByteArrayView bytes, qint64 width, const MediaRanges &media,
+                        QList<QPair<qsizetype, quint64>> &chunks) {
+    for (qsizetype pos = 0; pos < bytes.size(); pos += width) {
+        const auto *entry = bytes.data() + pos;
+        const quint64 offset =
+            width == 8 ? qFromBigEndian<quint64>(entry) : qFromBigEndian<quint32>(entry);
         qsizetype index = 0;
         while (index < media.size() &&
                !(offset >= quint64(media[index].first) && offset < quint64(media[index].second)))
@@ -67,17 +56,31 @@ bool recordChunks(QFile &file, const Mp4Box &box, const QByteArray &track, const
     return true;
 }
 
+bool recordChunks(QFile &file, const Mp4Box &box, const QByteArray &track, const MediaRanges &media,
+                  Inventory &inventory) {
+    if (inventory.chunks.contains(track) || box.end - box.payload < 8 || !file.seek(box.payload))
+        return false;
+    const auto header = file.read(8);
+    const qint64 width = box.type == "co64" ? 8 : 4;
+    const auto length = box.end - box.payload - 8;
+    if (header.size() != 8 || header.first(4) != QByteArray(4, '\0') || length % width != 0 ||
+        qFromBigEndian<quint32>(header.constData() + 4) != length / width)
+        return false;
+    auto &chunks = inventory.chunks[track];
+    const auto consume = [&](QByteArrayView bytes) {
+        return appendChunkOffsets(bytes, width, media, chunks);
+    };
+    return streamRange(file.handle(), box.payload + 8, length, consume);
+}
+
 QByteArray hashRange(QFile &file, qint64 start, qint64 end) {
-    if (end < start || !file.seek(start))
-        return {};
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    while (start < end) {
-        const auto data = file.read(qMin<qint64>(end - start, 128 * 1024));
-        if (data.isEmpty())
-            return {};
+    const auto consume = [&](QByteArrayView data) {
         hash.addData(data);
-        start += data.size();
-    }
+        return true;
+    };
+    if (end < start || !streamRange(file.handle(), start, end - start, consume))
+        return {};
     return hash.result();
 }
 
@@ -180,16 +183,12 @@ bool id3FrameId(const QByteArray &id) {
     return true;
 }
 
+bool paddingChunk(QByteArrayView bytes) {
+    return std::ranges::all_of(bytes, [](char byte) { return byte == '\0'; });
+}
+
 bool id3Padding(QFile &file, qint64 start, qint64 end) {
-    if (!file.seek(start))
-        return false;
-    while (start < end) {
-        const auto bytes = file.read(qMin<qint64>(end - start, 4096));
-        if (bytes.isEmpty() || bytes.count('\0') != bytes.size())
-            return false;
-        start += bytes.size();
-    }
-    return true;
+    return streamRange(file.handle(), start, end - start, paddingChunk);
 }
 
 bool inventoryMp3(QFile &file, Inventory &result, const QSet<QByteArray> &intendedFields) {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/conversion_cache.h"
+#include "io/bounded-read.h"
+#include "io/one-pass-io.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -21,23 +23,6 @@ namespace iput::core {
 namespace {
 
 using namespace Qt::StringLiterals;
-constexpr qsizetype maxRecordBytes = 65536;
-
-bool bufferedCopy(QFile &in, QFile &out, qint64 size) {
-    while (size > 0) {
-        const auto bytes = in.read(qMin<qint64>(size, 1024 * 1024));
-        if (bytes.isEmpty())
-            return false;
-        for (qint64 offset = 0; offset < bytes.size();) {
-            const auto n = out.write(bytes.constData() + offset, bytes.size() - offset);
-            if (n <= 0)
-                return false;
-            offset += n;
-        }
-        size -= bytes.size();
-    }
-    return true;
-}
 
 bool unchanged(const struct stat &a, const struct stat &b) {
     return a.st_size == b.st_size && a.st_mtim.tv_sec == b.st_mtim.tv_sec &&
@@ -45,7 +30,7 @@ bool unchanged(const struct stat &a, const struct stat &b) {
            a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
 
-CopyResult copyData(QFile &in, QFile &out, qint64 size, bool forceCopy) {
+CopyResult copyData(QFile &in, QFile &out, bool forceCopy) {
     if (!forceCopy) {
         int rc;
         do {
@@ -65,7 +50,7 @@ CopyResult copyData(QFile &in, QFile &out, qint64 size, bool forceCopy) {
             return CopyResult::Failed;
         }
     }
-    return bufferedCopy(in, out, size) ? CopyResult::Copied : CopyResult::Failed;
+    return copyFile(in, out) ? CopyResult::Copied : CopyResult::Failed;
 }
 
 } // namespace
@@ -79,12 +64,11 @@ QString cacheKey(const QByteArray &sourceSha256, const QString &recipeId) {
 }
 
 QByteArray sha256File(const QString &path) {
-    QFile file(path);
-    struct stat before{}, after{};
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    if (path.contains(u'\0') || !QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly) ||
-        ::fstat(file.handle(), &before) || !S_ISREG(before.st_mode) || !hash.addData(&file) ||
-        ::fstat(file.handle(), &after) || !unchanged(before, after))
+    if (!streamFile(path, [&](QByteArrayView chunk) {
+            hash.addData(chunk);
+            return true;
+        }))
         return {};
     return hash.result();
 }
@@ -103,12 +87,13 @@ static QJsonObject derivativeRecord(const QString &output, const QByteArray &sou
 
 static bool validDerivative(const QString &media, const QString &record, const QByteArray &source,
                             const QString &recipe, const DerivativeFingerprint &fingerprint) {
-    QFile sidecar(record);
     if (QFileInfo(media).isSymLink() || QFileInfo(record).isSymLink() ||
-        !QFileInfo(record).isFile() || !sidecar.open(QIODevice::ReadOnly) ||
-        sidecar.size() > maxRecordBytes)
+        !QFileInfo(record).isFile())
         return false;
-    const auto saved = QJsonDocument::fromJson(sidecar.readAll()).object();
+    const auto input = readBounded(record, InputBudget::derivativeRecord);
+    if (!input)
+        return false;
+    const auto saved = QJsonDocument::fromJson(input.bytes).object();
     return !saved.isEmpty() && saved == derivativeRecord(media, source, recipe, fingerprint);
 }
 
@@ -172,7 +157,7 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
         if (sidecar.isEmpty())
             return fail(u"Cannot fingerprint the converted media"_s);
         const auto bytes = QJsonDocument(sidecar).toJson(QJsonDocument::Compact);
-        if (bytes.size() > maxRecordBytes)
+        if (bytes.size() > InputBudget::derivativeRecord)
             return fail(u"Conversion cache record is too large"_s);
         if (cancelled())
             return fail(u"Conversion cancelled"_s);
@@ -211,11 +196,11 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
     QFile in(src);
     QFile out(stage.filePath(QStringLiteral("media")));
     struct stat before{}, after{}, written{};
-    if (!in.open(QIODevice::ReadOnly) || ::fstat(in.handle(), &before) ||
+    if (!in.open(QIODevice::ReadOnly | QIODevice::Unbuffered) || ::fstat(in.handle(), &before) ||
         !S_ISREG(before.st_mode) || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
         return CopyResult::Failed;
 
-    const auto result = copyData(in, out, before.st_size, forceCopy);
+    const auto result = copyData(in, out, forceCopy);
     if (result == CopyResult::Failed || !out.flush() || ::fstat(out.handle(), &written) ||
         written.st_size != before.st_size || ::fstat(in.handle(), &after) ||
         !unchanged(before, after))

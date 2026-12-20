@@ -25,7 +25,8 @@ enum class ProcessStatus {
 
 struct ProcessOutput {
     enum class Mode { Tail, Collect, Lines };
-    using OnLine = std::function<bool(const QByteArray &)>;
+    static constexpr qsizetype maxLineBytes = 64 * 1024;
+    using OnLine = std::function<ProcessStatus(const QByteArray &)>;
     Mode mode = Mode::Tail;
     qsizetype limit = 64 * 1024;
     OnLine onLine;
@@ -55,6 +56,24 @@ struct ProcessResult {
 MediaError processFailure(const ProcessResult &result, const ProcessRequest &request,
                           MediaFailure exitFailure);
 
+using RunMediaChild = std::function<ProcessResult(const ProcessRequest &)>;
+using ScheduleMediaChild =
+    std::function<ProcessResult(const ProcessRequest &, const RunMediaChild &)>;
+
+// A worker may supply a scheduler for all media children of one operation,
+// including indirect probes and version discovery. Nested scopes restore it.
+class MediaChildScope {
+public:
+    explicit MediaChildScope(ScheduleMediaChild schedule);
+    ~MediaChildScope();
+    MediaChildScope(const MediaChildScope &) = delete;
+    MediaChildScope &operator=(const MediaChildScope &) = delete;
+
+private:
+    ScheduleMediaChild m_schedule;
+    const ScheduleMediaChild *m_previous;
+};
+
 class ProcessRunner {
 public:
     using Launcher = std::function<void(QProcess &, const QString &, const QStringList &)>;
@@ -63,6 +82,7 @@ public:
     ProcessResult run(const ProcessRequest &request) const;
 
 private:
+    ProcessResult runChild(const ProcessRequest &request) const;
     Launcher m_launch;
 };
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "logic.h"
 #include "iput-dbus-contract.h"
+#include "io/bounded-read.h"
 
 #include <QDBusObjectPath>
 #include <QDir>
@@ -13,6 +14,12 @@
 
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
+
+Result queuedDeviceAdmission(qsizetype queued) {
+    if (queued >= pendingJobsPerDevice)
+        return {u"Busy"_s, u"This iPod's job queue is full"_s};
+    return {};
+}
 
 QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch) {
     if (!patch.isObject())
@@ -105,10 +112,10 @@ QList<DeviceRule> loadDeviceRules(const QString &directory) {
     QList<DeviceRule> result;
     for (const auto &info :
          QDir(directory).entryInfoList({u"*.conf"_s}, QDir::Files | QDir::NoSymLinks)) {
-        QFile file(info.filePath());
-        if (file.open(QIODevice::ReadOnly)) {
-            const auto rule = parseDeviceRule(QString::fromUtf8(file.readAll()));
-            if (rule && file.error() == QFileDevice::NoError) {
+        const auto input = core::readBounded(info.filePath(), core::InputBudget::deviceRule);
+        if (input) {
+            const auto rule = parseDeviceRule(QString::fromUtf8(input.bytes));
+            if (rule) {
                 result.append(*rule);
                 continue;
             }

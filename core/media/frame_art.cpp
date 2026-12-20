@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/frame_art.h"
+#include "io/bounded-read.h"
 #include "media/primary_stream.h"
 #include "media/tag_writer.h"
 
@@ -36,6 +37,12 @@ bool betterFrame(const SignalStats &candidate, const SignalStats &current) {
     return candidate.average > current.average;
 }
 
+void retainFrame(std::optional<FrameSample> &best, FrameSample candidate) {
+    if (!candidate.jpeg.isEmpty() && validStats(candidate.stats) &&
+        (!best || betterFrame(candidate.stats, best->stats)))
+        best = std::move(candidate);
+}
+
 std::optional<FrameSample> sampleFrame(const ProbeResult &source, const ProbeStream &video,
                                        double fraction, const QString &path, int batch,
                                        const MediaProcess &media, MediaError &error, bool &stop) {
@@ -58,13 +65,12 @@ std::optional<FrameSample> sampleFrame(const ProbeResult &source, const ProbeStr
         return std::nullopt;
     }
     const auto stats = parseSignalStats(result.out);
-    QFile file(path);
-    if (!stats || !file.open(QIODevice::ReadOnly) || file.size() > 16 * 1024 * 1024)
+    if (!stats)
         return std::nullopt;
-    const auto jpeg = file.readAll();
-    if (coverFormat(jpeg) != CoverFormat::Jpeg)
+    auto jpeg = readBounded(path, InputBudget::coverArt);
+    if (!jpeg || coverFormat(jpeg.bytes) != CoverFormat::Jpeg)
         return std::nullopt;
-    return FrameSample{*stats, jpeg};
+    return FrameSample{*stats, std::move(jpeg.bytes)};
 }
 
 } // namespace
@@ -181,7 +187,7 @@ std::optional<FrameSample> readFrameArt(const ProbeResult &source, const QString
         return std::nullopt;
     }
     const auto jpeg = stage.filePath(u"frame.jpg"_s);
-    QList<FrameSample> samples;
+    std::optional<FrameSample> best;
     bool stop = false;
     MediaError failure{MediaFailure::ArtworkFailed, {}};
     for (const double fraction : {0.25, 0.12, 0.35, 0.50, 0.65, 0.80}) {
@@ -196,12 +202,11 @@ std::optional<FrameSample> readFrameArt(const ProbeResult &source, const QString
             continue;
         if (fraction == 0.25 && passesFrameThresholds(sample->stats))
             return sample;
-        samples.append(*sample);
+        retainFrame(best, std::move(*sample));
     }
-    const auto best = pickBestFrame(samples);
     if (!best)
         error = failure;
-    return best ? std::optional<FrameSample>(samples[*best]) : std::nullopt;
+    return best;
 }
 
 std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir,

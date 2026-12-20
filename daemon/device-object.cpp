@@ -75,13 +75,15 @@ Rows jobFailureRows(const Result &result) {
 } // namespace
 
 DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const QString &guid,
-                           DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers)
+                           DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers,
+                           std::shared_ptr<MediaWorkGate> mediaGate)
     : BusObject(bus, QString::fromLatin1(dbus::Devices) + guid,
                 QString::fromLatin1(dbus::DeviceInterface), parent),
       m_guid(guid), m_callbacks(std::move(callbacks)), m_paths(paths),
       m_settings(paths.deviceSettings(guid)),
       m_work(std::make_shared<DeviceWork>(paths, guid, std::move(readers),
-                                          m_callbacks.indexSavedFile)) {
+                                          m_callbacks.indexSavedFile)),
+      m_mediaGate(std::move(mediaGate)) {
     new DeviceAdaptor(this);
     Settings state(paths.deviceState(guid), SettingsFile::DeviceState);
     state.load();
@@ -321,7 +323,7 @@ void DeviceObject::refreshBattery() {
     if (!m_live || m_ejected || m_disk.usbSysPath.isEmpty() || m_batteryPending == m_live)
         return;
     if (!m_deviceProbeWorker)
-        m_deviceProbeWorker = std::make_unique<Worker>();
+        m_deviceProbeWorker = std::make_unique<Worker>(m_mediaGate);
     const auto live = m_live;
     m_batteryPending = live;
     m_deviceProbeWorker->submit(
@@ -360,7 +362,7 @@ DeviceRequest DeviceObject::request(Operation operation, const QStringList &ids,
 
 void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
     if (!m_worker)
-        m_worker = std::make_unique<Worker>();
+        m_worker = std::make_unique<Worker>(m_mediaGate);
     m_worker->submit(
         this,
         [worker = m_work, run = m_callbacks.runWork, req](const auto &cancel, const auto &report) {
@@ -370,10 +372,8 @@ void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
         },
         std::move(done), job ? job->cancel : std::make_shared<std::atomic_bool>(false),
         [this, job](const Progress &p) {
-            if (p.syncPublication) {
+            if (p.syncPublication)
                 publishActions();
-                return;
-            }
             if (job)
                 job->update(p);
             updateProgress(p);
@@ -387,17 +387,15 @@ void DeviceObject::updateProgress(const Progress &progress) {
     const bool conversionChanged = m_converting != progress.converting;
     m_converting = progress.converting;
     m_conversionProgress = progress.conversion;
-    if (!progress.copyPath.isEmpty()) {
-        if (progress.copyEvent == CopyEvent::Copying) {
-            m_copying = progress.copyPath;
-        } else {
-            m_copying.clear();
-            m_added.insert(progress.copyPath);
-        }
-        m_copyRows = withConvertingTrack(std::move(m_copyRows), progress.copyRow);
+    const bool copyChanged = progress.copies && (m_copying != progress.copies->copying ||
+                                                 m_added != progress.copies->added);
+    if (copyChanged) {
+        m_copying = progress.copies->copying;
+        m_added = progress.copies->added;
+        m_copyRows = progress.copies->rows.values();
     }
     publishDisplay();
-    if (conversionChanged || !progress.copyPath.isEmpty())
+    if (conversionChanged || copyChanged)
         emit StagingChanged();
     if (conversionChanged)
         emit LibraryTargetChanged();
@@ -429,7 +427,7 @@ void DeviceObject::applyProblems(const ProblemUpdate &update, QVariantMap values
 void DeviceObject::checkSession() {
     m_checkingSession = true;
     if (!m_deviceProbeWorker)
-        m_deviceProbeWorker = std::make_unique<Worker>();
+        m_deviceProbeWorker = std::make_unique<Worker>(m_mediaGate);
     const auto live = m_live;
     m_callbacks.beginSessionProbe(this);
     m_deviceProbeWorker->submit(
@@ -502,7 +500,7 @@ void DeviceObject::refreshStaging() {
     m_checkingStaging = true;
     m_callbacks.pendingCalls(1);
     if (!m_worker)
-        m_worker = std::make_unique<Worker>();
+        m_worker = std::make_unique<Worker>(m_mediaGate);
     m_worker->submit(
         this,
         [root](const auto &, const auto &) {
@@ -563,6 +561,12 @@ QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QS
     const bool queued =
         queuesBehindSync(op) && (m_syncRunning || !m_queue.isEmpty() ||
                                  (m_job && (op == Operation::CleanUp || op == Operation::Edit)));
+    if (queued) {
+        if (const auto result = queuedDeviceAdmission(m_queue.size()); !result.ok()) {
+            sendError(result);
+            return noObject();
+        }
+    }
     if (!queued) {
         if (const auto result = available(op); !result.ok()) {
             sendError(result);

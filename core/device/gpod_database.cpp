@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/gpod_database.h"
+#include "io/bounded-read.h"
+#include "io/one-pass-io.h"
 #include "media/compatibility.h"
 #include "device/device_identity.h"
 #include "device/verify_device.h"
@@ -79,11 +81,10 @@ bool safeArtworkDirectory(const QString &path) {
 QByteArray readIdentityBytes(const QString &mount) {
     const auto device = QDir(mount).filePath(u"iPod_Control/Device"_s);
     const QFileInfo path(QDir(device).filePath(u"SysInfoExtended"_s));
-    QFile file(path.filePath());
-    if (!plainDirectory(device) || !plainFile(path) || !file.open(QIODevice::ReadOnly))
+    if (!plainDirectory(device) || !plainFile(path))
         return {};
-    const QByteArray bytes = file.readAll();
-    return file.error() == QFileDevice::NoError ? bytes : QByteArray{};
+    auto input = readBounded(path.filePath(), InputBudget::sysInfoExtended);
+    return input ? std::move(input.bytes) : QByteArray{};
 }
 
 QString existingMusicPath(const QString &music, const QFileInfo &file) {
@@ -182,14 +183,14 @@ QString validateInput(const TrackInput &input) {
 QString stageArtwork(Itdb_Device *device, Itdb_Track *track, const QString &path) {
     if (path.isEmpty())
         return {};
-    QFile file(path);
-    if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isFile() ||
-        !file.open(QIODevice::ReadOnly))
+    if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isFile())
         return u"Cannot open cover art: %1"_s.arg(path);
-    const auto data = file.readAll();
-    if (data.isEmpty() || file.error() != QFileDevice::NoError)
+    const auto input = readBounded(path, InputBudget::coverArt);
+    if (!input)
+        return u"Cannot stage cover art %1: %2"_s.arg(path, input.message);
+    if (input.bytes.isEmpty())
         return u"Cannot stage cover art: %1"_s.arg(path);
-    return detail::attachDecodableArtwork(device, track, path, data);
+    return detail::attachDecodableArtwork(device, track, path, input.bytes);
 }
 
 QString partialMediaPath(const QString &final, const QString &id) {
@@ -221,17 +222,8 @@ QString publishMediaCopy(const QString &partial, const QString &final, const QSt
 }
 
 bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize) {
-    QFile in(source), out;
-    if (!in.open(QIODevice::ReadOnly) || !out.open(fd, QIODevice::WriteOnly))
-        return false;
-    qint64 written = 0;
-    while (!in.atEnd()) {
-        const auto bytes = in.read(1024 * 1024);
-        if (bytes.isEmpty() || out.write(bytes) != bytes.size())
-            return false;
-        written += bytes.size();
-    }
-    return in.error() == QFileDevice::NoError && written == expectedSize && out.flush() &&
+    QFile out;
+    return out.open(fd, QIODevice::WriteOnly) && copyFile(source, out) &&
            out.size() == expectedSize && ::fsync(fd) == 0;
 }
 

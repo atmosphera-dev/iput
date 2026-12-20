@@ -16,6 +16,8 @@ add_library(iput-daemon STATIC
     device-object.cpp device-object.h
     job-object.cpp job-object.h
     logic.cpp logic.h
+    media-work-gate.cpp media-work-gate.h
+    progress-mailbox.cpp progress-mailbox.h
     presentation.cpp presentation.h
     service.cpp service.h
     settings.cpp settings.h

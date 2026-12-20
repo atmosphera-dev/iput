@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "io/bounded-read.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QString>
@@ -39,6 +41,7 @@ struct PlaylistReadResult {
     QList<PlaylistIssue> issues;
 };
 
+BoundedRead readPlaylistBytes(const QString &path);
 PlaylistReadResult parseM3u8(const QByteArray &utf8, const QString &playlistDirectory);
 bool isLocalPlaylist(const PlaylistReadResult &result);
 std::optional<QByteArray> writeM3u8(const QList<PlaylistEntry> &entries);

@@ -408,20 +408,15 @@ std::optional<QList<PlaylistChange>> playlistChanges(const QString &root, const 
     for (const auto &path : *files) {
         if (!isStagingPlaylistPath(QDir(root).relativeFilePath(path)))
             continue;
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            fail(error, file.errorString());
-            return std::nullopt;
-        }
-        const auto before = file.readAll();
-        if (file.error() != QFileDevice::NoError) {
-            fail(error, file.errorString());
+        auto input = readPlaylistBytes(path);
+        if (!input) {
+            fail(error, input.message);
             return std::nullopt;
         }
         const auto after =
-            replaceM3u8Path(before, QFileInfo(path).absolutePath(), oldPath, newPath);
-        if (after != before)
-            changes.append({path, before, after});
+            replaceM3u8Path(input.bytes, QFileInfo(path).absolutePath(), oldPath, newPath);
+        if (after != input.bytes)
+            changes.append({path, std::move(input.bytes), after});
     }
     return changes;
 }
@@ -437,11 +432,11 @@ bool applyPlaylistChange(const QString &root, const PlaylistChange &change, QStr
     const auto relative = QDir(root).relativeFilePath(change.path);
     if (existingItem(root, relative, error).isEmpty())
         return false;
-    QFile original(change.path);
-    if (!original.open(QIODevice::ReadOnly) || original.readAll() != change.before ||
-        original.error() != QFileDevice::NoError)
+    const auto original = readPlaylistBytes(change.path);
+    if (!original)
+        return fail(error, original.message);
+    if (original.bytes != change.before)
         return fail(error, u"Staging playlist changed during the edit"_s);
-    original.close();
     return saveBytes(change.path, change.after, error);
 }
 
@@ -651,13 +646,17 @@ bool StagingFolder::initialize(const StagingDevice &device, QString *error) cons
 std::optional<StagingDevice> StagingFolder::readDevice(QString *error) const {
     clearError(error);
     const auto path = devicePath(m_root);
-    QFile file(path);
     if (!safeDirectory(m_root, u".iput"_s, false) || !QFileInfo(path).isFile() ||
-        QFileInfo(path).isSymLink() || !file.open(QIODevice::ReadOnly)) {
+        QFileInfo(path).isSymLink()) {
         fail(error, u"Cannot read staging device identity"_s);
         return std::nullopt;
     }
-    const auto json = QJsonDocument::fromJson(file.readAll()).object();
+    const auto input = readBounded(path, InputBudget::stagingIdentity);
+    if (!input) {
+        fail(error, input.message);
+        return std::nullopt;
+    }
+    const auto json = QJsonDocument::fromJson(input.bytes).object();
     StagingDevice device{json.value(u"guid"_s).toString(), json.value(u"model"_s).toString(),
                          json.value(u"serial"_s).toString()};
     if (!device.guid.isEmpty())
@@ -951,19 +950,20 @@ StagingFolder::scanPlaylists(QString *error, ItemOutcomes *outcomes, ItemOutcome
         const QFileInfo info(path);
         if (!isStagingPlaylistPath(QDir(m_root).relativeFilePath(path)))
             continue;
-        QFile file(path);
-        const auto bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
-        if (!file.isOpen() || file.error() != QFileDevice::NoError) {
+        const auto input = readPlaylistBytes(path);
+        if (!input) {
             // A caller that might change playlists must account for uncertainty.
             if (!outcomes || requireReadable) {
-                fail(error, file.errorString());
+                fail(error, input.message);
                 return std::nullopt;
             }
+            const auto reason =
+                input.error == BoundedReadError::TooLarge ? u"TooLarge"_s : QString{};
             outcomes->skip(QDir(m_root).relativeFilePath(path), path, info.completeBaseName(),
-                           file.errorString());
+                           input.message, {}, reason);
             continue;
         }
-        const auto parsed = parseM3u8(bytes, info.absolutePath());
+        const auto parsed = parseM3u8(input.bytes, info.absolutePath());
         for (const auto &issue : parsed.issues) {
             const auto classification = classifyPlaylistEntry(playlistIssueEvidence(issue.kind));
             auto *collected =
