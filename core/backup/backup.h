@@ -30,14 +30,21 @@ struct BackupState {
     QMap<QString, bool> mounts;
 };
 
+// Called for each chunk read from the device, with the path relative to the mount.
+using CountSourceRead = std::function<void(const QString &relative, quint64 bytes)>;
+
 // Empty string means success. Serialize these operations with sync on the same mount.
 QString createSmallBackup(const QString &mountPoint, const QString &dest,
                           const BackupGuard &guard = {},
                           const std::optional<BackupState> &state = std::nullopt);
+// Media files unchanged since the newest full backup beside dest (same path, size and
+// mtime) are reflinked, hardlinked or copied from it with its digest, not read from the
+// device. Database and control files are always read. Each backup stays complete.
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended = {},
                             const BackupGuard &guard = {}, const ReportBackup &progress = {},
-                            const std::optional<BackupState> &state = std::nullopt);
+                            const std::optional<BackupState> &state = std::nullopt,
+                            const CountSourceRead &sourceRead = {});
 enum class BackupScope { Full, Database };
 std::optional<BackupScope> backupScope(const QString &directory);
 QString backupScopeName(BackupScope scope);
