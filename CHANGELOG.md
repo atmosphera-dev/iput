@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.8] - 2026-12-19
+
+### Desktop
+
+- Highlights follow the current iPod's accent, and the Autoplay switch works again (`b541d4a`, `4b1a860`).
+- The video card keeps a fixed size, and volume opens in a vertical popup (`04467f9`, `2f420f0`).
+- The full Arch packages include CJK fonts so Japanese text displays instead of boxes.
+
+### Browsing and Library
+
+- Back goes up one level at a time, and switching tabs keeps the current folder. The CLI adds `browse --folder`, `--group`, and `--paths` (`3b1eeb1`, `a1316bd`, `e24e31b`, `31a5a7f`).
+- Upgrades repair duplicate and stale Library rows. Missing, offline, and unreadable files are marked, and multiple artist and album artist values are preserved (`f6286d1`, `2f6fc51`, `c1154c1`).
+
+### Tests
+
+- Daemon and client tests are isolated from the host system. Package checks exclude tests that need a mock iPod (`fbb9c73`, `002836e`, `602de23`).
+
 ## [0.1.7] - 2026-12-19
 
 Version 0.1.6 was published on GitHub, but its source build failed tests with `TMPDIR` unset in a normal AUR build tree, so it was not published to the AUR.
