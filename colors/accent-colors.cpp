@@ -138,6 +138,23 @@ quint32 sidebarAccent(quint32 accent, quint32 deviceSelected) {
     return mark(accent, deviceSelected);
 }
 
+quint32 sharedMark(quint32 accent, quint32 firstSurface, quint32 secondSurface) {
+    const auto meetsContrast = [=](quint32 candidate) {
+        return contrast(candidate, firstSurface) >= 3 && contrast(candidate, secondSurface) >= 3;
+    };
+    if (meetsContrast(accent))
+        return accent;
+    for (int step = 1; step <= 100; ++step) {
+        for (const auto target : {black, white}) {
+            const auto adjusted = blend(accent, target, step / 100.0);
+            if (meetsContrast(adjusted))
+                return adjusted;
+        }
+    }
+    // Arbitrary surfaces may have disjoint contrast ranges. Favor the track.
+    return mark(accent, firstSurface);
+}
+
 quint32 storageVideo(quint32 accent, quint32 music, quint32 free, quint32 fallback) {
     return contrast(accent, music) >= 2 && contrast(accent, free) >= 1.35 ? accent : fallback;
 }

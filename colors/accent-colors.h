@@ -16,6 +16,7 @@ quint32 line(quint32 accent);
 quint32 ring(quint32 accent);
 quint32 tint(quint32 accent, double opacity);
 quint32 mark(quint32 accent, quint32 surface);
+quint32 sharedMark(quint32 accent, quint32 firstSurface, quint32 secondSurface);
 quint32 sidebarAccent(quint32 accent, quint32 deviceSelected);
 quint32 storageVideo(quint32 accent, quint32 music, quint32 free, quint32 fallback);
 quint32 swatchEdge(quint32 sample, double tintAmount);
