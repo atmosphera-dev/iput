@@ -27,6 +27,9 @@ QStringList buildSignalStatsArgs(const QString &imagePath);
 std::optional<SignalStats> parseSignalStats(const QByteArray &text);
 bool passesFrameThresholds(const SignalStats &stats);
 std::optional<qsizetype> pickBestFrame(const QList<FrameSample> &samples);
+std::optional<FrameSample> readFrameArt(const ProbeResult &source, const QString &workDir,
+                                        const MediaProcess &media,
+                                        std::optional<MediaError> &error);
 std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir,
                                            const MediaProcess &media = {},
                                            QString *error = nullptr);

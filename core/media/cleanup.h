@@ -56,6 +56,6 @@ bool isDummyCoverHash(QByteArrayView bytes);
 QByteArray normalizeCoverArt(const QByteArray &bytes, int maxDim, const QString &workDir);
 QByteArray normalizeCoverArtWithProcess(const QByteArray &bytes, int maxDim, const QString &workDir,
                                         const MediaProcess &media, const QString &source,
-                                        QString *error);
+                                        std::optional<MediaError> &error);
 
 } // namespace iput::core

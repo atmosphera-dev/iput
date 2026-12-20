@@ -4,6 +4,9 @@
 #include "media/probe.h"
 #include "media/tag_writer.h"
 
+#include <QFile>
+#include <QProcess>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -15,6 +18,63 @@ class FrameArtTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void cancellationDiscardsEarlierSample() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ProbeResult source{.inputPath = dir.filePath(u"source.mp4"_s), .durationMs = 1000};
+        source.streams.append({.index = 0, .type = StreamType::Video});
+        const auto sample = u"printf '\\377\\330\\377\\377\\331' > \"$1\"; "
+                            u"printf 'lavfi.signalstats.YLOW=10\\nlavfi.signalstats.YAVG=18\\n"
+                            u"lavfi.signalstats.YHIGH=20\\n'"_s;
+        for (const bool cancelSecond : {false, true}) {
+            std::atomic_bool cancel{false};
+            int launches = 0;
+            bool startedSecond = false;
+            const ProcessRunner runner(
+                [&](QProcess &child, const QString &tool, const QStringList &args) {
+                    QCOMPARE(tool, u"ffmpeg"_s);
+                    ++launches;
+                    if (launches == 2 && cancelSecond)
+                        connect(&child, &QProcess::readyReadStandardOutput, &child, [&] {
+                            startedSecond = true;
+                            cancel.store(true);
+                        });
+                    const auto command = launches == 1 ? sample
+                                         : launches == 2 && cancelSecond
+                                             ? u"echo started; exec /usr/bin/sleep 60"_s
+                                             : u"exit 1"_s;
+                    child.start(u"/bin/sh"_s, {u"-c"_s, command, u"ffmpeg-fixture"_s, args.last()});
+                });
+            std::optional<MediaError> error;
+            const auto frame = readFrameArt(source, dir.path(), {&cancel, &runner}, error);
+            if (cancelSecond) {
+                QVERIFY(startedSecond);
+                QCOMPARE(launches, 2);
+                QVERIFY(!frame);
+                QVERIFY(error);
+                QCOMPARE(error->kind, MediaFailure::Cancelled);
+            } else {
+                QVERIFY(frame);
+                QVERIFY(!error);
+                QCOMPARE(frame->stats.average, 18.0);
+            }
+        }
+    }
+
+    void missingFfmpegIsMissingTool() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", path); });
+        QVERIFY(qputenv("PATH", QFile::encodeName(dir.path())));
+        ProbeResult source{.inputPath = dir.filePath(u"source.mp4"_s), .durationMs = 1000};
+        source.streams.append({.index = 0, .type = StreamType::Video});
+        std::optional<MediaError> error;
+        QVERIFY(!readFrameArt(source, dir.path(), {}, error));
+        QVERIFY(error);
+        QCOMPARE(error->kind, MediaFailure::MissingTool);
+    }
+
     void args() {
         const auto args = buildFrameExtractArgs(u"/source file.mp4"_s, 3, 12.5, u"/work/art.jpg"_s);
         QVERIFY(!args.isEmpty());

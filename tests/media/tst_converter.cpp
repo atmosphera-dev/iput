@@ -68,9 +68,15 @@ private slots:
         int updates = 0;
         options.progress = [&updates](const EncodeProgress &) { ++updates; };
         const auto result = runConversion(probe, Framing::Pad, dest, options);
-        QVERIFY2(result.ok, qPrintable(result.error));
+        QVERIFY2(result.ok, qPrintable(result.error ? result.error->diagnostic : QString{}));
         QVERIFY(updates > 0);
-        QVERIFY(isClassicVideoDerivative(runProbe(dest)));
+        QVERIFY(QFileInfo(dest).size() > 0);
+        std::optional<MediaError> validationError;
+        const auto published = probeMedia(dest, validationError, {}, u"validation"_s);
+        QVERIFY2(!validationError,
+                 qPrintable(validationError ? validationError->diagnostic : QString{}));
+        QCOMPARE(published.inputPath, dest);
+        QVERIFY(isClassicVideoDerivative(published));
         QVERIFY(!runConversion(probe, Framing::Pad, dest, options).ok);
 
         std::atomic_bool cancel{false};

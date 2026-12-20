@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "media/media_failure.h"
 #include "model/probe_result.h"
 #include "model/track_tags.h"
 
@@ -29,6 +30,8 @@ bool writeTags(const QString &path, const TrackTags &tags, const QByteArray &cov
 // Empty cover explicitly clears existing embedded artwork.
 bool writeTagsReplacingCover(const QString &path, const TrackTags &tags, const QByteArray &cover);
 bool writeTagsWithArtwork(const QString &path, const TrackTags &tags, const ArtworkIntent &artwork);
+std::optional<MediaError> writeMediaTags(const QString &path, const TrackTags &tags,
+                                         const ArtworkIntent &artwork);
 bool tagsMatch(const TrackTags &actual, const TrackTags &expected);
 
 } // namespace iput::core
