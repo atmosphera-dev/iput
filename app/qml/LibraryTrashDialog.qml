@@ -14,14 +14,23 @@ OverlayDialog {
     focus: true
     closePolicy: Popup.CloseOnEscape
     implicitWidth: Theme.libraryTrashDialogWidth
+    titleSize: Theme.libraryTrashTitleSize
+    titleInset: Theme.libraryTrashTitleInset
+    titleLineHeight: Theme.libraryTrashTitleLineHeight
+    cornerRadius: Theme.libraryTrashCornerRadius
+    leftPadding: Theme.libraryTrashSideInset
+    rightPadding: leftPadding
+    topPadding: Theme.libraryTrashPathInset
+    bottomPadding: Theme.pageBottom
     onOpened: cancelButton.forceActiveFocus(Qt.PopupFocusReason)
     onClosed: items.cancelTrash()
 
     contentItem: ColumnLayout {
-        spacing: Theme.largeGap
+        spacing: Theme.libraryTrashPathInset
         TextEdit {
             objectName: "libraryTrashPath"
             Layout.fillWidth: true
+            Layout.minimumHeight: Theme.libraryTrashPathLineHeight
             text: dialog.items.trashPath
             textFormat: TextEdit.PlainText
             readOnly: true
@@ -32,15 +41,18 @@ OverlayDialog {
         }
         RowLayout {
             Layout.alignment: Qt.AlignRight
-            spacing: Theme.gap
+            Layout.topMargin: Theme.rowPadding
+            spacing: Theme.rowPadding
             ActionButton {
                 id: cancelButton
+                implicitHeight: Theme.libraryTrashButtonSize
                 text: "Cancel"
                 glyph: Theme.assets + "i-close.svg"
                 onClicked: dialog.items.cancelTrash()
             }
             ActionButton {
                 objectName: "libraryTrashConfirm"
+                implicitHeight: Theme.libraryTrashButtonSize
                 text: "Delete from disk"
                 glyph: Theme.assets + "i-trash.svg"
                 surface: Theme.dangerButton
