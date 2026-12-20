@@ -49,10 +49,12 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Signal | `DeviceRemoved` | `o` | - | device path |
 | Signal | `JobAdded` | `o` | - | job path |
 
-Library work (scan, rescan, adding, removing or changing a folder, and the
-library item jobs) runs one task at a time in request order and is never
-refused as busy. Each method returns its job at once, in state `queued` until
-its turn; `RemoveLibraryFolder` replies when its removal has run. A rescan
+Library work (scan, rescan, adding, removing or changing a folder, an
+`UpdateSettings` patch that changes `libraryFolders`, and the library item
+jobs) runs one task at a time in request order and is never refused as busy.
+Each method returns its job at once, in state `queued` until its turn;
+`RemoveLibraryFolder` and a folder-changing `UpdateSettings` reply when they
+have run. `UpdateSettings` checks the expected revision when it is called. A rescan
 requested while one is queued returns that queued job. Repeated
 `AddLibraryFolder` calls for the same folder while one is queued return that
 job and apply the last kind. Changing a folder's kind while that folder's own

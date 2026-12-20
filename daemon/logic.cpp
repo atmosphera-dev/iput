@@ -25,6 +25,8 @@ namespace {
 bool touchesFolder(const LibraryTaskKey &task, const QString &folder) {
     if (task.kind == LibraryTaskKind::Job)
         return false;
+    if (task.kind == LibraryTaskKind::FolderSettings)
+        return true; // May add, remove or reorder any folder.
     return task.folder == folder || (task.kind == LibraryTaskKind::Scan && task.folder.isEmpty());
 }
 } // namespace

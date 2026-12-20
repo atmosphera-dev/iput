@@ -62,6 +62,7 @@ private:
         JobObject *job = nullptr;
         std::function<Work()> work;
         QDBusMessage call;
+        QString patch;
     };
     JobObject *queueLibraryTask(LibraryTask task, const QString &jobKind);
     void advanceLibraryQueue();
@@ -69,6 +70,7 @@ private:
     void libraryTaskDone();
     void setLibraryFolder(const QString &clean, const QString &kindKey, JobObject *job);
     void removeLibraryFolder(const QString &clean, const QDBusMessage &call);
+    void applyFolderSettings(const QString &patch, const QDBusMessage &call);
     void startScan(const QString &path, JobObject *job);
     void refreshLibraryViews();
     void checkLibraryAvailability();

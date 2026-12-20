@@ -318,6 +318,18 @@ Result Settings::update(const QString &expected, const QString &patch,
     return object == value ? Result{} : save(object);
 }
 
+std::optional<QJsonObject> patchedSettings(const QJsonObject &settings, const QString &patch) {
+    const auto wrapped = QJsonDocument::fromJson('[' + patch.toUtf8() + ']').array();
+    if (wrapped.size() != 1 || !wrapped.first().isObject())
+        return std::nullopt;
+    return mergePatch(settings, wrapped.first()).toObject();
+}
+
+bool patchChangesLibraryFolders(const QJsonObject &settings, const QString &patch) {
+    const auto next = patchedSettings(settings, patch);
+    return next && next->value(u"libraryFolders"_s) != settings.value(u"libraryFolders"_s);
+}
+
 Result Settings::remove() {
     return !QFileInfo::exists(m_path) || QFile::remove(m_path)
                ? Result{}

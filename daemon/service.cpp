@@ -463,20 +463,34 @@ QString Service::GetSettings(QString &revision) {
 
 QString Service::UpdateSettings(const QString &expected, const QString &patch) {
     activity();
-    const auto previous = m_settings.value;
+    if (const auto loaded = m_settings.load();
+        loaded.ok() && patchChangesLibraryFolders(m_settings.value, patch)) {
+        // Folder changes wait for earlier Library work; other settings apply at once.
+        if (!revisionMatches(expected, m_settings.revision)) {
+            sendError(
+                {u"Conflict"_s, u"Settings changed; read the current revision before editing"_s});
+            return {};
+        }
+        if (const auto next = patchedSettings(m_settings.value, patch);
+            !next || !validAppSettings(*next)) {
+            sendError({u"InvalidArgument"_s, u"Invalid settings values"_s});
+            return {};
+        }
+        const auto before = m_settings.revision;
+        const auto call = deferReply();
+        pendingCalls(1);
+        queueLibraryTask(
+            {.key = {LibraryTaskKind::FolderSettings, {}}, .call = call, .patch = patch}, {});
+        return m_settings.revision == before ? QString() : m_settings.revision;
+    }
     const auto revision = m_settings.revision;
-    const auto result = m_settings.update(expected, patch, [this, &previous](const auto &next) {
-        return validAppSettings(next) && (!m_libraryBusy || previous.value(u"libraryFolders"_s) ==
-                                                                next.value(u"libraryFolders"_s));
-    });
+    const auto result = m_settings.update(expected, patch, validAppSettings);
     sendError(result);
     publishSummary();
     if (!result.ok())
         return {};
     if (revision != m_settings.revision)
         emit SettingsChanged(m_settings.revision);
-    if (previous.value(u"libraryFolders"_s) != m_settings.value.value(u"libraryFolders"_s))
-        scanLibrary();
     return m_settings.revision;
 }
 
@@ -665,6 +679,9 @@ void Service::runLibraryTask(LibraryTask task) {
     case LibraryTaskKind::RemoveFolder:
         removeLibraryFolder(task.key.folder, task.call);
         return;
+    case LibraryTaskKind::FolderSettings:
+        applyFolderSettings(task.patch, task.call);
+        return;
     case LibraryTaskKind::Job:
         break;
     }
@@ -811,6 +828,22 @@ void Service::RemoveLibraryFolder(const QString &path) {
     pendingCalls(1);
     queueLibraryTask({.key = {LibraryTaskKind::RemoveFolder, QDir::cleanPath(path)}, .call = call},
                      {});
+}
+
+void Service::applyFolderSettings(const QString &patch, const QDBusMessage &call) {
+    const auto previous = m_settings.value.value(u"libraryFolders"_s);
+    const auto revision = m_settings.revision;
+    // The revision was checked when the change was requested.
+    const auto result = m_settings.update(m_settings.revision, patch, validAppSettings);
+    sendReply(call, result, {m_settings.revision});
+    pendingCalls(-1);
+    publishSummary();
+    if (!result.ok())
+        return;
+    if (revision != m_settings.revision)
+        emit SettingsChanged(m_settings.revision);
+    if (previous != m_settings.value.value(u"libraryFolders"_s))
+        scanLibrary();
 }
 
 void Service::removeLibraryFolder(const QString &clean, const QDBusMessage &call) {

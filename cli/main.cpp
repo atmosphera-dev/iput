@@ -40,6 +40,7 @@ void printUsage(FILE *stream) {
         << "       iput link-eject <dev> on|off\n"
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
         << "       iput library remove <folder>\n"
+        << "       iput folders kind <folder|folder:id> music|music-videos|all\n"
         << "       iput library list\n"
         << "       iput library edit <kind:id> [--title ...] [--artist ...] [--album ...]\n"
         << "           [--album-artist ...] [--track N] [--disc N] [--cover <path>]\n"
@@ -605,6 +606,19 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::RemoveLibrary:
         id = service.removeLibraryFolder(QDir::current().absoluteFilePath(args.values.first()));
         break;
+    case Command::FolderKind: {
+        const auto folder = libraryFolderTarget(args.values.first(), QDir::currentPath());
+        const auto reply = browse(service, {}, browseRequest(u"folders"_s));
+        if (!reply.error.isEmpty())
+            return failure(reply.error, reply.message);
+        const auto rows = reply.result.value<BrowseResult>().rows;
+        if (std::none_of(rows.cbegin(), rows.cend(),
+                         [&](const Item &row) { return row.id == folder; }))
+            return failure(u"Not a library folder"_s, folder);
+        // The change waits for earlier Library work, such as a running scan.
+        return jobExitCode(
+            followJob(service, [&] { return service.addLibraryFolder(folder, args.videoKind); }));
+    }
     case Command::EditLibraryItem: {
         auto fields = args.fields;
         if (fields.contains(u"coverPath"_s)) {

@@ -25,6 +25,7 @@ enum class Command {
     LinkEject,
     AddLibrary,
     RemoveLibrary,
+    FolderKind,
     EditLibraryItem,
     FixLibraryMetadata,
     RemoveLibraryItems,
@@ -73,6 +74,8 @@ struct ResolvedDevice {
 };
 
 Arguments parseArguments(const QStringList &args);
+// A Library folder named by its path (relative to `directory`) or by its `folder:` handle.
+QString libraryFolderTarget(const QString &operand, const QString &directory);
 void writeMemoryReport(QTextStream &out, const QVariantMap &report);
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector);
 QString plugActionPatch(const QString &action);

@@ -18,6 +18,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QTemporaryDir>
@@ -97,6 +98,7 @@ private slots:
     void libraryQueueRules();
     void libraryWorkQueuesDuringScan();
     void cliKindChangeWaitsForScan();
+    void folderSettingsQueueDuringScan();
     void reconcilesLibraryBeforeFirstSnapshot();
     void saveSurvivesConcurrentScan_data();
     void saveSurvivesConcurrentScan();
@@ -1457,6 +1459,25 @@ void LogicTest::libraryQueueRules() {
     QVERIFY(!libraryQueueDecision({}, job, setFolder).cancelRunning);
     QVERIFY(!libraryQueueDecision({job}, {}, job).join);
     QVERIFY(!libraryQueueDecision({removeFolder}, {}, removeFolder).join);
+    // A folder list change touches every folder, so nothing queued before it absorbs later work.
+    const LibraryTaskKey folders{Kind::FolderSettings, {}};
+    QVERIFY(!libraryQueueDecision({setFolder, folders}, {}, setFolder).join);
+    QVERIFY(!libraryQueueDecision({scanAll, folders}, {}, scanAll).join);
+    QVERIFY(!libraryQueueDecision({folders}, {}, folders).join);
+    QVERIFY(!libraryQueueDecision({}, scanFolder, folders).cancelRunning);
+
+    const QJsonObject settings{
+        {u"libraryFolders"_s,
+         QJsonArray{QJsonObject{{u"path"_s, folder}, {u"kind"_s, u"music"_s}}}},
+        {u"appIconStyle"_s, u"neon"_s}};
+    QVERIFY(!patchChangesLibraryFolders(settings, uR"({"appIconStyle":"drawing"})"_s));
+    QVERIFY(patchChangesLibraryFolders(settings, uR"({"libraryFolders":[]})"_s));
+    QVERIFY(!patchChangesLibraryFolders(
+        settings, uR"({"libraryFolders":[{"path":"/music","kind":"music"}]})"_s));
+    QVERIFY(!patchChangesLibraryFolders(settings, u"[1]"_s));
+    const auto cleared = patchedSettings(settings, uR"({"appIconStyle":null})"_s);
+    QVERIFY(cleared && !cleared->contains(u"appIconStyle"_s));
+    QCOMPARE(cleared->value(u"libraryFolders"_s), settings.value(u"libraryFolders"_s));
 }
 
 void LogicTest::libraryWorkQueuesDuringScan() {
@@ -1582,10 +1603,18 @@ void LogicTest::cliKindChangeWaitsForScan() {
     QTRY_VERIFY(enumerated.load());
     const auto before = scans;
 
+    QProcess unknown;
+    unknown.start(QStringLiteral(IPUT_CLI_BINARY),
+                  {u"folders"_s, u"kind"_s, temp.filePath(u"Elsewhere"_s), u"all"_s});
+    QSignalSpy refused(&unknown, &QProcess::finished);
+    QVERIFY(refused.wait(60000));
+    QCOMPARE(unknown.exitCode(), 1);
+    QVERIFY(unknown.readAllStandardError().contains("Not a library folder"));
+    QCOMPARE(scans, before);
+
     QProcess cli;
     cli.setProcessChannelMode(QProcess::MergedChannels);
-    cli.start(QStringLiteral(IPUT_CLI_BINARY),
-              {u"library"_s, u"add"_s, music, u"--kind"_s, u"all"_s});
+    cli.start(QStringLiteral(IPUT_CLI_BINARY), {u"folders"_s, u"kind"_s, music, u"all"_s});
     QVERIFY(cli.waitForStarted());
     // The change is queued behind the held scan; the CLI keeps waiting on it.
     QTRY_COMPARE(scans, before + 1);
@@ -1600,6 +1629,82 @@ void LogicTest::cliKindChangeWaitsForScan() {
     QCOMPARE(
         configuredFolderKind(stored.value.value(u"libraryFolders"_s).toArray().at(0).toObject()),
         std::optional{FolderKind::All});
+}
+
+void LogicTest::folderSettingsQueueDuringScan() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto music = temp.filePath(u"Music"_s), more = temp.filePath(u"More"_s);
+    for (const auto &folder : {music, more}) {
+        QVERIFY(QDir().mkpath(folder));
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s,
+                                     QDir(folder).filePath(u"Song.mp3"_s)},
+                                    error),
+                 error.constData());
+    }
+    const Paths paths{temp.filePath(u"config"_s), temp.filePath(u"data"_s),
+                      temp.filePath(u"cache"_s), temp.filePath(u"staging"_s)};
+    QVERIFY(LibraryIndex(paths.library()).scanFolder(music, FolderKind::Music));
+    const QJsonObject first{{u"path"_s, music}, {u"kind"_s, u"music"_s}};
+    QVERIFY(Settings(paths.config + u"/settings.json"_s)
+                .save({{u"libraryFolders"_s, QJsonArray{first}}})
+                .ok());
+    QSemaphore continuation;
+    std::atomic_bool hold{true}, enumerated{false};
+    auto bus = QDBusConnection::sessionBus();
+    Service service(paths, bus, {.afterEnumeration = [&] {
+                        if (!hold.exchange(false))
+                            return;
+                        enumerated = true;
+                        continuation.acquire();
+                    }});
+    const auto resume = qScopeGuard([&] { continuation.release(); });
+    QVERIFY(service.start());
+    const auto unregister =
+        qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
+    QCOMPARE(waitForOwnLibrary(bus).type(), QDBusMessage::ReplyMessage);
+    const auto rescan = service.RescanLibrary();
+    QVERIFY(rescan != noObject());
+    QTRY_VERIFY(enumerated.load());
+    const auto storedFolders = [&] {
+        Settings stored(paths.config + u"/settings.json"_s);
+        return stored.load().ok() ? stored.value.value(u"libraryFolders"_s).toArray()
+                                  : QJsonArray{};
+    };
+
+    const auto name = u"folder-settings-client"_s;
+    auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+    const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(name); });
+    const auto call = [&](const QString &method, const QVariantList &arguments = {}) {
+        auto message = QDBusMessage::createMethodCall(bus.baseService(), QString(iput::dbus::Root),
+                                                      QString(iput::dbus::RootInterface), method);
+        message.setArguments(arguments);
+        return client.asyncCall(message);
+    };
+    QString revision;
+    service.GetSettings(revision);
+    const QJsonObject added{{u"path"_s, more}, {u"kind"_s, u"all"_s}};
+    const auto patch = QString::fromUtf8(
+        QJsonDocument(QJsonObject{{u"libraryFolders"_s, QJsonArray{first, added}}})
+            .toJson(QJsonDocument::Compact));
+    QDBusPendingCallWatcher update(call(u"UpdateSettings"_s, {revision, patch}));
+    // The bus delivers one client's calls in order: once this answers, the update was received.
+    const auto settled = call(u"GetSettings"_s);
+    QTRY_VERIFY(settled.isFinished());
+    QVERIFY(!settled.isError());
+    QVERIFY(!update.isFinished());
+    QCOMPARE(storedFolders().size(), 1);
+
+    continuation.release();
+    QTRY_VERIFY(update.isFinished());
+    QVERIFY2(!update.isError(), qPrintable(update.error().message()));
+    QVERIFY(!update.reply().arguments().value(0).toString().isEmpty());
+    QCOMPARE(storedFolders(), (QJsonArray{first, added}));
+    auto *scan = qobject_cast<JobObject *>(bus.objectRegisteredAt(rescan.path()));
+    QVERIFY(scan);
+    QCOMPARE(scan->property("State").toString(), u"done"_s);
+    QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).size(), 2);
 }
 
 void LogicTest::reconcilesLibraryBeforeFirstSnapshot() {

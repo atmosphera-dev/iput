@@ -26,7 +26,7 @@ inline constexpr qsizetype pendingJobsPerDevice = 8;
 Result queuedDeviceAdmission(qsizetype queued);
 
 // Library work runs one task at a time, in request order.
-enum class LibraryTaskKind { Scan, SetFolder, RemoveFolder, Job };
+enum class LibraryTaskKind { Scan, SetFolder, RemoveFolder, FolderSettings, Job };
 struct LibraryTaskKey {
     LibraryTaskKind kind;
     QString folder; // Empty for a scan of every folder and for item jobs.
