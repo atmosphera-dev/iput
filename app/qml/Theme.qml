@@ -62,6 +62,7 @@ QtObject {
     readonly property color dialogLine: dark ? "#697482" : "#737E89"
     readonly property color letterbox: "#111317" // .fopt letterbox
     readonly property color clear: "transparent"
+    readonly property color dangerInk: dark ? "#FF9588" : "#AB2929"
 
     readonly property string fontFamily: "Liberation Sans" // body font-family
     readonly property int titleSize: 32 // h1
@@ -189,6 +190,8 @@ QtObject {
     readonly property int measureWidth: 78 // Shared duration/count column
     readonly property int sizeMeasure: 72 // Library byte sizes
     readonly property int rowStatusWidth: 240 // Shared status and inline Undo column
+    readonly property int libraryRowActionsWidth: 4 * buttonHeight + 3 * hairGap
+    readonly property int libraryRowStatusWidth: 64
     readonly property int markerHeight: 28 // .st
     readonly property int markerRadius: 14 // .st
     readonly property int undoRadius: 8 // .undo

@@ -243,6 +243,45 @@ private slots:
         QTRY_VERIFY(scope->hasActiveFocus());
     }
 
+    void libraryRowRevealsActionsWithoutMovingMeasures() {
+        DeviceViewFixture test;
+        const IPut::Client::Item row{.id = u"song:fixture"_s,
+                                     .title = u"Kalashnikov"_s,
+                                     .canEdit = true,
+                                     .canFix = true,
+                                     .canRemove = true,
+                                     .needsFix = true,
+                                     .subtitle = u"Goran Bregovic"_s,
+                                     .path = u"/Music/03 - Kalashnikov.mp3"_s};
+        const auto actions = IPut::Client::describeRow(row, true, true, false, false);
+        test.show(u"ItemRow"_s, {{u"entry"_s, QVariant::fromValue(BrowserRow(row, {}))},
+                                 {u"actions"_s, QVariant::fromValue(BrowserActions(actions))},
+                                 {u"highlighted"_s, false},
+                                 {u"library"_s, true}});
+        QVERIFY(test.page);
+        auto *duration = test.view->findChild<QQuickItem *>(u"rowDuration"_s);
+        auto *size = test.view->findChild<QQuickItem *>(u"libraryRowSize"_s);
+        auto *path = test.view->findChild<QQuickItem *>(u"libraryRowPath"_s);
+        auto *edit = button(test.page, u"Edit"_s);
+        QVERIFY(duration && size && path && edit);
+        test.page->setHeight(test.page->implicitHeight());
+        QQuickItem neutral(test.window.contentItem());
+        neutral.forceActiveFocus(Qt::TabFocusReason);
+        QTest::mouseMove(&test.window, {400, 410});
+        QTRY_VERIFY(!edit->isVisible());
+        QVERIFY(!path->isVisible());
+        const auto durationX = duration->x();
+        const auto sizeX = size->x();
+        test.page->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(edit->isVisible());
+        QTRY_VERIFY(path->isVisible());
+        QCOMPARE(path->property("text").toString(), row.path);
+        QCOMPARE(duration->x(), durationX);
+        QCOMPARE(size->x(), sizeX);
+        QVERIFY(button(test.page, u"Fix metadata"_s)->isVisible());
+        QVERIFY(button(test.page, u"Remove from library"_s)->isVisible());
+    }
+
     void cropsMatchDonorGeometry_data() {
         QTest::addColumn<QString>("donorName");
         QTest::addColumn<bool>("transformed");

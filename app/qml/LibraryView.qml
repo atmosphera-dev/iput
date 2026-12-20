@@ -139,4 +139,5 @@ ColumnLayout {
         summaryRight: libraryItems.sortedByArtist ? "Sorted by artist" : ""
     }
     Item { visible: !libraryList.visible; Layout.fillHeight: true }
+    EditItemDialog { draft: libraryItems.editDraft }
 }

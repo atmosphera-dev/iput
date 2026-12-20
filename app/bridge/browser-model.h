@@ -30,6 +30,10 @@ class BrowserRow {
     Q_PROPERTY(QString markerIcon READ markerIcon CONSTANT)
     QString marker() const { return m_marker.text; }
     QString markerIcon() const { return m_marker.icon; }
+    Q_PROPERTY(bool fileMissing READ fileMissing CONSTANT)
+    bool fileMissing() const { return m_row.state == QStringLiteral("missing"); }
+    Q_PROPERTY(bool noArtwork READ noArtwork CONSTANT)
+    bool noArtwork() const { return m_row.canPreview && m_row.image.isEmpty(); }
     IPUT_ROW_ROLE(QString, needsInfoLabel)
     IPUT_ROW_ROLE(QString, needsInfoReason)
     IPUT_ROW_ROLE(QString, undoLabel)

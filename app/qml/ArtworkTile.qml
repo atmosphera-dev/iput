@@ -11,6 +11,8 @@ Rectangle {
     property bool canPreview: false
     property bool showPreview: false
     property bool playing: false
+    property string placeholderGlyph: video ? "film" : "vinyl"
+    property color placeholderInk: Theme.muted
     signal previewRequested()
     implicitWidth: video ? Theme.thumbWidth : Theme.coverSize
     implicitHeight: video ? Theme.thumbHeight : Theme.coverSize
@@ -31,8 +33,8 @@ Rectangle {
         width: Theme.artPlaceholderSize
         height: width
         visible: art.status !== Image.Ready
-        source: Theme.assets + (tile.video ? "i-film.svg" : "i-vinyl.svg")
-        color: Theme.muted
+        source: Theme.assets + "i-" + tile.placeholderGlyph + ".svg"
+        color: tile.placeholderInk
     }
     Basic.Button {
         id: previewButton

@@ -20,8 +20,8 @@ FocusScope {
     implicitHeight: layout.implicitHeight
     readonly property bool reveal: hover.hovered || highlighted || activeFocus
     readonly property bool showNeedsInfo: !library && entry.needsInfo === true
-    readonly property bool noArtwork: library && entry.canPreview && entry.image === ""
-    readonly property bool showSubtitle: (entry.subtitle ?? "") !== "" || noArtwork
+    readonly property bool fileMissing: library && entry.fileMissing
+    readonly property bool noArtwork: library && entry.noArtwork
 
     component PlainText: Text { textFormat: Text.PlainText }
 
@@ -30,9 +30,9 @@ FocusScope {
         case BrowserModel.Open: picked(); break
         case BrowserModel.Add: addButton.click(); break
         case BrowserModel.Undo: undoButton.forceActiveFocus(Qt.TabFocusReason); break
-        case BrowserModel.Edit: editButton.forceActiveFocus(Qt.TabFocusReason); break
+        case BrowserModel.Edit: (library ? libraryEditButton : editButton).forceActiveFocus(Qt.TabFocusReason); break
         case BrowserModel.Save: saveButton.forceActiveFocus(Qt.TabFocusReason); break
-        case BrowserModel.Remove: removeButton.forceActiveFocus(Qt.TabFocusReason); break
+        case BrowserModel.Remove: (library ? libraryRemoveButton : removeButton).forceActiveFocus(Qt.TabFocusReason); break
         }
     }
 
@@ -79,6 +79,8 @@ FocusScope {
             canPreview: row.entry.canPreview === true
             showPreview: row.reveal || row.previewActive
             playing: row.previewPlaying
+            placeholderGlyph: row.fileMissing ? "file-off" : row.noArtwork ? "photo-off" : video ? "film" : "vinyl"
+            placeholderInk: row.fileMissing ? Theme.dangerInk : Theme.muted
             onPreviewRequested: row.previewRequested()
         }
         ColumnLayout {
@@ -96,19 +98,39 @@ FocusScope {
                 font.strikeout: row.entry.state === "will-be-removed"
             }
             RowLayout {
-                visible: row.showNeedsInfo || row.showSubtitle
+                visible: row.showNeedsInfo || subtitle.text !== "" || row.fileMissing || row.noArtwork
+                         || (row.reveal && pathText.text !== "")
                 Layout.fillWidth: true
                 Layout.maximumWidth: implicitWidth
                 Layout.minimumHeight: Theme.rowSubtitleHeight
                 spacing: Theme.gap
                 PlainText {
-                    Layout.fillWidth: true
-                    text: row.noArtwork ? [row.entry.subtitle, "No artwork"].filter(value => value).join("  ") : row.entry.subtitle ?? ""
-                    visible: row.showSubtitle
+                    id: subtitle
+                    Layout.maximumWidth: implicitWidth
+                    text: row.entry.subtitle ?? ""
+                    visible: text !== ""
                     elide: Text.ElideRight
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.labelSize
+                }
+                PlainText {
+                    id: sourceMarker
+                    text: row.fileMissing ? row.entry.marker : row.noArtwork ? "No artwork" : ""
+                    visible: text !== ""
+                    color: row.fileMissing ? Theme.dangerInk : Theme.muted
+                    font: subtitle.font
+                }
+                PlainText {
+                    id: pathText
+                    objectName: "libraryRowPath"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: row.library ? row.entry.path : ""
+                    visible: row.reveal && text !== ""
+                    elide: Text.ElideRight
+                    color: Theme.muted
+                    font: subtitle.font
                 }
                 MetadataBadge {
                     visible: row.showNeedsInfo
@@ -119,7 +141,7 @@ FocusScope {
         }
         RowLayout {
             spacing: Theme.gap
-            visible: row.reveal && row.actions.showDeviceActions
+            visible: !row.library && row.reveal && row.actions.showDeviceActions
             ActionButton {
                 visible: row.actions.cleanUpVisible
                 enabled: row.actions.cleanUpEnabled
@@ -166,6 +188,7 @@ FocusScope {
             }
         }
         PlainText {
+            objectName: "rowDuration"
             Layout.preferredWidth: Theme.measureWidth
             Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
@@ -176,8 +199,49 @@ FocusScope {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.labelSize
         }
+        Item {
+            visible: row.library
+            Layout.minimumWidth: Theme.libraryRowActionsWidth
+            Layout.maximumWidth: Theme.libraryRowActionsWidth
+            implicitHeight: Theme.buttonHeight
+            RowLayout {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.hairGap
+                visible: row.reveal
+                ActionButton {
+                    id: libraryEditButton
+                    visible: row.actions.editVisible
+                    enabled: row.actions.editEnabled
+                    text: "Edit"
+                    glyph: Theme.assets + "i-pencil.svg"
+                    quiet: true
+                    edge: Theme.clear
+                    onClicked: row.actionRequested(BrowserModel.Edit)
+                }
+                ActionButton {
+                    visible: row.actions.cleanUpVisible
+                    enabled: row.actions.cleanUpEnabled
+                    text: "Fix metadata"
+                    glyph: Theme.assets + "i-wand.svg"
+                    quiet: true
+                    edge: Theme.clear
+                    onClicked: row.actionRequested(BrowserModel.CleanUp)
+                }
+                ActionButton {
+                    id: libraryRemoveButton
+                    visible: row.actions.removeVisible
+                    enabled: row.actions.removeEnabled
+                    text: "Remove from library"
+                    glyph: Theme.assets + "i-circle-minus.svg"
+                    quiet: true
+                    edge: Theme.clear
+                    onClicked: row.actionRequested(BrowserModel.Remove)
+                }
+            }
+        }
         RowLayout {
-            Layout.preferredWidth: Theme.rowStatusWidth
+            Layout.preferredWidth: row.library ? Theme.libraryRowStatusWidth : Theme.rowStatusWidth
             Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
             Layout.rightMargin: row.library ? Theme.zero : Theme.rowPadding
@@ -187,6 +251,7 @@ FocusScope {
                 id: addButton
                 Layout.fillWidth: true
                 Layout.maximumWidth: implicitWidth
+                Layout.alignment: Qt.AlignHCenter
                 visible: row.actions.addVisible
                 enabled: row.actions.addEnabled
                 text: row.addText
@@ -195,7 +260,8 @@ FocusScope {
             }
             Item {
                 id: status
-                visible: row.entry.marker !== ""
+                visible: row.entry.marker !== "" && !row.fileMissing
+                Layout.alignment: Qt.AlignHCenter
                 Layout.fillWidth: row.entry.progress >= Theme.zero
                 Layout.preferredWidth: implicitWidth
                 Layout.maximumWidth: Theme.rowStatusWidth
@@ -255,15 +321,17 @@ FocusScope {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.labelSize
             }
+            Item { visible: row.library; Layout.fillWidth: true }
         }
         PlainText {
             visible: row.library
+            objectName: "libraryRowSize"
             Layout.preferredWidth: Theme.sizeMeasure
             Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
             Layout.rightMargin: Theme.rowPadding
             horizontalAlignment: Text.AlignRight
-            text: row.entry.showSize ? row.entry.sizeText : ""
+            text: row.fileMissing ? "-" : row.entry.showSize ? row.entry.sizeText : ""
             color: Theme.muted
             font.family: Theme.fontFamily
             font.pixelSize: Theme.labelSize
