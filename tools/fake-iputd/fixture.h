@@ -26,6 +26,8 @@ public:
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
     QDBusObjectPath SyncAndEject();
+    QDBusObjectPath ChooseFirstSync(const QString &);
+    void SetBackupPolicy(const QString &);
     void StopSync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();

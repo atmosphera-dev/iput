@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "first-sync.h"
+#include "device-object.h"
+#include "presentation.h"
+
+#include <QFileInfo>
+#include <QDebug>
+#include <QJsonDocument>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace iput::daemon {
+using namespace Qt::StringLiterals;
+namespace {
+
+double rateOrDefault(double measured, double fallback) {
+    return measured > 0 && std::isfinite(measured) ? measured : fallback;
+}
+
+uint wholeSeconds(double seconds) {
+    constexpr auto max = std::numeric_limits<uint>::max();
+    return seconds >= double(max) ? max : uint(std::ceil(seconds));
+}
+
+} // namespace
+
+FirstSyncEstimate estimateFirstSync(quint64 usedBytes, const core::SyncPlan &plan,
+                                    const core::StagingSnapshot &staging,
+                                    const FirstSyncRates &rates) {
+    FirstSyncEstimate estimate;
+    estimate.backupBytes = usedBytes;
+    estimate.backupSeconds =
+        wholeSeconds(double(usedBytes) / rateOrDefault(rates.readBytesPerSecond, 14'000'000));
+    estimate.removesOrReplaces = uint(plan.removes.size() + plan.updates.size());
+    double conversionSeconds = 0;
+    const auto add = [&](const QString &path) {
+        const auto it = staging.constFind(path);
+        if (it == staging.cend())
+            return;
+        estimate.syncBytes +=
+            std::min(std::numeric_limits<quint64>::max() - estimate.syncBytes, it->sizeBytes);
+        if (!it->conversionReason.isEmpty() && it->durationMs > 0)
+            conversionSeconds += double(it->durationMs) / 1000;
+    };
+    for (const auto &path : plan.adds)
+        add(path);
+    for (auto it = plan.updates.cbegin(); it != plan.updates.cend(); ++it)
+        add(it.key());
+    for (const auto &problem : plan.problems) {
+        // The planner leaves pending conversions out of the write sets until ready.
+        if (problem.kind == core::SyncProblemKind::NeedsConversion &&
+            !plan.adds.contains(problem.path) && !plan.updates.contains(problem.path)) {
+            const auto it = staging.constFind(problem.path);
+            if (it != staging.cend() && it->durationMs > 0)
+                conversionSeconds += double(it->durationMs) / 1000;
+        }
+    }
+    estimate.syncSeconds = wholeSeconds(
+        double(estimate.syncBytes) / rateOrDefault(rates.writeBytesPerSecond, 10'000'000) +
+        conversionSeconds * rateOrDefault(rates.encodeSecondsPerMediaSecond, 1));
+    return estimate;
+}
+
+std::optional<BackupPolicy> parseBackupPolicy(const QString &policy) {
+    if (policy == u"off")
+        return BackupPolicy::Off;
+    if (policy == u"connect")
+        return BackupPolicy::Connect;
+    if (policy == u"sync")
+        return BackupPolicy::Sync;
+    return std::nullopt;
+}
+
+BackupPolicy backupPolicy(const QJsonObject &settings) {
+    return parseBackupPolicy(settings.value(u"backupPolicy"_s).toString())
+        .value_or(BackupPolicy::Connect);
+}
+
+FirstSyncDecision parseFirstSyncDecision(const QString &choice) {
+    if (choice == u"backup-first")
+        return FirstSyncDecision::BackupFirst;
+    if (choice == u"sync-now")
+        return FirstSyncDecision::SyncNow;
+    return FirstSyncDecision::None;
+}
+
+QString firstSyncDecisionKey(FirstSyncDecision decision) {
+    switch (decision) {
+    case FirstSyncDecision::BackupFirst:
+        return u"backup-first"_s;
+    case FirstSyncDecision::SyncNow:
+        return u"sync-now"_s;
+    case FirstSyncDecision::None:
+        return {};
+    }
+    Q_UNREACHABLE();
+}
+
+FirstSyncRates loadFirstSyncRates(const QJsonObject &state) {
+    return {state.value(u"ReadBytesPerSecond"_s).toDouble(),
+            state.value(u"WriteBytesPerSecond"_s).toDouble(),
+            state.value(u"EncodeSecondsPerMediaSecond"_s).toDouble()};
+}
+
+double measuredRate(quint64 amount, std::chrono::nanoseconds elapsed) {
+    return elapsed.count() > 0 ? double(amount) / std::chrono::duration<double>(elapsed).count()
+                               : 0;
+}
+
+uint remainingBackupSeconds(uint seconds, quint64 done, quint64 total) {
+    return total ? wholeSeconds(seconds * (1.0 - double(std::min(done, total)) / double(total)))
+                 : seconds;
+}
+
+void DeviceObject::clearFirstSyncChoice() {
+    m_firstSyncRequests.clear();
+    publish({{u"FirstSyncChoice"_s, QVariantMap{}}});
+}
+
+void DeviceObject::observeFirstSync(const WorkResult &out) {
+    if (out.firstSyncEstimate) {
+        if (m_firstSyncEstimate && !out.properties.value(u"HasInitialBackup"_s).toBool())
+            clearFirstSyncChoice();
+        m_firstSyncEstimate = out.firstSyncEstimate;
+        m_readiness.firstSyncPlan = true;
+    }
+    if (out.rememberedFirstSync)
+        m_rememberedFirstSync = *out.rememberedFirstSync;
+    if (out.properties.value(u"HasInitialBackup"_s).toBool()) {
+        m_rememberedFirstSync = FirstSyncDecision::None;
+        // A backup may finish while the CLI is reading its prompt. Hide the
+        // offer, but allow that caller to finish its now-ordinary sync request.
+        publish({{u"FirstSyncChoice"_s, QVariantMap{}}});
+    }
+}
+
+void DeviceObject::SetBackupPolicy(const QString &policy) {
+    m_callbacks.activity();
+    if (!parseBackupPolicy(policy)) {
+        sendError({u"InvalidArgument"_s, u"Backup policy must be off, connect or sync"_s});
+        return;
+    }
+    if (const auto loaded = m_settings.load(); !loaded.ok()) {
+        sendError(loaded);
+        return;
+    }
+    const QJsonDocument patch(QJsonObject{{u"backupPolicy"_s, policy}});
+    UpdateSettings(m_settings.revision, QString::fromUtf8(patch.toJson(QJsonDocument::Compact)));
+}
+
+QDBusObjectPath DeviceObject::requestSync(bool combined) {
+    if (!m_backupRunning) {
+        if (const auto admitted = available(Operation::Sync); !admitted.ok()) {
+            sendError(admitted);
+            return noObject();
+        }
+    } else if (!actions().canSync || !m_queue.isEmpty()) {
+        sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
+        return noObject();
+    }
+    if (property("BackupPolicy").toString() == u"off" || property("HasInitialBackup").toBool())
+        return queueSync(FirstSyncDecision::None, combined);
+    if (m_rememberedFirstSync != FirstSyncDecision::None)
+        return queueSync(m_rememberedFirstSync, combined);
+    if (!m_firstSyncEstimate) {
+        sendError({u"NotConnected"_s, u"The iPod has no current sync plan"_s});
+        return noObject();
+    }
+    auto estimate = *m_firstSyncEstimate;
+    if (m_backupRunning && m_progress.totalBytes && m_progress.phase == BackgroundPhase::CopyBackup)
+        estimate.backupSeconds =
+            remainingBackupSeconds(estimate.backupSeconds, m_progress.bytes, m_progress.totalBytes);
+    const auto sender = calledFromDBus() ? message().service() : QString();
+    m_firstSyncRequests.insert(sender, combined);
+    publish({{u"FirstSyncChoice"_s, presentFirstSync(estimate)}});
+    flushProperties();
+    sendError({u"NeedsFirstSyncChoice"_s, firstSyncTitle(property("Name").toString())});
+    return noObject();
+}
+
+QDBusObjectPath DeviceObject::ChooseFirstSync(const QString &choice) {
+    m_callbacks.activity();
+    const auto decision = parseFirstSyncDecision(choice);
+    if (decision == FirstSyncDecision::None) {
+        sendError({u"InvalidArgument"_s, u"Unknown first sync choice"_s});
+        return noObject();
+    }
+    const auto sender = calledFromDBus() ? message().service() : QString();
+    const auto pending = m_firstSyncRequests.constFind(sender);
+    if (pending == m_firstSyncRequests.cend() || property("BackupPolicy").toString() == u"off") {
+        sendError({u"NotFound"_s, u"No first sync choice is pending"_s});
+        return noObject();
+    }
+    const auto result = queueSync(decision, pending.value());
+    if (result != noObject())
+        clearFirstSyncChoice();
+    return result;
+}
+
+QDBusObjectPath DeviceObject::queueSync(FirstSyncDecision decision, bool combined) {
+    const auto argument = firstSyncDecisionKey(decision);
+    if (!m_backupRunning)
+        return job(Operation::Sync, {}, argument, false, {}, combined);
+    if (!actions().canSync || !m_queue.isEmpty()) {
+        sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
+        return noObject();
+    }
+    auto *object = m_callbacks.addJob(u"sync"_s, path());
+    if (!object) {
+        sendError({u"Failed"_s, u"Cannot export sync job"_s});
+        return noObject();
+    }
+    m_queue.enqueue({Operation::Sync, {}, argument, object, false, {}, combined});
+    if (decision == FirstSyncDecision::SyncNow)
+        m_job->requestCancel();
+    return object->path();
+}
+
+bool DeviceObject::startConnectBackup() {
+    if (m_connectBackupStarted || m_busy || !actions().canBackup ||
+        property("BackupPolicy").toString() != u"connect" || !m_callbacks.addJob)
+        return false;
+    return m_connectBackupStarted = job(Operation::Backup, {}, {}, true) != noObject();
+}
+
+QDBusObjectPath DeviceObject::ejectAfterBackup() {
+    if (!actions().canEject || m_queue.size() >= pendingJobsPerDevice ||
+        std::any_of(m_queue.cbegin(), m_queue.cend(),
+                    [](const auto &queued) { return queued.operation == Operation::Eject; })) {
+        sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
+        return noObject();
+    }
+    auto *object = m_callbacks.addJob(u"eject"_s, path());
+    if (!object) {
+        sendError({u"Failed"_s, u"Cannot export eject job"_s});
+        return noObject();
+    }
+    for (const auto &queued : std::as_const(m_queue)) {
+        if (queued.operation == Operation::Sync)
+            queued.object->requestCancel();
+    }
+    m_queue.prepend({Operation::Eject, {}, {}, object, false, {}});
+    m_job->requestCancel();
+    clearFirstSyncChoice();
+    return object->path();
+}
+
+void DeviceObject::resetBackupAttachment() {
+    m_firstSyncEstimate.reset();
+    m_rememberedFirstSync = FirstSyncDecision::None;
+    m_connectBackupStarted = false;
+    clearFirstSyncChoice();
+    for (const auto &queued : std::as_const(m_queue)) {
+        if (queued.operation == Operation::Sync || queued.operation == Operation::Eject)
+            queued.object->requestCancel();
+    }
+}
+
+Result DeviceWork::fullBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
+                              const Report &report) {
+    const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
+    const auto progress = [&report](const core::BackupProgress &p) {
+        report(backupJobProgress(p));
+    };
+    const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
+                                            m_backupSizes, false, cancel);
+    if (verified.code == u"Cancelled")
+        return verified;
+    const bool first = !verified.ok();
+    QString source;
+    if (const auto saved = backup(request, cancel, first, &source, progress); !saved.ok())
+        return saved;
+    if (first) {
+        const auto id = QFileInfo(source).fileName();
+        const auto result = initialBackupGate(m_paths.backups(m_guid), id, m_verifiedInitial,
+                                              m_backupSizes, true, cancel, progress);
+        if (!result.ok())
+            return result;
+        auto state = m_state.value;
+        state.insert(u"InitialBackup"_s, id);
+        state.remove(u"FirstSyncDecision"_s);
+        return m_state.save(state);
+    }
+    return {};
+}
+
+Result DeviceWork::requireSyncBackup(const DeviceRequest &request, WorkResult &out,
+                                     const std::atomic_bool &cancel, const Report &report) {
+    const auto policy = backupPolicy(request.settings);
+    if (policy == BackupPolicy::Off)
+        return {};
+    const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
+    auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
+                                      m_backupSizes, false, cancel);
+    out.initialBackupChecked = verified.code != u"Cancelled";
+    if (!out.initialBackupChecked)
+        return verified;
+    const auto decision = parseFirstSyncDecision(request.argument);
+    if (!verified.ok() && decision != FirstSyncDecision::None) {
+        auto state = m_state.value;
+        state.insert(u"FirstSyncDecision"_s, firstSyncDecisionKey(decision));
+        if (const auto saved = m_state.save(state); !saved.ok())
+            return saved;
+        if (decision == FirstSyncDecision::SyncNow) {
+            out.needsPostSyncBackup = true;
+            return {};
+        }
+    }
+    if (decision == FirstSyncDecision::BackupFirst && !verified.ok())
+        return fullBackup(request, cancel, report);
+    if (!verified.ok())
+        return {u"NeedsFirstSyncChoice"_s,
+                firstSyncTitle(request.settings.value(u"name"_s).toString())};
+    return policy == BackupPolicy::Sync ? fullBackup(request, cancel, report) : Result{};
+}
+
+Result DeviceWork::checkSyncBackup(const DeviceRequest &request, const std::atomic_bool &cancel) {
+    if (backupPolicy(request.settings) == BackupPolicy::Off)
+        return {};
+    const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
+    const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
+                                            m_backupSizes, false, cancel);
+    if (verified.code != u"Cancelled" && request.argument == u"sync-now")
+        return {};
+    return verified;
+}
+
+void DeviceWork::updateFirstSyncEstimate(WorkResult &out) const {
+    const auto capacity = m_state.value.value(u"CapacityBytes"_s).toString().toULongLong();
+    const auto free = m_state.value.value(u"FreeBytes"_s).toString().toULongLong();
+    out.firstSyncEstimate = estimateFirstSync(capacity - std::min(capacity, free), m_plan,
+                                              m_snapshot, loadFirstSyncRates(m_state.value));
+}
+
+void DeviceWork::rememberRate(const QString &key, double rate) {
+    if (rate <= 0 || !std::isfinite(rate))
+        return;
+    auto state = m_state.value;
+    state.insert(key, rate);
+    if (const auto result = m_state.save(state); !result.ok())
+        qWarning().noquote() << result.message;
+}
+
+} // namespace iput::daemon

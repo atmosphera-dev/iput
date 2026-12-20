@@ -2,6 +2,7 @@
 #pragma once
 
 #include "settings.h"
+#include "first-sync.h"
 #include "backup/backup.h"
 #include "udisks-watcher.h"
 #include "device/device_database.h"
@@ -92,6 +93,9 @@ struct WorkResult {
     bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;
+    std::optional<FirstSyncEstimate> firstSyncEstimate;
+    std::optional<FirstSyncDecision> rememberedFirstSync;
+    bool needsPostSyncBackup = false;
     bool undoExpired = false;
     bool active = false;
     bool graphical = false;
@@ -205,6 +209,13 @@ private:
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
                   QString *dest = nullptr, const core::ReportBackup &report = {});
+    Result fullBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
+                      const Report &report);
+    Result requireSyncBackup(const DeviceRequest &request, WorkResult &out,
+                             const std::atomic_bool &cancel, const Report &report);
+    Result checkSyncBackup(const DeviceRequest &request, const std::atomic_bool &cancel);
+    void updateFirstSyncEstimate(WorkResult &out) const;
+    void rememberRate(const QString &key, double rate);
     Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
     Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel,
                         core::BackupScope scope);

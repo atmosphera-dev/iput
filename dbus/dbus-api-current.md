@@ -83,7 +83,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `ModelNumber` | `s` | - | e.g. `MC297` |
 | Property | `ModelName` | `s` | - | Model display name |
 | Property | `Serial` | `s` | - | Hardware serial |
-| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
+| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `backup`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
 | Property | `CanSync` | `b` | - | Daemon permits Sync; false until setup is complete |
 | Property | `CanStopSync` | `b` | - | A running Sync or SyncAndEject can still be cancelled before publication |
 | Property | `RecoveryAction` | `s` | - | Empty, `retry-prepare` (call Prepare), or `restore` (choose a backup and call Restore) |
@@ -91,6 +91,8 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `FixAllLabel` | `s` | - | `Fix All Metadata` with a parenthesized nonzero device-wide count |
 | Property | `CanCleanUp` | `b` | - | At least one media item in staging |
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
+| Property | `CanBackup` | `b` | - | Daemon permits a manual backup; false during a backup or sync |
+| Property | `BackupPolicy` | `s` | - | `off`, `connect` (default) or `sync` |
 | Property | `StatusText` | `s` | - | Display status including active sync, preparation, backup or staging scan progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
 | Property | `UnplugWarning` | `s` | - | Separate unplug warning, empty if not needed or already included in `StatusText` |
@@ -131,6 +133,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `LastSync` | `x` | - | Unix seconds, 0 means never |
 | Property | `LastSyncText` | `s` | - | Daemon-formatted local time or `never` |
 | Property | `HasInitialBackup` | `b` | - | Full hash verification for this attachment; failed Sync size/existence gate clears it |
+| Property | `FirstSyncChoice` | `a{sv}` | - | Empty unless Sync has requested a choice; map detailed below |
 | Property | `SettingsRevision` | `s` | - | Opaque device settings revision |
 | Property | `ActiveJob` | `o` | - | Running device job or `/` |
 | Method | `ListStaging` | `sa{sv}` | `aa{sv}` | view, query -> cached rows |
@@ -142,11 +145,13 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Method | `Unstage` | `as` | `o` | staging-relative paths -> Trash job; read its UndoToken |
 | Method | `UndoUnstage` | `s` | `-` | undo token |
 | Method | `SaveToLibrary` | `ass` | `o` | staging-relative media paths, absolute library folder -> save job; reattach verified originals without copying |
-| Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
+| Method | `Sync` | `-` | `o` | sync job; `NeedsFirstSyncChoice` when an unbacked device needs a choice |
 | Method | `SyncAndEject` | `-` | `o` | one `sync` job covering sync and eject; admitted like `Sync`; eject runs only if sync succeeds and the job reports any eject failure |
 | Method | `StopSync` | `-` | `-` | requests cancellation of the running sync before publication; `Busy` with `No sync can be stopped now` otherwise |
+| Method | `ChooseFirstSync` | `s` | `o` | `backup-first` or `sync-now` -> queued sync job |
+| Method | `SetBackupPolicy` | `s` | `-` | Updates `backupPolicy`; unsupported values return `InvalidArgument` |
 | Method | `Eject` | `-` | `o` | returns an eject job; rejected with `Busy` while Sync or SyncAndEject is running |
-| Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
+| Method | `Backup` | `-` | `o` | Starts a full backup now, independently of automatic policy |
 | Method | `Prepare` | `-` | `o` | Retry preparation without starting Sync; resume on a mounted, identity-verified iPod, or run full preparation on an attached iPod in `problem` without verified mounted identity |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |
 | Method | `Restore` | `s` | `o` | backup ID -> restore job |
@@ -174,6 +179,21 @@ its last initial import recorded a verified backup. Finish setup with
 `linkSyncEject` (boolean, default false) is published as `SyncEjectLinked`;
 other value types are rejected. It only changes how clients offer Sync and
 Eject; `SyncAndEject` is available whether or not it is set.
+
+`backupPolicy` is a per-device setting. `off` disables automatic full backups
+and first-sync offers. `connect` starts a cancellable background backup after
+preparation; Eject cancels that backup. `sync` starts each sync with a backup.
+A running backup reports the normal backup job phases, with device `State`
+set to `backup` for display.
+
+`NeedsFirstSyncChoice` supplies the prompt title as its error message. Read
+`FirstSyncChoice` for `backupBytes` (`t`), `backupSeconds` (`u`), `syncBytes`
+(`t`), `syncSeconds` (`u`), `removesOrReplaces` (`u`), `backupText` (`s`),
+`syncText` (`s`) and `warningText` (`s`, empty if no tracks are affected).
+Call `ChooseFirstSync` from the same connection that requested Sync.
+`backup-first` completes a verified full backup before the sync;
+`sync-now` cancels a running backup, syncs first and backs up the resulting
+device state. A choice is remembered until a verified backup exists.
 
 ## io.github.alexindigo.IPut.Job
 
@@ -349,7 +369,8 @@ Backup keys: `id` (s), `created` (x, Unix seconds), `initial` (b), `bytes` (t),
 `text` (s, formatted for display), `scope` (s, `full` or `database`). Initial IDs end with `-initial`. Full hashes
 are verified at connection preparation. Each Sync checks presence and size
 of all entries from that verified manifest; same-size content damage is only
-detected by full hash verification. Failure blocks Sync with `NeedsInitialBackup`.
+detected by full hash verification. If verification fails, the next Sync
+requests a first-sync choice unless automatic backups are off.
 Restore reinstates iPut's sync records from the backup when present; older
 backups without those records clear the current records instead.
 
@@ -380,7 +401,7 @@ Stage and Save skips are reported by the job, not in the device's `Problems`.
 `SkippedCount` reports their count.
 
 Named errors use prefix `io.github.alexindigo.IPut.Service.Error.` plus `Conflict`, `NotFound`, `NotReady`,
-`NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,
+`NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`, `NeedsFirstSyncChoice`,
 `DeviceIdentityMissing`, `VerifyFailed`, or `Failed`. Job cancellation uses
 the unqualified result code `Cancelled`. Standard D-Bus transport/object
 errors are independent of iPut errors.

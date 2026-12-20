@@ -348,6 +348,9 @@ Arguments parseArguments(const QStringList &args) {
     }
     if (verb == "browse")
         return browseArguments(values);
+    if (values.size() == 2 && values.first() == "backup-policy" && !verb.startsWith("--") &&
+        canonicalChoice(Client::ChoiceKind::BackupPolicy, values.last()))
+        return {Command::BackupPolicy, verb, {values.last()}};
     const auto &device = values.first();
     const auto operands = values.mid(1);
     if (!device.startsWith("--")) {
@@ -357,8 +360,19 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::Remove, device, operands};
         if (verb == "save" && operands.size() >= 2)
             return {Command::Save, device, operands};
-        if (verb == "sync" && operands == QStringList{"--eject"})
-            return {Command::SyncAndEject, device, {}};
+        if (verb == "sync") {
+            Arguments sync{Command::Sync, device, {}};
+            for (const auto &option : operands) {
+                if (option == "--eject" && sync.command != Command::SyncAndEject)
+                    sync.command = Command::SyncAndEject;
+                else if ((option == "--backup-first" || option == "--sync-now") &&
+                         sync.firstSyncChoice.isEmpty())
+                    sync.firstSyncChoice = option.mid(2);
+                else
+                    return {};
+            }
+            return sync;
+        }
     }
     for (const auto &value : values) {
         if (value.startsWith("--"))
@@ -373,8 +387,6 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::Color, device, operands};
     }
     if (operands.isEmpty()) {
-        if (verb == "sync")
-            return {Command::Sync, device, {}};
         if (verb == "stop")
             return {Command::Stop, device, {}};
         if (verb == "eject")
@@ -399,6 +411,9 @@ Arguments parseArguments(const QStringList &args) {
         if (verb == "plug-action" &&
             QStringList{"nothing", "open", "sync-eject"}.contains(operands.first()))
             return {Command::PlugAction, device, operands};
+        if (verb == "backup-policy" &&
+            canonicalChoice(Client::ChoiceKind::BackupPolicy, operands.first()))
+            return {Command::BackupPolicy, device, operands};
         if (verb == "link-eject" && QStringList{"on", "off"}.contains(operands.first()))
             return {Command::LinkEject, device, operands};
     }
@@ -418,6 +433,15 @@ ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QStr
     if (names.size() == 1)
         return {DeviceMatch::Found, names.first()};
     return {names.isEmpty() ? DeviceMatch::NotFound : DeviceMatch::Ambiguous, {}};
+}
+
+QStringList firstSyncPromptLines(const QString &title, const QVariantMap &choice) {
+    QStringList lines{title, QStringLiteral("1. ") + choice.value("backupText").toString(),
+                      QStringLiteral("2. ") + choice.value("syncText").toString()};
+    const auto warning = choice.value("warningText").toString();
+    if (!warning.isEmpty())
+        lines.append(warning);
+    return lines;
 }
 
 QString plugActionPatch(const QString &action) {

@@ -24,6 +24,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QRegularExpression>
@@ -1751,7 +1752,7 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         state.insert(u"Serial"_s, m_identity.serial);
     if (const auto saved = m_state.save(state); !saved.ok())
         return saved;
-    auto initial = state.value(u"InitialBackup"_s).toString();
+    const auto initial = state.value(u"InitialBackup"_s).toString();
     const auto reportBackup = [&report](const BackupProgress &p) { report(backupJobProgress(p)); };
     Result verified;
     if (!initial.isEmpty()) {
@@ -1772,32 +1773,15 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     if (cancel.load())
         return cancelled();
     out.firstConnect = initial.isEmpty() || !state.value(u"InitialImport"_s).toBool();
-    auto source = initial.isEmpty() ? QString() : QDir(m_paths.backups(m_guid)).filePath(initial);
-    if (initial.isEmpty() && !state.value(u"InitialImport"_s).toBool()) {
-        if (m_raw.isEmpty())
-            return {u"DeviceIdentityMissing"_s,
-                    identityError.isEmpty()
-                        ? u"Could not read raw SysInfoExtended for the first backup"_s
-                        : identityError};
-        if (const auto result = backup(request, cancel, true, &source, reportBackup); !result.ok())
-            return result;
-        initial = QFileInfo(source).fileName();
-        state.insert(u"InitialBackup"_s, initial);
-        state.insert(u"InitialImport"_s, false);
-        if (const auto saved = m_state.save(state); !saved.ok())
-            return saved;
-    }
-    if (!out.initialBackupChecked) {
-        verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                     m_backupSizes, true, cancel, reportBackup);
-        out.initialBackupChecked = verified.code != u"Cancelled"_s;
-        if (!out.initialBackupChecked)
-            return verified;
-    }
+    if (!out.mountedIdentity && !identityError.isEmpty())
+        return {u"DeviceIdentityMissing"_s, identityError};
+    const auto source = out.firstConnect && hasVerifiedInitialBackup(initial, m_verifiedInitial)
+                            ? QDir(m_paths.backups(m_guid)).filePath(initial)
+                            : QString();
     if (const auto result = ensureStaging(request); !result.ok())
         return result;
     const auto result = plan(
-        request, out, cancel, verified.ok(), out.firstConnect && verified.ok() ? source : QString(),
+        request, out, cancel, true, source,
         [&report, &cancel](const ScanProgress &p) {
             report(stagingJobProgress(p));
             return !cancel.load();
@@ -1805,8 +1789,6 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         report);
     if (!result.ok())
         return result;
-    if (!verified.ok())
-        return verified;
     auto resultWithImports =
         outcomeResult(out.imports, u"ImportSkipped"_s, 1, OutcomeDetailDestination::Problems,
                       u"Imported %1 of %2 tracks"_s.arg(out.importedCount)
@@ -1836,6 +1818,8 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         return result;
     QString error;
     GpodDatabase db;
+    QElapsedTimer readTimer;
+    readTimer.start();
     out.databaseReadable = false;
     if (const auto opened = db.open(m_mount); !opened.isEmpty())
         return failed(opened);
@@ -1845,6 +1829,9 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
     for (const auto &list : db.playlists())
         m_devicePlaylists.insert(list.id, list);
     db.close();
+    quint64 readBytes = quint64(std::max<qint64>(
+        0, QFileInfo(QDir(m_mount).filePath(u"iPod_Control/iTunes/iTunesDB"_s)).size()));
+    auto readNs = readTimer.nsecsElapsed();
     const auto previous = m_staging->readLastSync(&error);
     if (!previous)
         return failed(error);
@@ -1882,8 +1869,13 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         if (track.mediaType == quint32(MediaKind::MusicVideo))
             video += quint64(std::max<qint64>(0, track.sizeBytes));
         if (supported(track) && track.filePresent &&
-            (!recorded.contains(track.dbid) || changed.contains(track.dbid)))
+            (!recorded.contains(track.dbid) || changed.contains(track.dbid))) {
+            readTimer.restart();
             track.fingerprint = sha256File(track.mediaPath);
+            readNs += readTimer.nsecsElapsed();
+            if (!track.fingerprint.isEmpty())
+                readBytes += quint64(std::max<qint64>(0, track.sizeBytes));
+        }
         m_tracks.insert(track.dbid, track);
         device.tracks.insert(track.dbid, track);
     }
@@ -1892,6 +1884,8 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                                {u"FreeBytes"_s, device.freeBytes},
                                {u"MusicBytes"_s, music},
                                {u"VideoBytes"_s, video}};
+    if (const auto rate = measuredRate(readBytes, std::chrono::nanoseconds(readNs)); rate > 0)
+        state.insert(u"ReadBytesPerSecond"_s, rate);
     for (auto it = observed.cbegin(); it != observed.cend(); ++it)
         state.insert(it.key(), it.value().toString());
     if (const auto saved = m_state.save(state); !saved.ok())
@@ -2030,6 +2024,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
     out.properties.insert(u"PendingAdds"_s, uint(m_plan.adds.size()));
     out.properties.insert(u"PendingUpdates"_s, uint(m_plan.updates.size()));
     out.properties.insert(u"PendingRemoves"_s, uint(m_plan.removes.size()));
+    updateFirstSyncEstimate(out);
     return readStaging(out, *scan, stagingMedia);
 }
 
@@ -2318,6 +2313,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         const Progress progress{title, done, total};
         report(progress);
         QVariantMap row;
+        QElapsedTimer encodeTimer;
         options.converting = [&](const QString &relative) {
             auto tags = item.tags;
             tags.title = title;
@@ -2330,6 +2326,8 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
             report(conversionProgress(progress, row, 0.0));
         };
         options.conversion.progress = [&](const auto &event) {
+            if (!encodeTimer.isValid())
+                encodeTimer.start();
             if (const auto fraction = progressFraction(event, item.durationMs);
                 !row.isEmpty() && fraction)
                 report(conversionProgress(progress, row, *fraction));
@@ -2345,6 +2343,9 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         if (const auto result = rememberLibraryLink(m_state, staging.path(), item.id, *relative);
             !result.ok())
             return result;
+        if (encodeTimer.isValid() && item.durationMs > 0)
+            rememberRate(u"EncodeSecondsPerMediaSecond"_s,
+                         double(encodeTimer.nsecsElapsed()) / 1'000'000 / item.durationMs);
         staged.insert(item.id, *relative);
         ++out.processedCount;
         report({title, ++done, total});
@@ -2747,12 +2748,8 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
                         const std::atomic_bool &cancel, const Report &report) {
     if (const auto result = recoverPublication(request, out.publicationNotice); !result.ok())
         return result;
-    const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
-    const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                            m_backupSizes, false, cancel);
-    out.initialBackupChecked = verified.code != u"Cancelled"_s;
-    if (!verified.ok())
-        return verified;
+    if (const auto backedUp = requireSyncBackup(request, out, cancel, report); !backedUp.ok())
+        return backedUp;
     if (!m_staging)
         return failed(u"Staging is not ready"_s);
     if (const auto result = checkMount(request, true); !result.ok())
@@ -2868,8 +2865,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     };
     ops.identity = [&] {
         // Preparation and the small backup can take time; recheck at the write gate.
-        const auto safety = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                              m_backupSizes, false, cancel);
+        const auto safety = checkSyncBackup(request, cancel);
         if (!safety.ok())
             return safety;
         if (const auto result = ops.guard(); !result.ok())
@@ -2964,6 +2960,9 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         return m_state.save(state);
     };
     Progress progress;
+    quint64 writeBytes = 0;
+    qint64 writeNs = 0;
+    QElapsedTimer writeTimer;
     progress.total = uint(inputs.size());
     QMap<QString, QVariantMap> progressRows;
     for (const auto &row : std::as_const(out.tracks))
@@ -2973,12 +2972,22 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         report(progress);
     };
     ops.copyProgress = [&](const QString &path, CopyEvent event) {
+        if (event == CopyEvent::Copying) {
+            writeTimer.start();
+        } else if (writeTimer.isValid()) {
+            writeNs += writeTimer.nsecsElapsed();
+            writeBytes += snapshot.value(path).sizeBytes;
+            writeTimer.invalidate();
+        }
         applyCopyProgress(progress, path, event, progressRows.value(path),
                           inputs.value(path).tags.title);
         report(progress);
     };
     const auto result =
         executeSync(db, bound, m_guid, planToExecute, snapshot, m_previous, inputs, ops);
+    if (result.ok())
+        rememberRate(u"WriteBytesPerSecond"_s,
+                     measuredRate(writeBytes, std::chrono::nanoseconds(writeNs)));
     if (!result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
         if (const auto rolledBack = recoverPublication(request, out.publicationNotice);
             !rolledBack.ok())
@@ -3002,6 +3011,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         out.stagingStamp = std::move(fresh.stagingStamp);
         out.properties = std::move(fresh.properties);
         out.summaryRemovals = fresh.summaryRemovals;
+        out.firstSyncEstimate = fresh.firstSyncEstimate;
     } else {
         out.tracks.clear();
         out.playlists.clear();
@@ -3293,10 +3303,10 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.result = failed(u"Prepare must check the iPod after its records were recovered"_s);
     else if (op == Operation::Prepare)
         out.result = prepare(request, out, cancel, report);
-    else if (op == Operation::Backup)
-        out.result = backup(request, cancel, false, nullptr,
-                            [&report](const BackupProgress &p) { report(backupJobProgress(p)); });
-    else if (op == Operation::Restore) {
+    else if (op == Operation::Backup) {
+        out.firstConnect = m_state.value.value(u"InitialBackup"_s).toString().isEmpty();
+        out.result = fullBackup(request, cancel, report);
+    } else if (op == Operation::Restore) {
         out.result = restore(request, out, cancel);
         out.undoExpired = out.result.ok();
         if (out.result.ok()) {
@@ -3331,7 +3341,9 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
                           m_state.value.value(u"LastSync"_s).toString().toLongLong());
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
     out.importComplete = m_state.value.value(u"InitialImport"_s).toBool();
-    if (op == Operation::Prepare || op == Operation::Sync) {
+    out.rememberedFirstSync =
+        parseFirstSyncDecision(m_state.value.value(u"FirstSyncDecision"_s).toString());
+    if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Backup) {
         out.properties.insert(u"HasInitialBackup"_s,
                               hasVerifiedInitialBackup(initial, m_verifiedInitial));
     }
