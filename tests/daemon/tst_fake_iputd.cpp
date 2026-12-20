@@ -2,6 +2,7 @@
 #include "fixture.h"
 
 #include <QDBusMetaType>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QtTest>
@@ -248,6 +249,15 @@ private slots:
         QCOMPARE(summary, u"4 items"_s);
         QCOMPARE(libraryMembers.at(0), libraryMembers.at(2));
         QCOMPARE(libraryMembers.at(3).value(u"kind"_s).toString(), u"music-video"_s);
+        QCOMPARE(device->BrowseStaging(
+                     u"members"_s, {{u"groupKind"_s, u"playlist"_s}, {u"groupId"_s, id}}, summary),
+                 members);
+        QCOMPARE(service.BrowseLibrary(u"members"_s,
+                                       {{u"groupKind"_s, u"playlist"_s},
+                                        {u"groupId"_s, source},
+                                        {u"folder"_s, QFileInfo(source).absolutePath()}},
+                                       summary),
+                 libraryMembers);
         QVERIFY(device->BrowseStaging(u"members"_s, {}, summary).isEmpty());
         const auto saved = device->SaveToLibrary({u"unknown"_s}, u"/home/demo/Music"_s);
         QCOMPARE(jobProperties(service, saved).value(u"ErrorCode"_s).toString(), u"NotFound"_s);
