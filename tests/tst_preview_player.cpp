@@ -9,6 +9,7 @@
 #include "media/ffmpeg_fixture.h"
 
 #include <QDBusMetaType>
+#include <QFile>
 #include <QPainter>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -114,6 +115,9 @@ private slots:
     void browserPreview();
     void replayWithoutDuration();
     void decodeVideo();
+    void downscaledAndUnscaledVideo();
+    void paddedFrameRows();
+    void midStreamReconfigure();
     void audioFirstVideo();
     void missingAudioOutput();
     void missingFile();
@@ -785,6 +789,8 @@ void PreviewPlayerTest::decodeVideo() {
     QCOMPARE(player.badgeText(), u"Missing title"_s);
     QCOMPARE(player.metaLine(), u"160x120 \u00b7 0:03 \u00b7 85 KB"_s);
     QCOMPARE(player.frame().size, QSize(160, 120));
+    QVERIFY(player.frame().bytesPerLine >= 160 * 4);
+    QCOMPARE(player.frame().bytesPerLine % 64, 0);
     const auto firstFrame = player.frame().pixels;
     QTRY_VERIFY(player.positionMs() > 150 && player.frame().pixels != firstFrame);
     QImage image(320, 180, QImage::Format_RGB32);
@@ -807,6 +813,181 @@ void PreviewPlayerTest::decodeVideo() {
     player.stop();
     QVERIFY(player.source().isEmpty());
     QVERIFY(player.frame().isNull());
+}
+
+void PreviewPlayerTest::midStreamReconfigure() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto append = [&](const QString &output, const QStringList &paths) {
+        QFile destination(output);
+        if (!destination.open(QIODevice::WriteOnly))
+            return false;
+        for (const auto &path : paths) {
+            QFile source(path);
+            if (!source.open(QIODevice::ReadOnly) || destination.write(source.readAll()) < 0)
+                return false;
+        }
+        return true;
+    };
+
+    const auto firstVideo = scratch.filePath(u"change-a.ts"_s);
+    const auto secondVideo = scratch.filePath(u"change-b.ts"_s);
+    const auto videoChange = scratch.filePath(u"video-change.ts"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"testsrc=s=176x144:r=10:d=0.35"_s,
+                                 u"-c:v"_s, u"mpeg2video"_s, u"-pix_fmt"_s, u"yuv420p"_s, u"-f"_s,
+                                 u"mpegts"_s, firstVideo},
+                                error),
+             error.constData());
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"testsrc=s=352x288:r=10:d=0.35"_s,
+                                 u"-c:v"_s, u"mpeg2video"_s, u"-pix_fmt"_s, u"yuv422p"_s, u"-f"_s,
+                                 u"mpegts"_s, secondVideo},
+                                error),
+             error.constData());
+    QVERIFY(append(videoChange, {firstVideo, secondVideo}));
+
+    PreviewSession player;
+    bool sawSmall = false, sawLarge = false;
+    connect(&player, &PreviewSession::frameChanged, this, [&] {
+        if (player.frame().size == QSize(176, 144))
+            sawSmall = true;
+        if (player.frame().size == QSize(352, 288))
+            sawLarge = true;
+    });
+    auto movie = entry(videoChange);
+    movie.video = true;
+    player.playFrom(context, {movie}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(player.playing(), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(sawSmall && sawLarge, 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(!player.playing(), 15000);
+    QVERIFY2(player.errorText().isEmpty(), qPrintable(player.errorText()));
+
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") != u"dummy"_s)
+        return;
+    const auto firstAudio = scratch.filePath(u"audio-a.ts"_s);
+    const auto secondAudio = scratch.filePath(u"audio-b.ts"_s);
+    const auto audioChange = scratch.filePath(u"audio-change.ts"_s);
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s,
+                                 u"sine=frequency=440:sample_rate=44100:duration=0.35"_s, u"-ac"_s,
+                                 u"2"_s, u"-c:a"_s, u"aac"_s, u"-f"_s, u"mpegts"_s, firstAudio},
+                                error),
+             error.constData());
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s,
+                                 u"sine=frequency=880:sample_rate=22050:duration=1.0"_s, u"-ac"_s,
+                                 u"1"_s, u"-c:a"_s, u"aac"_s, u"-f"_s, u"mpegts"_s, secondAudio},
+                                error),
+             error.constData());
+    QVERIFY(append(audioChange, {firstAudio, secondAudio}));
+
+    PreviewSession audioPlayer;
+    audioPlayer.playFrom(context, {entry(audioChange)}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(audioPlayer.playing(), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(audioPlayer.decodedAudioFrames() > 0, 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(!audioPlayer.playing(), 15000);
+    QVERIFY2(audioPlayer.errorText().isEmpty(), qPrintable(audioPlayer.errorText()));
+    // The first 0.35 s segment alone yields at most about 16 AAC frames.
+    QVERIFY(audioPlayer.decodedAudioFrames() > 25);
+}
+
+void PreviewPlayerTest::downscaledAndUnscaledVideo() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    struct Case {
+        QSize source;
+        QSize output;
+    };
+    for (const auto &item :
+         {Case{QSize(1920, 1080), QSize(1280, 720)}, Case{QSize(1280, 720), QSize(1280, 720)}}) {
+        const auto path = scratch.filePath(
+            u"video-%1x%2.mp4"_s.arg(item.source.width()).arg(item.source.height()));
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s,
+                                     u"lavfi"_s,
+                                     u"-i"_s,
+                                     u"testsrc2=size=%1x%2:rate=10:d=0.6"_s.arg(item.source.width())
+                                         .arg(item.source.height()),
+                                     u"-f"_s,
+                                     u"lavfi"_s,
+                                     u"-i"_s,
+                                     u"sine=frequency=440:sample_rate=44100:duration=0.6"_s,
+                                     u"-c:v"_s,
+                                     u"libx264"_s,
+                                     u"-threads:v"_s,
+                                     u"2"_s,
+                                     u"-pix_fmt"_s,
+                                     u"yuv420p"_s,
+                                     u"-preset"_s,
+                                     u"ultrafast"_s,
+                                     u"-c:a"_s,
+                                     u"aac"_s,
+                                     u"-ac"_s,
+                                     u"2"_s,
+                                     u"-movflags"_s,
+                                     u"+faststart"_s,
+                                     path},
+                                    error),
+                 error.constData());
+        PreviewSession player;
+        auto video = entry(path);
+        video.video = true;
+        player.playFrom(context, {video}, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!player.loading(), 15000);
+        QVERIFY2(player.errorText().isEmpty(), qPrintable(player.errorText()));
+        QTRY_VERIFY_WITH_TIMEOUT(!player.frame().isNull(), 15000);
+        QCOMPARE(player.frame().size, item.output);
+        player.stop();
+    }
+}
+
+void PreviewPlayerTest::paddedFrameRows() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    for (const auto &size : {QSize(17, 13), QSize(641, 361)}) {
+        const auto path =
+            scratch.filePath(u"padded-%1x%2.mkv"_s.arg(size.width()).arg(size.height()));
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg(
+                     {u"-f"_s, u"lavfi"_s, u"-i"_s,
+                      u"testsrc=s=%1x%2:r=10:d=0.4"_s.arg(size.width()).arg(size.height()),
+                      u"-c:v"_s, u"ffv1"_s, u"-pix_fmt"_s, u"yuv444p"_s, path},
+                     error),
+                 error.constData());
+        PreviewPlayer adapter;
+        auto &player = adapter.session();
+        VideoSurface surface;
+        surface.setWidth(size.width());
+        surface.setHeight(size.height());
+        surface.setPlayer(&adapter);
+        auto video = entry(path);
+        video.video = true;
+        player.playFrom(context, {video}, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!player.loading(), 15000);
+        QVERIFY2(player.errorText().isEmpty(), qPrintable(player.errorText()));
+        QTRY_VERIFY_WITH_TIMEOUT(!player.frame().isNull(), 15000);
+        const auto &frame = player.frame();
+        QCOMPARE(frame.size, size);
+        QVERIFY(frame.bytesPerLine >= size.width() * 4);
+        QCOMPARE(frame.bytesPerLine % 64, 0);
+        QVERIFY(frame.bytesPerLine > size.width() * 4);
+        QImage reference(reinterpret_cast<const uchar *>(frame.pixels.constData()), size.width(),
+                         size.height(), frame.bytesPerLine, QImage::Format_RGB32);
+        QVERIFY(reference.pixelColor(0, 0) != reference.pixelColor(0, size.height() - 1) ||
+                reference.pixelColor(0, 0) != reference.pixelColor(size.width() - 1, 0));
+        QImage canvas(size, QImage::Format_RGB32);
+        canvas.fill(Qt::black);
+        {
+            QPainter painter(&canvas);
+            surface.paint(&painter);
+        }
+        for (int y = 0; y < size.height(); ++y) {
+            for (int x = 0; x < size.width(); ++x) {
+                if (canvas.pixel(x, y) != reference.pixel(x, y))
+                    QFAIL(qPrintable(
+                        u"row mismatch at %1,%2 for width %3"_s.arg(x).arg(y).arg(size.width())));
+            }
+        }
+        player.stop();
+    }
 }
 
 void PreviewPlayerTest::audioFirstVideo() {

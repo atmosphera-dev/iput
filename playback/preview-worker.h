@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "av-buffers.h"
 #include "preview-audio.h"
 
-#include <QByteArray>
 #include <QSize>
 #include <QString>
 
@@ -20,8 +20,9 @@ using OpenMediaFile = std::function<std::unique_ptr<QFile>(const QString &)>;
 
 // Native-endian RGB32 pixels, with display rotation left to the renderer.
 struct PreviewFrame {
-    QByteArray pixels;
+    AlignedBytes pixels;
     QSize size;
+    int bytesPerLine = 0;
     int rotation = 0;
     bool isNull() const { return pixels.isEmpty(); }
 };
