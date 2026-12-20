@@ -50,6 +50,7 @@ QString deviceStatus(const QString &state, uint done, uint total, bool shortForm
 QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,
                     uint copying, bool disconnected, double conversionProgress = -1.0);
 QString accentColor(const QString &body, const QString &wheel, const QString &choice);
+QString secondaryAccentColor(const QString &body, const QString &wheel, const QString &choice);
 bool useLightAccentText(const QString &accent);
 enum class RowSurface { Library, Staging };
 QVariantMap presentRow(const QVariantMap &row, RowSurface surface = RowSurface::Staging);

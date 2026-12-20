@@ -327,6 +327,10 @@ QString accentColor(const QString &body, const QString &wheel, const QString &ch
     return choice == u"wheel"_s ? wheel : body;
 }
 
+QString secondaryAccentColor(const QString &body, const QString &wheel, const QString &choice) {
+    return accentColor(wheel, body, choice);
+}
+
 bool useLightAccentText(const QString &accent) {
     bool valid = false;
     const auto rgb = accent.mid(1).toUInt(&valid, 16);

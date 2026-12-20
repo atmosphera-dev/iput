@@ -255,6 +255,7 @@ void FakeDevice::updateSettings() {
              {u"SyncEjectLinked"_s, syncEjectLinked(m_settings)},
              {u"SettingsRevision"_s, QString::number(m_revision)},
              {u"AccentColor"_s, accent},
+             {u"SecondaryAccentColor"_s, secondaryAccentColor(body, wheel, choice)},
              {u"LightAccentText"_s, useLightAccentText(accent)},
              {u"AddText"_s, addText(name)}});
     updateDisplay();

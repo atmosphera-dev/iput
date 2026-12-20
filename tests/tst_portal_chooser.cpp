@@ -591,6 +591,7 @@ void PortalChooserTest::settingsWriterReadback() {
     test.app.setAppIconStyle(u"drawing"_s);
     QTRY_COMPARE(device->bodyColor(), u"#123456"_s);
     QTRY_COMPARE(device->accent(), u"wheel"_s);
+    QTRY_COMPARE(device->secondaryAccentColor(), u"#123456"_s);
     QTRY_COMPARE(device->videoFraming(), u"whole"_s);
     QTRY_COMPARE(test.app.appIconStyle(), u"drawing"_s);
     QCOMPARE(test.app.notices()->count(), 0);
