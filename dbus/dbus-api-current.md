@@ -49,6 +49,16 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Signal | `DeviceRemoved` | `o` | - | device path |
 | Signal | `JobAdded` | `o` | - | job path |
 
+Library work (scan, rescan, adding, removing or changing a folder, and the
+library item jobs) runs one task at a time in request order and is never
+refused as busy. Each method returns its job at once, in state `queued` until
+its turn; `RemoveLibraryFolder` replies when its removal has run. A rescan
+requested while one is queued returns that queued job. Repeated
+`AddLibraryFolder` calls for the same folder while one is queued return that
+job and apply the last kind. Changing a folder's kind while that folder's own
+scan runs cancels the scan (its job ends `cancelled`) and scans again with
+the new kind.
+
 `GetMemoryReport` returns `memory.current`, `memory.peak`, `file`, `anon`, and
 `shmem` from the daemon's cgroup v2 directory, and `RssAnon` from the daemon's
 `/proc/self/status`. All sizes are bytes (`t`). The `children` key (`aa{sv}`)

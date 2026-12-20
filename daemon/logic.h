@@ -24,6 +24,20 @@ struct Result {
 
 inline constexpr qsizetype pendingJobsPerDevice = 8;
 Result queuedDeviceAdmission(qsizetype queued);
+
+// Library work runs one task at a time, in request order.
+enum class LibraryTaskKind { Scan, SetFolder, RemoveFolder, Job };
+struct LibraryTaskKey {
+    LibraryTaskKind kind;
+    QString folder; // Empty for a scan of every folder and for item jobs.
+};
+struct LibraryQueueDecision {
+    std::optional<qsizetype> join; // Index of the queued task that absorbs the request.
+    bool cancelRunning = false;
+};
+LibraryQueueDecision libraryQueueDecision(const QList<LibraryTaskKey> &queued,
+                                          const std::optional<LibraryTaskKey> &running,
+                                          const LibraryTaskKey &next);
 QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch);
 bool revisionMatches(const QString &expected, const QString &actual);
 QVariantMap changedProperties(const QVariantMap &before, const QVariantMap &after);

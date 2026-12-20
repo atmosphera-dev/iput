@@ -33,6 +33,8 @@ set_target_properties(iput-test-daemon-launch PROPERTIES AUTOMOC ON)
 target_include_directories(iput-test-daemon-launch PUBLIC ../support)
 target_link_libraries(iput-test-daemon-launch PUBLIC Qt6::DBus PRIVATE Qt6::Test iput-dbus-contract)
 target_link_libraries(tst_daemon_logic PRIVATE iput-test-daemon-launch)
+target_compile_definitions(tst_daemon_logic PRIVATE IPUT_CLI_BINARY="$<TARGET_FILE:iput>")
+add_dependencies(tst_daemon_logic iput)
 target_link_libraries(tst_daemon_library_staging PRIVATE iput-test-daemon-launch)
 target_link_libraries(tst_daemon_library_upgrade PRIVATE iput-test-daemon-launch)
 
