@@ -120,3 +120,12 @@ QUrl DeviceArtwork::syncArrows(const QColor &ink) const {
     recolor(colors, u"sync-arrow-bottom"_s, ink);
     return svgImage(u"ipod_top_screen_sync"_s, colors, {}, u"screen-sync"_s, u"761 541 526 526"_s);
 }
+
+QUrl DeviceArtwork::miniature(const QColor &body, const QColor &wheel, const QColor &screen) const {
+    Attributes colors;
+    recolor(colors, u"ipod-body"_s, body);
+    recolor(colors, u"center-button"_s, body);
+    recolor(colors, u"click-wheel"_s, wheel);
+    recolor(colors, u"ipod-screen"_s, screen);
+    return svgImage(u"full_body_off"_s, colors);
+}
