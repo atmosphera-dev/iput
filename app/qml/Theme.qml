@@ -9,7 +9,6 @@ QtObject {
         === Qt.ReducedMotion
     readonly property color rail: "#1E222B" // --rail
     readonly property color railInk: "#F2F4F7" // --rail-ink
-    readonly property color railMuted: "#A9B1BC" // --rail-ink2
     readonly property color railRule: "#343A46" // --rail-rule
     readonly property color railEdge: "#2E333D" // .dark .rail
     readonly property color brandOrange: "#FF5000" // iPod cable artwork
@@ -86,9 +85,10 @@ QtObject {
     readonly property int wordmarkWidth: 42 // 75% of the approved mock's wordmark
     readonly property int appIconPreview: 40 // app icon choice: show artwork at a readable size
     readonly property int appIconSlot: appIconPreview + 2 * gap
-    readonly property int railIcon: 26 // .src .ico, .src .mini
-    readonly property int railMiniHeight: 42 // .src .mini
-    readonly property int railStatusDot: 7
+    readonly property int railIcon: 26 // .src .ico
+    readonly property int railDeviceHeight: 82 // .pod
+    readonly property int railArtwork: 68 // .pod svg[data-art]
+    readonly property int railMiniHeight: 42 // IpodDrawing mini
     readonly property int brandTop: 26 // .brand
     readonly property int bandTop: 22 // .band
     readonly property int sourceTop: 16 // .src
