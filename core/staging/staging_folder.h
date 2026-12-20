@@ -140,9 +140,15 @@ public:
     editStagedItem(const QString &relativePath, const StagedItemEdits &edits,
                    const CoverNormalizer &normalizer = normalizeCoverArt, QString *error = nullptr,
                    StagingNameAllocator *batch = nullptr, const MediaProcess &process = {}) const;
-    std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr);
+    std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr,
+                                 const QUuid &batch = {});
     bool canUndoUnstage(const QUuid &token) const;
     bool undoUnstage(const QUuid &token, QString *error = nullptr);
+    struct UnstageUndo {
+        QMap<QString, QString> tokensByPath;
+        QString latestToken, latestTitle;
+    };
+    std::optional<UnstageUndo> unstageUndo(QString *error = nullptr) const;
     std::optional<SavedLibraryTrack> saveToLibrary(const QString &relativePath,
                                                    const QString &folder, const LibraryIndex &index,
                                                    QString *error = nullptr,
@@ -167,14 +173,8 @@ private:
                                                       const CoverNormalizer &normalizer,
                                                       QString *error, StagingNameAllocator *batch,
                                                       const MediaProcess &process) const;
-    struct RemovedFile {
-        QString relativePath;
-        QString trashPath;
-    };
-
     QString m_root;
     StagingMedia m_media;
-    QMap<QUuid, RemovedFile> m_undo;
 };
 
 } // namespace iput::core

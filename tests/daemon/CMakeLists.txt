@@ -65,6 +65,10 @@ iput_add_isolated_test(NAME iput-media-work-gate-stage COMMAND
     $<TARGET_FILE:Python3::Interpreter> -B
     "${PROJECT_SOURCE_DIR}/tests/vm/test-media-work-gate.py" $<TARGET_FILE:iputd>)
 
+iput_add_isolated_test(NAME iput-staging-undo-restart COMMAND
+    $<TARGET_FILE:Python3::Interpreter> -B
+    "${PROJECT_SOURCE_DIR}/tests/vm/test-staging-undo-restart.py" $<TARGET_FILE:iputd>)
+
 iput_add_isolated_test(NAME iput-library-file-actions COMMAND
     $<TARGET_FILE:Python3::Interpreter> -B
     "${PROJECT_SOURCE_DIR}/tests/vm/test-library-file-actions.py"

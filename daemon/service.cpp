@@ -8,6 +8,7 @@
 #include <QDebug>
 #include <QDBusConnectionInterface>
 #include <QDBusMetaType>
+#include <QDBusPendingCallWatcher>
 #include <QDBusReply>
 #include <QDir>
 #include <QFile>
@@ -79,6 +80,8 @@ Service::Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders r
       m_settings(m_paths.config + u"/settings.json"_s, SettingsFile::AppSettings),
       m_mediaGate(std::make_shared<MediaWorkGate>(QThread::idealThreadCount())),
       m_library(std::make_unique<Worker>(m_mediaGate)) {
+    m_exitDaemon = &QCoreApplication::quit;
+    m_exitFence = [this](auto done) { awaitIdleFence(std::move(done)); };
     qDBusRegisterMetaType<Rows>();
     qDBusRegisterMetaType<ObjectPaths>();
     new RootAdaptor(this);
@@ -363,11 +366,15 @@ void Service::idleTimeout() {
     decideIdle();
 }
 
-void Service::decideIdle() {
+IdleDecision Service::currentIdleDecision() const {
     // Finished jobs remain queryable only while the daemon is alive.
-    switch (idleDecision(m_attached != 0 || m_appOpen || m_watcher.hasUnidentifiedDisks(),
-                         !activeJobPaths().isEmpty(), m_pendingCalls > 0, m_watcher.discovering(),
-                         m_graceElapsed, m_confirmed)) {
+    return idleDecision(m_attached != 0 || m_appOpen || m_watcher.hasUnidentifiedDisks(),
+                        !activeJobPaths().isEmpty(), m_pendingCalls > 0, m_watcher.discovering(),
+                        m_graceElapsed, m_confirmed);
+}
+
+void Service::decideIdle() {
+    switch (currentIdleDecision()) {
     case IdleDecision::Wait:
         m_idle.stop();
         break;
@@ -383,10 +390,43 @@ void Service::decideIdle() {
         }
         break;
     case IdleDecision::Exit:
-        // Do not release the name early. Let the bus disconnect with the process.
-        QCoreApplication::quit();
+        beginIdleExit();
         break;
     }
+}
+
+void Service::beginIdleExit() {
+    if (std::exchange(m_exitPending, true))
+        return;
+    const auto epoch = m_activityEpoch;
+    m_exitFence([this, epoch] { finishIdleExit(epoch); });
+}
+
+void Service::awaitIdleFence(std::function<void()> done) {
+    const auto fence =
+        QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s, u"/org/freedesktop/DBus"_s,
+                                       u"org.freedesktop.DBus"_s, u"GetId"_s);
+    auto *pending = new QDBusPendingCallWatcher(m_bus.asyncCall(fence), this);
+    const auto settled = [this, pending, done] {
+        pending->deleteLater();
+        // Dispatch requests already queued by the bus reader before the fence reply.
+        QTimer::singleShot(0, this, done);
+    };
+    if (pending->isFinished())
+        settled();
+    else
+        connect(pending, &QDBusPendingCallWatcher::finished, this, settled);
+}
+
+void Service::finishIdleExit(quint64 epoch) {
+    m_exitPending = false;
+    if (epoch != m_activityEpoch || currentIdleDecision() != IdleDecision::Exit) {
+        decideIdle();
+        return;
+    }
+    // Keep the well-known name through the final checks and release it with
+    // the process, so a new owner cannot start while this one is still working.
+    m_exitDaemon();
 }
 
 void Service::inventorySettled() {

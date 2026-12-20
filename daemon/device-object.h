@@ -22,6 +22,7 @@ struct DeviceCallbacks {
     std::function<QStringList()> libraryStagingRoots;
     std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
         checkDeviceSession;
+    std::function<bool(const Disk &, const Attachment &)> attachmentIsPresent = attachmentPresent;
     std::function<WorkResult(const DeviceRequest &, const std::atomic_bool &, const Report &)>
         runWork;
 };
@@ -113,6 +114,8 @@ private:
     DeviceCallbacks m_callbacks;
     Paths m_paths;
     Settings m_settings;
+    Settings m_plugJournal;
+    const QString m_boot;
     std::shared_ptr<DeviceWork> m_work;
     std::shared_ptr<MediaWorkGate> m_mediaGate;
     std::unique_ptr<Worker> m_worker;
@@ -135,7 +138,6 @@ private:
     QSet<QString> m_added;
     QQueue<QueuedJob> m_queue;
     JobObject *m_job = nullptr;
-    quint64 m_actedSequence = 0, m_openedSequence = 0;
     bool m_busy = false, m_waitForSeat = false, m_waitForGui = false;
     DeviceReadiness m_readiness;
     DeviceProblems m_problems;

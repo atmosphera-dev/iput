@@ -72,8 +72,15 @@ private:
     void activity();
     void pendingCalls(int delta);
     void decideIdle();
+    IdleDecision currentIdleDecision() const;
+    void beginIdleExit();
+    void awaitIdleFence(std::function<void()> done);
+    void finishIdleExit(quint64 epoch);
     void inventorySettled();
     bool m_loadedStaging = false;
+    bool m_exitPending = false;
+    std::function<void()> m_exitDaemon;
+    std::function<void(std::function<void()>)> m_exitFence;
     void idleTimeout();
 
     Paths m_paths;

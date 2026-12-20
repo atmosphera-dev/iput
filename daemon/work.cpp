@@ -2079,8 +2079,15 @@ std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, 
 
 Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
                                const MediaProcess &process) {
+    if (process.cancelled())
+        return cancelled();
     if (!scan.playlists)
         return failed(scan.playlistError);
+    QString undoError;
+    const auto undo = m_staging->unstageUndo(&undoError);
+    if (!undo)
+        return failed(undoError);
+    out.unstageUndoDisplay = std::pair{undo->latestToken, undo->latestTitle};
     Rows stagingRows, playlistResults;
     StagedPlaylists stagedPlaylists;
     const QDir dir(m_state.value.value(u"StagingPath"_s).toString());
@@ -2165,7 +2172,7 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         if (protectedTrack)
             row.insert(u"synced"_s, true);
         else
-            row.insert(u"undoToken"_s, undoForPath(it.key()));
+            row.insert(u"undoToken"_s, undo->tokensByPath.value(it.key()));
         stagingRows.append(row);
     }
     if (process.cancelled())
@@ -2222,7 +2229,7 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
                                 {u"count"_s, uint(count)},
                                 {u"state"_s, u"will-be-removed"_s},
                                 {u"memberIds"_s, QStringList{}},
-                                {u"undoToken"_s, undoForPath(it.key())}});
+                                {u"undoToken"_s, undo->tokensByPath.value(it.key())}});
     }
     if (process.cancelled())
         return cancelled();
@@ -2246,15 +2253,6 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
     out.summaryRemovals = summaryRemovals(uint(removals.size()), ids, m_playlists,
                                           m_uncertainPlaylists, out.hasPlan(), m_devicePlaylists);
     out.stagingChanged = true;
-    return {};
-}
-
-QString DeviceWork::undoForPath(const QString &path) const {
-    for (auto it = m_undo.crbegin(); it != m_undo.crend(); ++it) {
-        const auto file = it->files.constFind(path);
-        if (file != it->files.cend() && m_staging->canUndoUnstage(file.value()))
-            return it->token;
-    }
     return {};
 }
 
@@ -2413,51 +2411,36 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             if (!m_staging->containsItem(id))
                 return {u"NotFound"_s, u"Staging item not found: "_s + id};
         }
-        QMap<QString, QUuid> tokens;
+        const auto batch = QUuid::createUuid();
         for (const auto &id : unique) {
             if (cancel.load()) {
                 result = {u"Cancelled"_s,
-                          u"Cancelled after moving %1 item(s) to Trash"_s.arg(tokens.size())};
+                          u"Cancelled after moving %1 item(s) to Trash"_s.arg(out.processedCount)};
                 break;
             }
-            const auto token = m_staging->unstage(id, &error);
+            const auto token = m_staging->unstage(id, &error, batch);
             if (!token) {
                 result = failed(error);
                 break;
             }
-            tokens.insert(id, *token);
             ++out.processedCount;
             if (report)
-                report({id, uint(tokens.size()), uint(unique.size())});
+                report({id, uint(out.processedCount), uint(unique.size())});
         }
         if (!result.ok() && result.code != u"Cancelled"_s) {
-            for (auto it = tokens.end(); it != tokens.begin();) {
-                --it;
+            if (out.processedCount) {
                 QString rollback;
-                if (!m_staging->undoUnstage(*it, &rollback))
+                if (!m_staging->undoUnstage(batch, &rollback)) {
                     result.message += u"; file remains in Trash: "_s + rollback;
+                    out.undo = batch.toString(QUuid::WithoutBraces);
+                }
             }
-        } else if (!tokens.isEmpty()) {
-            out.undo = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            m_undo.append({out.undo, tokens});
+        } else if (out.processedCount) {
+            out.undo = batch.toString(QUuid::WithoutBraces);
         }
     } else if (operation == Operation::Undo) {
-        const auto batch = std::find_if(m_undo.begin(), m_undo.end(), [&request](const auto &undo) {
-            return undo.token == request.argument;
-        });
-        if (batch == m_undo.end())
-            return {u"NotFound"_s, u"Undo token expired or not found"_s};
-        auto &files = batch->files;
-        for (auto file = files.begin(); file != files.end();) {
-            if (m_staging->undoUnstage(file.value(), &error)) {
-                file = files.erase(file);
-            } else {
-                result = {u"NotFound"_s, error};
-                ++file;
-            }
-        }
-        if (files.isEmpty())
-            m_undo.erase(batch);
+        if (!m_staging->undoUnstage(QUuid::fromString(request.argument), &error))
+            result = {u"NotFound"_s, error};
     } else if (operation == Operation::Save) {
         uint done = 0;
         const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
@@ -2974,7 +2957,6 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         if (!m_staging->writeLastSync(record, &error, m_observedMounts))
             return failed(error);
         m_previous = record;
-        m_undo.clear();
         out.undoExpired = true;
         auto state = m_state.value;
         state.remove(u"Retired"_s);
@@ -3067,7 +3049,6 @@ Result DeviceWork::applyRestoreRecords(const std::optional<BackupState> &snapsho
     } else if (!records.lastSync.isEmpty() || !records.mounts.isEmpty()) {
         return failed(u"Staging is not ready"_s);
     }
-    m_undo.clear();
     auto state = m_state.value;
     if (!stateRecovered(state))
         state.remove(u"Retired"_s);
@@ -3317,7 +3298,7 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
                             [&report](const BackupProgress &p) { report(backupJobProgress(p)); });
     else if (op == Operation::Restore) {
         out.result = restore(request, out, cancel);
-        out.undoExpired = m_undo.isEmpty();
+        out.undoExpired = out.result.ok();
         if (out.result.ok()) {
             const auto staging = ensureStaging(request);
             if (!staging.ok()) {

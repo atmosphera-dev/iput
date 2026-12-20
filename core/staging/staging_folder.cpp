@@ -42,6 +42,9 @@ constexpr auto stateSchema = "CREATE TABLE IF NOT EXISTS last_sync (path TEXT PR
 constexpr auto mountSchema =
     "CREATE TABLE IF NOT EXISTS last_sync_mounts (folder TEXT PRIMARY KEY, "
     "mounted INTEGER NOT NULL)";
+constexpr auto undoSchema = "CREATE TABLE IF NOT EXISTS staging_undo ("
+                            "token TEXT NOT NULL, path TEXT NOT NULL, trash TEXT NOT NULL, "
+                            "hash BLOB NOT NULL, PRIMARY KEY (token, path))";
 
 bool fail(QString *error, const QString &message) {
     if (error)
@@ -707,7 +710,7 @@ bool StagingFolder::storeLastSync(const LastSyncRecord &record, const TypedFolde
     if (!readDevice(error))
         return false;
     const SqliteStore db(statePath(m_root));
-    if (!db.isOpen() || !db.exec(stateSchema) || !db.exec(mountSchema) ||
+    if (!db.isOpen() || !db.exec(stateSchema) || !db.exec(mountSchema) || !db.exec(undoSchema) ||
         !db.exec("BEGIN IMMEDIATE") || !db.exec("DELETE FROM last_sync") ||
         (replaceMounts && !db.exec("DELETE FROM last_sync_mounts")))
         return fail(error, db.error());
@@ -728,9 +731,8 @@ bool StagingFolder::storeLastSync(const LastSyncRecord &record, const TypedFolde
             sqlite3_step(stmt.get()) != SQLITE_DONE)
             return fail(error, db.error());
     }
-    if (!db.exec("COMMIT"))
+    if (!db.exec("DELETE FROM staging_undo") || !db.exec("COMMIT"))
         return fail(error, db.error());
-    m_undo.clear();
     return true;
 }
 
@@ -1279,57 +1281,161 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
     return std::nullopt;
 }
 
-std::optional<QUuid> StagingFolder::unstage(const QString &relativePath, QString *error) {
+namespace {
+
+struct RemovedFile {
+    QString token, relativePath, trashPath;
+    QByteArray hash;
+};
+
+std::optional<QList<RemovedFile>> loadUndoFiles(const SqliteStore &db, const QString &token) {
+    auto stmt = db.prepare("SELECT token, path, trash, hash FROM staging_undo "
+                           "WHERE (? = '' OR token = ?) ORDER BY rowid DESC");
+    if (!stmt || !SqliteStore::bind(stmt.get(), 1, token) ||
+        !SqliteStore::bind(stmt.get(), 2, token))
+        return std::nullopt;
+    QList<RemovedFile> rows;
+    int rc;
+    while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW)
+        rows.append({SqliteStore::text(stmt.get(), 0), SqliteStore::text(stmt.get(), 1),
+                     SqliteStore::text(stmt.get(), 2), SqliteStore::blob(stmt.get(), 3)});
+    return rc == SQLITE_DONE ? std::optional(std::move(rows)) : std::nullopt;
+}
+
+bool insertUndoFile(const SqliteStore &db, const RemovedFile &file) {
+    auto stmt = db.prepare("INSERT INTO staging_undo VALUES (?, ?, ?, ?)");
+    return stmt && SqliteStore::bind(stmt.get(), 1, file.token) &&
+           SqliteStore::bind(stmt.get(), 2, file.relativePath) &&
+           SqliteStore::bind(stmt.get(), 3, file.trashPath) &&
+           SqliteStore::bind(stmt.get(), 4, file.hash) && sqlite3_step(stmt.get()) == SQLITE_DONE;
+}
+
+bool removeUndoFile(const SqliteStore &db, const RemovedFile &file) {
+    auto stmt = db.prepare("DELETE FROM staging_undo WHERE token = ? AND path = ?");
+    return stmt && SqliteStore::bind(stmt.get(), 1, file.token) &&
+           SqliteStore::bind(stmt.get(), 2, file.relativePath) &&
+           sqlite3_step(stmt.get()) == SQLITE_DONE;
+}
+
+} // namespace
+
+std::optional<QUuid> StagingFolder::unstage(const QString &relativePath, QString *error,
+                                            const QUuid &batch) {
     if (!readDevice(error))
         return std::nullopt;
     const auto path = existingItem(m_root, relativePath, error);
     if (path.isEmpty())
         return std::nullopt;
-    QString trashPath;
-    if (const auto failure = moveFileToTrash(path, trashPath)) {
+    const SqliteStore db(statePath(m_root));
+    if (!db.isOpen() || !db.exec(undoSchema) || !db.exec("BEGIN IMMEDIATE")) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
+    const auto id = batch.isNull() ? QUuid::createUuid() : batch;
+    RemovedFile file{id.toString(QUuid::WithoutBraces), relativePath, {}, {}};
+    const auto expected = sha256File(path);
+    if (const auto failure = trashVerifiedFile(path, expected, file.trashPath, file.hash)) {
         fail(error, failure->diagnostic.isEmpty() ? u"Cannot move staging item to desktop Trash"_s
                                                   : failure->diagnostic);
         return std::nullopt;
     }
-    const auto id = QUuid::createUuid();
-    m_undo.insert(id, {relativePath, trashPath});
+    if (!insertUndoFile(db, file) || !db.exec("COMMIT")) {
+        const auto problem = db.error();
+        const auto rollback = restoreVerifiedTrashFile(file.trashPath, path, file.hash);
+        fail(error, rollback ? problem + u"; file remains in Trash: "_s + file.trashPath : problem);
+        return std::nullopt;
+    }
     return id;
 }
 
-bool StagingFolder::canUndoUnstage(const QUuid &token) const {
-    const auto it = m_undo.constFind(token);
-    if (it == m_undo.cend())
+static bool canRestoreUnstagedFile(const QString &root, const RemovedFile &file) {
+    if (!mediaKindForStagingPath(file.relativePath) && !isStagingPlaylistPath(file.relativePath))
         return false;
-    const QFileInfo source(it->trashPath);
-    const QFileInfo target(QDir(m_root).filePath(it->relativePath));
-    auto parent = parentPart(it->relativePath);
+    const QFileInfo source(file.trashPath);
+    const QFileInfo target(QDir(root).filePath(file.relativePath));
+    auto parent = parentPart(file.relativePath);
     while (!parent.isEmpty()) {
-        const QFileInfo directory(QDir(m_root).filePath(parent));
+        const QFileInfo directory(QDir(root).filePath(parent));
         if (directory.exists() || directory.isSymLink())
             break;
         parent = parent.contains(u'/') ? parentPart(parent) : QString();
     }
     return source.isFile() && !source.isSymLink() && !target.exists() && !target.isSymLink() &&
-           safeDirectory(m_root, parent, false);
+           safeDirectory(root, parent, false);
+}
+
+std::optional<StagingFolder::UnstageUndo> StagingFolder::unstageUndo(QString *error) const {
+    if (!readDevice(error))
+        return std::nullopt;
+    const SqliteStore db(statePath(m_root));
+    const auto rows = db.isOpen() && db.exec(undoSchema) ? loadUndoFiles(db, {}) : std::nullopt;
+    if (!rows) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
+    UnstageUndo result;
+    int latestCount = 0;
+    for (const auto &file : *rows) {
+        if (!canRestoreUnstagedFile(m_root, file))
+            continue;
+        if (!result.tokensByPath.contains(file.relativePath))
+            result.tokensByPath.insert(file.relativePath, file.token);
+        if (result.latestToken.isEmpty()) {
+            result.latestToken = file.token;
+            result.latestTitle = QFileInfo(file.relativePath).completeBaseName();
+        }
+        latestCount += file.token == result.latestToken;
+    }
+    if (latestCount > 1)
+        result.latestTitle = u"%1 items"_s.arg(latestCount);
+    return result;
+}
+
+bool StagingFolder::canUndoUnstage(const QUuid &token) const {
+    if (token.isNull() || !readDevice())
+        return false;
+    const SqliteStore db(statePath(m_root));
+    const auto rows = db.isOpen() && db.exec(undoSchema)
+                          ? loadUndoFiles(db, token.toString(QUuid::WithoutBraces))
+                          : std::nullopt;
+    return rows && std::ranges::any_of(*rows, [&](const auto &file) {
+               return canRestoreUnstagedFile(m_root, file);
+           });
+}
+
+static bool restoreUnstagedFile(const QString &root, const RemovedFile &file, QString *error) {
+    if (!canRestoreUnstagedFile(root, file) ||
+        !safeDirectory(root, parentPart(file.relativePath), true))
+        return fail(error, u"Trashed item or destination is no longer available"_s);
+    const auto target = QDir(root).filePath(file.relativePath);
+    if (const auto failure = restoreVerifiedTrashFile(file.trashPath, target, file.hash))
+        return fail(error, failure->diagnostic.isEmpty()
+                               ? userReason(failure->kind, MediaOperation::Inspect)
+                               : failure->diagnostic);
+    return true;
 }
 
 bool StagingFolder::undoUnstage(const QUuid &token, QString *error) {
     if (!readDevice(error))
         return false;
-    const auto it = m_undo.find(token);
-    if (it == m_undo.end())
+    if (token.isNull())
         return fail(error, u"Undo token is unknown or expired"_s);
-    const QFileInfo source(it->trashPath);
-    if (!source.isFile() || source.isSymLink() ||
-        !safeDirectory(m_root, parentPart(it->relativePath), true))
-        return fail(error, u"Trashed item or destination is no longer available"_s);
-    if (const auto failure =
-            restoreTrashedFile(it->trashPath, QDir(m_root).filePath(it->relativePath), error))
-        return fail(error, failure->diagnostic.isEmpty()
-                               ? userReason(failure->kind, MediaOperation::Inspect)
-                               : failure->diagnostic);
-    m_undo.erase(it);
-    return true;
+    const SqliteStore db(statePath(m_root));
+    const auto rows = db.isOpen() && db.exec(undoSchema)
+                          ? loadUndoFiles(db, token.toString(QUuid::WithoutBraces))
+                          : std::nullopt;
+    if (!rows)
+        return fail(error, db.error());
+    if (rows->isEmpty())
+        return fail(error, u"Undo token is unknown or expired"_s);
+    bool restored = true;
+    for (const auto &file : *rows) {
+        if (!restoreUnstagedFile(m_root, file, error))
+            restored = false;
+        else if (!removeUndoFile(db, file))
+            return fail(error, db.error());
+    }
+    return restored;
 }
 
 std::optional<SavedLibraryTrack>
