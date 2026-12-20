@@ -6,6 +6,10 @@ build_dir=$1
 shift
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$script_dir/test-bus-daemon"
+# The socket-only test fixtures also run this helper with a synthetic build path.
+if [[ -f $build_dir/dbus/iput-test-dbus.env ]]; then
+    source "$build_dir/dbus/iput-test-dbus.env"
+fi
 
 cleanup() {
     if [[ -n $system_pid ]]; then

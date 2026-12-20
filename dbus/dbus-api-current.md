@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # iPut D-Bus API v1: current surface
 
-This reference includes addenda 1-12. The session bus service is `org.iput.IPut1`.
-Its root is `/org/iput/IPut1`; Device1 objects are below `devices/<GUID>` (16
-uppercase hexadecimal digits), Job1 objects below `jobs/<n>` (monotonic within
+This reference includes addenda 1-12. The session bus service is
+`io.github.alexindigo.IPut.Service`, distinct from the GUI's `io.github.alexindigo.IPut`.
+Its root is `/io/github/alexindigo/IPut/Service`; Device objects are below `devices/<GUID>` (16
+uppercase hexadecimal digits), Job objects below `jobs/<n>` (monotonic within
 one owner). `/` is the sentinel for an absent object. Bind intents and watched
 jobs to the service's unique owner, not just the well-known name or object path.
 Signatures below concatenate arguments in wire order; `-` means no arguments.
@@ -11,7 +12,7 @@ All properties are read-only. `org.freedesktop.DBus.Properties.PropertiesChanged
 (`sa{sv}as`) contains changed values; bursts are coalesced. Standard Qt D-Bus
 Properties, Introspectable and Peer interfaces are not iPut extensions.
 
-## org.iput.IPut1
+## io.github.alexindigo.IPut.Service
 
 | Member | Name | In/type | Out | Meaning |
 |---|---|---|---|---|
@@ -70,7 +71,7 @@ the full Browse scope, not paging, and deduplicates track IDs. Edit accepts
 and `discNumber` (u). Omitted fields are preserved. Library rows expose
 `canEdit`, `canFix`, `canRemove`, `canTrash`, and `needsFix` (b).
 
-## org.iput.IPut1.Device1
+## io.github.alexindigo.IPut.Device
 
 | Member | Name | In/type | Out | Meaning |
 |---|---|---|---|---|
@@ -174,7 +175,7 @@ its last initial import recorded a verified backup. Finish setup with
 other value types are rejected. It only changes how clients offer Sync and
 Eject; `SyncAndEject` is available whether or not it is set.
 
-## org.iput.IPut1.Job1
+## io.github.alexindigo.IPut.Job
 
 | Member | Name | In/type | Out | Meaning |
 |---|---|---|---|---|
@@ -207,7 +208,7 @@ refer to candidates in the current folder and can reset at the next folder.
 
 ## org.freedesktop.DBus.ObjectManager
 
-At the root. Manages Device1 and Job1 objects (not the root itself); retained
+At the root. Manages Device and Job objects (not the root itself); retained
 terminal jobs remain in this inventory until retired. ObjectManager is the
 standard interface and its source XML is not installed; the three iPut XML
 interfaces are installed for consumers.
@@ -223,7 +224,7 @@ interfaces are installed for consumers.
 Views: `playlists`, `artists`, `albums`, `songs`, `music-videos`; library also
 supports `folders`. Query keys: `parent` (`s`, a playlist, artist, album or
 library folder ID), `offset` (`u`), `limit` (`u`), and, in the library only,
-`device` (`o` Device1 path or `s` GUID). Unknown query keys and malformed
+`device` (`o` Device path or `s` GUID). Unknown query keys and malformed
 targets are invalid. A syntactically valid but unknown device returns
 `NotFound`. Only BrowseLibrary and BrowseStaging accept `members`; it requires
 a selector and returns media rows without a media-kind filter unless
@@ -309,7 +310,7 @@ Staging rows include `needsInfo`, `canCleanUp`, `canEdit`, `canUndo` (b) and
 Untitled media use the original filename stem for `title` without clearing the diagnosis.
 Each returned staging row also carries `needsInfoCount` (u), the number of
 distinct flagged media represented on the returned page, after view filtering and paging.
-Empty pages have no flagged media. Device1's `NeedsInfoCount` remains device-wide.
+Empty pages have no flagged media. Device's `NeedsInfoCount` remains device-wide.
 Only staged media can be edited. `cleanUpLabel` is `Fix Metadata` when the
 action is available, including for groups with staged members. The
 `categoryCleanUpLabel` values are `Fix Songs Metadata`,
@@ -378,7 +379,7 @@ Stage and Save skips are reported by the job, not in the device's `Problems`.
 `Message` includes the name, reason and available path for each skipped item;
 `SkippedCount` reports their count.
 
-Named errors use prefix `org.iput.IPut1.Error.` plus `Conflict`, `NotFound`, `NotReady`,
+Named errors use prefix `io.github.alexindigo.IPut.Service.Error.` plus `Conflict`, `NotFound`, `NotReady`,
 `NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,
 `DeviceIdentityMissing`, `VerifyFailed`, or `Failed`. Job cancellation uses
 the unqualified result code `Cancelled`. Standard D-Bus transport/object

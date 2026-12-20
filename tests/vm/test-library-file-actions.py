@@ -8,13 +8,13 @@ import subprocess
 import sys
 from runpy import run_path
 
+from daemon_launch import DEVICE_INTERFACE as DEVICE_IFACE
 from daemon_launch import DBusError, ROOT, SERVICE, checked_output, launch_daemon
 
 fixture = run_path(str(Path(__file__).with_name("test-durable-problems.py")))
 finish_job, unpack, wait_for = (fixture[name] for name in ("finish_job", "unpack", "wait_for"))
 GUID = "000A27000000F00D"
 DEVICE = f"{ROOT}/devices/{GUID}"
-DEVICE_IFACE = SERVICE + ".Device1"
 
 
 def call(daemon, method, *args):

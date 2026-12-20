@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device-object.h"
 #include "device/battery.h"
+#include "iput-dbus-contract.h"
 #include "presentation.h"
 #include "service.h"
 #include "../media/ffmpeg_fixture.h"
@@ -31,6 +32,7 @@ private slots:
     void linkedSettingPublishesProperty();
     void udisksUnavailableBlocksMountedWork();
     void browsesCachedRowsDuringBackgroundWork();
+    void tracksGuiOnTheAppId();
     void detachClearsBattery();
     void sessionProbeHold_data();
     void sessionProbeHold();
@@ -386,6 +388,33 @@ void DeviceQueueTest::detachClearsBattery() {
     QVERIFY(!device.m_batteryTimer.isActive());
 }
 
+void DeviceQueueTest::tracksGuiOnTheAppId() {
+    const auto appName = QString::fromLatin1(dbus::App);
+    const auto daemonName = QString::fromLatin1(dbus::Service);
+    QVERIFY(daemonName != appName);
+
+    auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    const auto guiConnection = u"gui-presence-test"_s;
+    auto gui = QDBusConnection::connectToBus(QDBusConnection::SessionBus, guiConnection);
+    const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(guiConnection); });
+    QVERIFY(gui.isConnected());
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    Service service(paths, bus);
+    QCOMPARE(service.m_appWatcher.watchedServices(), QStringList{appName});
+    QVERIFY(gui.registerService(appName));
+    const auto releaseGui = qScopeGuard([&] { gui.unregisterService(appName); });
+    QVERIFY(service.start());
+    const auto releaseDaemon = qScopeGuard([&] { bus.unregisterService(daemonName); });
+    QVERIFY(service.m_appOpen);
+    QVERIFY(gui.unregisterService(appName));
+    QTRY_VERIFY(!service.m_appOpen);
+    QVERIFY(gui.registerService(appName));
+    QTRY_VERIFY(service.m_appOpen);
+}
+
 void DeviceQueueTest::sessionProbeHold_data() {
     QTest::addColumn<QString>("first");
     QTest::newRow("forget first") << u"forget"_s;
@@ -498,11 +527,11 @@ void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
         qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
     device.m_busy = true;
     auto first = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
-                                                u"org.iput.IPut1.Device1"_s, u"BrowseStaging"_s);
+                                                dbus::DeviceInterface, u"BrowseStaging"_s);
     first.setArguments({u"playlists"_s, QVariantMap{}});
     QDBusPendingCallWatcher beforePublication(client.asyncCall(first));
     QTRY_VERIFY(beforePublication.isFinished());
-    QCOMPARE(beforePublication.error().name(), u"org.iput.IPut1.Error.NotReady"_s);
+    QCOMPARE(beforePublication.error().name(), QString(dbus::NotReady));
     QCOMPARE(beforePublication.error().message(), u"The iPod folder is still loading"_s);
     device.m_stagingVersion = 1;
     for (const auto refreshing : {false, true}) {
@@ -512,7 +541,7 @@ void DeviceQueueTest::browsesCachedRowsDuringBackgroundWork() {
         device.m_refreshing = refreshing;
         for (const auto &method : {u"ListStaging"_s, u"BrowseStaging"_s}) {
             auto call = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
-                                                       u"org.iput.IPut1.Device1"_s, method);
+                                                       dbus::DeviceInterface, method);
             call.setArguments({u"playlists"_s, QVariantMap{}});
             QDBusPendingCallWatcher reply(client.asyncCall(call));
             QTRY_VERIFY(reply.isFinished());
@@ -662,9 +691,9 @@ void DeviceQueueTest::ejectRejectedDuringSync() {
     const auto disconnect =
         qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
     QDBusPendingCallWatcher eject(client.asyncCall(QDBusMessage::createMethodCall(
-        bus.baseService(), device.path().path(), u"org.iput.IPut1.Device1"_s, u"Eject"_s)));
+        bus.baseService(), device.path().path(), dbus::DeviceInterface, u"Eject"_s)));
     QTRY_VERIFY(eject.isFinished());
-    QCOMPARE(eject.error().name(), u"org.iput.IPut1.Error.Busy"_s);
+    QCOMPARE(eject.error().name(), dbus::ErrorPrefix + u"Busy"_s);
     QCOMPARE(eject.error().message(), u"Eject is unavailable while a sync is running"_s);
     QVERIFY(!device.property("CanEject").toBool());
     QCOMPARE(jobs.size(), 1);
@@ -742,7 +771,7 @@ void DeviceQueueTest::syncAndEjectSharesSyncAdmission() {
         qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
     const auto call = [&](const QString &method) {
         const auto message = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
-                                                            u"org.iput.IPut1.Device1"_s, method);
+                                                            dbus::DeviceInterface, method);
         QDBusPendingCallWatcher reply(client.asyncCall(message));
         // The device answers on this thread, so keep its event loop running.
         QTest::qWaitFor([&] { return reply.isFinished(); }, 5000);
@@ -752,7 +781,7 @@ void DeviceQueueTest::syncAndEjectSharesSyncAdmission() {
         const auto sync = call(u"Sync"_s);
         const auto linked = call(u"SyncAndEject"_s);
         QCOMPARE(sync.type(), QDBusMessage::ErrorMessage);
-        QCOMPARE(sync.errorName(), u"org.iput.IPut1.Error."_s + code);
+        QCOMPARE(sync.errorName(), dbus::ErrorPrefix + code);
         QCOMPARE(linked.type(), QDBusMessage::ErrorMessage);
         QCOMPARE(linked.errorName(), sync.errorName());
         QCOMPARE(linked.errorMessage(), sync.errorMessage());
@@ -885,12 +914,12 @@ void DeviceQueueTest::syncAndEjectCompletion() {
         qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
     const auto stop = [&] {
         QDBusPendingCallWatcher reply(client.asyncCall(QDBusMessage::createMethodCall(
-            bus.baseService(), device.path().path(), u"org.iput.IPut1.Device1"_s, u"StopSync"_s)));
+            bus.baseService(), device.path().path(), dbus::DeviceInterface, u"StopSync"_s)));
         QTest::qWaitFor([&] { return reply.isFinished(); }, 5000);
         return reply.reply();
     };
     const auto idleStop = stop();
-    QCOMPARE(idleStop.errorName(), u"org.iput.IPut1.Error.Busy"_s);
+    QCOMPARE(idleStop.errorName(), dbus::ErrorPrefix + u"Busy"_s);
     QCOMPARE(idleStop.errorMessage(), u"No sync can be stopped now"_s);
     const auto path = device.SyncAndEject();
     QVERIFY(path != noObject());
@@ -911,7 +940,7 @@ void DeviceQueueTest::syncAndEjectCompletion() {
     }
     QTRY_VERIFY(!device.property("CanStopSync").toBool());
     QCOMPARE(device.property("State").toString(), u"syncing"_s);
-    QCOMPARE(stop().errorName(), u"org.iput.IPut1.Error.Busy"_s);
+    QCOMPARE(stop().errorName(), dbus::ErrorPrefix + u"Busy"_s);
     QVERIFY(!combined->cancel->load());
     finishPublication.release();
     QTRY_COMPARE(ejectAttempts.load(), 1);
@@ -920,7 +949,7 @@ void DeviceQueueTest::syncAndEjectCompletion() {
     QCOMPARE(device.property("ActiveJob").value<QDBusObjectPath>(), path);
     QVERIFY(!device.property("CanEject").toBool());
     QVERIFY(!device.property("CanStopSync").toBool());
-    QCOMPARE(stop().errorName(), u"org.iput.IPut1.Error.Busy"_s);
+    QCOMPARE(stop().errorName(), dbus::ErrorPrefix + u"Busy"_s);
     QCOMPARE(device.Eject(), noObject());
     finishEject.release(2);
     const auto ejectState = ejectFails ? u"failed"_s : u"done"_s;

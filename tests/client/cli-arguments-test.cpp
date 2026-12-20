@@ -2,6 +2,7 @@
 #include "cli-arguments.h"
 #include "choices.h"
 #include "item-handles.h"
+#include "iput-dbus-contract.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -445,7 +446,7 @@ void CliArgumentsTest::renderBackups() {
 }
 
 void CliArgumentsTest::waitsForBrowsePublication() {
-    const IntentReply loading{{}, "org.iput.IPut1.Error.NotReady", "The library is still loading"};
+    const IntentReply loading{{}, iput::dbus::NotReady, "The library is still loading"};
     for (const bool publication : {true, false}) {
         QStringList events;
         const auto reply = retryBrowse(

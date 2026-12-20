@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.h"
 #include "choices.h"
+#include "iput-dbus-contract.h"
 #include "service-connection.h"
 
 #include <algorithm>
@@ -32,7 +33,7 @@ bool allRowsOffline(const QList<Item> &rows) {
 }
 
 bool browseNotReady(const QString &error) {
-    return error == u"org.iput.IPut1.Error.NotReady"_s;
+    return error == QLatin1StringView(iput::dbus::NotReady);
 }
 
 namespace {

@@ -247,7 +247,7 @@ void ServiceConnection::adopt(const QString &owner, const QString &error) {
     m_jobIntents.clear();
     const auto abandoned = m_intents.keys();
     for (const auto id : abandoned)
-        finish(id, {}, "org.iput.Client.Error.OwnerChanged", "The iPut service owner changed.");
+        finish(id, {}, iput::dbus::OwnerChanged, "The iPut service owner changed.");
     if (!m_owner.isEmpty())
         readProperties(Root);
     emit changed();
@@ -302,8 +302,7 @@ void ServiceConnection::readProperties(const QString &path) {
                 removeJob(path, pending.changed);
                 return;
             }
-            const auto name =
-                reply.isError() ? error : QString("org.iput.Client.Error.InvalidReply");
+            const auto name = reply.isError() ? error : QString(iput::dbus::InvalidReply);
             m_readErrors.insert(path, name);
             const auto saved = jobResult(path);
             if (!saved.state.isEmpty()) {
@@ -324,7 +323,7 @@ void ServiceConnection::readProperties(const QString &path) {
                 m_snapshot.root = props;
                 if (props.value("ApiVersion").toUInt() != 1 &&
                     !pending.invalidated.contains("ApiVersion"))
-                    m_readErrors.insert(path, "org.iput.Client.Error.UnsupportedApiVersion");
+                    m_readErrors.insert(path, iput::dbus::UnsupportedApiVersion);
                 reconcileInventory();
             } else if (device) {
                 m_snapshot.devices.insert(path, props);
@@ -620,8 +619,7 @@ quint64 ServiceConnection::invoke(const QString &path, Call call) {
         (std::is_same_v<Proxy, IPutJOBProxy> && m_snapshot.jobs.contains(path));
     if (m_owner.isEmpty() || m_snapshot.root.value("ApiVersion").toUInt() != 1 || !validPath) {
         QTimer::singleShot(0, this, [this, id] {
-            finish(id, {}, "org.iput.Client.Error.Unavailable",
-                   "The iPut object is not available.");
+            finish(id, {}, iput::dbus::Unavailable, "The iPut object is not available.");
         });
         return id;
     }
@@ -642,7 +640,7 @@ quint64 ServiceConnection::invoke(const QString &path, Call call) {
         if constexpr (std::is_same_v<Reply, QDBusPendingReply<QDBusObjectPath>>) {
             const auto path = reply.value().path();
             if (!isJobPath(path)) {
-                finish(id, {}, "org.iput.Client.Error.InvalidReply", "No job was returned.");
+                finish(id, {}, iput::dbus::InvalidReply, "No job was returned.");
                 return;
             }
             watchJob(path);

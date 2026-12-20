@@ -13,6 +13,8 @@ import tempfile
 import uuid
 from runpy import run_path
 
+from daemon_launch import DEVICE_INTERFACE as DEVICE_IFACE
+from daemon_launch import JOB_INTERFACE as JOB_IFACE
 from daemon_launch import ROOT, SERVICE, launch_daemon
 
 fixture = run_path(str(Path(__file__).with_name("test-durable-problems.py")))
@@ -21,8 +23,6 @@ properties, unpack, wait_for, job_paths = (fixture[name] for name in
 
 GUID = "000A27000000F00D"
 DEVICE = f"{ROOT}/devices/{GUID}"
-DEVICE_IFACE = SERVICE + ".Device1"
-JOB_IFACE = SERVICE + ".Job1"
 
 
 def write_json(path, value):

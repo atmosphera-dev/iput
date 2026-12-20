@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_executable(iput-client-types-test client-types-test.cpp)
 set_target_properties(iput-client-types-test PROPERTIES AUTOMOC ON)
-target_link_libraries(iput-client-types-test PRIVATE iput-client Qt6::Test)
+target_link_libraries(iput-client-types-test PRIVATE iput-client iput-dbus-contract Qt6::Test)
 iput_add_isolated_test(NAME iput-client-types COMMAND $<TARGET_FILE:iput-client-types-test>)
 
 add_executable(iput-browser-policy-test browser-policy-test.cpp)
 set_target_properties(iput-browser-policy-test PROPERTIES AUTOMOC ON)
-target_link_libraries(iput-browser-policy-test PRIVATE iput-client Qt6::Test)
+target_link_libraries(iput-browser-policy-test PRIVATE iput-client iput-dbus-contract Qt6::Test)
 iput_add_isolated_test(NAME iput-browser-policy COMMAND $<TARGET_FILE:iput-browser-policy-test>)
 
 add_executable(iput-setup-settings-test setup-settings-test.cpp)

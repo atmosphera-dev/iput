@@ -1,6 +1,8 @@
 # iPut
 iPut is an iPod sync tool for music and music videos, starting with the iPod Classic 7th generation.
 Build inside the project VM; see [DEVELOPMENT.md](DEVELOPMENT.md).
+The daemon provides the [D-Bus API](dbus/dbus-api-current.md) on the session
+bus as `io.github.alexindigo.IPut.Service`.
 
 To build only the daemon and command line, configure with `-DIPUT_BUILD_APP=OFF`.
 The planned Arch AUR packages for this configuration are `iput-cli` (source

@@ -8,10 +8,20 @@ inline constexpr char RootInterface[] = "@IPUT_SERVICE_NAME@";
 inline constexpr char DeviceInterface[] = "@IPUT_DEVICE_INTERFACE@";
 inline constexpr char JobInterface[] = "@IPUT_JOB_INTERFACE@";
 inline constexpr char ErrorPrefix[] = "@IPUT_SERVICE_NAME@.Error.";
+inline constexpr char NotReady[] = "@IPUT_SERVICE_NAME@.Error.NotReady";
 inline constexpr char Root[] = "@IPUT_ROOT_PATH@";
 inline constexpr char Devices[] = "@IPUT_DEVICES_PATH@";
 inline constexpr char Jobs[] = "@IPUT_JOBS_PATH@";
 inline constexpr char App[] = "@IPUT_APP_ID@";
 inline constexpr char AppPath[] = "@IPUT_APP_PATH@";
+
+// Local client errors, not sent over D-Bus.
+inline constexpr char OwnerChanged[] = "@IPUT_APP_ID@.Client.Error.OwnerChanged";
+inline constexpr char InvalidReply[] = "@IPUT_APP_ID@.Client.Error.InvalidReply";
+inline constexpr char UnsupportedApiVersion[] = "@IPUT_APP_ID@.Client.Error.UnsupportedApiVersion";
+inline constexpr char Unavailable[] = "@IPUT_APP_ID@.Client.Error.Unavailable";
+
+// Private fake-daemon interface, not part of the installed API.
+inline constexpr char JobRemovalProbe[] = "@IPUT_JOB_REMOVAL_PROBE@";
 
 } // namespace iput::dbus

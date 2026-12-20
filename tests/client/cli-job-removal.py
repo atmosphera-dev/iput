@@ -27,7 +27,7 @@ def check_removal(cli, fake, order):
                     line = client.stdout.readline().decode().rstrip("\n")
                     assert line == f"{job} Waiting for removal", line
                     print(line, flush=True)
-                    assert daemon.call(job, "org.iput.Test.JobRemoval", "Remove") == [True]
+                    assert daemon.call(job, os.environ["IPUT_TEST_DBUS_JOB_REMOVAL"], "Remove") == [True]
                 out, err = client.communicate(timeout=5)
             finally:
                 if client.poll() is None:

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client-types.h"
+#include "iput-dbus-contract.h"
 
 #include <QDBusArgument>
 #include <QDBusObjectPath>
@@ -306,7 +307,7 @@ bool isMissingJobReply(const QString &errorName, bool emptyProperties) {
 }
 
 JobResult unknownJobResult() {
-    // Client-only outcome, not a Job1 wire state.
+    // Client-only outcome, not a Job wire state.
     return {QStringLiteral("finished-unknown"), {}, {}};
 }
 
@@ -318,12 +319,12 @@ OperationOutcome jobOutcome(const QString &path, const JobResult &result) {
 OperationOutcome intentOutcome(const QString &error, const QString &message, bool sent) {
     if (error.isEmpty())
         return {{}, QStringLiteral("done"), {}, {}};
-    const bool unknown = sent && (error == "org.iput.Client.Error.OwnerChanged" ||
-                                  error == "org.iput.Client.Error.InvalidReply" ||
-                                  error == "org.freedesktop.DBus.Error.Disconnected" ||
-                                  error == "org.freedesktop.DBus.Error.NameHasNoOwner" ||
-                                  error == "org.freedesktop.DBus.Error.ServiceUnknown" ||
-                                  error == "org.freedesktop.DBus.Error.NoReply");
+    const bool unknown =
+        sent && (error == iput::dbus::OwnerChanged || error == iput::dbus::InvalidReply ||
+                 error == "org.freedesktop.DBus.Error.Disconnected" ||
+                 error == "org.freedesktop.DBus.Error.NameHasNoOwner" ||
+                 error == "org.freedesktop.DBus.Error.ServiceUnknown" ||
+                 error == "org.freedesktop.DBus.Error.NoReply");
     return {{}, unknown ? unknownJobResult().state : QStringLiteral("failed"), error, message};
 }
 

@@ -3,6 +3,7 @@
 #include "fake_device_adaptor.h"
 #include "fake_root_adaptor.h"
 #include "device/battery.h"
+#include "iput-dbus-contract.h"
 #include "media/probe_cache.h"
 #include "media/tag_writer.h"
 #include "presentation.h"
@@ -56,7 +57,7 @@ public:
             // In the before/finished modes this is a successful but stale reply.
             return bus.send(request.createReply(QVariant::fromValue(running)));
         }
-        if (m_order == u"after" && request.interface() == u"org.iput.Test.JobRemoval" &&
+        if (m_order == u"after" && request.interface() == iput::dbus::JobRemovalProbe &&
             request.member() == u"Remove") {
             m_remove();
             return bus.send(request.createReply(QVariant::fromValue(true)));

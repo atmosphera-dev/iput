@@ -56,11 +56,11 @@ if [[ ${IPUT_CHECK_LIVE_ICON:-} == 1 ]]; then
         sleep 0.05
     done
     cmp "$icon_dir/plastic-light/64.png" "$plastic"
-    revision=$(dbus-send --session --print-reply --dest="$test_daemon_owner" /org/iput/IPut1 \
-        org.freedesktop.DBus.Properties.Get string:org.iput.IPut1 string:SettingsRevision |
+    revision=$(dbus-send --session --print-reply --dest="$test_daemon_owner" "$IPUT_TEST_DBUS_ROOT" \
+        org.freedesktop.DBus.Properties.Get "string:$IPUT_TEST_DBUS_SERVICE" string:SettingsRevision |
         awk -F '"' '/string / && !seen++ {print $2}')
-    dbus-send --session --print-reply --dest="$test_daemon_owner" /org/iput/IPut1 \
-        org.iput.IPut1.UpdateSettings "string:$revision" 'string:{"appIconStyle":"neon"}' >/dev/null
+    dbus-send --session --print-reply --dest="$test_daemon_owner" "$IPUT_TEST_DBUS_ROOT" \
+        "$IPUT_TEST_DBUS_SERVICE.UpdateSettings" "string:$revision" 'string:{"appIconStyle":"neon"}' >/dev/null
     for ((attempt = 0; attempt < 100; ++attempt)); do
         grep -Fxq "Icon=$app_id-neon-light" "$launcher" && break
         kill -0 "$running_app"
