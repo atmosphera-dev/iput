@@ -2,6 +2,7 @@
 #pragma once
 
 #include "job-object.h"
+#include <QPointer>
 #include <QQueue>
 
 namespace iput::daemon {
@@ -20,6 +21,7 @@ struct DeviceCallbacks {
     std::function<void(const QString &, quint64)> forgotten;
     IndexSavedFile indexSavedFile;
     std::function<QStringList()> libraryStagingRoots;
+    std::function<JobObject *()> stagingLibraryJob;
     std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
         checkDeviceSession;
     std::function<bool(const Disk &, const Attachment &)> attachmentIsPresent = attachmentPresent;
@@ -85,6 +87,9 @@ private:
                         const std::optional<EditFields> &edit = {}, bool combined = false);
     void startJob(QueuedJob job);
     void startQueuedJob();
+    void queueEject(QueuedJob eject);
+    bool startPendingEject();
+    bool ejectInProgress() const;
     void localCall(Operation operation, const QStringList &ids = {}, const QString &argument = {});
     void submit(DeviceRequest request, JobObject *job, Done done);
     void jobFinished(Operation operation, WorkResult result, JobObject *job, bool current,
@@ -137,6 +142,10 @@ private:
     QString m_copying;
     QSet<QString> m_added;
     QQueue<QueuedJob> m_queue;
+    std::optional<QueuedJob> m_pendingEject;
+    Attachment m_ejectAttachment;
+    QPointer<JobObject> m_ejectWaitsForLibrary;
+    std::shared_ptr<std::atomic_bool> m_workCancel, m_stagingCancel, m_probeCancel;
     JobObject *m_job = nullptr;
     bool m_busy = false, m_waitForSeat = false, m_waitForGui = false;
     DeviceReadiness m_readiness;
@@ -146,7 +155,7 @@ private:
     bool m_checkingSession = false, m_seatReady = false, m_ejected = false;
     Progress m_progress;
     Attachment m_jobAttachment;
-    bool m_syncRunning = false;
+    bool m_syncRunning = false, m_ejectRunning = false;
     Rows m_copyRows;
     QString m_removedTitle;
     QString m_undoToken;

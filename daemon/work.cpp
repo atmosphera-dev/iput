@@ -942,10 +942,12 @@ Result cancelled() {
     return {u"Cancelled"_s, u"Cancelled"_s};
 }
 
-QByteArray stagingStamp(const QString &root) {
+QByteArray stagingStamp(const QString &root, const std::atomic_bool *cancel) {
     QMap<QString, QPair<qint64, qint64>> entries;
     const QDir dir(root);
     for (const auto &type : {u"Music"_s, u"Music Videos"_s, u"Playlists"_s}) {
+        if (cancel && cancel->load())
+            return {};
         const QFileInfo parent(dir.filePath(type));
         if (!parent.isDir() || parent.isSymLink())
             continue;
@@ -954,6 +956,8 @@ QByteArray stagingStamp(const QString &root) {
                            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
                            QDirIterator::Subdirectories);
         while (files.hasNext()) {
+            if (cancel && cancel->load())
+                return {};
             files.next();
             const auto info = files.fileInfo();
             entries.insert(
@@ -3140,7 +3144,8 @@ Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_
         return cancelled();
     if (const auto result = checkMount(request, true); !result.ok())
         return result;
-    if (cancel.load())
+    // Once a restore starts replacing device files, let it publish and flush its journal.
+    if (cancel.load() || (request.beginRestorePublication && !request.beginRestorePublication()))
         return cancelled();
     auto state = m_state.value;
     if (stateRecovered(state))
@@ -3387,6 +3392,10 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
             out.ejectOutcome = ejected.outcome;
         }
         out.sameMountAfterEject = !out.result.ok() && checkMount(request).ok();
+        return out;
+    }
+    if (cancel.load()) {
+        out.result = cancelled();
         return out;
     }
     if (const auto result = m_state.load(); !result.ok()) {

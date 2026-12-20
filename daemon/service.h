@@ -67,7 +67,8 @@ private:
     QDBusObjectPath libraryFileJob(const QString &kind, const QStringList &items,
                                    LibraryFileAction action, const QString &expectedPath = {});
     QDBusObjectPath libraryMetadataJob(const QString &kind, LibraryMetadataRequest request);
-    QDBusObjectPath startLibraryJob(const QString &kind, Work work);
+    QDBusObjectPath startLibraryJob(const QString &kind, Work work,
+                                    bool changesStagingLinks = false);
     QList<QDBusObjectPath> activeJobPaths() const;
     void publishSummary();
     void activity();
@@ -104,6 +105,7 @@ private:
     int m_pendingCalls = 0;
     quint64 m_jobId = 0, m_activityEpoch = 0, m_confirmEpoch = 0;
     bool m_libraryBusy = false, m_libraryDirty = false;
+    JobObject *m_stagingLibraryJob = nullptr;
     bool m_checkingLibraryAvailability = false;
     bool m_appOpen = false;
     bool m_graceElapsed = false, m_confirming = false, m_confirmed = false;

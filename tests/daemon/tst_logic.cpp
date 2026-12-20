@@ -796,9 +796,9 @@ void LogicTest::deviceActionFlags_data() {
     QTest::newRow("no-backup") << int(S::Ready) << true << true << false << false << false << false
                                << true;
     QTest::newRow("first-backup") << int(S::FirstConnect) << true << true << false << true << false
-                                  << false << false;
+                                  << false << true;
     QTest::newRow("busy") << int(S::Ready) << true << true << true << true << false << false
-                          << false;
+                          << true;
     QTest::newRow("syncing") << int(S::Syncing) << true << true << true << true << true << false
                              << false;
     QTest::newRow("sync-publishing")
@@ -822,7 +822,7 @@ void LogicTest::deviceActionFlags() {
     QFETCH(bool, eject);
     const auto actions =
         deviceActions(DeviceState(state), attached, {mounted, verified, mounted, mounted, false},
-                      busy, cancellableSync);
+                      busy, cancellableSync, {}, DeviceState(state) == DeviceState::Syncing);
     QCOMPARE(actions.canSync, sync);
     QCOMPARE(actions.canEject, eject);
     QCOMPARE(actions.canStopSync,

@@ -316,7 +316,8 @@ void FakeDevice::updateDisplay() {
                                        {onDisk, property("HasInitialBackup").toBool(), onDisk,
                                         onDisk, property("NeedsSetup").toBool()},
                                        m_active != nullptr, m_active && m_active->canStopSync(),
-                                       {.imports = property("Problems").value<Rows>()});
+                                       {.imports = property("Problems").value<Rows>()},
+                                       m_state == DeviceState::Syncing);
     const auto runningKind = m_active && m_active->property("State").toString() == u"running"_s
                                  ? m_active->property("Kind").toString()
                                  : QString();

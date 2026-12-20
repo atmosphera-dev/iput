@@ -7,8 +7,11 @@
 #include "../media/ffmpeg_fixture.h"
 
 #include <QDBusPendingCallWatcher>
+#include <QDBusReply>
+#include <QDBusVariant>
 #include <QDBusMetaType>
 #include <QDBusVirtualObject>
+#include <QDirIterator>
 #include <QFile>
 #include <QPointer>
 #include <QScopeGuard>
@@ -30,6 +33,8 @@ private slots:
     void activityFencesIdleExit_data();
     void activityFencesIdleExit();
     void ejectRejectedDuringSync();
+    void ejectCancelsPrepare_data();
+    void ejectCancelsPrepare();
     void syncAndEjectSharesSyncAdmission();
     void syncAndEjectEjectsOnlyAfterSuccessfulSync();
     void syncAndEjectCompletion_data();
@@ -871,6 +876,141 @@ void DeviceQueueTest::makeReady(DeviceObject &device, JobObject &prepareJob) {
     prepare.databaseReadable = true;
     prepare.explicitPrepare = true;
     device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+}
+
+void DeviceQueueTest::ejectCancelsPrepare_data() {
+    QTest::addColumn<bool>("importing");
+    QTest::newRow("staging-scan") << false;
+    QTest::newRow("device-import") << true;
+}
+
+void DeviceQueueTest::ejectCancelsPrepare() {
+    QFETCH(bool, importing);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    const auto root = dir.filePath(u"stage"_s);
+    const auto source = dir.filePath(u"song.mp3"_s);
+    QFile input(source);
+    QVERIFY(input.open(QIODevice::WriteOnly));
+    QCOMPARE(input.write("source audio"), 12);
+    input.close();
+
+    QSemaphore entered, stopWork, finishWork, finishEject;
+    std::atomic_bool workerStopped = false, ejectEntered = false, importClean = false;
+    const auto gate = [&] {
+        entered.release();
+        stopWork.acquire();
+    };
+    const core::StagingFolder staging(root, {{[&](const QString &) {
+                                                  gate();
+                                                  return core::ProbeResult{};
+                                              },
+                                              {}},
+                                             {}});
+    QVERIFY(staging.initialize({guid, {}, {}}));
+    const auto originalRecord = staging.readLastSync();
+    QVERIFY(originalRecord && originalRecord->isEmpty());
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    callbacks.runWork = [&](const DeviceRequest &request, const std::atomic_bool &cancel,
+                            const Report &) {
+        WorkResult out;
+        if (request.operation == Operation::Eject) {
+            ejectEntered = workerStopped.load();
+            finishEject.acquire();
+            out.ejectOutcome = EjectOutcome::PoweredOff;
+        } else {
+            if (importing) {
+                QString failure;
+                const auto file = staging.importDeviceTrack(source, {}, false, nullptr, nullptr,
+                                                            {&cancel}, &failure);
+                const auto record = staging.readLastSync();
+                importClean = !file &&
+                              failure == core::mediaFailureKey(core::MediaFailure::Cancelled) &&
+                              record && record->isEmpty() &&
+                              !QDirIterator(root + u"/Music"_s, QDir::Files | QDir::Hidden,
+                                            QDirIterator::Subdirectories)
+                                   .hasNext();
+            } else {
+                gate();
+            }
+            finishWork.acquire();
+            if (cancel.load())
+                out.result = cancelled();
+            workerStopped = true;
+        }
+        return out;
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] {
+        stopWork.release();
+        finishWork.release();
+        finishEject.release();
+    });
+    JobObject ready(bus, 100, u"backup"_s, device.path(), [] {}, nullptr);
+    makeReady(device, ready);
+    device.m_disk.filesystem = u"/fake/partition"_s;
+    device.m_disk.mounts.insert(device.m_disk.filesystem, {dir.path()});
+    QVERIFY(device.exportObject());
+    const auto prepare = device.Prepare();
+    QVERIFY(prepare != noObject());
+    QVERIFY(entered.tryAcquire(1, 5000));
+    const auto clientName = u"eject-cancels-work"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, clientName);
+    const auto disconnect =
+        qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
+    const auto call = [&](const QString &interface, const QString &method,
+                          const QVariantList &args = {}) {
+        auto msg = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
+                                                  interface, method);
+        msg.setArguments(args);
+        QDBusPendingCallWatcher pending(client.asyncCall(msg));
+        if (!QTest::qWaitFor([&] { return pending.isFinished(); }, 5000))
+            return QDBusMessage::createError(u"org.freedesktop.DBus.Error.Timeout"_s,
+                                             u"No reply from test device"_s);
+        return pending.reply();
+    };
+    const QDBusReply<QDBusVariant> canEject = call(u"org.freedesktop.DBus.Properties"_s, u"Get"_s,
+                                                   {dbus::DeviceInterface, u"CanEject"_s});
+    QVERIFY(canEject.isValid());
+    QVERIFY(canEject.value().variant().toBool());
+    const QDBusReply<QDBusObjectPath> eject = call(dbus::DeviceInterface, u"Eject"_s);
+    QVERIFY2(eject.isValid(), qPrintable(eject.error().message()));
+    QCOMPARE(log.jobs.size(), 2);
+    auto *work = log.jobs[0];
+    auto *unplug = log.jobs[1];
+    QCOMPARE(unplug->path(), eject.value());
+    QVERIFY(!device.property("CanEject").toBool());
+    QCOMPARE(call(dbus::DeviceInterface, u"Eject"_s).errorName(), dbus::ErrorPrefix + u"Busy"_s);
+    QVERIFY(work->cancel->load());
+    QCOMPARE(work->property("State").toString(), u"running"_s);
+    QCOMPARE(unplug->property("State").toString(), u"queued"_s);
+
+    bool cancelledBeforeEject = false;
+    connect(work, &JobObject::Finished, this,
+            [&](const QString &state, const QString &, const QString &) {
+                cancelledBeforeEject = state == u"cancelled"_s && workerStopped.load() &&
+                                       !ejectEntered.load() &&
+                                       unplug->property("State") == u"queued"_s;
+            });
+    stopWork.release();
+    finishWork.release();
+    QTRY_VERIFY(ejectEntered.load());
+    QCOMPARE(work->property("State").toString(), u"cancelled"_s);
+    QVERIFY(cancelledBeforeEject);
+    if (importing) {
+        QVERIFY(importClean.load());
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QCOMPARE(input.readAll(), QByteArray("source audio"));
+    }
+    finishEject.release();
+    QTRY_COMPARE(unplug->property("State").toString(), u"done"_s);
+    QCOMPARE(log.finished, (QStringList{u"backup"_s, u"eject"_s}));
+    QCOMPARE(device.property("State").toString(), u"safe-to-unplug"_s);
 }
 
 void DeviceQueueTest::syncAndEjectSharesSyncAdmission() {

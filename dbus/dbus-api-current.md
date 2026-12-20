@@ -157,7 +157,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
 | Method | `SyncAndEject` | `-` | `o` | one `sync` job covering sync and eject; admitted like `Sync`; eject runs only if sync succeeds and the job reports any eject failure |
 | Method | `StopSync` | `-` | `-` | requests cancellation of the running sync before publication; `Busy` with `No sync can be stopped now` otherwise |
-| Method | `Eject` | `-` | `o` | returns an eject job; rejected with `Busy` while Sync or SyncAndEject is running |
+| Method | `Eject` | `-` | `o` | returns an eject job; cancels other device work and waits for it to settle before ejecting; `Busy` during a sync or another eject |
 | Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
 | Method | `Prepare` | `-` | `o` | Retry preparation without starting Sync; resume on a mounted, identity-verified iPod, or run full preparation on an attached iPod in `problem` without verified mounted identity |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |

@@ -106,7 +106,7 @@ struct WorkResult {
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
 
-QByteArray stagingStamp(const QString &root);
+QByteArray stagingStamp(const QString &root, const std::atomic_bool *cancel = nullptr);
 bool recoveredDeviceChecksOut(const QString &mount);
 bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
 
@@ -150,6 +150,7 @@ struct DeviceRequest {
     std::optional<EditFields> edit;
     std::optional<QStringList> libraryStagingRoots;
     std::function<bool()> beginSyncPublication;
+    std::function<bool()> beginRestorePublication;
 };
 
 using IndexSavedFile = std::function<std::optional<core::LibraryItem>(

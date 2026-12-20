@@ -178,6 +178,7 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.finishJob = [this](auto *job, const auto &result) { finishJob(job, result); };
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };
     callbacks.libraryStagingRoots = [this] { return stagingLocations().keys(); };
+    callbacks.stagingLibraryJob = [this] { return m_stagingLibraryJob; };
     callbacks.indexSavedFile = [writer = m_library.get(), db = m_paths.library(),
                                 readers = m_libraryReaders](
                                    const QString &folder, const QString &path,
@@ -890,14 +891,17 @@ QVariantMap Service::GetLibraryFixCounts(const QVariantMap &context) {
 
 QDBusObjectPath Service::libraryMetadataJob(const QString &kind, LibraryMetadataRequest request) {
     activity();
-    return startLibraryJob(kind, [paths = m_paths, settings = m_settings.value,
-                                  readers = m_libraryReaders, staging = stagingLocations().keys(),
-                                  request](const auto &cancel, const auto &report) {
-        return runLibraryMetadataAction(paths, settings, readers, staging, request, cancel, report);
-    });
+    return startLibraryJob(
+        kind,
+        [paths = m_paths, settings = m_settings.value, readers = m_libraryReaders,
+         staging = stagingLocations().keys(), request](const auto &cancel, const auto &report) {
+            return runLibraryMetadataAction(paths, settings, readers, staging, request, cancel,
+                                            report);
+        },
+        true);
 }
 
-QDBusObjectPath Service::startLibraryJob(const QString &kind, Work work) {
+QDBusObjectPath Service::startLibraryJob(const QString &kind, Work work, bool changesStagingLinks) {
     if (m_libraryBusy) {
         sendError({u"Busy"_s, u"The library already has work in progress"_s});
         return noObject();
@@ -908,6 +912,10 @@ QDBusObjectPath Service::startLibraryJob(const QString &kind, Work work) {
         return noObject();
     }
     m_libraryBusy = true;
+    // Edits can change Library IDs referenced by staging, even when staging itself is excluded
+    // from Library folders and scans.
+    if (changesStagingLinks)
+        m_stagingLibraryJob = job;
     job->start();
     m_library->submit(
         this, std::move(work),
@@ -920,6 +928,8 @@ QDBusObjectPath Service::startLibraryJob(const QString &kind, Work work) {
             }
             if (!out.undo.isEmpty())
                 job->setUndoToken(out.undo);
+            if (m_stagingLibraryJob == job)
+                m_stagingLibraryJob = nullptr;
             finishJob(job, out.result);
             finishLibraryRefresh();
         },

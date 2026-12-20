@@ -125,7 +125,8 @@ enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);
 bool hasUnreadableStagingItems(const QList<QVariantMap> &problems);
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &readiness,
-                            bool busy, bool cancellableSync, const DeviceProblems &problems = {});
+                            bool busy, bool cancellableSync, const DeviceProblems &problems = {},
+                            bool ejectBlocked = false);
 
 enum class IdleDecision { Wait, Grace, Confirm, Exit };
 IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,

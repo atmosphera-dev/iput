@@ -350,12 +350,14 @@ bool hasUnreadableStagingItems(const QList<QVariantMap> &problems) {
 }
 
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &facts,
-                            bool busy, bool cancellableSync, const DeviceProblems &problems) {
+                            bool busy, bool cancellableSync, const DeviceProblems &problems,
+                            bool ejectBlocked) {
     using S = DeviceState;
     if (!attached || state == S::Disconnected || state == S::SafeToUnplug || state == S::Ejecting)
         return {false, false};
     if (state == S::Syncing)
-        return {.canSync = false, .canEject = false, .canStopSync = busy && cancellableSync};
+        return {
+            .canSync = false, .canEject = !ejectBlocked, .canStopSync = busy && cancellableSync};
     const bool mounted = !busy && facts.mountedIdentity;
     const bool recoveryState = state == S::Ready || state == S::Problem;
     const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);
@@ -377,7 +379,7 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     }
     return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
                 recoveryState && !facts.needsSetup && !facts.requiresRestore && !recovered,
-            !busy,
+            !ejectBlocked,
             mounted,
             mounted && (!recovered || facts.recoveredStateCheckFailed),
             prepare != PrepareMode::Unavailable,
