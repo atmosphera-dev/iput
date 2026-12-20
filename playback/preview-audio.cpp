@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "preview-audio.h"
 #include "av-owners.h"
+#include "preview-logic.h"
 
 #include <algorithm>
+#include <cstddef>
 
 namespace iput::preview {
 
@@ -70,7 +72,7 @@ PreviewAudio::OpenResult PreviewAudio::open() {
     wanted.userdata = this;
     SDL_AudioSpec obtained{};
     m_device = makeSdlDevice(SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0));
-    m_period = obtained.samples;
+    m_period = size_t(obtained.samples);
     if (!m_device)
         return {false, QString::fromUtf8(SDL_GetError())};
     return {true, {}};
@@ -104,18 +106,19 @@ void PreviewAudio::clearRing() {
     SDL_UnlockAudioDevice(sdlDeviceId(m_device));
 }
 
-int PreviewAudio::feed(quint64 media, std::span<const float> pcm, int silentFrames) {
+size_t PreviewAudio::feed(quint64 media, std::span<const float> pcm, size_t silentFrames) {
     const std::scoped_lock lock(m_mutex);
     if (media != m_media || !m_configured || !m_device)
         return 0;
     SDL_LockAudioDevice(sdlDeviceId(m_device));
-    const auto queuedFrames = queued();
-    const int count =
-        std::min(capacity - queuedFrames, silentFrames ? silentFrames : int(pcm.size() / channels));
-    int write = (m_read + queuedFrames) % capacity;
-    for (int i = 0; i < count; ++i) {
+    const size_t queuedFrames = std::min(queued(), capacity);
+    const size_t requested = silentFrames ? silentFrames : pcm.size() / size_t(channels);
+    const size_t count = std::min(capacity - queuedFrames, requested);
+    size_t write = (m_read + queuedFrames) % capacity;
+    for (size_t i = 0; i < count; ++i) {
         for (int channel = 0; channel < channels; ++channel)
-            m_ring[write * channels + channel] = silentFrames ? 0 : pcm[i * channels + channel];
+            m_ring[write * size_t(channels) + size_t(channel)] =
+                silentFrames ? 0.0f : pcm[i * size_t(channels) + size_t(channel)];
         write = (write + 1) % capacity;
     }
     m_queued.store(queuedFrames + count, std::memory_order_relaxed);
@@ -130,19 +133,27 @@ void PreviewAudio::setGain(quint64 media, double gain) {
 }
 
 void PreviewAudio::callback(void *userdata, uint8_t *bytes, int count) {
+    if (!userdata || !bytes || count <= 0)
+        return;
     auto &self = *static_cast<PreviewAudio *>(userdata);
     auto *samples = reinterpret_cast<float *>(bytes);
-    const int requested = count / (int(sizeof(float)) * channels);
-    const int queuedFrames = self.queued();
-    const int available = std::min(requested, queuedFrames);
-    const float gain = self.m_gain.load(std::memory_order_relaxed);
-    for (int i = 0; i < available; ++i) {
+    const size_t requested = size_t(count) / (sizeof(float) * size_t(channels));
+    if (!containBoundary("audio callback", [&] { self.render(samples, requested); }))
+        std::fill_n(samples, requested * size_t(channels), 0.0f);
+}
+
+void PreviewAudio::render(float *samples, size_t requested) {
+    const size_t queuedFrames = queued();
+    const size_t available = std::min(requested, queuedFrames);
+    const float gain = m_gain.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < available; ++i) {
         for (int channel = 0; channel < channels; ++channel)
-            samples[i * channels + channel] = self.m_ring[self.m_read * channels + channel] * gain;
-        self.m_read = (self.m_read + 1) % capacity;
+            samples[i * size_t(channels) + size_t(channel)] =
+                m_ring[m_read * size_t(channels) + size_t(channel)] * gain;
+        m_read = (m_read + 1) % capacity;
     }
-    std::fill(samples + available * channels, samples + requested * channels, 0.0f);
-    self.m_queued.store(queuedFrames - available, std::memory_order_relaxed);
+    std::fill(samples + available * size_t(channels), samples + requested * size_t(channels), 0.0f);
+    m_queued.store(queuedFrames - available, std::memory_order_relaxed);
 }
 
 } // namespace iput::preview

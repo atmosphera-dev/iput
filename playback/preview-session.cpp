@@ -11,6 +11,8 @@
 #include <utility>
 
 namespace iput::preview {
+using namespace Qt::StringLiterals;
+
 namespace {
 
 // Registration, change checks and watcher teardown can touch a stalled file
@@ -71,7 +73,8 @@ PreviewSession::~PreviewSession() {
     if (m_worker)
         m_supervisor->retire(m_worker);
     m_supervisor->stop(std::move(m_audio));
-    WorkerSupervisor::releaseWhenRunning(m_supervisor);
+    if (m_supervisor->draining() > 0)
+        WorkerSupervisor::releaseWhenRunning(m_supervisor);
 }
 
 const PreviewEntry *PreviewSession::currentEntry() const {
@@ -190,23 +193,44 @@ void PreviewSession::startPlayback(bool play) {
     cancelWatch();
     if (m_worker)
         m_supervisor->retire(m_worker);
-    m_error.clear();
+    const PlaybackRequest request{m_request.media + 1,     0, entry.path, 0, entry.video, play,
+                                  m_muted ? 0.0 : m_volume};
+    const auto oldPosition = std::exchange(m_position, 0);
+    const bool hadFrame = !m_frame.isNull();
+    m_audio->reset(request.media);
+    std::unique_ptr<PreviewWorker> next;
+    QString startError;
+    bool startFailed = false;
+    const bool pending = m_supervisor->draining() >= WorkerSupervisor::maxDraining;
+    if (!pending) {
+        try {
+            next = std::make_unique<PreviewWorker>(request, m_openMedia, m_audio);
+        } catch (...) {
+            startFailed = true;
+        }
+        if (startFailed) {
+            try {
+                startError = u"Could not play this file"_s;
+            } catch (...) {
+            }
+        }
+    }
+    m_error = std::move(startError);
     m_audioUnavailableReason.clear();
-    m_loading = true;
+    m_loading = !startFailed;
     m_ended = false;
     m_seekedToEnd = false;
     m_scrubTarget.reset();
     m_audioFrames = 0;
-    m_request = {m_request.media + 1,     0, entry.path, 0, entry.video, play,
-                 m_muted ? 0.0 : m_volume};
-    m_audio->reset(m_request.media);
-    const auto oldPosition = std::exchange(m_position, 0);
-    const bool hadFrame = !m_frame.isNull();
+    m_request = request;
     m_frame = {};
-    m_pendingStart = true;
-    tryStartWorker();
+    m_pendingStart = pending;
+    m_worker = std::move(next);
     startWatch();
-    m_updates.start();
+    if (startFailed)
+        m_updates.stop();
+    else
+        m_updates.start();
     emit mediaChanged();
     emit durationChanged();
     emit metaLineChanged();
@@ -220,7 +244,18 @@ void PreviewSession::tryStartWorker() {
     if (!m_pendingStart || m_supervisor->draining() >= WorkerSupervisor::maxDraining)
         return;
     m_pendingStart = false;
-    m_worker = std::make_unique<PreviewWorker>(m_request, m_openMedia, m_audio);
+    try {
+        m_worker = std::make_unique<PreviewWorker>(m_request, m_openMedia, m_audio);
+    } catch (...) {
+        try {
+            m_error = u"Could not play this file"_s;
+        } catch (...) {
+        }
+        m_loading = false;
+        m_ended = false;
+        m_updates.stop();
+        emit stateChanged();
+    }
 }
 
 void PreviewSession::play() {

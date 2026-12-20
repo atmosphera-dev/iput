@@ -43,6 +43,7 @@ public:
 
 private:
     void run();
+    void drain();
     bool finishedLocked() const;
     static std::mutex &retiredMutex();
     static WorkerSupervisor *&retiredHead();
