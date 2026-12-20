@@ -16,8 +16,10 @@ bool atOrBelow(const QString &path, const QString &root) {
     return path == root || path.startsWith(root.endsWith(u'/') ? root : root + u'/');
 }
 
-// Resolve through the nearest existing ancestor, even when staging has not been created yet.
-QString canonicalPath(const QString &path) {
+} // namespace
+
+// Resolve through the nearest existing ancestor even if the file is now missing.
+QString libraryCanonicalPath(const QString &path) {
     QString prefix = QDir::cleanPath(path);
     QStringList suffix;
     while (true) {
@@ -32,12 +34,10 @@ QString canonicalPath(const QString &path) {
     }
 }
 
-} // namespace
-
 LibraryPolicy::LibraryPolicy(const QStringList &exclusions) {
     for (const auto &path : exclusions) {
         if (QDir::isAbsolutePath(path) && !path.contains(u'\0'))
-            m_exclusions.append(canonicalPath(path));
+            m_exclusions.append(libraryCanonicalPath(path));
     }
     m_exclusions.removeDuplicates();
     m_exclusions.sort();
@@ -54,8 +54,8 @@ QString LibraryPolicy::scanPolicyKey(FolderKind kind) const {
 bool LibraryPolicy::excludes(const QString &path, const QString &folder) const {
     if (m_exclusions.isEmpty())
         return false;
-    const auto mapped =
-        QDir::cleanPath(QDir(canonicalPath(folder)).filePath(QDir(folder).relativeFilePath(path)));
+    const auto mapped = QDir::cleanPath(
+        QDir(libraryCanonicalPath(folder)).filePath(QDir(folder).relativeFilePath(path)));
     const auto real = QFileInfo(path).canonicalFilePath();
     return std::any_of(m_exclusions.cbegin(), m_exclusions.cend(), [&](const auto &root) {
         return atOrBelow(mapped, root) || (!real.isEmpty() && atOrBelow(real, root));
@@ -63,7 +63,8 @@ bool LibraryPolicy::excludes(const QString &path, const QString &folder) const {
 }
 
 bool LibraryPolicy::admits(const QString &path, const QString &folder, FolderKind kind,
-                           std::optional<LibraryKind> media) const {
+                           std::optional<LibraryKind> media, const QByteArray &hash,
+                           const LibraryExclusions &hidden) const {
     if (!QDir::isAbsolutePath(path) || !QDir::isAbsolutePath(folder) || path.contains(u'\0') ||
         folder.contains(u'\0') || QDir::cleanPath(path) != path || path == folder ||
         !atOrBelow(path, folder) || (media && !folderAllowsLibraryKind(kind, *media)))
@@ -76,9 +77,12 @@ bool LibraryPolicy::admits(const QString &path, const QString &folder, FolderKin
     if (excludes(path, folder))
         return false;
     const auto real = QFileInfo(path).canonicalFilePath();
+    if (!hash.isEmpty() && !hidden.isEmpty() &&
+        hidden.contains({real.isEmpty() ? libraryCanonicalPath(path) : real, hash}))
+        return false;
     // The walk does not follow links below the configured root. Missing paths are left
     // for liveness classification; a known resolved path must match the walk's path.
-    return real.isEmpty() || real == QDir(canonicalPath(folder)).filePath(relative);
+    return real.isEmpty() || real == QDir(libraryCanonicalPath(folder)).filePath(relative);
 }
 
 bool folderCovered(const QString &storedKey, const LibraryPolicy &policy, FolderKind kind) {

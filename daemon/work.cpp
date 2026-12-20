@@ -360,12 +360,70 @@ QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork,
     tags.kind = item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
     auto row = trackRow(item.id, tags, quint64(item.sizeBytes), quint64(item.durationMs), artwork);
     row.insert(u"available"_s, item.available);
+    row.insert(u"canRemove"_s, true);
     setLibrarySource(row, item.sourceStatus, item.unverified);
     row.insert(u"folder"_s, item.folder);
     row.insert(u"path"_s, item.path);
     if (item.available && item.kind != LibraryKind::Movie)
         setPreviewMedia(row, item.path, {}, process);
     return row;
+}
+
+WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
+                                const LibraryReaders &readers, const QStringList &staging,
+                                LibraryFileAction action, QStringList items,
+                                const std::atomic_bool &cancel, const Report &report) {
+    WorkResult out;
+    const auto process = deviceMedia(cancel, u"Library file action"_s);
+    const LibraryIndex index(paths.library(), readers, process, false, staging,
+                             configuredLibraryFolders(settings));
+    QString detail;
+    const auto snapshot = index.snapshot(&detail);
+    if (!snapshot) {
+        qWarning().noquote() << "Library file action:" << detail;
+        out.result = failed(userReason(MediaFailure::Io, MediaOperation::Scan));
+        return out;
+    }
+    items.removeDuplicates();
+    ItemOutcomes failures;
+    uint done = 0, successful = 0;
+    for (const auto &value : items) {
+        if (cancel.load())
+            break;
+        const LibraryItem *item = nullptr;
+        bool changed = false;
+        detail.clear();
+        if (action == LibraryFileAction::Restore) {
+            changed = index.restoreItem(value, &detail).has_value();
+        } else {
+            const auto found = std::find_if(snapshot->items.cbegin(), snapshot->items.cend(),
+                                            [&](const auto &entry) { return entry.id == value; });
+            if (found != snapshot->items.cend()) {
+                item = &*found;
+                changed = index.excludeItem(*item, &detail);
+            }
+        }
+        if (changed) {
+            ++successful;
+        } else {
+            if (!detail.isEmpty())
+                qWarning().noquote() << "Library file action:" << detail;
+            const auto failure = detail.isEmpty() ? MediaFailure::Unreadable : MediaFailure::Io;
+            failures.skip(value, item ? item->path : QString{}, item ? item->tags.title : value,
+                          userReason(failure, MediaOperation::Scan), {}, mediaFailureKey(failure));
+        }
+        report({item ? item->tags.title : value, ++done, uint(items.size())});
+    }
+    if (successful) {
+        const std::atomic_bool finish{false};
+        out = refreshLibrary(paths, settings, false, finish, {}, {}, readers, staging);
+        out.pendingLibraryScans.clear();
+    }
+    if (out.result.ok())
+        out.result = cancel.load() ? cancelled()
+                                   : outcomeResult(failures, u"LibraryFileSkipped"_s, successful,
+                                                   OutcomeDetailDestination::Message);
+    return out;
 }
 
 void setPreviewMedia(QVariantMap &row, const QString &path, const QString &deviceMount,

@@ -120,6 +120,8 @@ public:
     Rows ListLibrary(const QString &view, const QVariantMap &query);
     Rows BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary);
     QDBusObjectPath RescanLibrary();
+    QDBusObjectPath RemoveLibraryItems(const QStringList &ids);
+    QDBusObjectPath RestoreLibraryItems(const QStringList &paths);
 
 signals:
     void SettingsChanged(const QString &revision);

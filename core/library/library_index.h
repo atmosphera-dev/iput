@@ -104,6 +104,8 @@ public:
     bool removeFolder(const QString &path, QString *error = nullptr) const;
     std::optional<LibraryItem> indexFile(const QString &folder, const QString &path,
                                          QString *error = nullptr) const;
+    bool excludeItem(const LibraryItem &item, QString *error = nullptr) const;
+    std::optional<LibraryItem> restoreItem(const QString &path, QString *error = nullptr) const;
     // Reindex all verified occurrences of an edited path in one library write.
     std::optional<LibraryItem> reindexEditedFile(const LibraryItem &previous,
                                                  QString *error = nullptr) const;
@@ -113,6 +115,8 @@ public:
     std::optional<LibrarySnapshot> snapshot(QString *error = nullptr) const;
 
 private:
+    std::optional<LibraryItem> indexFile(const QString &folder, const QString &path, QString *error,
+                                         bool restore) const;
     QString m_dbPath;
     LibraryReaders m_readers;
     MediaProcess m_media;

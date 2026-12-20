@@ -773,4 +773,50 @@ QDBusObjectPath Service::RescanLibrary() {
     return scanLibrary();
 }
 
+QDBusObjectPath Service::RemoveLibraryItems(const QStringList &ids) {
+    return libraryFileJob(u"remove-library-items"_s, ids, LibraryFileAction::Remove);
+}
+
+QDBusObjectPath Service::RestoreLibraryItems(const QStringList &paths) {
+    return libraryFileJob(u"restore-library-items"_s, paths, LibraryFileAction::Restore);
+}
+
+QDBusObjectPath Service::libraryFileJob(const QString &kind, const QStringList &items,
+                                        LibraryFileAction action) {
+    activity();
+    if (items.isEmpty() || items.contains(QString{})) {
+        sendError({u"InvalidArgument"_s, u"At least one library item is required"_s});
+        return noObject();
+    }
+    if (m_libraryBusy) {
+        sendError({u"Busy"_s, u"The library already has work in progress"_s});
+        return noObject();
+    }
+    auto *job = addJob(kind, noObject());
+    if (!job) {
+        sendError({u"Failed"_s, u"Cannot export library job"_s});
+        return noObject();
+    }
+    m_libraryBusy = true;
+    job->start();
+    m_library->submit(
+        this,
+        [paths = m_paths, settings = m_settings.value, readers = m_libraryReaders,
+         staging = stagingLocations().keys(), action,
+         items](const auto &cancel, const auto &report) {
+            return runLibraryFileAction(paths, settings, readers, staging, action, items, cancel,
+                                        report);
+        },
+        [this, job](WorkResult out) {
+            m_libraryBusy = false;
+            applyLibrary(out);
+            if (!out.undo.isEmpty())
+                job->setUndoToken(out.undo);
+            finishJob(job, out.result);
+            finishLibraryRefresh();
+        },
+        job->cancel, [job](const Progress &progress) { job->update(progress); });
+    return job->path();
+}
+
 } // namespace iput::daemon

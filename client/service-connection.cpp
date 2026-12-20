@@ -680,6 +680,15 @@ quint64 ServiceConnection::rescanLibrary() {
     return invoke<IPutROOTProxy>(Root, [](auto &proxy) { return proxy.RescanLibrary(); });
 }
 
+quint64 ServiceConnection::removeLibraryItems(const QStringList &ids) {
+    return invoke<IPutROOTProxy>(Root, [&](auto &proxy) { return proxy.RemoveLibraryItems(ids); });
+}
+
+quint64 ServiceConnection::restoreLibraryItems(const QStringList &paths) {
+    return invoke<IPutROOTProxy>(Root,
+                                 [&](auto &proxy) { return proxy.RestoreLibraryItems(paths); });
+}
+
 quint64 ServiceConnection::listStaging(const QString &device, const QString &view,
                                        const QVariantMap &query) {
     return invoke<IPutDEVICEProxy>(

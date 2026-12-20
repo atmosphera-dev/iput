@@ -49,6 +49,8 @@ constexpr auto schema = R"sql(
         reason TEXT NOT NULL, uncertain INTEGER NOT NULL, walk INTEGER NOT NULL,
         unsupported INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS index_clock (generation INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS library_exclusions (
+        path TEXT NOT NULL, hash BLOB NOT NULL, PRIMARY KEY(path, hash));
     INSERT INTO index_clock SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM index_clock);
 )sql";
 
@@ -56,6 +58,28 @@ bool fail(QString *error, const QString &detail) {
     if (error)
         *error = detail;
     return false;
+}
+
+std::optional<LibraryExclusions> readExclusions(const SqliteStore &db) {
+    auto query = db.prepare("SELECT path,hash FROM library_exclusions");
+    if (!query) {
+        auto legacy = db.prepare("SELECT 1 FROM sqlite_master WHERE name='library_exclusions'");
+        return legacy && sqlite3_step(legacy.get()) == SQLITE_DONE
+                   ? std::optional(LibraryExclusions{})
+                   : std::nullopt;
+    }
+    LibraryExclusions exclusions;
+    int rc;
+    while ((rc = sqlite3_step(query.get())) == SQLITE_ROW)
+        exclusions.insert({SqliteStore::text(query.get(), 0), SqliteStore::blob(query.get(), 1)});
+    return rc == SQLITE_DONE ? std::optional(std::move(exclusions)) : std::nullopt;
+}
+
+bool writeExclusion(const SqliteStore &db, const char *sql, const QString &path,
+                    const QByteArray &hash) {
+    auto query = db.prepare(sql);
+    return query && SqliteStore::bind(query.get(), 1, path) &&
+           SqliteStore::bind(query.get(), 2, hash) && sqlite3_step(query.get()) == SQLITE_DONE;
 }
 
 std::optional<bool> hasColumn(const SqliteStore &db, const char *columns, QStringView name) {
@@ -706,7 +730,8 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
         if (!db.exec("BEGIN IMMEDIATE"))
             return fail(error, db.error());
         const auto stamp = generation(db, true);
-        if (!stamp ||
+        const auto hidden = readExclusions(db);
+        if (!stamp || !hidden ||
             !putFolder(db,
                        {.path = folder,
                         .kind = kind,
@@ -755,7 +780,8 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                 "UPDATE playlists SET scan_available=0 WHERE folder=? AND path=?"))
             return fail(error, db.error());
         for (const auto &item : indexed) {
-            if (!putItem(db, folder, item, *stamp, *start))
+            if (policy.admits(item.path, folder, kind, item.kind, item.contentHash, *hidden) &&
+                !putItem(db, folder, item, *stamp, *start))
                 return fail(error, db.error());
         }
         for (const auto &[itemPath, content] : playlists) {
@@ -790,6 +816,11 @@ bool LibraryIndex::removeFolder(const QString &path, QString *error) const {
 
 std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const QString &path,
                                                    QString *error) const {
+    return indexFile(folder, path, error, false);
+}
+
+std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const QString &path,
+                                                   QString *error, bool restore) const {
     const auto root = absolute(folder);
     const auto file = absolute(path);
     const SqliteStore db(m_dbPath);
@@ -830,13 +861,70 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
         fail(error, db.error());
         return std::nullopt;
     }
+    const auto hidden = readExclusions(db);
+    const auto canonical = libraryCanonicalPath(file);
+    if (!hidden || (restore && !hidden->contains({canonical, item->contentHash})) ||
+        (!restore && !m_policy.admits(file, root, kind, item->kind, item->contentHash, *hidden))) {
+        fail(error, u"The file does not match the requested library admission"_s);
+        return std::nullopt;
+    }
     const auto stamp = generation(db, true);
-    if (!stamp || !putItem(db, root, *item, *stamp, *stamp) || !db.exec("COMMIT")) {
+    if (!stamp ||
+        (restore && !writeExclusion(db, "DELETE FROM library_exclusions WHERE path=? AND hash=?",
+                                    canonical, item->contentHash)) ||
+        !putItem(db, root, *item, *stamp, *stamp) || !db.exec("COMMIT")) {
         fail(error, db.error());
         return std::nullopt;
     }
     item->folder = root;
     return item;
+}
+
+bool LibraryIndex::excludeItem(const LibraryItem &item, QString *error) const {
+    const SqliteStore db(m_dbPath);
+    if (!initialize(db, error) || !db.exec("BEGIN IMMEDIATE"))
+        return fail(error, db.error());
+    {
+        auto row = db.prepare("SELECT 1 FROM items WHERE folder=? AND path=? AND id=? AND hash=?");
+        if (!row || !SqliteStore::bind(row.get(), 1, item.folder) ||
+            !SqliteStore::bind(row.get(), 2, item.path) ||
+            !SqliteStore::bind(row.get(), 3, item.id) ||
+            !SqliteStore::bind(row.get(), 4, item.contentHash) ||
+            sqlite3_step(row.get()) != SQLITE_ROW)
+            return fail(error, u"The library item no longer exists"_s);
+    }
+    const auto canonical = libraryCanonicalPath(item.path);
+    return (writeExclusion(db, "INSERT OR IGNORE INTO library_exclusions VALUES(?,?)", canonical,
+                           item.contentHash) &&
+            db.exec("COMMIT")) ||
+           fail(error, db.error());
+}
+
+std::optional<LibraryItem> LibraryIndex::restoreItem(const QString &path, QString *error) const {
+    if (path.contains(u'\0') || !QDir::isAbsolutePath(path) || !QFileInfo(path).isFile()) {
+        fail(error, u"Expected an existing library file"_s);
+        return std::nullopt;
+    }
+    const auto roots = folders(error);
+    if (!roots)
+        return std::nullopt;
+    for (const auto &root : *roots) {
+        if (!root.available)
+            continue;
+        const auto file = absolute(path);
+        const auto canonicalRoot = libraryCanonicalPath(root.path);
+        const auto candidate =
+            inside(root.path, file)
+                ? file
+                : QDir(root.path).filePath(QDir(canonicalRoot).relativeFilePath(file));
+        if (m_policy.admits(candidate, root.path, root.kind)) {
+            if (auto item = indexFile(root.path, candidate, error, true))
+                return item;
+        }
+    }
+    if (error && error->isEmpty())
+        *error = u"The path is not in an available library folder"_s;
+    return std::nullopt;
 }
 
 std::optional<LibraryItem> LibraryIndex::reindexEditedFile(const LibraryItem &previous,
@@ -966,6 +1054,11 @@ std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
                                             const QHash<QString, LibraryFolder> &folders,
                                             const LibraryPolicy &policy, SourceStatuses &sources,
                                             QString *error) {
+    const auto hidden = readExclusions(db);
+    if (!hidden) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
     auto stmt = db.prepare(
         "SELECT id, path, hash, kind, tags, duration, size, folder, "
         "NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i WHERE i.folder=items.folder AND "
@@ -983,8 +1076,12 @@ std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
         if (folder == folders.cend())
             continue;
         item.path = SqliteStore::text(stmt.get(), 1);
+        item.contentHash = SqliteStore::blob(stmt.get(), 2);
         item.unverified = !folder->covered;
-        if (!item.unverified && !policy.admits(item.path, item.folder, folder->kind, item.kind))
+        if ((!item.unverified && !policy.admits(item.path, item.folder, folder->kind, item.kind,
+                                                item.contentHash, *hidden)) ||
+            (item.unverified &&
+             hidden->contains({libraryCanonicalPath(item.path), item.contentHash})))
             continue;
         item.id = SqliteStore::text(stmt.get(), 0);
         item.sourceStatus =
@@ -993,7 +1090,6 @@ std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
         const auto position = positions.value(item.id, -1);
         if (position >= 0 && (result.at(position).available || !item.available))
             continue;
-        item.contentHash = SqliteStore::blob(stmt.get(), 2);
         item.tags = decodeTags(SqliteStore::blob(stmt.get(), 4), item.kind);
         item.durationMs = sqlite3_column_int64(stmt.get(), 5);
         item.sizeBytes = sqlite3_column_int64(stmt.get(), 6);

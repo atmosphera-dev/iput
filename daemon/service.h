@@ -23,6 +23,8 @@ public:
     Rows ListLibrary(const QString &view, const QVariantMap &query);
     Rows BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary);
     QDBusObjectPath RescanLibrary();
+    QDBusObjectPath RemoveLibraryItems(const QStringList &ids);
+    QDBusObjectPath RestoreLibraryItems(const QStringList &paths);
 
 signals:
     void SettingsChanged(const QString &revision);
@@ -54,6 +56,8 @@ private:
     Rows libraryView(const QString &view, const QVariantMap &query,
                      const DeviceObject *device) const;
     QDBusObjectPath scanLibrary(const QString &path = {});
+    QDBusObjectPath libraryFileJob(const QString &kind, const QStringList &items,
+                                   LibraryFileAction action);
     QList<QDBusObjectPath> activeJobPaths() const;
     void publishSummary();
     void activity();

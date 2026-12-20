@@ -55,6 +55,14 @@
     <method name="RescanLibrary">
       <arg name="job" type="o" direction="out"/>
     </method>
+    <method name="RemoveLibraryItems">
+      <arg name="ids" type="as" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
+    <method name="RestoreLibraryItems">
+      <arg name="paths" type="as" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
     <signal name="SettingsChanged"><arg name="revision" type="s"/></signal>
     <signal name="LibraryChanged"/>
     <signal name="DeviceAdded"><arg name="device" type="o"/></signal>

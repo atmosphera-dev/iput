@@ -33,6 +33,8 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Method | `ListLibrary` | `sa{sv}` | `aa{sv}` | view, query -> rows |
 | Method | `BrowseLibrary` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
 | Method | `RescanLibrary` | `-` | `o` | scan job |
+| Method | `RemoveLibraryItems` | `as` | `o` | Track IDs -> remove-library-items job; hide without deleting |
+| Method | `RestoreLibraryItems` | `as` | `o` | Absolute paths -> restore-library-items job; restore excluded matching files |
 | Signal | `SettingsChanged` | `s` | - | new settings revision |
 | Signal | `LibraryChanged` | `-` | - | Invalidate both neutral and target-specific library views |
 | Signal | `DeviceAdded` | `o` | - | device path |
