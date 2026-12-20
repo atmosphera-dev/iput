@@ -634,6 +634,109 @@ private slots:
         QTRY_VERIFY(bracket->isVisible() && combined->isVisible() && !stopWide->isVisible());
     }
 
+    void linkKeepsFocusUntilLinkedSyncSnapshot() {
+        DeviceViewFixture fixture;
+        auto snapshot = batteryProperties(80);
+        snapshot.insert(u"CanSync"_s, true);
+        snapshot.insert(u"CanEject"_s, true);
+        fixture.device.update(snapshot, {});
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *toggle = button(fixture.page, u"Link Sync and Eject"_s);
+        auto *combined = button(fixture.page, u"Sync and eject"_s);
+        auto *bracket = fixture.page->findChild<QQuickItem *>(u"syncEjectLink"_s);
+        QVERIFY(toggle && combined && bracket);
+        toggle->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(fixture.window.activeFocusItem(), toggle);
+
+        snapshot.insert(u"State"_s, u"syncing"_s);
+        snapshot.insert(u"CanSync"_s, false);
+        snapshot.insert(u"CanEject"_s, false);
+        snapshot.insert(u"CanStopSync"_s, true);
+        fixture.device.update(snapshot, {});
+        auto *squareStop = button(fixture.page, u"Stop sync"_s, true);
+        QVERIFY(squareStop);
+        QTRY_VERIFY(squareStop->isVisible());
+        QVERIFY(bracket->isVisible() && toggle->isVisible() && toggle->isEnabled());
+        QCOMPARE(fixture.window.activeFocusItem(), toggle);
+
+        QSignalSpy activated(bracket, SIGNAL(activated()));
+        QVERIFY(activated.isValid());
+        QTest::keyClick(&fixture.window, Qt::Key_Return);
+        QCOMPARE(activated.size(), 1);
+        QVERIFY(!fixture.device.syncEjectLinked());
+        QVERIFY(toggle->isVisible());
+        QCOMPARE(fixture.window.activeFocusItem(), toggle);
+
+        // The daemon snapshot, not activation itself, makes the link disappear.
+        snapshot.insert(u"SyncEjectLinked"_s, true);
+        fixture.device.update(snapshot, {});
+        auto *wideStop = button(fixture.page, u"Stop sync"_s, true);
+        QVERIFY(wideStop && wideStop != squareStop);
+        QTRY_VERIFY(!bracket->isVisible() && !toggle->isVisible());
+        QTRY_COMPARE(wideStop->opacity(), 1.0);
+        QVERIFY(wideStop->isVisible() && wideStop->isEnabled());
+        QCOMPARE(wideStop->mapRectToScene(wideStop->boundingRect()),
+                 combined->mapRectToScene(combined->boundingRect()));
+        QTRY_COMPARE(fixture.window.activeFocusItem(), wideStop);
+    }
+
+    void linkedSyncSnapshotHandsOffOnlyLinkFocus_data() {
+        QTest::addColumn<bool>("canStop");
+        QTest::addColumn<bool>("focusLink");
+        QTest::newRow("stoppable") << true << true;
+        QTest::newRow("non-stoppable") << false << true;
+        QTest::newRow("unrelated-stoppable") << true << false;
+        QTest::newRow("unrelated-non-stoppable") << false << false;
+    }
+
+    void linkedSyncSnapshotHandsOffOnlyLinkFocus() {
+        QFETCH(bool, canStop);
+        QFETCH(bool, focusLink);
+        DeviceViewFixture fixture;
+        auto snapshot = batteryProperties(80);
+        snapshot.insert(u"SyncEjectLinked"_s, true);
+        snapshot.insert(u"CanSync"_s, true);
+        snapshot.insert(u"StatusText"_s, u"Ready to sync"_s);
+        fixture.device.update(snapshot, {});
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *toggle = button(fixture.page, u"Unlink"_s);
+        auto *combined = button(fixture.page, u"Sync and eject"_s);
+        auto *tab = button(fixture.page, u"Songs"_s);
+        QVERIFY(toggle && combined && tab);
+        auto *start = focusLink ? toggle : tab;
+        QVERIFY(start->isVisible() && start->isEnabled());
+        start->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(fixture.window.activeFocusItem(), start);
+
+        snapshot.insert(u"State"_s, u"syncing"_s);
+        snapshot.insert(u"CanSync"_s, false);
+        snapshot.insert(u"CanStopSync"_s, canStop);
+        snapshot.insert(u"StatusText"_s, u"Syncing"_s);
+        fixture.device.update(snapshot, {{u"Kind"_s, u"sync"_s}, {u"State"_s, u"running"_s}});
+        QTRY_VERIFY(!toggle->isVisible());
+        QTRY_VERIFY(!combined->isVisible());
+
+        if (!focusLink) {
+            QCOMPARE(fixture.window.activeFocusItem(), tab);
+        } else if (canStop) {
+            auto *stop = button(fixture.page, u"Stop sync"_s, true);
+            QVERIFY(stop && stop->isVisible());
+            QCOMPARE(stop->mapRectToScene(stop->boundingRect()),
+                     combined->mapRectToScene(combined->boundingRect()));
+            QTRY_COMPARE(fixture.window.activeFocusItem(), stop);
+        } else {
+            QVERIFY(!button(fixture.page, u"Stop sync"_s, true));
+            const auto atStatusArt = [&] {
+                const auto *item = fixture.window.activeFocusItem();
+                return item && item->isVisible() && item->isEnabled() && item->activeFocusOnTab() &&
+                       item->property("statusText").toString() == u"Syncing"_s;
+            };
+            QTRY_VERIFY(atStatusArt());
+        }
+    }
+
     void keepsHeaderTitleAndProgressAdjacent() {
         constexpr int normalWidth = 1400;
         constexpr int narrowWidth = 1024;

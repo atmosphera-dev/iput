@@ -57,11 +57,8 @@ QVariant BrowserModel::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.row() < 0 || index.row() >= rowCount())
         return {};
     const auto &row = m_browser.rows().at(index.row());
-    if (role == RowInfo) {
-        auto presentation = row;
-        presentRowMarker(presentation, m_syncing);
-        return QVariant::fromValue(BrowserRow(presentation));
-    }
+    if (role == RowInfo)
+        return QVariant::fromValue(BrowserRow(row, presentRowMarker(row, m_syncing)));
     if (role == Actions)
         return QVariant::fromValue(BrowserActions(describe(row)));
     return {};

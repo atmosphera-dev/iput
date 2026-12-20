@@ -6,6 +6,7 @@
 #include <QtTest>
 
 using namespace IPut::Client;
+using namespace Qt::StringLiterals;
 
 class ClientTypesTest : public QObject {
     Q_OBJECT
@@ -17,6 +18,7 @@ private slots:
     void lcdMapping_data();
     void lcdMapping();
     void rowMarkerIcons();
+    void rowMarkerUsesCurrentWireState();
     void restoreHintUsesGuid();
     void syncEjectFacts();
     void displayProblemReason();
@@ -185,15 +187,57 @@ void ClientTypesTest::rowMarkerIcons() {
         row.state = state;
         row.markerIcon = "folder-off";
         row.progress = 0.42;
-        presentRowMarker(row, false);
-        QCOMPARE(row.markerIcon, icon);
+        const auto marker = presentRowMarker(row, false);
+        QCOMPARE(marker.icon, icon);
         QCOMPARE(row.progress, 0.42);
     }
     Item waiting;
     waiting.state = "will-be-added";
-    presentRowMarker(waiting, true);
-    QCOMPARE(waiting.marker, QStringLiteral("Queued"));
-    QCOMPARE(waiting.markerIcon, QStringLiteral("clock"));
+    const auto marker = presentRowMarker(waiting, true);
+    QCOMPARE(marker.text, QStringLiteral("Queued"));
+    QCOMPARE(marker.icon, QStringLiteral("clock"));
+}
+
+void ClientTypesTest::rowMarkerUsesCurrentWireState() {
+    Item row;
+    row.id = u"album"_s;
+    row.count = 12;
+    row.countText = u"12 songs"_s;
+    row.state = u"will-be-added"_s;
+    row.marker = u"3 songs will be added"_s;
+    row.markerIcon = u"plus"_s;
+    const auto check = [&](bool syncing, const QString &text, const QString &icon) {
+        const auto original = row;
+        const auto result = presentRowMarker(row, syncing);
+        QCOMPARE(result.text, text);
+        QCOMPARE(result.icon, icon);
+        QCOMPARE(row.count, 12u);
+        QCOMPARE(row.countText, u"12 songs"_s);
+        QVERIFY(row == original);
+    };
+    check(false, u"3 songs will be added"_s, u"circle-plus"_s);
+    check(true, u"Queued"_s, u"clock"_s);
+    check(false, u"3 songs will be added"_s, u"circle-plus"_s);
+
+    row.state = u"converting"_s;
+    row.marker = u"Converting 2 of 3"_s;
+    row.markerIcon = u"convert"_s;
+    check(true, u"Converting 2 of 3"_s, u"transform"_s);
+
+    row.state = u"added"_s;
+    row.marker = u"Added"_s;
+    row.markerIcon = u"check"_s;
+    check(true, u"Added"_s, u"circle-check"_s);
+
+    row.state = u"missing"_s;
+    row.marker = u"Missing"_s;
+    row.markerIcon = u"folder-off"_s;
+    check(false, u"File missing"_s, u"file-off"_s);
+
+    row.state = u"will-be-updated"_s;
+    row.marker = u"Will be updated"_s;
+    row.markerIcon = u"sync"_s;
+    check(false, u"Will be updated"_s, u"sync"_s);
 }
 
 void ClientTypesTest::displayProblemReason() {

@@ -10,6 +10,7 @@ import IPut.App
 Item {
     id: link
     required property bool linked
+    readonly property bool toggleFocused: toggle.activeFocus
     signal activated()
 
     function focusToggle(): void { toggle.forceActiveFocus(Qt.TabFocusReason) }

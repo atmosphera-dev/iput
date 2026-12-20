@@ -41,6 +41,7 @@ ColumnLayout {
                 Layout.rightMargin: Theme.contentInset
                 spacing: Theme.bandGap
                 DeviceHeaderArt {
+                    id: headerArt
                     visible: screen.device !== null
                     Layout.alignment: Qt.AlignVCenter
                     device: screen.device
@@ -182,20 +183,26 @@ ColumnLayout {
                             edge: AccentColors.line(palette.highlight)
                         }
                         onLinkedChanged: {
-                            if (activeFocus && (linked ? syncFace.focus || stopSquare.focus || ejectFace.focus
-                                                      : syncAndEject.focus || stopWide.focus))
+                            if (activeFocus && (linked
+                                    ? syncFace.focus || stopSquare.focus || ejectFace.focus || (syncing && linkToggle.toggleFocused)
+                                    : syncAndEject.focus || stopWide.focus))
                                 handoffFocus()
                         }
                         onSyncingChanged: {
-                            if (activeFocus && (syncing ? syncFace.focus || syncAndEject.focus
-                                                       : stopSquare.focus || stopWide.focus))
+                            if (activeFocus && (syncing
+                                    ? syncFace.focus || syncAndEject.focus || (linked && linkToggle.toggleFocused)
+                                    : stopSquare.focus || stopWide.focus))
                                 handoffFocus()
                         }
-                        function handoffFocus() {
-                            if (linked && syncing)
-                                stopWide.forceActiveFocus(Qt.TabFocusReason)
-                            else
+                        function handoffFocus(): void {
+                            if (linked && syncing) {
+                                if (screen.device?.canStopSync ?? false)
+                                    stopWide.forceActiveFocus(Qt.TabFocusReason)
+                                else
+                                    headerArt.forceActiveFocus(Qt.TabFocusReason)
+                            } else {
                                 linkToggle.focusToggle()
+                            }
                         }
                         RowLayout {
                             anchors.fill: parent

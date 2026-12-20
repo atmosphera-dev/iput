@@ -126,27 +126,23 @@ BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summa
     return {decodeItems(unpack(QVariant::fromValue(rows)).toList()), summary};
 }
 
-void presentRowMarker(Item &row, bool syncing) {
+RowMarker presentRowMarker(const Item &row, bool syncing) {
     using namespace Qt::StringLiterals;
-    if (row.state == u"will-be-added"_s) {
-        row.markerIcon = syncing ? u"clock"_s : u"circle-plus"_s;
-        if (syncing)
-            row.marker = u"Queued"_s;
-    } else if (row.state == u"queued"_s) {
-        row.markerIcon = u"clock"_s;
-        row.marker = u"Queued"_s;
-    } else if (row.state == u"on-device"_s) {
-        row.markerIcon = u"device-tablet-check"_s;
-    } else if (row.state == u"added"_s) {
-        row.markerIcon = u"circle-check"_s;
-    } else if (row.state == u"copying"_s) {
-        row.markerIcon = u"transfer"_s;
-    } else if (row.state == u"converting"_s) {
-        row.markerIcon = u"transform"_s;
-    } else if (row.state == u"missing"_s) {
-        row.markerIcon = u"file-off"_s;
-        row.marker = u"File missing"_s;
-    }
+    if (row.state == u"queued"_s || (row.state == u"will-be-added"_s && syncing))
+        return {u"Queued"_s, u"clock"_s};
+    if (row.state == u"will-be-added"_s)
+        return {row.marker, u"circle-plus"_s};
+    if (row.state == u"on-device"_s)
+        return {row.marker, u"device-tablet-check"_s};
+    if (row.state == u"added"_s)
+        return {row.marker, u"circle-check"_s};
+    if (row.state == u"copying"_s)
+        return {row.marker, u"transfer"_s};
+    if (row.state == u"converting"_s)
+        return {row.marker, u"transform"_s};
+    if (row.state == u"missing"_s)
+        return {u"File missing"_s, u"file-off"_s};
+    return {row.marker, row.markerIcon};
 }
 
 BrowseRequest browseRequest(const QString &view, const BrowseQuery &query) {
