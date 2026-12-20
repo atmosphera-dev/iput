@@ -33,7 +33,7 @@ void writeTsvRow(QTextStream &out, std::initializer_list<QStringView> fields) {
 void printUsage(FILE *stream) {
     QTextStream(stream)
         << "usage: iput status [--verbose] | devices | log\n"
-        << "       iput sync <dev> [--eject] | eject <dev>\n"
+        << "       iput sync <dev> [--eject] | stop <dev> | eject <dev>\n"
         << "       iput plug-action <dev> nothing|open|sync-eject\n"
         << "       iput link-eject <dev> on|off\n"
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
@@ -496,6 +496,9 @@ void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool
             << "  Plug action: " << row.value("PlugAction").toString() << '\n'
             << "  " << syncEjectLinkLine(row) << '\n'
             << "  Last sync: " << row.value("LastSyncText").toString() << '\n';
+        if (deviceSyncing(row, snapshot.jobs.value(row.value("ActiveJob").toString())))
+            out << (row.value("CanStopSync").toBool() ? "  Sync: stoppable\n"
+                                                      : "  Sync: finishing\n");
         if (const auto battery = decodeDeviceBattery(row); !battery.detail.isEmpty())
             out << "  Battery: " << battery.detail << '\n';
         for (const auto &problem : row.value("Problems").toList()) {
@@ -562,6 +565,9 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::SyncAndEject:
         returnsJob = true;
         id = service.syncAndEject(path);
+        break;
+    case Command::Stop:
+        id = service.stopSync(path);
         break;
     case Command::Eject:
         returnsJob = true;

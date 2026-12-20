@@ -70,6 +70,7 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Property | `Serial` | `s` | - | Hardware serial |
 | Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
 | Property | `CanSync` | `b` | - | Daemon permits Sync; false until setup is complete |
+| Property | `CanStopSync` | `b` | - | A running Sync or SyncAndEject can still be cancelled before publication |
 | Property | `RecoveryAction` | `s` | - | Empty, `retry-prepare` (call Prepare), or `restore` (choose a backup and call Restore) |
 | Property | `NeedsInfoCount` | `u` | - | Staged media with missing or suspicious information |
 | Property | `FixAllLabel` | `s` | - | `Fix All Metadata` with a parenthesized nonzero device-wide count |
@@ -126,8 +127,9 @@ indexed media. The folder can show `Scanning...` while its job is running.
 | Method | `UndoUnstage` | `s` | `-` | undo token |
 | Method | `SaveToLibrary` | `ass` | `o` | staging-relative media paths, absolute library folder -> save job |
 | Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
-| Method | `SyncAndEject` | `-` | `o` | sync job, admitted exactly like `Sync` (same errors); a successful sync is followed by an eject job, a failed or cancelled sync is not |
-| Method | `Eject` | `-` | `o` | returns eject job immediately; queues at the next safe boundary during Sync |
+| Method | `SyncAndEject` | `-` | `o` | one `sync` job covering sync and eject; admitted like `Sync`; eject runs only if sync succeeds and the job reports any eject failure |
+| Method | `StopSync` | `-` | `-` | requests cancellation of the running sync before publication; `Busy` with `No sync can be stopped now` otherwise |
+| Method | `Eject` | `-` | `o` | returns an eject job; rejected with `Busy` while Sync or SyncAndEject is running |
 | Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
 | Method | `Prepare` | `-` | `o` | Retry preparation without starting Sync; resume on a mounted, identity-verified iPod, or run full preparation on an attached iPod in `problem` without verified mounted identity |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |

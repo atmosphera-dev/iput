@@ -167,6 +167,13 @@ bool canSyncAndEject(const QVariantMap &device) {
     return device.value("CanSync").toBool();
 }
 
+bool deviceSyncing(const QVariantMap &device, const QVariantMap &activeJob) {
+    return device.value("State") == QStringLiteral("syncing") &&
+           (device.value("CanStopSync").toBool() ||
+            (activeJob.value("Kind") == QStringLiteral("sync") &&
+             activeJob.value("State") == QStringLiteral("running")));
+}
+
 QString problemDisplayReason(const QVariantMap &row) {
     return row.value("reason", row.value("detail")).toString();
 }

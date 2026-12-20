@@ -270,12 +270,11 @@ void FakeDevice::updateDisplay() {
     const uint done = m_active ? m_active->property("ItemsDone").toUInt() : 0;
     const uint total = m_active ? m_active->property("ItemsTotal").toUInt() : 0;
     const auto onDisk = mounted(m_state);
-    const auto actions =
-        deviceActions(m_state, onDisk,
-                      {onDisk, property("HasInitialBackup").toBool(), onDisk, onDisk,
-                       property("NeedsSetup").toBool()},
-                      m_active != nullptr, m_state == DeviceState::Syncing && !m_ejectQueued,
-                      {.imports = property("Problems").value<Rows>()});
+    const auto actions = deviceActions(m_state, onDisk,
+                                       {onDisk, property("HasInitialBackup").toBool(), onDisk,
+                                        onDisk, property("NeedsSetup").toBool()},
+                                       m_active != nullptr, m_active && m_active->canStopSync(),
+                                       {.imports = property("Problems").value<Rows>()});
     const auto runningKind = m_active && m_active->property("State").toString() == u"running"_s
                                  ? m_active->property("Kind").toString()
                                  : QString();
@@ -301,6 +300,7 @@ void FakeDevice::updateDisplay() {
              {u"FixAllLabel"_s, fixAllLabel(uint(needsInfo))},
              {u"CanCleanUp"_s, std::any_of(m_tracks.cbegin(), m_tracks.cend(), stagedMedia)},
              {u"CanEject"_s, actions.canEject},
+             {u"CanStopSync"_s, actions.canStopSync},
              {u"StatusText"_s,
               deviceStatus(state, done, total, false, formatBackgroundProgress(m_background))},
              {u"ShortStatusText"_s,
@@ -433,19 +433,13 @@ Rows FakeDevice::libraryRows(Rows rows) const {
     return withLibraryTarget(std::move(rows), target, property("Name").toString());
 }
 
-QDBusObjectPath FakeDevice::mutation(const QString &kind, std::function<Result(JobObject *)> run,
-                                     bool eject) {
+QDBusObjectPath FakeDevice::mutation(const QString &kind, std::function<Result(JobObject *)> run) {
     auto *object = m_service->startJob(kind, path());
     if (!object) {
         sendError({u"Failed"_s, u"Cannot export job"_s});
         return noObject();
     }
-    if (eject) {
-        m_ejectQueued = m_active != nullptr;
-        enqueueEject(m_queue, {object, std::move(run)}, m_active);
-    } else {
-        m_queue.enqueue({object, std::move(run)});
-    }
+    m_queue.enqueue({object, std::move(run)});
     updateDisplay();
     drainQueue();
     return object->path();
@@ -465,10 +459,8 @@ void FakeDevice::drainQueue() {
         },
         [this](JobObject *job, const Result &result) { m_service->finishJob(job, result); },
         [this] { return m_active != nullptr; });
-    if (m_queue.isEmpty()) {
-        m_ejectQueued = false;
+    if (m_queue.isEmpty())
         updateDisplay();
-    }
 }
 
 Result FakeDevice::stageItems(const QStringList &ids, bool paths) {
@@ -669,6 +661,8 @@ QDBusObjectPath FakeDevice::startSync(bool ejectAfter) {
         return noObject();
     }
     m_active = job;
+    job->enableSyncCancellation();
+    connect(job, &JobObject::cancelRequested, this, &FakeDevice::updateDisplay);
     job->start();
     m_state = deviceTransition(m_state, DeviceEvent::Sync);
     updateDisplay();
@@ -687,7 +681,12 @@ void FakeDevice::syncTick(JobObject *job, const QStringList &paths, uint done, b
     if (!m_copying.isEmpty())
         m_added.insert(m_copying);
     if (done == uint(paths.size())) {
-        finishSync(job, {}, ejectAfter);
+        if (!job->beginSyncPublication()) {
+            finishSync(job, cancelled(), ejectAfter);
+            return;
+        }
+        updateDisplay();
+        QTimer::singleShot(350, this, [this, job, ejectAfter] { finishSync(job, {}, ejectAfter); });
         return;
     }
     m_copying = paths.at(done);
@@ -724,14 +723,26 @@ void FakeDevice::finishSync(JobObject *job, const Result &result, bool ejectAfte
         m_removedTitle.clear();
         publish({{u"LastSync"_s, QDateTime::currentSecsSinceEpoch()}});
     }
+    if (ejectsAfterSync(ejectAfter, job->cancel->load(), result.ok(), true)) {
+        m_state = deviceTransition(m_state, DeviceEvent::Eject);
+        job->update({.phase = BackgroundPhase::Eject});
+        changedStaging();
+        QTimer::singleShot(400, this, [this, job] {
+            const auto ejected = ejectNow();
+            if (!ejected.ok())
+                m_state = DeviceState::Ready;
+            m_active = nullptr;
+            updateDisplay();
+            m_service->finishJob(job, ejected);
+            drainQueue();
+        });
+        return;
+    }
     m_active = nullptr;
     m_state = deviceTransition(m_state, DeviceEvent::Prepared);
     changedStaging();
     m_service->finishJob(job, result);
-    if (ejectsAfterSync(ejectAfter, job->cancel->load(), result.ok(), true, m_ejectQueued))
-        mutation(u"eject"_s, [this](JobObject *) { return ejectNow(); }, true);
-    else
-        drainQueue();
+    drainQueue();
 }
 
 QDBusObjectPath FakeDevice::startBackupPreview(quint64 bytes) {
@@ -768,6 +779,8 @@ void FakeDevice::backupPreviewTick(quint64 bytes) {
 }
 
 Result FakeDevice::ejectNow() {
+    if (m_service->cliFixture().failEject)
+        return {u"Failed"_s, u"Cannot power off the iPod"_s};
     m_state = deviceTransition(m_state, DeviceEvent::Eject);
     updateDisplay();
     m_state = deviceTransition(m_state, DeviceEvent::Safe);
@@ -775,13 +788,22 @@ Result FakeDevice::ejectNow() {
     return {};
 }
 
+void FakeDevice::StopSync() {
+    if (!property("CanStopSync").toBool() || !m_active->requestCancel())
+        sendError({u"Busy"_s, u"No sync can be stopped now"_s});
+}
+
 QDBusObjectPath FakeDevice::Eject() {
+    if (m_active && m_active->property("Kind").toString() == u"sync"_s) {
+        sendError({u"Busy"_s, u"Eject is unavailable while a sync is running"_s});
+        return noObject();
+    }
     if (!property("CanEject").toBool()) {
         sendError(m_active ? Result{u"Busy"_s, u"This iPod already has work in progress"_s}
                            : Result{u"NotConnected"_s, u"The iPod is not connected"_s});
         return noObject();
     }
-    return mutation(u"eject"_s, [this](JobObject *) { return ejectNow(); }, true);
+    return mutation(u"eject"_s, [this](JobObject *) { return ejectNow(); });
 }
 
 void FakeDevice::unsupported() {

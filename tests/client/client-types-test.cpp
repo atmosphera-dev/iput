@@ -102,6 +102,12 @@ void ClientTypesTest::syncEjectFacts() {
         const QVariantMap device{{"CanSync", canSync}, {"SyncEjectLinked", !canSync}};
         QCOMPARE(canSyncAndEject(device), canSync);
     }
+    const QVariantMap sync{{"Kind", "sync"}, {"State", "running"}};
+    QVERIFY(deviceSyncing({{"State", "syncing"}, {"CanStopSync", true}}, {}));
+    QVERIFY(deviceSyncing({{"State", "syncing"}}, sync));
+    QVERIFY(!deviceSyncing({{"State", "ejecting"}}, sync));
+    const QVariantMap restore{{"Kind", "restore"}, {"State", "running"}};
+    QVERIFY(!deviceSyncing({{"State", "syncing"}}, restore));
 }
 
 void ClientTypesTest::displayProblemReason() {

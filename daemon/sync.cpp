@@ -339,8 +339,8 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         return result;
     if (auto result = ops.guard(); !result.ok())
         return result;
-    if (ops.publishing)
-        ops.publishing();
+    if (ops.publishing && !ops.publishing())
+        return {u"Cancelled"_s, u"Cancelled"_s};
     if (const auto error = db.write(); !error.isEmpty()) // 4. Publish the database.
         return {u"Failed"_s, error};
     db.close();

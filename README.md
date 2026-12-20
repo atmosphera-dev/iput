@@ -24,6 +24,7 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | 13 | `iput setup <device> [next\|back\|skip\|step <key>\|finish]` | Show setup progress and action availability, or take one action. |
 | 14 | `iput sync <device> [--eject]` | Sync; with `--eject`, eject after a successful sync (not after a failed or cancelled one). |
 | 15 | `iput link-eject <device> on\|off` | Show Sync and Eject as one Sync + Eject action in the app. `iput status --verbose` prints the setting. |
+| 16 | `iput stop <device>` | Stop a running sync before it publishes the device database. |
 
 Browse views are `playlists`, `artists`, `albums`, `songs` and `music-videos`.
 Browse and Library lists use tab-separated columns with a header row. Every

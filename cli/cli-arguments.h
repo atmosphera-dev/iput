@@ -18,6 +18,7 @@ enum class Command {
     Log,
     Sync,
     SyncAndEject,
+    Stop,
     Eject,
     PlugAction,
     LinkEject,

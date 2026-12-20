@@ -49,6 +49,8 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(bool, canEject)
     IPUT_DEVICE_ROLE(bool, canSync)
     IPUT_DEVICE_ROLE(bool, canSyncAndEject)
+    IPUT_DEVICE_ROLE(bool, syncing)
+    IPUT_DEVICE_ROLE(bool, canStopSync)
     IPUT_DEVICE_ROLE(bool, syncEjectLinked)
     IPUT_DEVICE_ROLE(QString, fixAllLabel)
     IPUT_DEVICE_ROLE(int, needsInfoCount)
@@ -139,6 +141,8 @@ public:
     bool needsSetup() const { return m_device.value("NeedsSetup").toBool(); }
     bool canSync() const { return m_device.value("CanSync").toBool(); }
     bool canSyncAndEject() const { return IPut::Client::canSyncAndEject(m_device); }
+    bool syncing() const { return IPut::Client::deviceSyncing(m_device, m_job); }
+    bool canStopSync() const { return m_device.value("CanStopSync").toBool(); }
     bool syncEjectLinked() const { return IPut::Client::syncEjectLinked(m_device); }
     bool canEject() const { return m_device.value("CanEject").toBool(); }
     bool canCleanUp() const { return m_device.value("CanCleanUp").toBool(); }
@@ -146,6 +150,7 @@ public:
 
     Q_INVOKABLE void sync();
     Q_INVOKABLE void syncAndEject();
+    Q_INVOKABLE void stopSync();
     Q_INVOKABLE void eject();
     Q_INVOKABLE void backup();
     Q_INVOKABLE void prepare();

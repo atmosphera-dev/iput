@@ -28,6 +28,10 @@ public:
     JobObject(const QDBusConnection &bus, quint64 id, const QString &kind,
               const QDBusObjectPath &device, std::function<void()> activity, QObject *parent);
     void Cancel();
+    void enableSyncCancellation() { m_syncStop = SyncStop::Open; }
+    bool canStopSync() const { return m_syncStop.load() == SyncStop::Open; }
+    bool beginSyncPublication();
+    bool requestCancel();
     void start();
     void update(const Progress &progress);
     void setUndoToken(const QString &token);
@@ -36,19 +40,16 @@ public:
     const std::shared_ptr<std::atomic_bool> cancel = std::make_shared<std::atomic_bool>(false);
 
 signals:
+    void cancelRequested();
     void Finished(const QString &state, const QString &errorCode, const QString &message);
 
 private:
+    enum class SyncStop { Unrestricted, Open, Cancelled, Publishing };
+    std::atomic<SyncStop> m_syncStop = SyncStop::Unrestricted;
     void publishProgressText();
     JobState m_state = JobState::Queued;
     QString m_backgroundText;
     std::function<void()> m_activity;
 };
-
-template <class Entry> void enqueueEject(QQueue<Entry> &queue, Entry next, JobObject *sync) {
-    queue.prepend(std::move(next));
-    if (sync)
-        sync->cancel->store(true);
-}
 
 } // namespace iput::daemon

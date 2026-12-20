@@ -89,6 +89,16 @@ if(DBUS_RUN_SESSION)
     set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 endif()
 
+add_executable(tst_sync_eject_focus tst_sync_eject_focus.cpp ../app/preview/video-surface.cpp)
+set_target_properties(tst_sync_eject_focus PROPERTIES AUTOMOC ON)
+target_include_directories(tst_sync_eject_focus PRIVATE "${app_dir}/preview")
+target_compile_definitions(tst_sync_eject_focus PRIVATE
+    IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+target_link_libraries(tst_sync_eject_focus PRIVATE iput-app-test-bridge Qt6::Test)
+add_dependencies(tst_sync_eject_focus iput-app)
+add_test(NAME iput-app-sync-eject-focus COMMAND tst_sync_eject_focus)
+set_tests_properties(iput-app-sync-eject-focus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_test(NAME qml-is-ui-only COMMAND "${CMAKE_COMMAND}"
     "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake")
 add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"

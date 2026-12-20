@@ -582,7 +582,10 @@ void SyncTest::writeFailure() {
     Fixture f;
     f.db.writeFails = true;
     bool publishing = false;
-    f.ops.publishing = [&] { publishing = true; };
+    f.ops.publishing = [&] {
+        publishing = true;
+        return true;
+    };
     QVERIFY(!f.run().ok());
     QCOMPARE(f.calls.last(), u"write"_s);
     QVERIFY(publishing);

@@ -21,10 +21,13 @@ using namespace Qt::StringLiterals;
 class DeviceQueueTest : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase() { qDBusRegisterMetaType<Rows>(); }
     void keepsFilesUntilSyncFinishes();
-    void ejectImmediatelyReturnsQueuedJob();
+    void ejectRejectedDuringSync();
     void syncAndEjectSharesSyncAdmission();
     void syncAndEjectEjectsOnlyAfterSuccessfulSync();
+    void syncAndEjectCompletion_data();
+    void syncAndEjectCompletion();
     void linkedSettingPublishesProperty();
     void udisksUnavailableBlocksMountedWork();
     void browsesCachedRowsDuringBackgroundWork();
@@ -606,11 +609,12 @@ void DeviceQueueTest::keepsFilesUntilSyncFinishes() {
     QVERIFY(!restored.first().value(u"canUndo"_s).toBool());
 }
 
-void DeviceQueueTest::ejectImmediatelyReturnsQueuedJob() {
+void DeviceQueueTest::ejectRejectedDuringSync() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
-    const QDBusConnection bus(u"device-queue-eject"_s);
+    const auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
     QObject owner;
     QList<JobObject *> jobs;
     QStringList completed;
@@ -626,22 +630,40 @@ void DeviceQueueTest::ejectImmediatelyReturnsQueuedJob() {
         completed.append(job->property("Kind").toString());
         job->finish(result);
     };
-    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
-    device.m_live = std::make_shared<std::atomic_bool>(true);
-    device.changeState(DeviceEvent::Attach);
-    auto *sync = callbacks.addJob(u"sync"_s, device.path());
-    device.startJob({Operation::Sync, {}, {}, sync, false});
-    device.Stage({u"missing"_s});
-    const auto eject = device.Eject();
-    QVERIFY(eject != noObject());
-    QCOMPARE(jobs.size(), 3);
-    QCOMPARE(eject.path(), jobs.last()->path().path());
-    QCOMPARE(jobs.last()->property("State").toString(), u"queued"_s);
+    QSemaphore finishSync;
+    callbacks.runWork = [&](const auto &, const auto &cancel, const auto &) {
+        finishSync.acquire();
+        WorkResult out;
+        if (cancel.load())
+            out.result = cancelled();
+        return out;
+    };
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(Settings(paths.deviceSettings(guid)).save({{u"setupCompleted"_s, true}}).ok());
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] { finishSync.release(2); });
+    QVERIFY(device.exportObject());
+    JobObject prepare(bus, 100, u"backup"_s, device.path(), [] {}, nullptr);
+    makeReady(device, prepare);
+    completed.clear();
+    QVERIFY(device.property("CanEject").toBool());
+    QVERIFY(device.Sync() != noObject());
+    const auto clientName = u"eject-during-sync"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, clientName);
+    const auto disconnect =
+        qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
+    QDBusPendingCallWatcher eject(client.asyncCall(QDBusMessage::createMethodCall(
+        bus.baseService(), device.path().path(), u"org.iput.IPut1.Device1"_s, u"Eject"_s)));
+    QTRY_VERIFY(eject.isFinished());
+    QCOMPARE(eject.error().name(), u"org.iput.IPut1.Error.Busy"_s);
+    QCOMPARE(eject.error().message(), u"Eject is unavailable while a sync is running"_s);
     QVERIFY(!device.property("CanEject").toBool());
-    QVERIFY(sync->cancel->load());
-    device.detach();
-    QTRY_COMPARE(completed, (QStringList{u"sync"_s, u"eject"_s, u"stage"_s}));
-    QCOMPARE(jobs.last()->property("ErrorCode").toString(), u"NotConnected"_s);
+    QCOMPARE(jobs.size(), 1);
+    QVERIFY(!jobs.first()->cancel->load());
+    finishSync.release();
+    QTRY_COMPARE(jobs.first()->property("State").toString(), u"done"_s);
+    QCOMPARE(completed, QStringList{u"sync"_s});
+    QVERIFY(device.property("CanEject").toBool());
 }
 
 namespace {
@@ -785,6 +807,120 @@ void DeviceQueueTest::syncAndEjectEjectsOnlyAfterSuccessfulSync() {
     QCOMPARE(log.kinds(), (QStringList{u"sync"_s, u"sync"_s, u"eject"_s}));
     QCOMPARE(device.property("State").toString(), u"ejecting"_s);
     QTRY_COMPARE(log.finished.size(), 3);
+}
+
+void DeviceQueueTest::syncAndEjectCompletion_data() {
+    QTest::addColumn<QString>("syncState");
+    QTest::addColumn<bool>("ejectFails");
+    QTest::newRow("both-succeed") << u"done"_s << false;
+    QTest::newRow("eject-failure") << u"done"_s << true;
+    QTest::newRow("sync-failure") << u"failed"_s << false;
+    QTest::newRow("sync-cancelled") << u"cancelled"_s << false;
+}
+
+void DeviceQueueTest::syncAndEjectCompletion() {
+    QFETCH(QString, syncState);
+    QFETCH(bool, ejectFails);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    saveCompletedSetup(paths, guid);
+    const auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    QSemaphore finishSync, finishPublication, finishEject;
+    std::atomic_int ejectAttempts = 0;
+    const auto syncError = u"Cannot verify sync"_s;
+    const auto ejectError = u"Cannot power off the iPod"_s;
+    callbacks.runWork = [&](const DeviceRequest &request, const std::atomic_bool &cancel,
+                            const Report &report) {
+        WorkResult out;
+        if (request.operation == Operation::Sync) {
+            finishSync.acquire();
+            if (cancel.load())
+                out.result = cancelled();
+            else if (syncState == u"failed"_s)
+                out.result = {u"VerifyFailed"_s, syncError};
+            else if (request.beginSyncPublication()) {
+                report({.syncPublication = true});
+                finishPublication.acquire();
+            } else {
+                out.result = cancelled();
+            }
+        } else if (request.operation == Operation::Eject) {
+            ++ejectAttempts;
+            finishEject.acquire();
+            if (ejectFails) {
+                out.result = {u"Failed"_s, ejectError};
+                out.sameMountAfterEject = true;
+            } else {
+                out.ejectOutcome = EjectOutcome::PoweredOff;
+            }
+        }
+        return out;
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] {
+        finishSync.release();
+        finishPublication.release();
+        finishEject.release(2);
+    });
+    JobObject prepare(bus, 100, u"backup"_s, device.path(), [] {}, nullptr);
+    makeReady(device, prepare);
+    QVERIFY(device.exportObject());
+    const auto clientName = u"stop-sync-client"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, clientName);
+    const auto disconnect =
+        qScopeGuard([clientName] { QDBusConnection::disconnectFromBus(clientName); });
+    const auto stop = [&] {
+        QDBusPendingCallWatcher reply(client.asyncCall(QDBusMessage::createMethodCall(
+            bus.baseService(), device.path().path(), u"org.iput.IPut1.Device1"_s, u"StopSync"_s)));
+        QTest::qWaitFor([&] { return reply.isFinished(); }, 5000);
+        return reply.reply();
+    };
+    const auto idleStop = stop();
+    QCOMPARE(idleStop.errorName(), u"org.iput.IPut1.Error.Busy"_s);
+    QCOMPARE(idleStop.errorMessage(), u"No sync can be stopped now"_s);
+    const auto path = device.SyncAndEject();
+    QVERIFY(path != noObject());
+    QCOMPARE(log.jobs.size(), 1);
+    auto *combined = log.jobs.first();
+    QCOMPARE(combined->path(), path);
+    QVERIFY(device.property("CanStopSync").toBool());
+    if (syncState == u"cancelled"_s)
+        QCOMPARE(stop().type(), QDBusMessage::ReplyMessage);
+    finishSync.release();
+    if (syncState != u"done"_s) {
+        QTRY_COMPARE(combined->property("State").toString(), syncState);
+        QCOMPARE(combined->property("Message").toString(),
+                 syncState == u"failed"_s ? syncError : u"Cancelled"_s);
+        QCOMPARE(ejectAttempts.load(), 0);
+        QCOMPARE(log.jobs.size(), 1);
+        return;
+    }
+    QTRY_VERIFY(!device.property("CanStopSync").toBool());
+    QCOMPARE(device.property("State").toString(), u"syncing"_s);
+    QCOMPARE(stop().errorName(), u"org.iput.IPut1.Error.Busy"_s);
+    QVERIFY(!combined->cancel->load());
+    finishPublication.release();
+    QTRY_COMPARE(ejectAttempts.load(), 1);
+    QCOMPARE(combined->property("State").toString(), u"running"_s);
+    QVERIFY(combined->property("ProgressText").toString().contains(u"Ejecting"_s));
+    QCOMPARE(device.property("ActiveJob").value<QDBusObjectPath>(), path);
+    QVERIFY(!device.property("CanEject").toBool());
+    QVERIFY(!device.property("CanStopSync").toBool());
+    QCOMPARE(stop().errorName(), u"org.iput.IPut1.Error.Busy"_s);
+    QCOMPARE(device.Eject(), noObject());
+    finishEject.release(2);
+    const auto ejectState = ejectFails ? u"failed"_s : u"done"_s;
+    const auto message = ejectFails ? ejectError : QString();
+    QTRY_COMPARE(combined->property("State").toString(), ejectState);
+    QCOMPARE(combined->property("Message").toString(), message);
+    QCOMPARE(device.property("State").toString(), ejectFails ? u"ready"_s : u"safe-to-unplug"_s);
+    QCOMPARE(ejectAttempts.load(), 1);
+    QCOMPARE(log.jobs.size(), 1);
 }
 
 void DeviceQueueTest::linkedSettingPublishesProperty() {

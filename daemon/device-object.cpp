@@ -169,7 +169,8 @@ DeviceActions DeviceObject::actions(std::optional<bool> backupVerified) const {
     readiness.backupVerified = backupVerified.value_or(property("HasInitialBackup").toBool());
     readiness.needsSetup = property("NeedsSetup").toBool();
     return deviceActions(m_state, m_discoveryAvailable && m_live && m_live->load() && !m_ejected,
-                         readiness, m_busy, m_syncRunning && !m_ejectQueued, m_problems);
+                         readiness, m_busy, m_syncRunning && m_job && m_job->canStopSync(),
+                         m_problems);
 }
 
 void DeviceObject::publishActions(QVariantMap values) {
@@ -178,6 +179,7 @@ void DeviceObject::publishActions(QVariantMap values) {
         actions(backup == values.cend() ? std::nullopt : std::optional(backup->toBool()));
     values.insert(u"CanSync"_s, current.canSync);
     values.insert(u"CanEject"_s, current.canEject);
+    values.insert(u"CanStopSync"_s, current.canStopSync);
     values.insert(u"RecoveryAction"_s, current.recoveryAction);
     publish(values);
 }
@@ -359,11 +361,17 @@ void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
         m_worker = std::make_unique<Worker>();
     m_worker->submit(
         this,
-        [worker = m_work, req](const auto &cancel, const auto &report) {
+        [worker = m_work, run = m_callbacks.runWork, req](const auto &cancel, const auto &report) {
+            if (run)
+                return run(req, cancel, report);
             return worker->run(req, cancel, report);
         },
         std::move(done), job ? job->cancel : std::make_shared<std::atomic_bool>(false),
         [this, job](const Progress &p) {
+            if (p.syncPublication) {
+                publishActions();
+                return;
+            }
             if (job)
                 job->update(p);
             updateProgress(p);
@@ -527,6 +535,8 @@ void DeviceObject::scheduleStagingRefresh() {
 }
 
 Result DeviceObject::available(Operation op) const {
+    if (op == Operation::Eject && m_syncRunning)
+        return {u"Busy"_s, u"Eject is unavailable while a sync is running"_s};
     if (!m_discoveryAvailable &&
         (mountedOperation(op) || op == Operation::Eject || op == Operation::Prepare))
         return {u"Failed"_s, discoveryText(false)};
@@ -546,7 +556,8 @@ Result DeviceObject::available(Operation op) const {
 }
 
 QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QString &argument,
-                                  bool automatic, const std::optional<EditFields> &edit) {
+                                  bool automatic, const std::optional<EditFields> &edit,
+                                  bool combined) {
     const bool queued =
         queuesBehindSync(op) && (m_syncRunning || !m_queue.isEmpty() ||
                                  (m_job && (op == Operation::CleanUp || op == Operation::Edit)));
@@ -561,7 +572,7 @@ QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QS
         sendError({u"Failed"_s, u"Cannot export job"_s});
         return noObject();
     }
-    QueuedJob next{op, ids, argument, object, automatic, edit};
+    QueuedJob next{op, ids, argument, object, automatic, edit, combined};
     if (queued)
         m_queue.enqueue(std::move(next));
     else
@@ -582,8 +593,8 @@ QString DeviceObject::removalTitle(const QStringList &ids) const {
 }
 
 void DeviceObject::startJob(QueuedJob queued) {
-    const auto &[op, ids, argument, object, automatic, edit] = queued;
-    m_syncRunning = op == Operation::Sync;
+    const auto &[op, ids, argument, object, automatic, edit, combined] = queued;
+    m_syncRunning = op == Operation::Sync || combined;
     m_refreshing = op == Operation::Refresh;
     m_busy = true;
     if (const auto category = problemJob(op))
@@ -592,6 +603,10 @@ void DeviceObject::startJob(QueuedJob queued) {
         publishActions();
     m_job = object;
     m_jobAttachment = m_live;
+    if (op == Operation::Sync) {
+        object->enableSyncCancellation();
+        connect(object, &JobObject::cancelRequested, this, [this] { publishActions(); });
+    }
     publish({{u"ActiveJob"_s, QVariant::fromValue(object->path())}});
     if (op == Operation::Prepare && !property("HasInitialBackup").toBool())
         changeState(DeviceEvent::FirstConnect);
@@ -603,44 +618,53 @@ void DeviceObject::startJob(QueuedJob queued) {
     }
     auto req = request(op, ids, argument);
     req.edit = edit;
+    if (op == Operation::Sync)
+        req.beginSyncPublication = [object] { return object->beginSyncPublication(); };
     const auto title = op == Operation::Unstage ? removalTitle(ids) : QString();
     object->start();
     if (op == Operation::Prepare || op == Operation::Refresh || op == Operation::Backup) {
         const auto initial = initialBackgroundProgress(op);
         object->update(initial);
         updateProgress(initial);
+    } else if (op == Operation::Eject && combined) {
+        const Progress ejecting{.phase = BackgroundPhase::Eject};
+        object->update(ejecting);
+        updateProgress(ejecting);
     } else {
         publishDisplay();
     }
-    submit(req, object, [this, live = req.live, op, object, automatic, title](WorkResult out) {
-        if (op == Operation::Unstage && !out.undo.isEmpty()) {
-            m_removedTitle = out.result.ok() ? title : u"%1 item(s)"_s.arg(out.processedCount);
-            m_undoToken = out.undo;
-            object->setUndoToken(out.undo);
-        }
-        jobFinished(op, std::move(out), object, live == m_live, automatic);
-    });
+    submit(req, object,
+           [this, live = req.live, op, object, automatic, combined, title](WorkResult out) {
+               if (op == Operation::Unstage && !out.undo.isEmpty()) {
+                   m_removedTitle =
+                       out.result.ok() ? title : u"%1 item(s)"_s.arg(out.processedCount);
+                   m_undoToken = out.undo;
+                   object->setUndoToken(out.undo);
+               }
+               jobFinished(op, std::move(out), object, live == m_live, automatic, combined);
+           });
 }
 
 void DeviceObject::startQueuedJob() {
     advanceDeviceQueue(
-        m_queue,
-        [this](QueuedJob next) {
-            if (next.operation == Operation::Eject && m_ejectAttachment != m_live)
-                m_callbacks.finishJob(next.object,
-                                      {u"NotConnected"_s, u"The iPod connection changed"_s});
-            else
-                startJob(std::move(next));
-        },
-        m_callbacks.finishJob, [this] { return m_busy; });
-    if (m_queue.isEmpty()) {
-        m_ejectQueued = false;
-        m_ejectAttachment.reset();
-    }
+        m_queue, [this](QueuedJob next) { startJob(std::move(next)); }, m_callbacks.finishJob,
+        [this] { return m_busy; });
 }
 
 void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, bool current,
-                               bool automatic) {
+                               bool automatic, bool combined) {
+    const bool cancelRequested = object->cancel->load();
+    const bool combinedSync = combined && op == Operation::Sync;
+    const bool eject = ejectsAfterSync(combinedSync, cancelRequested, out.result.ok(), current) &&
+                       m_live && m_discoveryAvailable;
+    if (combinedSync && out.result.ok() && !eject) {
+        if (cancelRequested)
+            out.result = cancelled();
+        else if (!current || !m_live)
+            out.result = {u"NotConnected"_s, u"The iPod connection changed"_s};
+        else
+            out.result = {u"Failed"_s, discoveryText(false)};
+    }
     m_syncRunning = false;
     m_refreshing = false;
     m_busy = false;
@@ -653,8 +677,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     updateProgress({});
     if (hadLiveRows && (!out.stagingChanged || !current))
         emit StagingChanged();
-    publish({{u"ActiveJob"_s, QVariant::fromValue(noObject())}});
-    const bool cancelRequested = object->cancel->load();
+    if (!eject)
+        publish({{u"ActiveJob"_s, QVariant::fromValue(noObject())}});
     if (out.undoExpired) {
         m_removedTitle.clear();
         m_undoToken.clear();
@@ -719,11 +743,15 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             changeState(out.result.code == u"Cancelled"_s ? DeviceEvent::Prepared
                                                           : DeviceEvent::Fail);
     }
+    if (eject) {
+        startJob({Operation::Eject, {}, {}, object, false, {}, true});
+        return;
+    }
     m_callbacks.finishJob(object, out.result);
     if (current && out.result.ok() && op == Operation::Prepare && !out.explicitPrepare)
         syncAndEjectAfterPrepare(out);
     else if (ejectsAfterSync(automatic && op == Operation::Sync, cancelRequested, out.result.ok(),
-                             current, m_ejectQueued))
+                             current))
         job(Operation::Eject);
     if (!startPrepareIfReady())
         startQueuedJob();
@@ -875,35 +903,24 @@ QDBusObjectPath DeviceObject::SaveToLibrary(const QStringList &ids, const QStrin
     return job(Operation::Save, ids, QDir::cleanPath(folder));
 }
 
-QDBusObjectPath DeviceObject::startSync(bool ejectAfter) {
-    // Sync and SyncAndEject share admission: job() checks available(Operation::Sync).
-    return job(Operation::Sync, {}, {}, ejectAfter);
-}
-
 QDBusObjectPath DeviceObject::Sync() {
     m_callbacks.activity();
-    return startSync(false);
+    return job(Operation::Sync);
 }
 
 QDBusObjectPath DeviceObject::SyncAndEject() {
     m_callbacks.activity();
-    return startSync(true);
+    return job(Operation::Sync, {}, {}, false, {}, true);
+}
+
+void DeviceObject::StopSync() {
+    m_callbacks.activity();
+    if (!actions().canStopSync || !m_job->requestCancel())
+        sendError({u"Busy"_s, u"No sync can be stopped now"_s});
 }
 
 QDBusObjectPath DeviceObject::Eject() {
     m_callbacks.activity();
-    if (m_syncRunning && actions().canEject) {
-        auto *object = m_callbacks.addJob(jobKind(Operation::Eject), path());
-        if (!object) {
-            sendError({u"Failed"_s, u"Cannot export eject job"_s});
-            return noObject();
-        }
-        m_ejectQueued = true;
-        m_ejectAttachment = m_live;
-        enqueueEject(m_queue, {Operation::Eject, {}, {}, object, false}, m_job);
-        publishActions();
-        return object->path();
-    }
     return job(Operation::Eject);
 }
 

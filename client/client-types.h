@@ -91,6 +91,7 @@ QString restoreHint(const QVariantMap &device);
 bool syncEjectLinked(const QVariantMap &device);
 // The daemon admits SyncAndEject exactly when it admits Sync.
 bool canSyncAndEject(const QVariantMap &device);
+bool deviceSyncing(const QVariantMap &device, const QVariantMap &activeJob);
 QString problemDisplayReason(const QVariantMap &row);
 QVariantMap libraryQuery(QVariantMap query);
 QStringList sortedDevicePaths(const ObjectProperties &devices);
