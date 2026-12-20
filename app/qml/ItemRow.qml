@@ -81,6 +81,7 @@ FocusScope {
             playing: row.previewPlaying
             placeholderGlyph: row.fileMissing ? "file-off" : row.noArtwork ? "photo-off" : video ? "film" : "vinyl"
             placeholderInk: row.fileMissing ? Theme.dangerInk : Theme.muted
+            missing: row.fileMissing
             onPreviewRequested: row.previewRequested()
         }
         ColumnLayout {
