@@ -85,14 +85,24 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME iput-app-icon COMMAND $<TARGET_FILE:tst_app_icon>)
 
     pkg_check_modules(IPUT_TEST_LIBAV REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+    pkg_check_modules(IPUT_TEST_SDL2 REQUIRED IMPORTED_TARGET sdl2)
     add_executable(tst_av_buffers tst_av_buffers.cpp)
     set_target_properties(tst_av_buffers PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_av_buffers PRIVATE iput-playback PkgConfig::IPUT_TEST_LIBAV Qt6::Test)
     iput_add_isolated_test(NAME iput-av-buffers COMMAND $<TARGET_FILE:tst_av_buffers>)
 
+    add_executable(tst_av_owners tst_av_owners.cpp)
+    set_target_properties(tst_av_owners PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_av_owners PRIVATE iput-playback PkgConfig::IPUT_TEST_LIBAV
+        PkgConfig::IPUT_TEST_SDL2 Qt6::Test)
+    iput_add_isolated_test(NAME iput-av-owners COMMAND $<TARGET_FILE:tst_av_owners>)
+
     iput_add_isolated_test(NAME check-preview-ffmpeg-writes COMMAND
         "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-ffmpeg-writes.cmake")
+    iput_add_isolated_test(NAME check-preview-raii COMMAND
+        "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check-preview-raii.cmake")
 
     add_executable(tst_scaled_frame_bounds tst_scaled_frame_bounds.cpp)
     set_target_properties(tst_scaled_frame_bounds PROPERTIES AUTOMOC ON)

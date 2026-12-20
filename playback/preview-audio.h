@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "av-owners.h"
+
 #include <QString>
 #include <QtTypes>
 
@@ -68,7 +70,7 @@ private:
     OpenResult m_openResult{false, {}};
     bool m_configured = false;
 
-    uint32_t m_device = 0;
+    SdlDevice m_device;
     bool m_initialized = false;
     bool m_playing = false;
     int m_period = 0;

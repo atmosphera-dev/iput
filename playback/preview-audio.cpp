@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "preview-audio.h"
-
-#include <SDL.h>
+#include "av-owners.h"
 
 #include <algorithm>
 
@@ -12,10 +11,7 @@ PreviewAudio::~PreviewAudio() {
 }
 
 void PreviewAudio::close() {
-    if (m_device) {
-        SDL_CloseAudioDevice(m_device);
-        m_device = 0;
-    }
+    m_device.reset();
     if (m_initialized) {
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         m_initialized = false;
@@ -73,7 +69,7 @@ PreviewAudio::OpenResult PreviewAudio::open() {
     wanted.callback = callback;
     wanted.userdata = this;
     SDL_AudioSpec obtained{};
-    m_device = SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
+    m_device = makeSdlDevice(SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0));
     m_period = obtained.samples;
     if (!m_device)
         return {false, QString::fromUtf8(SDL_GetError())};
@@ -88,7 +84,7 @@ void PreviewAudio::play(quint64 media, bool enabled) {
 
 void PreviewAudio::playDevice(bool enabled) {
     if (m_device && m_playing != enabled) {
-        SDL_PauseAudioDevice(m_device, enabled ? 0 : 1);
+        SDL_PauseAudioDevice(sdlDeviceId(m_device), enabled ? 0 : 1);
         m_playing = enabled;
     }
 }
@@ -102,17 +98,17 @@ void PreviewAudio::clear(quint64 media) {
 void PreviewAudio::clearRing() {
     if (!m_device)
         return;
-    SDL_LockAudioDevice(m_device);
+    SDL_LockAudioDevice(sdlDeviceId(m_device));
     m_read = 0;
     m_queued.store(0, std::memory_order_relaxed);
-    SDL_UnlockAudioDevice(m_device);
+    SDL_UnlockAudioDevice(sdlDeviceId(m_device));
 }
 
 int PreviewAudio::feed(quint64 media, std::span<const float> pcm, int silentFrames) {
     const std::scoped_lock lock(m_mutex);
     if (media != m_media || !m_configured || !m_device)
         return 0;
-    SDL_LockAudioDevice(m_device);
+    SDL_LockAudioDevice(sdlDeviceId(m_device));
     const auto queuedFrames = queued();
     const int count =
         std::min(capacity - queuedFrames, silentFrames ? silentFrames : int(pcm.size() / channels));
@@ -123,7 +119,7 @@ int PreviewAudio::feed(quint64 media, std::span<const float> pcm, int silentFram
         write = (write + 1) % capacity;
     }
     m_queued.store(queuedFrames + count, std::memory_order_relaxed);
-    SDL_UnlockAudioDevice(m_device);
+    SDL_UnlockAudioDevice(sdlDeviceId(m_device));
     return count;
 }
 

@@ -7,4 +7,4 @@ add_library(iput-playback STATIC av-buffers.cpp av-buffers.h preview-session.cpp
     preview-session.h preview-logic.cpp preview-worker.cpp preview-audio.cpp)
 set_target_properties(iput-playback PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
 target_include_directories(iput-playback PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(iput-playback PUBLIC Qt6::Core PkgConfig::LIBAV PRIVATE PkgConfig::SDL2 Threads::Threads)
+target_link_libraries(iput-playback PUBLIC Qt6::Core PkgConfig::LIBAV PkgConfig::SDL2 PRIVATE Threads::Threads)
