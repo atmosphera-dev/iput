@@ -8,6 +8,14 @@
 #include <utility>
 
 #if defined(__SANITIZE_THREAD__)
+#define IPUT_THREAD_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define IPUT_THREAD_SANITIZER 1
+#endif
+#endif
+
+#if defined(IPUT_THREAD_SANITIZER)
 #include <sanitizer/tsan_interface.h>
 #endif
 
@@ -17,7 +25,7 @@ namespace {
 // SDL's audio stream lock lives in uninstrumented libSDL3 (through sdl2-compat), so
 // ThreadSanitizer cannot see that the SDL callback and SDL_LockAudioDevice exclude
 // each other. Model that lock for TSan without hiding app races outside it.
-#if defined(__SANITIZE_THREAD__)
+#if defined(IPUT_THREAD_SANITIZER)
 void streamLockCreate(void *token) {
     __tsan_mutex_create(token, 0);
 }
@@ -38,6 +46,8 @@ void streamLockDestroy(void *) {}
 void streamLockAcquire(void *) {}
 void streamLockRelease(void *) {}
 #endif
+
+#undef IPUT_THREAD_SANITIZER
 
 class StreamLockGuard {
 public:

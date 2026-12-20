@@ -197,7 +197,7 @@ if(IPUT_BUILD_APP)
             SESSION_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf"
             COMMAND ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1
                 $<TARGET_FILE:tst_preview_player> ${preview_cases})
-        set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 30
+        set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 60
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
     endforeach()
 
