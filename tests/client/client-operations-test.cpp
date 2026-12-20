@@ -278,27 +278,62 @@ private slots:
 
     void noticesDeduplicateAndDismissById() {
         NoticeCenter notices;
-        notices.collect(jobOutcome(job, {u"done"_s, {}, {}, 0}), u"Prepare"_s, u":1.2"_s);
+        notices.collect(jobOutcome(job, {u"done"_s, {}, {}, 0}), {u"Prepare"_s}, u":1.2"_s);
         QVERIFY(notices.notices().isEmpty());
         const auto skipped = jobOutcome(job, {u"done"_s, {}, u"Named track reason"_s, 1});
-        notices.collect(skipped, u"Prepare"_s, u":1.2"_s);
-        notices.collect(skipped, u"Retry"_s, u":1.2"_s);
+        notices.collect(skipped, {u"Prepare"_s}, u":1.2"_s);
+        notices.collect(skipped, {u"Retry"_s}, u":1.2"_s);
         QCOMPARE(notices.notices().size(), 1);
         QCOMPARE(notices.notices().first().message, u"Named track reason"_s);
         const auto id = notices.notices().first().id;
         const auto unknown = intentOutcome(u"org.freedesktop.DBus.Error.NoReply"_s, {}, true);
         QCOMPARE(unknown.state, unknownJobResult().state);
-        notices.collect(unknown, u"Remove"_s, u":1.2"_s);
+        notices.collect(unknown, {u"Remove"_s}, u":1.2"_s);
         notices.dismiss(id);
-        notices.collect(skipped, u"Prepare"_s, u":1.2"_s);
+        notices.collect(skipped, {u"Prepare"_s}, u":1.2"_s);
         QCOMPARE(notices.notices().size(), 1);
         QCOMPARE(notices.notices().first().message, u"Finished, result unknown."_s);
-        notices.collect(skipped, u"Prepare"_s, u":1.3"_s);
+        notices.collect(skipped, {u"Prepare"_s}, u":1.3"_s);
         QCOMPARE(notices.notices().size(), 2);
         const auto failed =
             intentOutcome(iput::dbus::ErrorPrefix + u"Busy"_s, u"A job is busy"_s, true);
-        notices.collect(failed, u"Retry"_s, u":1.3"_s);
+        notices.collect(failed, {u"Retry"_s}, u":1.3"_s);
         QCOMPARE(notices.notices().last().message, u"A job is busy"_s);
+    }
+
+    void noticePolicy() {
+        NoticeCenter notices;
+        const NoticeSource kind{u"Change folder kind"_s, u"/music"_s, u"scan"_s};
+        const auto busy = intentOutcome(iput::dbus::ErrorPrefix + u"Failed"_s, u"No room"_s, true);
+        for (int i = 0; i < 3; ++i)
+            notices.collect(busy, kind, u":1.2"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        QCOMPARE(notices.notices().first().count, 3u);
+        QVERIFY(!notices.notices().first().persistent);
+        // The same operation on another subject is its own entry.
+        notices.collect(busy, {kind.label, u"/videos"_s, kind.jobKind}, u":1.2"_s);
+        QCOMPARE(notices.notices().size(), 2);
+        // A success clears that operation's entry for the subject.
+        notices.collect(jobOutcome(job, {u"done"_s, {}, {}, 0}), kind, u":1.2"_s);
+        QCOMPARE(notices.notices().size(), 1);
+        QCOMPARE(notices.notices().first().subject, u"/videos"_s);
+
+        NoticeCenter partial;
+        const auto skipped = jobOutcome(job, {u"done"_s, {}, u"7 files skipped"_s, 7});
+        partial.collect(skipped, {u"Scan"_s, {}, u"scan"_s}, u":1.2"_s);
+        QCOMPARE(partial.notices().size(), 1);
+        const auto entry = partial.notices().first();
+        QCOMPARE(entry.message, u"7 files skipped"_s);
+        QVERIFY(entry.persistent);
+        QCOMPARE(entry.action, QString::fromLatin1(showFilesAction));
+        QCOMPARE(entry.jobPath, job);
+        QCOMPARE(entry.problemCode, u"LibraryScanSkipped"_s);
+        QCOMPARE(skippedProblemCode(u"prepare"_s), u"ImportSkipped"_s);
+        QVERIFY(skippedProblemCode(u"edit-library-item"_s).isEmpty());
+        // Files skipped by an item job are listed in its message, not in Problems.
+        partial.collect(jobOutcome(u"/other"_s, {u"done"_s, {}, u"Skipped 1: x"_s, 1}),
+                        {u"Edit"_s, {}, u"edit-library-item"_s}, u":1.2"_s);
+        QVERIFY(partial.notices().last().action.isEmpty());
     }
 
     void settingsProblemsAppearOncePerDistinctText() {

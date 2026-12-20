@@ -25,8 +25,8 @@ public:
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
-    void collect(const IPut::Client::OperationOutcome &outcome, const QString &label,
-                 const QString &owner);
+    void collect(const IPut::Client::OperationOutcome &outcome,
+                 const IPut::Client::NoticeSource &source, const QString &owner);
     void collectSettingsProblem(const QString &text);
     Q_INVOKABLE void dismiss(quint64 id);
 signals:

@@ -75,7 +75,7 @@ private slots:
 
     void noticeDismissUsesStableId() {
         NoticeModel notices;
-        notices.collect({{}, u"failed"_s, {}, u"Reason"_s}, u"Operation"_s, {});
+        notices.collect({{}, u"failed"_s, {}, u"Reason"_s}, {u"Operation"_s}, {});
         QCOMPARE(notices.count(), 1);
         const auto row = notices.index(0);
         const auto roles = notices.roleNames();
@@ -83,6 +83,27 @@ private slots:
         const auto id = notices.data(row, roles.key("noticeId")).toULongLong();
         QVERIFY(id != 0);
         notices.dismiss(id);
+        QCOMPARE(notices.count(), 0);
+    }
+
+    void noticeRolesCountRepeats() {
+        NoticeModel notices;
+        const IPut::Client::NoticeSource source{u"Scan"_s, {}, u"scan"_s};
+        for (int i = 0; i < 3; ++i)
+            notices.collect({{}, u"failed"_s, {}, u"Reason"_s}, source, {});
+        QCOMPARE(notices.count(), 1);
+        const auto row = notices.index(0);
+        const auto roles = notices.roleNames();
+        QCOMPARE(notices.data(row, roles.key("count")).toUInt(), 3u);
+        QCOMPARE(notices.data(row, roles.key("text")).toString(), u"Reason"_s);
+        QCOMPARE(notices.data(row, roles.key("message")).toString(), u"Scan: Reason (3 times)"_s);
+        notices.collect({u"/job/1"_s, u"done"_s, {}, u"7 files skipped"_s, 7}, source, {});
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.data(row, roles.key("text")).toString(), u"7 files skipped"_s);
+        QVERIFY(notices.data(row, roles.key("persistent")).toBool());
+        QCOMPARE(notices.data(row, roles.key("action")).toString(), u"show-files"_s);
+        QCOMPARE(notices.data(row, roles.key("jobPath")).toString(), u"/job/1"_s);
+        notices.collect({u"/job/2"_s, u"done"_s, {}, {}, 0}, source, {});
         QCOMPARE(notices.count(), 0);
     }
 };

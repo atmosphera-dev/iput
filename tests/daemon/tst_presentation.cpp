@@ -15,6 +15,10 @@ using namespace Qt::StringLiterals;
 class PresentationTest : public QObject {
     Q_OBJECT
 private slots:
+    void skippedFiles() {
+        QCOMPARE(skippedFilesText(1), u"1 file skipped"_s);
+        QCOMPARE(skippedFilesText(7), u"7 files skipped"_s);
+    }
     void size() {
         QCOMPARE(formatSize(0), u"0 B"_s);
         QCOMPARE(formatSize(999), u"999 B"_s);

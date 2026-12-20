@@ -348,13 +348,11 @@ private slots:
         QVERIFY(!isBlockingProblem(u"UnreadableStagingItem"_s));
         QVERIFY(!isBlockingProblem(u"StageSkipped"_s));
         items.skip(u"234"_s, u"/music/Other.mp3"_s, {}, u"Bad fingerprint"_s);
-        QVERIFY(outcomeResult(items, code, 1, problems).message.contains(u"Skipped 2 items"_s));
+        QCOMPARE(outcomeResult(items, code, 1, problems).message, u"2 files skipped"_s);
         const auto prepare = outcomeResult(items, code, 1, problems, u"Imported 1 of 3 tracks"_s);
         QVERIFY(prepare.ok());
         QCOMPARE(prepare.skippedCount, 2u);
-        QCOMPARE(
-            prepare.message,
-            u"Imported 1 of 3 tracks. Skipped 2 items; see Problems for individual paths and reasons"_s);
+        QCOMPARE(prepare.message, u"Imported 1 of 3 tracks. 2 files skipped"_s);
         const auto partial =
             outcomeResult(items, u"StageSkipped"_s, 1, OutcomeDetailDestination::Message);
         QVERIFY(partial.ok());
