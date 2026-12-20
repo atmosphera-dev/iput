@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-foreach(unit IN ITEMS logic sync presentation device_queue item_outcomes)
+foreach(unit IN ITEMS logic sync presentation device_queue item_outcomes media_work_gate)
     add_executable(tst_daemon_${unit} tst_${unit}.cpp)
     set_target_properties(tst_daemon_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_daemon_${unit} PRIVATE iput-daemon Qt6::Test)
@@ -60,6 +60,10 @@ iput_add_isolated_test(NAME iput-media-failure-reasons COMMAND
     $<TARGET_FILE:Python3::Interpreter> -B
     "${PROJECT_SOURCE_DIR}/tests/vm/test-media-failure-reasons.py"
     $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)
+
+iput_add_isolated_test(NAME iput-media-work-gate-stage COMMAND
+    $<TARGET_FILE:Python3::Interpreter> -B
+    "${PROJECT_SOURCE_DIR}/tests/vm/test-media-work-gate.py" $<TARGET_FILE:iputd>)
 
 iput_add_isolated_test(NAME iput-library-file-actions COMMAND
     $<TARGET_FILE:Python3::Interpreter> -B

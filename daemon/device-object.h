@@ -30,7 +30,8 @@ class DeviceObject : public BusObject {
     Q_OBJECT
 public:
     DeviceObject(const QDBusConnection &bus, const Paths &paths, const QString &guid,
-                 DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers = {});
+                 DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers = {},
+                 std::shared_ptr<MediaWorkGate> mediaGate = {});
     ~DeviceObject() override;
     void updateDisk(const Disk &disk);
     void detach(const QString &objectPath = {});
@@ -113,6 +114,7 @@ private:
     Paths m_paths;
     Settings m_settings;
     std::shared_ptr<DeviceWork> m_work;
+    std::shared_ptr<MediaWorkGate> m_mediaGate;
     std::unique_ptr<Worker> m_worker;
     std::unique_ptr<Worker> m_deviceProbeWorker;
     Disk m_disk;

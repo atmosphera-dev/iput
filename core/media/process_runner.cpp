@@ -135,7 +135,28 @@ MediaError processFailure(const ProcessResult &result, const ProcessRequest &req
     return {kind, result.diagnostic(request)};
 }
 
+namespace {
+thread_local const ScheduleMediaChild *mediaScheduler = nullptr;
+}
+
+MediaChildScope::MediaChildScope(ScheduleMediaChild schedule)
+    : m_schedule(std::move(schedule)), m_previous(mediaScheduler) {
+    if (m_schedule)
+        mediaScheduler = &m_schedule;
+}
+
+MediaChildScope::~MediaChildScope() {
+    mediaScheduler = m_previous;
+}
+
 ProcessResult ProcessRunner::run(const ProcessRequest &request) const {
+    if (!mediaScheduler)
+        return runChild(request);
+    const auto run = [this](const ProcessRequest &admitted) { return runChild(admitted); };
+    return (*mediaScheduler)(request, run);
+}
+
+ProcessResult ProcessRunner::runChild(const ProcessRequest &request) const {
     const auto cancelled = [&] { return request.cancel && request.cancel->load(); };
     if (cancelled())
         return {ProcessStatus::Cancelled};

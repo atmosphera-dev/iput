@@ -2,6 +2,7 @@
 #include "work.h"
 #include "files/media_generation.h"
 #include "files/trash.h"
+#include "media-work-gate.h"
 #include "presentation.h"
 #include "sync.h"
 #include "backup/backup.h"
@@ -1230,9 +1231,17 @@ struct DoneMessage {
     WorkResult result;
 };
 
+void publishMediaWait(const Report &report, const Progress &last, bool waiting) {
+    auto progress = last;
+    if (waiting)
+        progress.phase = BackgroundPhase::WaitingMedia;
+    report(progress);
+}
+
 } // namespace
 
-Worker::Worker() : m_runner(new QObject) {
+Worker::Worker(std::shared_ptr<MediaWorkGate> gate)
+    : m_mediaGate(std::move(gate)), m_runner(new QObject) {
     m_runner->moveToThread(&m_thread);
     QObject::connect(&m_thread, &QThread::finished, m_runner, &QObject::deleteLater);
     m_thread.start();
@@ -1254,7 +1263,8 @@ bool Worker::invoke(const std::function<bool()> &work) {
     Invocation invocation{&work};
     const bool posted = QMetaObject::invokeMethod(
         m_runner,
-        [payload = Handoff<Invocation *>{&invocation}]() mutable {
+        [gate = m_mediaGate, payload = Handoff<Invocation *>{&invocation}]() mutable {
+            const MediaChildScope media(gate ? gate->scheduler() : ScheduleMediaChild{});
             Invocation *call = payload.acquire();
             call->result = (*call->work)();
             call->finished.store(1, std::memory_order_release);
@@ -1270,9 +1280,9 @@ void Worker::submit(QObject *context, Work work, Done done,
                     std::shared_ptr<std::atomic_bool> cancel, Report report) {
     QMetaObject::invokeMethod(
         m_runner,
-        [payload = Handoff<SubmitMessage>{SubmitMessage{context, std::move(work), std::move(done),
-                                                        std::move(cancel),
-                                                        std::move(report)}}]() mutable {
+        [gate = m_mediaGate, payload = Handoff<SubmitMessage>{SubmitMessage{
+                                 context, std::move(work), std::move(done), std::move(cancel),
+                                 std::move(report)}}]() mutable {
             auto &message = payload.acquire();
             const auto postProgress = [context = message.context,
                                        report = message.report](const Progress &p) {
@@ -1286,7 +1296,14 @@ void Worker::submit(QObject *context, Work work, Done done,
                         },
                         Qt::QueuedConnection);
             };
-            auto result = message.work(*message.cancel, postProgress);
+            Progress latest;
+            const auto report = [&](const Progress &progress) {
+                latest = progress;
+                postProgress(progress);
+            };
+            const auto waiting = [&](bool wait) { publishMediaWait(postProgress, latest, wait); };
+            const MediaChildScope media(gate ? gate->scheduler(waiting) : ScheduleMediaChild{});
+            auto result = message.work(*message.cancel, report);
             QMetaObject::invokeMethod(
                 message.context,
                 [done =

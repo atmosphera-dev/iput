@@ -75,13 +75,15 @@ Rows jobFailureRows(const Result &result) {
 } // namespace
 
 DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const QString &guid,
-                           DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers)
+                           DeviceCallbacks callbacks, QObject *parent, core::LibraryReaders readers,
+                           std::shared_ptr<MediaWorkGate> mediaGate)
     : BusObject(bus, QString::fromLatin1(dbus::Devices) + guid,
                 QString::fromLatin1(dbus::DeviceInterface), parent),
       m_guid(guid), m_callbacks(std::move(callbacks)), m_paths(paths),
       m_settings(paths.deviceSettings(guid)),
       m_work(std::make_shared<DeviceWork>(paths, guid, std::move(readers),
-                                          m_callbacks.indexSavedFile)) {
+                                          m_callbacks.indexSavedFile)),
+      m_mediaGate(std::move(mediaGate)) {
     new DeviceAdaptor(this);
     Settings state(paths.deviceState(guid), SettingsFile::DeviceState);
     state.load();
@@ -321,7 +323,7 @@ void DeviceObject::refreshBattery() {
     if (!m_live || m_ejected || m_disk.usbSysPath.isEmpty() || m_batteryPending == m_live)
         return;
     if (!m_deviceProbeWorker)
-        m_deviceProbeWorker = std::make_unique<Worker>();
+        m_deviceProbeWorker = std::make_unique<Worker>(m_mediaGate);
     const auto live = m_live;
     m_batteryPending = live;
     m_deviceProbeWorker->submit(
@@ -360,7 +362,7 @@ DeviceRequest DeviceObject::request(Operation operation, const QStringList &ids,
 
 void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
     if (!m_worker)
-        m_worker = std::make_unique<Worker>();
+        m_worker = std::make_unique<Worker>(m_mediaGate);
     m_worker->submit(
         this,
         [worker = m_work, run = m_callbacks.runWork, req](const auto &cancel, const auto &report) {
@@ -429,7 +431,7 @@ void DeviceObject::applyProblems(const ProblemUpdate &update, QVariantMap values
 void DeviceObject::checkSession() {
     m_checkingSession = true;
     if (!m_deviceProbeWorker)
-        m_deviceProbeWorker = std::make_unique<Worker>();
+        m_deviceProbeWorker = std::make_unique<Worker>(m_mediaGate);
     const auto live = m_live;
     m_callbacks.beginSessionProbe(this);
     m_deviceProbeWorker->submit(
@@ -502,7 +504,7 @@ void DeviceObject::refreshStaging() {
     m_checkingStaging = true;
     m_callbacks.pendingCalls(1);
     if (!m_worker)
-        m_worker = std::make_unique<Worker>();
+        m_worker = std::make_unique<Worker>(m_mediaGate);
     m_worker->submit(
         this,
         [root](const auto &, const auto &) {

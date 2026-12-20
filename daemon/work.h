@@ -17,6 +17,8 @@ class LogicTest;
 
 namespace iput::daemon {
 
+class MediaWorkGate;
+
 enum class BackgroundPhase {
     None,
     Mount,
@@ -26,6 +28,7 @@ enum class BackgroundPhase {
     ScanStaging,
     ScanLibrary,
     UpdateLibrary,
+    WaitingMedia,
     ImportDevice,
     Eject
 };
@@ -158,13 +161,14 @@ using Done = std::function<void(WorkResult)>;
 
 class Worker {
 public:
-    Worker();
+    explicit Worker(std::shared_ptr<MediaWorkGate> gate = {});
     ~Worker();
     bool invoke(const std::function<bool()> &work);
     void submit(QObject *context, Work work, Done done, std::shared_ptr<std::atomic_bool> cancel,
                 Report report = {});
 
 private:
+    std::shared_ptr<MediaWorkGate> m_mediaGate;
     QThread m_thread;
     QObject *m_runner;
 };
