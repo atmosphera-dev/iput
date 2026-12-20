@@ -68,7 +68,7 @@ private slots:
         int updates = 0;
         options.progress = [&updates](const EncodeProgress &) { ++updates; };
         const auto result = runConversion(probe, Framing::Pad, dest, options);
-        QVERIFY2(result.ok, qPrintable(result.error));
+        QVERIFY2(result.ok, qPrintable(result.error ? result.error->diagnostic : QString{}));
         QVERIFY(updates > 0);
         QVERIFY(isClassicVideoDerivative(runProbe(dest)));
         QVERIFY(!runConversion(probe, Framing::Pad, dest, options).ok);

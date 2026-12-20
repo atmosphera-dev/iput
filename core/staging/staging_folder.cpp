@@ -278,7 +278,7 @@ bool publicationAllowed(bool cancelled, QString *error) {
 
 QByteArray normalizedCover(const QByteArray &bytes, MediaKind kind, const QString &workDir,
                            const CoverNormalizer &normalizer, const MediaProcess &process,
-                           const QString &source, QString *error) {
+                           const QString &source, std::optional<MediaError> &error) {
     if (bytes.isEmpty() || isDummyCoverHash(bytes) || !normalizer)
         return {};
     const auto maxDim = kind == MediaKind::Music ? 600 : 400;
@@ -290,7 +290,7 @@ QByteArray normalizedCover(const QByteArray &bytes, MediaKind kind, const QStrin
 
 QByteArray chooseCover(const ProbeResult &probe, MediaKind kind, const QString &workDir,
                        const QByteArray &embedded, const CoverNormalizer &normalizer,
-                       const MediaProcess &process, QString *error,
+                       const MediaProcess &process, std::optional<MediaError> &error,
                        bool *normalizationFailed = nullptr) {
     const auto normal = [&](const QByteArray &bytes) {
         const auto cover =
@@ -306,7 +306,7 @@ QByteArray chooseCover(const ProbeResult &probe, MediaKind kind, const QString &
     if (!cover.isEmpty() || (normalizationFailed && *normalizationFailed))
         return cover;
     if (kind == MediaKind::MusicVideo) {
-        const auto frame = extractFrameArt(probe, workDir, process, error);
+        const auto frame = readFrameArt(probe, workDir, process, error);
         if (frame)
             return normal(frame->jpeg);
     }
@@ -344,7 +344,7 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
             const auto result =
                 runConversionWithEncoder(probe, framing, output, encoder, options.conversion);
             if (!result.ok)
-                return fail(problem, result.error);
+                return fail(problem, result.error->diagnostic);
             return (sha256File(probe.inputPath) == hash && !isCancelled(options)) ||
                    fail(problem, u"Conversion cancelled or source changed"_s);
         };
@@ -1089,13 +1089,14 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
             originals.title == QFileInfo(source).completeBaseName())
             originals.title.clear();
     }
+    std::optional<MediaError> artworkError;
     const auto cover =
         chooseCover(probe, kind, artWork.path(), embedded ? embedded->cover : QByteArray(),
-                    options.coverNormalizer, process, &probeError);
+                    options.coverNormalizer, process, artworkError);
     if (kind == MediaKind::MusicVideo && cover.isEmpty()) {
-        fail(error, probeError.isEmpty()
+        fail(error, !artworkError || artworkError->diagnostic.isEmpty()
                         ? u"Could not obtain an embedded cover, sidecar or video frame"_s
-                        : probeError);
+                        : artworkError->diagnostic);
         return std::nullopt;
     }
     const auto tags =
@@ -1203,6 +1204,7 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
         return std::nullopt;
     }
     ArtworkIntent artwork;
+    std::optional<MediaError> artworkError;
     if (edits) {
         applyStagedItemEdits(tags, *edits);
         if (!edits->coverPath.isEmpty()) {
@@ -1213,14 +1215,14 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
             if (info.isAbsolute() && info.isFile() && file.open(QIODevice::ReadOnly) &&
                 file.size() <= maxCover) {
                 cover = normalizedCover(file.read(maxCover + 1), kind, work.path(), normalizer,
-                                        process, edits->coverPath, &probeError);
+                                        process, edits->coverPath, artworkError);
             } else {
                 cover.clear();
             }
             if (cover.isEmpty()) {
-                fail(error, probeError.isEmpty()
+                fail(error, !artworkError || artworkError->diagnostic.isEmpty()
                                 ? u"Cover must be a readable local JPEG or PNG image"_s
-                                : probeError);
+                                : artworkError->diagnostic);
                 return std::nullopt;
             }
             artwork = {ArtworkIntent::Replace, cover};
@@ -1230,13 +1232,16 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
         tags = proposal.tags;
         bool normalizationFailed = false;
         const auto cover = chooseCover(probe, kind, work.path(), proposal.cover, normalizer,
-                                       process, &probeError, &normalizationFailed);
-        if (process.cancelled() || probeError.contains(u"MissingExecutable"_s)) {
-            fail(error, probeError);
+                                       process, artworkError, &normalizationFailed);
+        if (process.cancelled() ||
+            (artworkError && artworkError->kind == MediaFailure::MissingTool)) {
+            fail(error, artworkError ? artworkError->diagnostic : QString{});
             return std::nullopt;
         }
         if (normalizationFailed) {
-            fail(error, probeError.isEmpty() ? u"Cannot normalize cover art"_s : probeError);
+            fail(error, !artworkError || artworkError->diagnostic.isEmpty()
+                            ? u"Cannot normalize cover art"_s
+                            : artworkError->diagnostic);
             return std::nullopt;
         }
         if (!cover.isEmpty())

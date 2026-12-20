@@ -38,7 +38,7 @@ bool betterFrame(const SignalStats &candidate, const SignalStats &current) {
 
 std::optional<FrameSample> sampleFrame(const ProbeResult &source, const ProbeStream &video,
                                        double fraction, const QString &path, int batch,
-                                       const MediaProcess &media, QString &error, bool &stop) {
+                                       const MediaProcess &media, MediaError &error, bool &stop) {
     QFile::remove(path); // Private scratch path; FFmpeg itself never overwrites.
     const auto args = buildFrameExtractArgs(source.inputPath, video.index,
                                             double(source.durationMs) * fraction / 1000, path,
@@ -52,9 +52,8 @@ std::optional<FrameSample> sampleFrame(const ProbeResult &source, const ProbeStr
                                  .out = ProcessOutput::collect()};
     const auto result = media.run(request);
     if (!result.ok()) {
-        error = result.message(request);
-        stop = result.status == ProcessStatus::Cancelled ||
-               result.status == ProcessStatus::MissingExecutable;
+        error = processFailure(result, request, MediaFailure::ArtworkFailed);
+        stop = error.kind == MediaFailure::Cancelled || error.kind == MediaFailure::MissingTool;
         return std::nullopt;
     }
     const auto stats = parseSignalStats(result.out);
@@ -166,25 +165,30 @@ std::optional<qsizetype> pickBestFrame(const QList<FrameSample> &samples) {
     return best;
 }
 
-std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir,
-                                           const MediaProcess &media, QString *error) {
+std::optional<FrameSample> readFrameArt(const ProbeResult &source, const QString &workDir,
+                                        const MediaProcess &media,
+                                        std::optional<MediaError> &error) {
+    error.reset();
     const auto video = selectPrimaryStream(source, StreamType::Video);
-    if (!video || source.durationMs <= 0 || !localPath(workDir))
+    if (!video || source.durationMs <= 0 || !localPath(workDir)) {
+        error = MediaError{video ? MediaFailure::ArtworkFailed : MediaFailure::NoVideoStream, {}};
         return std::nullopt;
+    }
     QTemporaryDir stage(QDir(workDir).filePath(u".iput-art-XXXXXX"_s));
-    if (!stage.isValid())
+    if (!stage.isValid()) {
+        error = MediaError{MediaFailure::Io, stage.errorString()};
         return std::nullopt;
+    }
     const auto jpeg = stage.filePath(u"frame.jpg"_s);
     QList<FrameSample> samples;
     bool stop = false;
-    QString failure;
+    MediaError failure{MediaFailure::ArtworkFailed, {}};
     for (const double fraction : {0.25, 0.12, 0.35, 0.50, 0.65, 0.80}) {
         auto sample = sampleFrame(source, *video, fraction, jpeg, 24, media, failure, stop);
         if (!sample && !stop)
             sample = sampleFrame(source, *video, fraction, jpeg, 1, media, failure, stop);
         if (stop) {
-            if (error)
-                *error = failure;
+            error = failure;
             return std::nullopt;
         }
         if (!sample)
@@ -194,9 +198,18 @@ std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QStr
         samples.append(*sample);
     }
     const auto best = pickBestFrame(samples);
-    if (!best && error)
-        *error = failure;
+    if (!best)
+        error = failure;
     return best ? std::optional<FrameSample>(samples[*best]) : std::nullopt;
+}
+
+std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir,
+                                           const MediaProcess &media, QString *error) {
+    std::optional<MediaError> failure;
+    auto frame = readFrameArt(source, workDir, media, failure);
+    if (error && failure && !failure->diagnostic.isEmpty())
+        *error = failure->diagnostic;
+    return frame;
 }
 
 } // namespace iput::core

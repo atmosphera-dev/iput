@@ -543,7 +543,7 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
         return mutate(offline);
     if (!m_readers.probe && !m_media.runner &&
         QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())
-        return fail(error, ProcessResult{ProcessStatus::MissingExecutable}.message(
+        return fail(error, ProcessResult{ProcessStatus::MissingExecutable}.diagnostic(
                                {.tool = u"ffprobe"_s, .step = u"library scan"_s, .file = folder}));
     ItemOutcomes walks, unreadable, skipped, unsupported;
     QSet<QString> listed;
