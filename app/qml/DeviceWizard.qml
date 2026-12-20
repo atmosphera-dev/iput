@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -64,10 +65,18 @@ ColumnLayout {
                 checked: selected
                 text: modelData
                 padding: Theme.headerPadding
-                contentItem: BodyText {
-                    text: tab.text
-                    color: tab.selected ? Theme.ink : Theme.muted
-                    font.bold: tab.selected
+                Accessible.name: text
+                AppToolTip { text: tab.text; visible: tab.hovered || tab.visualFocus }
+                contentItem: Item {
+                    implicitWidth: Theme.tabIcon
+                    implicitHeight: Theme.tabIcon
+                    Impl.IconImage {
+                        anchors.centerIn: parent
+                        width: Theme.tabIcon
+                        height: width
+                        source: Theme.assets + ["i-device-mobile.svg", "i-folder.svg", "i-plug.svg"][tab.index]
+                        color: tab.selected ? Theme.ink : Theme.muted
+                    }
                 }
                 background: Rectangle {
                     color: tab.hovered && tab.enabled && !tab.selected ? Theme.hover : Theme.clear
@@ -219,6 +228,7 @@ ColumnLayout {
                         entry: rowInfo
                         actions: ActionButton {
                             text: "Remove"
+                            glyph: Theme.assets + "i-folder-minus.svg"
                             quiet: true
                             onClicked: wizard.folders.removeFolder(folder.entry.id)
                         }
@@ -350,6 +360,7 @@ ColumnLayout {
                 spacing: Theme.largeGap
                 ActionButton {
                     text: "Back"
+                    glyph: Theme.assets + "i-arrow-left.svg"
                     visible: wizard.step > 0
                     enabled: setup.backEnabled
                     onClicked: setup.back()
@@ -362,6 +373,7 @@ ColumnLayout {
                 ActionButton {
                     visible: wizard.step === 2 && wizard.folders.readError !== ""
                     text: "Retry"
+                    glyph: Theme.assets + "i-refresh.svg"
                     onClicked: wizard.folders.reload()
                 }
             }
@@ -369,6 +381,7 @@ ColumnLayout {
         actions: [
                 ActionButton {
                     text: "Skip for now"
+                    glyph: Theme.assets + "i-player-track-next.svg"
                     visible: wizard.step === 1
                     enabled: setup.skipEnabled
                     onClicked: setup.skip()
@@ -377,6 +390,7 @@ ColumnLayout {
                     Layout.minimumWidth: Theme.folderTitleWidth
                     Layout.maximumWidth: Theme.nameWidth
                     text: wizard.step === 2 ? "Start using " + wizard.name : "Next"
+                    glyph: Theme.assets + (wizard.step === 2 ? "i-check.svg" : "i-arrow-right.svg")
                     surface: palette.highlight
                     foreground: palette.highlightedText
                     edge: AccentColors.line(palette.highlight)

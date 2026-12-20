@@ -23,10 +23,10 @@ const QList<Choice> &choices(ChoiceKind kind) {
     static const QList<Choice> framing{{u"fill"_s, u"Fill the screen"_s, {}},
                                        {u"whole"_s, u"Show the whole picture"_s, {}}};
     static const QList<Choice> views{{u"playlists"_s, u"Playlists"_s, u"playlist"_s},
-                                     {u"artists"_s, u"Artists"_s, u"person"_s},
+                                     {u"artists"_s, u"Artists"_s, u"user"_s},
                                      {u"albums"_s, u"Albums"_s, u"disc"_s},
-                                     {u"songs"_s, u"Songs"_s, u"note"_s},
-                                     {u"music-videos"_s, u"Music Videos"_s, u"film"_s}};
+                                     {u"songs"_s, u"Songs"_s, u"music"_s},
+                                     {u"music-videos"_s, u"Music Videos"_s, u"movie"_s}};
     switch (kind) {
     case ChoiceKind::Folder:
         return folders;

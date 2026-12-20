@@ -171,6 +171,10 @@ if(IPUT_BUILD_APP)
 
     add_test(NAME qml-is-ui-only COMMAND "${CMAKE_COMMAND}"
         "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake")
+    iput_add_isolated_test(NAME qml-icon-controls COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml-icon-controls.py" "${PROJECT_SOURCE_DIR}/app/qml")
+    iput_add_isolated_test(NAME qml-icon-controls-checker COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml-icon-controls.py" --self-test)
     add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"
         "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-checker-fixtures"
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake"

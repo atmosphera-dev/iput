@@ -160,6 +160,7 @@ OverlayDialog {
                 ActionButton {
                     Layout.alignment: Qt.AlignLeft
                     text: editor.draft.chooseCoverLabel
+                    glyph: Theme.assets + "i-photo-plus.svg"
                     enabled: chooser.canChoose
                     onClicked: chooser.choose()
                 }

@@ -17,6 +17,7 @@ RowLayout {
 
     ActionButton {
         text: "Add folder..."
+        glyph: Theme.assets + "i-folder-plus.svg"
         surface: palette.highlight
         foreground: palette.highlightedText
         edge: AccentColors.line(palette.highlight)

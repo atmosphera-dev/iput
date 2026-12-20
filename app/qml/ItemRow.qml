@@ -20,7 +20,8 @@ FocusScope {
     implicitHeight: layout.implicitHeight
     readonly property bool reveal: hover.hovered || highlighted || activeFocus
     readonly property bool showNeedsInfo: !library && entry.needsInfo === true
-    readonly property bool showSubtitle: (entry.subtitle ?? "") !== ""
+    readonly property bool noArtwork: library && entry.canPreview && entry.image === ""
+    readonly property bool showSubtitle: (entry.subtitle ?? "") !== "" || noArtwork
 
     component PlainText: Text { textFormat: Text.PlainText }
 
@@ -102,7 +103,7 @@ FocusScope {
                 spacing: Theme.gap
                 PlainText {
                     Layout.fillWidth: true
-                    text: row.entry.subtitle ?? ""
+                    text: row.noArtwork ? [row.entry.subtitle, "No artwork"].filter(value => value).join("  ") : row.entry.subtitle ?? ""
                     visible: row.showSubtitle
                     elide: Text.ElideRight
                     color: Theme.muted
@@ -189,20 +190,25 @@ FocusScope {
                 visible: row.actions.addVisible
                 enabled: row.actions.addEnabled
                 text: row.addText
+                glyph: Theme.assets + "i-plus.svg"
                 onClicked: row.actionRequested(BrowserModel.Add)
             }
-            Rectangle {
+            Item {
+                id: status
                 visible: row.entry.marker !== ""
                 Layout.fillWidth: row.entry.progress >= Theme.zero
                 Layout.preferredWidth: implicitWidth
                 Layout.maximumWidth: Theme.rowStatusWidth
                 implicitWidth: marker.implicitWidth + Theme.rowPadding * 2
                 implicitHeight: Theme.markerHeight
-                radius: Theme.markerRadius
-                color: row.entry.state === "will-be-added"
-                    ? AccentColors.tint(row.palette.highlight, Theme.accentTintOpacity) : Theme.clear
-                border.width: row.entry.state === "will-be-removed" || row.entry.state === "not-in-library" ? Theme.ruleWidth : Theme.zero
-                border.color: Theme.ruleStrong
+                Accessible.role: Accessible.StaticText
+                Accessible.name: row.entry.marker
+                activeFocusOnTab: visible
+                HoverHandler { id: statusHover }
+                AppToolTip {
+                    text: row.entry.marker
+                    visible: status.visible && (statusHover.hovered || status.activeFocus)
+                }
                 RowLayout {
                     id: marker
                     anchors.left: parent.left
@@ -217,6 +223,7 @@ FocusScope {
                         color: Theme.muted
                     }
                     Text {
+                        visible: row.entry.state === "missing"
                         Layout.fillWidth: true
                         text: row.entry.marker
                         textFormat: Text.PlainText
@@ -237,6 +244,7 @@ FocusScope {
                 enabled: row.actions.undoEnabled
                 quiet: true
                 text: row.entry.undoLabel ?? ""
+                glyph: Theme.assets + "i-arrow-back-up.svg"
                 onClicked: row.actionRequested(BrowserModel.Undo)
             }
             PlainText {

@@ -86,7 +86,7 @@ ColumnLayout {
                 }
                 ActionButton {
                     text: "Set up Library folders..."
-                    glyph: Theme.assets + "i-folder.svg"
+                    glyph: Theme.assets + "i-folder-plus.svg"
                     large: true
                     onClicked: screen.librarySettingsRequested()
                 }

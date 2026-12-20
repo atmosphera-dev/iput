@@ -56,8 +56,11 @@ QVariant BrowserModel::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.row() < 0 || index.row() >= rowCount())
         return {};
     const auto &row = m_browser.rows().at(index.row());
-    if (role == RowInfo)
-        return QVariant::fromValue(BrowserRow(row));
+    if (role == RowInfo) {
+        auto presentation = row;
+        presentRowMarker(presentation, m_syncing);
+        return QVariant::fromValue(BrowserRow(presentation));
+    }
     if (role == Actions)
         return QVariant::fromValue(BrowserActions(describe(row)));
     return {};
@@ -134,6 +137,12 @@ void BrowserModel::syncDevice() {
                          m_session.generation(), m_session.ready(), std::move(target));
     if (switched)
         emit deviceChanged();
+    const bool syncing = !m_library && device && device->syncing();
+    if (m_syncing != syncing) {
+        m_syncing = syncing;
+        if (hasRows())
+            emit dataChanged(index(0), index(rowCount() - 1), {RowInfo});
+    }
     emit undoMessageChanged();
 }
 
