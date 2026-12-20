@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Deliberate app races that the TSan lane must still report under tsan.supp.
+// Deliberate app races that the TSan lane must still report under tsan.supp,
+// plus an SDL audio run whose internal thread must stay report-free.
+#include <QCoreApplication>
 #include <QHash>
+#include <QMetaObject>
 #include <QString>
 
 #include <atomic>
@@ -88,6 +91,29 @@ void raceSwsScale() {
         return;
 }
 
+void raceQtQueued(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    volatile int shared = 0;
+    std::atomic<bool> stop{false};
+    std::atomic<int> sink{0};
+    std::thread writer([&] {
+        while (!stop.load(std::memory_order_acquire))
+            shared = shared + 1;
+    });
+    QMetaObject::invokeMethod(
+        &app,
+        [&] {
+            for (int i = 0; i < 20000; ++i)
+                sink.fetch_add(shared, std::memory_order_relaxed);
+            stop.store(true, std::memory_order_release);
+        },
+        Qt::QueuedConnection);
+    QCoreApplication::processEvents();
+    writer.join();
+    if (sink.load() == 123456789)
+        return;
+}
+
 bool sdlAudio() {
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
@@ -128,6 +154,8 @@ int main(int argc, char **argv) {
         raceQHash();
     else if (mode == "sws_scale")
         raceSwsScale();
+    else if (mode == "qt_queued")
+        raceQtQueued(argc, argv);
     else if (mode == "sdl")
         return sdlAudio() ? 0 : 2;
     else

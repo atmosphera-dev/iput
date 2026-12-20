@@ -7,12 +7,58 @@
 #include <cstddef>
 #include <utility>
 
-namespace iput::preview {
+#if defined(__SANITIZE_THREAD__)
+#include <sanitizer/tsan_interface.h>
+#endif
 
-PreviewAudio::PreviewAudio(OpenDevice openDevice) : m_openDevice(std::move(openDevice)) {}
+namespace iput::preview {
+namespace {
+
+// SDL's audio stream lock lives in uninstrumented libSDL3 (through sdl2-compat), so
+// ThreadSanitizer cannot see that the SDL callback and SDL_LockAudioDevice exclude
+// each other. Model that lock for TSan without hiding app races outside it.
+#if defined(__SANITIZE_THREAD__)
+void streamLockCreate(void *token) {
+    __tsan_mutex_create(token, 0);
+}
+void streamLockDestroy(void *token) {
+    __tsan_mutex_destroy(token, 0);
+}
+void streamLockAcquire(void *token) {
+    __tsan_mutex_pre_lock(token, 0);
+    __tsan_mutex_post_lock(token, 0, 0);
+}
+void streamLockRelease(void *token) {
+    __tsan_mutex_pre_unlock(token, 0);
+    __tsan_mutex_post_unlock(token, 0);
+}
+#else
+void streamLockCreate(void *) {}
+void streamLockDestroy(void *) {}
+void streamLockAcquire(void *) {}
+void streamLockRelease(void *) {}
+#endif
+
+class StreamLockGuard {
+public:
+    explicit StreamLockGuard(void *token) : m_token(token) { streamLockAcquire(m_token); }
+    ~StreamLockGuard() { streamLockRelease(m_token); }
+    StreamLockGuard(const StreamLockGuard &) = delete;
+    StreamLockGuard &operator=(const StreamLockGuard &) = delete;
+
+private:
+    void *m_token;
+};
+
+} // namespace
+
+PreviewAudio::PreviewAudio(OpenDevice openDevice) : m_openDevice(std::move(openDevice)) {
+    streamLockCreate(&m_streamLockToken);
+}
 
 PreviewAudio::~PreviewAudio() {
     close();
+    streamLockDestroy(&m_streamLockToken);
 }
 
 void PreviewAudio::close() {
@@ -103,20 +149,30 @@ void PreviewAudio::clear(quint64 media) {
         clearRing();
 }
 
+void PreviewAudio::lockDevice() {
+    SDL_LockAudioDevice(sdlDeviceId(m_device));
+    streamLockAcquire(&m_streamLockToken);
+}
+
+void PreviewAudio::unlockDevice() {
+    streamLockRelease(&m_streamLockToken);
+    SDL_UnlockAudioDevice(sdlDeviceId(m_device));
+}
+
 void PreviewAudio::clearRing() {
     if (!m_device)
         return;
-    SDL_LockAudioDevice(sdlDeviceId(m_device));
+    lockDevice();
     m_read = 0;
     m_queued.store(0, std::memory_order_relaxed);
-    SDL_UnlockAudioDevice(sdlDeviceId(m_device));
+    unlockDevice();
 }
 
 size_t PreviewAudio::feed(quint64 media, std::span<const float> pcm, size_t silentFrames) {
     const std::scoped_lock lock(m_mutex);
     if (media != m_media || !m_configured || !m_device)
         return 0;
-    SDL_LockAudioDevice(sdlDeviceId(m_device));
+    lockDevice();
     const size_t queuedFrames = std::min(queued(), capacity);
     const size_t requested = silentFrames ? silentFrames : pcm.size() / size_t(channels);
     const size_t count = std::min(capacity - queuedFrames, requested);
@@ -128,7 +184,7 @@ size_t PreviewAudio::feed(quint64 media, std::span<const float> pcm, size_t sile
         write = (write + 1) % capacity;
     }
     m_queued.store(queuedFrames + count, std::memory_order_relaxed);
-    SDL_UnlockAudioDevice(sdlDeviceId(m_device));
+    unlockDevice();
     return count;
 }
 
@@ -142,6 +198,7 @@ void PreviewAudio::callback(void *userdata, uint8_t *bytes, int count) {
     if (!userdata || !bytes || count <= 0)
         return;
     auto &self = *static_cast<PreviewAudio *>(userdata);
+    const StreamLockGuard streamLock(&self.m_streamLockToken);
     auto *samples = reinterpret_cast<float *>(bytes);
     const size_t requested = size_t(count) / (sizeof(float) * size_t(channels));
     if (!containBoundary("audio callback", [&] { self.render(samples, requested); }))
