@@ -198,7 +198,7 @@ QtObject {
     readonly property int markerRadius: 14 // .st
     readonly property int undoRadius: 8 // .undo
     readonly property int libraryTrashDialogWidth: 480
-    readonly property int libraryUndoWidth: 360
+    readonly property int libraryUndoGap: 32
     readonly property int undoInset: 18 // .undo
     readonly property int undoPadding: 7 // .undo
     readonly property int folderTitleWidth: 130 // .frow

@@ -13,20 +13,25 @@ Rectangle {
     property string dismissText: "Dismiss"
     property bool actionEnabled: true
     property color foreground: Theme.ink
+    property color actionForeground: foreground
     property color actionEdge: Theme.buttonLine
+    property int actionGap: Theme.largeGap
     signal acted()
     signal dismissed()
 
     color: Theme.clear
+    implicitWidth: layout.implicitWidth
     implicitHeight: body.implicitHeight + 2 * Theme.undoPadding
     RowLayout {
+        id: layout
         anchors.fill: parent
         spacing: Theme.zero
         RowLayout {
             id: body
             Layout.fillWidth: true
             Layout.leftMargin: Theme.undoInset
-            spacing: Theme.largeGap
+            Layout.rightMargin: strip.dismissText === "" ? Theme.undoInset : 0
+            spacing: strip.actionGap
             Impl.IconImage {
                 visible: strip.symbol !== ""
                 Layout.preferredWidth: Theme.tabIcon
@@ -51,13 +56,14 @@ Rectangle {
                 text: strip.actionText
                 glyph: Theme.assets + "i-arrow-back-up.svg"
                 surface: Theme.clear
-                foreground: strip.foreground
+                foreground: strip.actionForeground
                 edge: strip.actionEdge
                 enabled: strip.actionEnabled
                 onClicked: strip.acted()
             }
         }
         ActionButton {
+            visible: strip.dismissText !== ""
             Layout.fillHeight: true
             Layout.minimumWidth: strip.height
             Layout.maximumWidth: strip.height

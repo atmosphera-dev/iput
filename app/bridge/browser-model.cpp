@@ -6,10 +6,12 @@
 #include <QFileInfo>
 #include <QUrl>
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 using namespace IPut::Client;
 using namespace Qt::StringLiterals;
+using namespace std::chrono_literals;
 using iput::preview::PreviewEntry;
 using iput::preview::PreviewSession;
 
@@ -53,10 +55,18 @@ BrowserModel::BrowserModel(QObject *parent)
                 m_fixAll = all;
                 emit libraryFixCountsChanged();
             });
+    m_libraryUndoTimeout.setSingleShot(true);
+    m_libraryUndoTimeout.setInterval(10s);
+    connect(&m_libraryUndoTimeout, &QTimer::timeout, this, &BrowserModel::dismissUndo);
     connect(&m_session.connection(), &ServiceConnection::operationFinished, this,
             [this](quint64 id, const OperationOutcome &outcome, const QString &) {
-                if (m_libraryUndo.complete(id, outcome))
+                if (m_libraryUndo.complete(id, outcome)) {
+                    if (m_libraryUndo.token().isEmpty())
+                        m_libraryUndoTimeout.stop();
+                    else
+                        m_libraryUndoTimeout.start();
                     emit undoMessageChanged();
+                }
             });
     connect(&m_browser, &Browser::changed, this, [this] {
         refreshLibraryFixCounts();
@@ -195,9 +205,7 @@ QString BrowserModel::readError() const {
 
 QString BrowserModel::undoMessage() const {
     if (library())
-        return m_libraryUndo.token().isEmpty()
-                   ? QString{}
-                   : u"%1 moved to Trash"_s.arg(m_libraryUndo.fileName());
+        return m_libraryUndo.message();
     return m_device && !m_undo.token(library(), m_device->undoToken()).isEmpty()
                ? m_device->undoText()
                : QString();
@@ -560,7 +568,8 @@ void BrowserModel::confirmTrash() {
         return;
     }
     const auto request = m_session.connection().trashLibraryItems({selection.id});
-    m_libraryUndo.trashStarted(request, QFileInfo(selection.path).fileName());
+    m_libraryUndo.trashStarted(
+        request, row->title.isEmpty() ? QFileInfo(selection.path).completeBaseName() : row->title);
     m_session.watchIntent(request, u"Move to Trash"_s);
 }
 
@@ -581,6 +590,7 @@ void BrowserModel::undo() {
 
 void BrowserModel::dismissUndo() {
     if (library()) {
+        m_libraryUndoTimeout.stop();
         m_libraryUndo.dismiss();
         emit undoMessageChanged();
         return;

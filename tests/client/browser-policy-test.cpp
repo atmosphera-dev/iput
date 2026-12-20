@@ -45,25 +45,25 @@ class BrowserPolicyTest final : public QObject {
 private slots:
     void libraryUndoKeepsTheRightToken() {
         LibraryUndoRequests requests;
-        requests.trashStarted(10, u"A.mp3"_s);
-        requests.trashStarted(20, u"failed.mp3"_s);
+        requests.trashStarted(10, u"Kalashnikov"_s);
+        requests.trashStarted(20, u"Failed title"_s);
         QVERIFY(requests.complete(10, {.state = u"done"_s, .undoToken = u"A"_s}));
         QVERIFY(!requests.complete(20, {.state = u"failed"_s}));
         QCOMPARE(requests.token(), u"A"_s);
-        QCOMPARE(requests.fileName(), u"A.mp3"_s);
+        QCOMPARE(requests.message(), u"Kalashnikov deleted"_s);
         requests.undoStarted(30);
         QVERIFY(!requests.complete(30, {.state = u"failed"_s}));
         QCOMPARE(requests.token(), u"A"_s);
         requests.undoStarted(40);
-        requests.trashStarted(50, u"B.mp3"_s);
+        requests.trashStarted(50, u"Ederlezi"_s);
         QVERIFY(requests.complete(50, {.state = u"done"_s, .undoToken = u"B"_s}));
         QVERIFY(!requests.complete(40, {.state = u"done"_s}));
         QCOMPARE(requests.token(), u"B"_s);
-        QCOMPARE(requests.fileName(), u"B.mp3"_s);
+        QCOMPARE(requests.message(), u"Ederlezi deleted"_s);
         requests.undoStarted(60);
         QVERIFY(requests.complete(60, {.state = u"done"_s}));
         QVERIFY(requests.token().isEmpty());
-        QVERIFY(requests.fileName().isEmpty());
+        QVERIFY(requests.message().isEmpty());
     }
 
     void libraryTrashSelectionKeepsExactPathAndRejectsStaleRows() {

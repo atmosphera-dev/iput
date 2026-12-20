@@ -153,21 +153,27 @@ ColumnLayout {
                 onRequested: libraryItems.cleanUpAll()
             }
         ]
-        notices: NoticeStrip {
+        notices: Item {
             visible: libraryItems.undoMessage !== ""
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: Theme.libraryUndoWidth
+            Layout.fillWidth: true
+            implicitHeight: undoNotice.implicitHeight
             Layout.bottomMargin: Theme.gap
-            radius: Theme.undoRadius
-            color: Theme.rail
-            foreground: Theme.railInk
-            actionEdge: Theme.clear
-            message: libraryItems.undoMessage
-            actionText: "Undo deletion"
-            dismissText: "Close"
-            actionEnabled: libraryItems.ready
-            onActed: libraryItems.undo()
-            onDismissed: libraryItems.dismissUndo()
+            NoticeStrip {
+                id: undoNotice
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(implicitWidth, parent.width)
+                radius: Theme.undoRadius
+                color: Theme.rail
+                foreground: Theme.railInk
+                actionForeground: AccentColors.mark(palette.highlight, Theme.rail)
+                actionEdge: Theme.clear
+                actionGap: Theme.libraryUndoGap
+                message: libraryItems.undoMessage
+                actionText: "Undo deletion"
+                dismissText: ""
+                actionEnabled: libraryItems.ready
+                onActed: libraryItems.undo()
+            }
         }
     }
     Item { visible: !libraryList.visible; Layout.fillHeight: true }

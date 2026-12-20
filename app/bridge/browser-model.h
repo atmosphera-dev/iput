@@ -8,6 +8,7 @@
 
 #include <QAbstractListModel>
 #include <QPointer>
+#include <QTimer>
 #include <QUuid>
 
 class BrowserRow {
@@ -293,6 +294,7 @@ private:
     IPut::Client::Browser m_browser;
     IPut::Client::UndoBanner m_undo;
     IPut::Client::LibraryUndoRequests m_libraryUndo;
+    QTimer m_libraryUndoTimeout;
     std::optional<IPut::Client::LibraryTrashSelection> m_trashSelection;
     quint64 m_countsRequest = 0;
     uint m_fixView = 0, m_fixAll = 0;

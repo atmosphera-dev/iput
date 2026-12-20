@@ -7,12 +7,16 @@ using namespace Qt::StringLiterals;
 
 namespace IPut::Client {
 
+QString LibraryUndoRequests::message() const {
+    return m_token.isEmpty() ? QString{} : u"%1 deleted"_s.arg(m_title);
+}
+
 bool LibraryUndoRequests::complete(quint64 id, const OperationOutcome &outcome) {
     const auto previous = m_token;
     if (const auto request = m_trash.constFind(id); request != m_trash.cend()) {
         if (!outcome.undoToken.isEmpty()) {
             m_token = outcome.undoToken;
-            m_fileName = request.value();
+            m_title = request.value();
         }
         m_trash.remove(id);
     }

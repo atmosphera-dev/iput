@@ -25,17 +25,17 @@ struct RowIntent {
 class LibraryUndoRequests {
 public:
     const QString &token() const { return m_token; }
-    const QString &fileName() const { return m_fileName; }
-    void trashStarted(quint64 id, const QString &fileName) { m_trash.insert(id, fileName); }
+    QString message() const;
+    void trashStarted(quint64 id, const QString &title) { m_trash.insert(id, title); }
     void undoStarted(quint64 id) { m_undo.insert(id, m_token); }
     bool complete(quint64 id, const OperationOutcome &outcome);
     void dismiss() {
         m_token.clear();
-        m_fileName.clear();
+        m_title.clear();
     }
 
 private:
-    QString m_token, m_fileName;
+    QString m_token, m_title;
     QHash<quint64, QString> m_trash;
     QHash<quint64, QString> m_undo;
 };
