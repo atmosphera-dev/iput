@@ -29,8 +29,8 @@ QtObject {
     readonly property color disabledSurface: dark ? "#1C2028" : "#E6EAEE"
     readonly property color disabledInk: dark ? "#A9B1BD" : "#5F6B77"
     readonly property color disabledLine: dark ? "#697482" : "#8B97A3"
+    readonly property real disabledAccentOpacity: 0.38
     readonly property color quietLine: dark ? "#41566A" : "#A4BFD0" // --btn-line2
-    readonly property color music: dark ? "#8297A9" : "#35495A" // --mu
     readonly property color free: dark ? "#252932" : "#DCE2E7" // --free
     readonly property color storageLine: dark ? "#576171" : "#9DA8B3"
     readonly property color storageVideoFallback: dark ? "#4F637A" : "#7599B5"

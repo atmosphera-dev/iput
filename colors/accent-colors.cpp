@@ -155,8 +155,16 @@ quint32 sharedMark(quint32 accent, quint32 firstSurface, quint32 secondSurface) 
     return mark(accent, firstSurface);
 }
 
-quint32 storageVideo(quint32 accent, quint32 music, quint32 free, quint32 fallback) {
-    return contrast(accent, music) >= 2 && contrast(accent, free) >= 1.35 ? accent : fallback;
+quint32 storageVideo(quint32 accent, quint32 music, quint32 track, quint32 fallback) {
+    constexpr double musicContrast = 2;
+    constexpr double trackContrast = 1.35;
+    if (accent == music || contrast(accent, track) < trackContrast)
+        return fallback;
+    // Keep the readable primary unless the alternate improves separation on both surfaces.
+    if (contrast(accent, music) < musicContrast && contrast(fallback, music) >= musicContrast &&
+        contrast(fallback, track) >= trackContrast)
+        return fallback;
+    return accent;
 }
 
 quint32 swatchEdge(quint32 sample, double tintAmount) {

@@ -51,10 +51,10 @@ QColor AccentBridge::sidebarAccent(const QVariant &accent, QColor deviceSelected
     return QColor::fromRgba(Colors::sidebarAccent(resolve(accent).rgba(), deviceSelected.rgba()));
 }
 
-QColor AccentBridge::storageVideo(const QVariant &accent, QColor music, QColor free,
+QColor AccentBridge::storageVideo(const QVariant &accent, QColor music, QColor track,
                                   QColor fallback) const {
     return QColor::fromRgba(
-        Colors::storageVideo(resolve(accent).rgba(), music.rgba(), free.rgba(), fallback.rgba()));
+        Colors::storageVideo(resolve(accent).rgba(), music.rgba(), track.rgba(), fallback.rgba()));
 }
 
 QColor AccentBridge::swatchEdge(const QVariant &sample, double tintAmount) const {

@@ -53,7 +53,9 @@ private slots:
     void paintRoles();
     void skyShades();
     void markSteps();
-    void storageAndSwatches();
+    void storageVideo_data();
+    void storageVideo();
+    void swatchEdges();
 };
 
 void AccentColorsTest::luminanceAndContrast() {
@@ -128,11 +130,38 @@ void AccentColorsTest::markSteps() {
     QCOMPARE(Colors::mark(lightGray, lightGray), 0xff5e5e5eu);
 }
 
-void AccentColorsTest::storageAndSwatches() {
-    QCOMPARE(Colors::storageVideo(sky, 0xff35495a, 0xffdce2e7, 0xff7599b5), sky);
-    QCOMPARE(Colors::storageVideo(sky, 0xff8297a9, 0xff252932, 0xff4f637a), 0xff4f637au);
-    QCOMPARE(Colors::storageVideo(white, black, white, sky), sky);
-    QCOMPARE(Colors::storageVideo(black, black, white, sky), sky);
+void AccentColorsTest::storageVideo_data() {
+    QTest::addColumn<quint32>("accent");
+    QTest::addColumn<quint32>("music");
+    QTest::addColumn<quint32>("track");
+    QTest::addColumn<quint32>("fallback");
+    QTest::addColumn<quint32>("expected");
+    constexpr quint32 lightTrack = 0xffdce2e7;
+    constexpr quint32 darkTrack = 0xff252932;
+    constexpr quint32 lightFallback = 0xff7599b5;
+    constexpr quint32 darkFallback = 0xff4f637a;
+    constexpr quint32 red = 0xffd12b40;
+    QTest::newRow("sky/light") << sky << 0xff35495au << lightTrack << lightFallback << sky;
+    QTest::newRow("sky/dark") << sky << 0xff8297a9u << darkTrack << darkFallback << darkFallback;
+    QTest::newRow("unreadable primary") << white << black << white << sky << sky;
+    QTest::newRow("matches Music") << black << black << white << sky << sky;
+    QTest::newRow("red/dark Music") << red << 0xff191b1eu << lightTrack << lightFallback << red;
+    QTest::newRow("orange/grey Music")
+        << orange << 0xff7e7f80u << lightTrack << lightFallback << orange;
+    QTest::newRow("fallback only clears Music")
+        << sky << 0xff8297a9u << darkTrack << 0xff303640u << sky;
+}
+
+void AccentColorsTest::storageVideo() {
+    QFETCH(quint32, accent);
+    QFETCH(quint32, music);
+    QFETCH(quint32, track);
+    QFETCH(quint32, fallback);
+    QFETCH(quint32, expected);
+    QCOMPARE(Colors::storageVideo(accent, music, track, fallback), expected);
+}
+
+void AccentColorsTest::swatchEdges() {
     QCOMPARE(Colors::swatchEdge(sky, 0.36), 0xff4d7f98u);
     QCOMPARE(Colors::swatchEdge(black, 0.36), 0xff5c5c5cu);
     QCOMPARE(Colors::swatchEdge(white, 0.36), 0xffa3a3a3u);

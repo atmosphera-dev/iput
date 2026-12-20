@@ -11,8 +11,8 @@ ColumnLayout {
     required property PreviewPlayer preview
     required property DeviceHandle device
     required property BrowserModel folders
-    readonly property color videoSwatch: AccentColors.storageVideo(palette.highlight, Theme.music, Theme.free, Theme.storageVideoFallback)
     readonly property color secondaryMark: AccentColors.sharedMark(device?.secondaryAccentColor ?? "", Theme.free, Theme.canvas)
+    readonly property color videoSwatch: AccentColors.storageVideo(palette.highlight, secondaryMark, Theme.free, Theme.storageVideoFallback)
     readonly property bool hasStorage: device !== null && device.capacityBytes > Theme.zero
     readonly property bool onboarding: device?.needsSetup ?? false
     readonly property bool loaded: onboarding ? wizard.active && wizard.status === Loader.Ready : stagingItems.loaded
@@ -217,6 +217,7 @@ ColumnLayout {
                                     large: true
                                     text: "Sync"
                                     glyph: Theme.assets + "i-refresh.svg"
+                                    dimAccentWhenDisabled: true
                                     surface: palette.highlight
                                     foreground: headerActions.syncInk
                                     edge: AccentColors.line(palette.highlight)
@@ -254,12 +255,14 @@ ColumnLayout {
                             display: AbstractButton.IconOnly
                             large: true
                             text: "Sync and eject"
+                            dimAccentWhenDisabled: true
                             surface: palette.highlight
                             foreground: headerActions.syncInk
                             edge: AccentColors.line(palette.highlight)
                             enabled: headerActions.linked && !headerActions.syncing && (screen.device?.canSyncAndEject ?? false)
                             onClicked: screen.device?.syncAndEject()
                             contentItem: Item {
+                                opacity: syncAndEject.faceOpacity
                                 RowLayout {
                                     anchors.centerIn: parent
                                     spacing: Theme.smallGap
