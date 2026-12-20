@@ -2,9 +2,26 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
-# Keep sockets in an owner-only directory, using the CTest working directory
-# if TMPDIR is unset. Concurrent test buses each choose their own socket name.
-dir=${TMPDIR:-$PWD}/.iput-bus-$UID
+# libdbus compares strlen(path) against _DBUS_MAX_SUN_PATH_LENGTH.
+readonly max_socket_path_bytes=99
+
+# Keep sockets in an owner-only directory independent of the build path.
+# Concurrent test buses each choose their own socket name.
+socket_path_too_long() {
+    local LC_ALL=C path="$1/dbus-XXXXXXXXXX"
+    (( ${#path} > max_socket_path_bytes ))
+}
+
+base=${TMPDIR:-/tmp}
+dir=$base/iput-bus-$UID
+if [[ -n ${TMPDIR:-} ]] && socket_path_too_long "$dir"; then
+    printf 'D-Bus test socket path exceeds %s bytes; falling back to /tmp: %q\n' "$max_socket_path_bytes" "$dir" >&2
+    dir=/tmp/iput-bus-$UID
+fi
+if socket_path_too_long "$dir"; then
+    printf 'D-Bus test socket path exceeds %s bytes: %q\n' "$max_socket_path_bytes" "$dir/dbus-XXXXXXXXXX" >&2
+    exit 1
+fi
 if ! mkdir -m 700 -- "$dir" 2>/dev/null; then
     if [[ ! -d $dir || -L $dir || ! -O $dir || $(stat -c '%a' -- "$dir") != 700 ]]; then
         printf 'Cannot use private D-Bus socket directory: %s\n' "$dir" >&2
