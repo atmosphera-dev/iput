@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "backup/backup.h"
+#include "io/one-pass-io.h"
 #include "staging/media_kind.h"
 
 #include <QCryptographicHash>
@@ -204,26 +205,19 @@ private:
     QElapsedTimer m_timer;
 };
 
+bool hashBackupChunk(QCryptographicHash &hash, BackupReporter *progress, QByteArrayView chunk) {
+    hash.addData(chunk);
+    if (progress)
+        progress->advance(chunk.size());
+    return true;
+}
+
 QByteArray hashFile(const QString &path, BackupReporter *progress = nullptr) {
-    QFile file(path);
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
-    if (progress) {
-        char buffer[64 * 1024];
-        for (;;) {
-            const auto count = file.read(buffer, sizeof(buffer));
-            if (count < 0)
-                return {};
-            if (count == 0)
-                break;
-            hash.addData(QByteArrayView(buffer, count));
-            progress->advance(count);
-        }
-    } else if (!hash.addData(&file)) {
-        return {};
-    }
-    return hash.result().toHex();
+    const auto consume = [&](QByteArrayView chunk) {
+        return hashBackupChunk(hash, progress, chunk);
+    };
+    return streamFile(path, consume) ? hash.result().toHex() : QByteArray{};
 }
 
 QString makeManifest(const QString &root, const Inventory &all, Scope scope, Manifest &manifest,
@@ -257,23 +251,16 @@ QString copyVerified(const QString &source, const QString &dest, const QByteArra
                      const BackupGuard &guard, BackupReporter *progress = nullptr) {
     if (const auto error = check(guard); !error.isEmpty())
         return error;
-    QFile input(source);
     QSaveFile output(dest);
-    if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly))
-        return u"Cannot open %1 or %2 for copying"_s.arg(source, dest);
+    if (!output.open(QIODevice::WriteOnly))
+        return u"Cannot open %1 for copying"_s.arg(dest);
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    char buffer[64 * 1024];
-    for (;;) {
-        const qint64 count = input.read(buffer, sizeof(buffer));
-        if (count < 0 || (count > 0 && output.write(buffer, count) != count))
-            return u"Copy failed: %1 -> %2"_s.arg(source, dest);
-        if (count == 0)
-            break;
-        hash.addData(QByteArrayView(buffer, count));
-        if (progress)
-            progress->advance(count);
-    }
+    const auto consume = [&](QByteArrayView chunk) {
+        return hashBackupChunk(hash, progress, chunk);
+    };
+    if (!copyFile(source, output, consume))
+        return u"Copy failed: %1 -> %2"_s.arg(source, dest);
     if (hash.result().toHex() != expected)
         return u"Source changed during copy: %1"_s.arg(source);
     if (const auto error = check(guard); !error.isEmpty())
