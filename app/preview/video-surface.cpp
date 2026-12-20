@@ -39,12 +39,12 @@ void VideoSurface::refreshFrame() {
     } else {
         const auto &frame = m_player->session().frame();
         // Retain the decoded pixels without copying them into the UI. QImage releases the
-        // shared QByteArray when the renderer drops its last reference.
-        auto *pixels = new QByteArray(frame.pixels);
+        // shared aligned buffer when the renderer drops its last reference.
+        auto *pixels = new AlignedBytes(frame.pixels);
         QImage image(
             reinterpret_cast<const uchar *>(pixels->constData()), frame.size.width(),
-            frame.size.height(), frame.size.width() * 4, QImage::Format_RGB32,
-            [](void *data) { delete static_cast<QByteArray *>(data); }, pixels);
+            frame.size.height(), frame.bytesPerLine, QImage::Format_RGB32,
+            [](void *data) { delete static_cast<AlignedBytes *>(data); }, pixels);
         m_image = frame.rotation ? image.transformed(QTransform().rotate(frame.rotation))
                                  : std::move(image);
     }

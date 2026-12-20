@@ -52,8 +52,9 @@ struct VideoFrame {
 struct AudioFrame {
     qint64 time;
     int offset = 0;
-    std::vector<float> samples;
-    int frames() const { return int(samples.size() / PreviewAudio::channels); }
+    PcmBuffer pcm;
+    int produced = 0;
+    int frames() const { return produced; }
 };
 
 class Session {
@@ -97,7 +98,7 @@ private:
     PrerollAction preroll() const;
     bool decodeVideo();
     bool decodeAudio();
-    bool configureResampler();
+    bool configureResampler(const SampleCount &input);
     void feedAudio();
     void updateClock();
     std::optional<AudioState> audioState() const;
@@ -313,9 +314,10 @@ bool Session::decodeVideo() {
     if (end <= m_start && m_start > 0)
         return true;
 
-    const auto width = m_frame->width, height = m_frame->height;
-    if (width <= 0 || height <= 0)
+    const auto validated = validatedVideoSize(m_frame);
+    if (!validated)
         return false;
+    const auto width = validated->width, height = validated->height;
     m_resolution = u"%1x%2"_s.arg(width).arg(height);
     const auto sar = av_guess_sample_aspect_ratio(m_format, m_videoStream, m_frame);
     const auto displayWidth = width * (sar.num > 0 && sar.den > 0 ? av_q2d(sar) : 1.0);
@@ -327,28 +329,38 @@ bool Session::decodeVideo() {
                                    nullptr, nullptr, nullptr);
     if (!m_scale)
         return false;
-    int stride[4] = {size.width() * 4};
-    PreviewFrame picture{QByteArray(stride[0] * size.height(), Qt::Uninitialized), size,
-                         m_rotation};
-    uint8_t *output[4] = {reinterpret_cast<uint8_t *>(picture.pixels.data())};
-    if (sws_scale(m_scale, m_frame->data, m_frame->linesize, 0, height, output, stride) <= 0)
+    auto scaled = allocateScaledFrame(size);
+    if (scaled.isNull() || scaled.size != size)
         return false;
+    int stride[4] = {scaled.bytesPerLine};
+    uint8_t *output[4] = {reinterpret_cast<uint8_t *>(scaled.pixels.data()), nullptr, nullptr,
+                          nullptr};
+    const int scaledLines =
+        sws_scale(m_scale, m_frame->data, m_frame->linesize, 0, height, output, stride);
+    if (scaledLines != height)
+        return false;
+    PreviewFrame picture;
+    picture.pixels = scaled.pixels;
+    picture.size = size;
+    picture.bytesPerLine = scaled.bytesPerLine;
+    picture.rotation = m_rotation;
     m_videoSeen = true;
     m_videoEnd = std::max(m_videoEnd, end);
     m_videoFrames.push_back({std::max(time, m_start), end, std::move(picture)});
     return true;
 }
 
-bool Session::configureResampler() {
+bool Session::configureResampler(const SampleCount &input) {
     const auto fmt = AVSampleFormat(m_frame->format);
-    const auto rate = m_frame->sample_rate;
+    const auto rate = input.rate;
     if (m_resample && m_inputFormat == fmt && m_inputRate == rate &&
         av_channel_layout_compare(&m_inputLayout, &m_frame->ch_layout) == 0)
         return true;
     swr_free(&m_resample);
     av_channel_layout_uninit(&m_inputLayout);
     const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-    if (rate <= 0 || av_channel_layout_copy(&m_inputLayout, &m_frame->ch_layout) < 0 ||
+    if (fmt == AV_SAMPLE_FMT_NONE || !av_channel_layout_check(&m_frame->ch_layout) ||
+        av_channel_layout_copy(&m_inputLayout, &m_frame->ch_layout) < 0 ||
         swr_alloc_set_opts2(&m_resample, &stereo, AV_SAMPLE_FMT_FLT, PreviewAudio::rate,
                             &m_inputLayout, fmt, rate, 0, nullptr) < 0 ||
         swr_init(m_resample) < 0)
@@ -359,10 +371,11 @@ bool Session::configureResampler() {
 }
 
 bool Session::decodeAudio() {
-    if (m_frame->sample_rate <= 0 || m_frame->nb_samples <= 0)
-        return true;
+    const auto input = validatedSampleCount(m_frame);
+    if (!input)
+        return false;
     const auto time = frameTime(m_audioStream, m_audioEnd);
-    const auto duration = av_rescale(m_frame->nb_samples, AV_TIME_BASE, m_frame->sample_rate);
+    const auto duration = av_rescale(input->samples, AV_TIME_BASE, input->rate);
     const auto end = time + duration;
     if (end <= m_start)
         return true;
@@ -371,23 +384,23 @@ bool Session::decodeAudio() {
     m_audioEnd = std::max(m_audioEnd, end);
     if (!m_audioAvailable)
         return true;
-    if (!configureResampler())
+    if (!configureResampler(*input))
         return false;
     const auto delay = swr_get_delay(m_resample, AV_TIME_BASE);
-    const int capacity = swr_get_out_samples(m_resample, m_frame->nb_samples);
-    if (capacity <= 0)
+    const auto capacity = validatedPcmCapacity(swr_get_out_samples(m_resample, input->samples));
+    if (!capacity)
         return false;
-    AudioFrame frame{time - delay, 0,
-                     std::vector<float>(size_t(capacity) * PreviewAudio::channels)};
-    auto *output = reinterpret_cast<uint8_t *>(frame.samples.data());
+    auto pcm = allocatePcm(*capacity, PreviewAudio::channels);
+    if (pcm.samples.isEmpty() || pcm.capacity != *capacity)
+        return false;
+    auto *output = reinterpret_cast<uint8_t *>(pcm.data());
     const int produced =
-        swr_convert(m_resample, &output, capacity,
-                    const_cast<const uint8_t **>(m_frame->extended_data), m_frame->nb_samples);
-    if (produced < 0)
+        swr_convert(m_resample, &output, pcm.capacity,
+                    const_cast<const uint8_t **>(m_frame->extended_data), input->samples);
+    if (produced < 0 || produced > pcm.capacity)
         return false;
-    frame.samples.resize(size_t(produced) * PreviewAudio::channels);
     if (produced)
-        m_audioFrames.push_back(std::move(frame));
+        m_audioFrames.push_back(AudioFrame{time - delay, 0, std::move(pcm), produced});
     return true;
 }
 
@@ -487,8 +500,8 @@ void Session::feedAudio() {
             frame.offset +=
                 std::min(frame.frames() - frame.offset,
                          audioFrames(std::min<qint64>(-delta, audioTime(frame.frames()))));
-        const auto pcm = std::span<const float>(frame.samples)
-                             .subspan(size_t(frame.offset) * PreviewAudio::channels);
+        const auto pcm =
+            frame.pcm.frames(frame.produced).subspan(size_t(frame.offset) * PreviewAudio::channels);
         const int count = pcm.empty() ? 0 : output->feed(m_media, pcm);
         frame.offset += count;
         m_audioTail += audioTime(count);
