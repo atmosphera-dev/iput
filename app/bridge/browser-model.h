@@ -140,6 +140,7 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
     Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
     Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
+    Q_PROPERTY(QString trashPath READ trashPath NOTIFY trashPathChanged)
     Q_PROPERTY(uint libraryFixViewCount READ libraryFixViewCount NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(uint libraryFixAllCount READ libraryFixAllCount NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(bool canFixLibraryView READ canFixLibraryView NOTIFY libraryFixCountsChanged)
@@ -216,6 +217,7 @@ public:
     bool sortedByArtist() const { return m_browser.sortedByArtist(); }
     QString categoryCleanUpLabel() const { return m_browser.categoryCleanUpLabel(); }
     QString undoMessage() const;
+    QString trashPath() const { return m_trashSelection ? m_trashSelection->path : QString(); }
     uint libraryFixViewCount() const { return m_fixView; }
     uint libraryFixAllCount() const { return m_fixAll; }
     bool canFixLibraryView() const { return ready() && !m_countsRequest && m_fixView > 0; }
@@ -251,6 +253,8 @@ public:
     Q_INVOKABLE void activatePreviewAction();
     Q_INVOKABLE void undo();
     Q_INVOKABLE void dismissUndo();
+    Q_INVOKABLE void confirmTrash();
+    Q_INVOKABLE void cancelTrash();
     Q_INVOKABLE void cleanUpAll();
     Q_INVOKABLE void cleanUpCategory();
     void addFolder(const QString &path, const QString &kind);
@@ -260,6 +264,7 @@ public:
 signals:
     void changed();
     void undoMessageChanged();
+    void trashPathChanged();
     void libraryFixCountsChanged();
     void defaultDeviceChanged();
     void deviceChanged();
@@ -288,6 +293,7 @@ private:
     IPut::Client::Browser m_browser;
     IPut::Client::UndoBanner m_undo;
     IPut::Client::LibraryUndoRequests m_libraryUndo;
+    std::optional<IPut::Client::LibraryTrashSelection> m_trashSelection;
     quint64 m_countsRequest = 0;
     uint m_fixView = 0, m_fixAll = 0;
     EditDraft m_edit;

@@ -63,6 +63,7 @@ QtObject {
     readonly property color letterbox: "#111317" // .fopt letterbox
     readonly property color clear: "transparent"
     readonly property color dangerInk: dark ? "#FF9588" : "#AB2929"
+    readonly property color dangerButton: "#AB2929"
 
     readonly property string fontFamily: "Liberation Sans" // body font-family
     readonly property int titleSize: 32 // h1
@@ -195,6 +196,8 @@ QtObject {
     readonly property int markerHeight: 28 // .st
     readonly property int markerRadius: 14 // .st
     readonly property int undoRadius: 8 // .undo
+    readonly property int libraryTrashDialogWidth: 480
+    readonly property int libraryUndoWidth: 360
     readonly property int undoInset: 18 // .undo
     readonly property int undoPadding: 7 // .undo
     readonly property int folderTitleWidth: 130 // .frow

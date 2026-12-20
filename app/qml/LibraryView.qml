@@ -153,9 +153,26 @@ ColumnLayout {
                 onRequested: libraryItems.cleanUpAll()
             }
         ]
+        notices: NoticeStrip {
+            visible: libraryItems.undoMessage !== ""
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: Theme.libraryUndoWidth
+            Layout.bottomMargin: Theme.gap
+            radius: Theme.undoRadius
+            color: Theme.rail
+            foreground: Theme.railInk
+            actionEdge: Theme.clear
+            message: libraryItems.undoMessage
+            actionText: "Undo deletion"
+            dismissText: "Close"
+            actionEnabled: libraryItems.ready
+            onActed: libraryItems.undo()
+            onDismissed: libraryItems.dismissUndo()
+        }
     }
     Item { visible: !libraryList.visible; Layout.fillHeight: true }
     EditItemDialog { draft: libraryItems.editDraft }
+    LibraryTrashDialog { items: libraryItems }
 
     component FixControl: RowLayout {
         id: fix

@@ -3,6 +3,7 @@
 #include "app-session.h"
 
 #include <QDesktopServices>
+#include <QFileInfo>
 #include <QUrl>
 #include <algorithm>
 #include <utility>
@@ -194,7 +195,9 @@ QString BrowserModel::readError() const {
 
 QString BrowserModel::undoMessage() const {
     if (library())
-        return m_libraryUndo.token().isEmpty() ? QString{} : u"Moved to Trash"_s;
+        return m_libraryUndo.token().isEmpty()
+                   ? QString{}
+                   : u"%1 moved to Trash"_s.arg(m_libraryUndo.fileName());
     return m_device && !m_undo.token(library(), m_device->undoToken()).isEmpty()
                ? m_device->undoText()
                : QString();
@@ -492,6 +495,15 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         m_save.begin(index, id);
         return;
     }
+    if (action == Trash) {
+        if (!m_trashSelection) {
+            m_trashSelection =
+                LibraryTrashSelection::fromRow(*row, describe(*row), m_browser.context());
+            if (m_trashSelection)
+                emit trashPathChanged();
+        }
+        return;
+    }
     if (library() && action != Add) {
         const auto intent = rowIntent(RowAction(action), *row, describe(*row));
         if (!intent)
@@ -503,11 +515,6 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         else if (action == CleanUp)
             m_session.watchIntent(connection.fixLibraryMetadata(intent->scope, intent->ids),
                                   u"Fix Metadata"_s);
-        else if (action == Trash) {
-            const auto request = connection.trashLibraryItems(intent->ids);
-            m_libraryUndo.trashStarted(request);
-            m_session.watchIntent(request, u"Move to Trash"_s);
-        }
         return;
     }
     if (!m_device)
@@ -531,6 +538,30 @@ void BrowserModel::act(Action action, int index, const QString &id) {
     default:
         break;
     }
+}
+
+void BrowserModel::cancelTrash() {
+    if (m_trashSelection) {
+        m_trashSelection.reset();
+        emit trashPathChanged();
+    }
+}
+
+void BrowserModel::confirmTrash() {
+    if (!m_trashSelection)
+        return;
+    const auto selection = *m_trashSelection;
+    cancelTrash();
+    const auto &rows = m_browser.rows();
+    const auto row = std::find_if(rows.begin(), rows.end(),
+                                  [&](const auto &entry) { return entry.id == selection.id; });
+    if (row == rows.end() || !selection.matches(*row, describe(*row), m_browser.context())) {
+        m_session.notify(u"Move to Trash"_s, u"The selected Library file changed."_s);
+        return;
+    }
+    const auto request = m_session.connection().trashLibraryItems({selection.id});
+    m_libraryUndo.trashStarted(request, QFileInfo(selection.path).fileName());
+    m_session.watchIntent(request, u"Move to Trash"_s);
 }
 
 void BrowserModel::undo() {

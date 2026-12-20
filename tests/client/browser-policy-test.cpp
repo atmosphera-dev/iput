@@ -45,22 +45,43 @@ class BrowserPolicyTest final : public QObject {
 private slots:
     void libraryUndoKeepsTheRightToken() {
         LibraryUndoRequests requests;
-        requests.trashStarted(10);
-        requests.trashStarted(20);
+        requests.trashStarted(10, u"A.mp3"_s);
+        requests.trashStarted(20, u"failed.mp3"_s);
         QVERIFY(requests.complete(10, {.state = u"done"_s, .undoToken = u"A"_s}));
         QVERIFY(!requests.complete(20, {.state = u"failed"_s}));
         QCOMPARE(requests.token(), u"A"_s);
+        QCOMPARE(requests.fileName(), u"A.mp3"_s);
         requests.undoStarted(30);
         QVERIFY(!requests.complete(30, {.state = u"failed"_s}));
         QCOMPARE(requests.token(), u"A"_s);
         requests.undoStarted(40);
-        requests.trashStarted(50);
+        requests.trashStarted(50, u"B.mp3"_s);
         QVERIFY(requests.complete(50, {.state = u"done"_s, .undoToken = u"B"_s}));
         QVERIFY(!requests.complete(40, {.state = u"done"_s}));
         QCOMPARE(requests.token(), u"B"_s);
+        QCOMPARE(requests.fileName(), u"B.mp3"_s);
         requests.undoStarted(60);
         QVERIFY(requests.complete(60, {.state = u"done"_s}));
         QVERIFY(requests.token().isEmpty());
+        QVERIFY(requests.fileName().isEmpty());
+    }
+
+    void libraryTrashSelectionKeepsExactPathAndRejectsStaleRows() {
+        auto row = item(u"song:one"_s);
+        row.canTrash = true;
+        const auto actions = describeRow(row, true, true, false, false);
+        QVERIFY(!LibraryTrashSelection::fromRow(row, actions, 42));
+        row.path = u"/Music/03 - <Kalashnikov>&.mp3"_s;
+        QVERIFY(
+            !LibraryTrashSelection::fromRow(row, describeRow(row, true, false, false, false), 42));
+        const auto selection = LibraryTrashSelection::fromRow(row, actions, 42);
+        QVERIFY(selection);
+        QCOMPARE(selection->path, row.path);
+        QVERIFY(selection->matches(row, actions, 42));
+        QVERIFY(!selection->matches(row, actions, 43));
+        QVERIFY(!selection->matches(row, {}, 42));
+        row.path += u".bak"_s;
+        QVERIFY(!selection->matches(row, actions, 42));
     }
 
     void removeLibraryGroupsUsesMemberIds() {

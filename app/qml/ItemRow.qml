@@ -238,6 +238,16 @@ FocusScope {
                     edge: Theme.clear
                     onClicked: row.actionRequested(BrowserModel.Remove)
                 }
+                ActionButton {
+                    visible: row.actions.trashVisible
+                    enabled: row.actions.trashEnabled
+                    text: "Delete from disk"
+                    glyph: Theme.assets + "i-trash.svg"
+                    foreground: Theme.dangerInk
+                    quiet: true
+                    edge: Theme.clear
+                    onClicked: row.actionRequested(BrowserModel.Trash)
+                }
             }
         }
         RowLayout {

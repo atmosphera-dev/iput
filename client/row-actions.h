@@ -2,7 +2,6 @@
 #pragma once
 
 #include "client-types.h"
-#include <QSet>
 
 namespace IPut::Client {
 
@@ -26,15 +25,28 @@ struct RowIntent {
 class LibraryUndoRequests {
 public:
     const QString &token() const { return m_token; }
-    void trashStarted(quint64 id) { m_trash.insert(id); }
+    const QString &fileName() const { return m_fileName; }
+    void trashStarted(quint64 id, const QString &fileName) { m_trash.insert(id, fileName); }
     void undoStarted(quint64 id) { m_undo.insert(id, m_token); }
     bool complete(quint64 id, const OperationOutcome &outcome);
-    void dismiss() { m_token.clear(); }
+    void dismiss() {
+        m_token.clear();
+        m_fileName.clear();
+    }
 
 private:
-    QString m_token;
-    QSet<quint64> m_trash;
+    QString m_token, m_fileName;
+    QHash<quint64, QString> m_trash;
     QHash<quint64, QString> m_undo;
+};
+
+struct LibraryTrashSelection {
+    QString id, path;
+    quint64 context;
+
+    static std::optional<LibraryTrashSelection> fromRow(const Item &row, const RowActions &actions,
+                                                        quint64 context);
+    bool matches(const Item &row, const RowActions &actions, quint64 currentContext) const;
 };
 
 bool opensGroup(const Item &row);
