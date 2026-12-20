@@ -85,7 +85,7 @@ private slots:
             .tool = u"media-stub"_s, .step = u"metadata"_s, .file = u"movie.mp4"_s};
         request.out = ProcessOutput::lines([&](const QByteArray &line) {
             seen += line + '|';
-            return true;
+            return ProcessStatus::Ok;
         });
         request.err.limit = 4;
         const auto result = shellStub(u"printf 'a\\nb\\nc'; printf 123456 >&2"_s).run(request);
@@ -100,6 +100,60 @@ private slots:
         QCOMPARE(flood.status, ProcessStatus::OutputTooLarge);
         QVERIFY(flood.diagnostic(request).contains(
             u"media-stub metadata for movie.mp4: OutputTooLarge"_s));
+    }
+
+    void boundsSingleLineOnBothChannels() {
+        int accepted = 0;
+        const auto lines = ProcessOutput::lines([&](const QByteArray &) {
+            ++accepted;
+            return ProcessStatus::Ok;
+        });
+        ProcessRequest request{.tool = u"media-stub"_s, .out = lines, .err = lines};
+        for (const auto &command :
+             {u"exec head -c 104857600 /dev/zero"_s, u"exec head -c 104857600 /dev/zero >&2"_s}) {
+            const auto result = shellStub(command).run(request);
+            QCOMPARE(result.status, ProcessStatus::OutputTooLarge);
+            QVERIFY(result.out.isEmpty() && result.err.isEmpty());
+        }
+        QCOMPARE(accepted, 0);
+        const auto exact = u"head -c %1 /dev/zero; printf '\\n'"_s.arg(ProcessOutput::maxLineBytes);
+        QVERIFY(shellStub(exact).run(request).ok());
+        QCOMPARE(accepted, 1);
+    }
+
+    void reportsTypedCadenceOverflow_data() {
+        QTest::addColumn<bool>("frames");
+        QTest::newRow("packets") << false;
+        QTest::newRow("frames") << true;
+    }
+
+    void reportsTypedCadenceOverflow() {
+        QFETCH(bool, frames);
+        const QTemporaryDir dir;
+        QFile input(dir.filePath(u"source.mkv"_s));
+        QVERIFY(input.open(QIODevice::WriteOnly));
+        input.close();
+        const QString metadata =
+            uR"({"format":{"format_name":"matroska","duration":"3"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","width":320,"height":240,"time_base":"1/1000"}]})"_s;
+        const ProcessRunner runner([&](QProcess &child, const QString &, const QStringList &args) {
+            QString script;
+            if (args.contains(u"-show_packets"_s))
+                script =
+                    frames ? u"printf 'packet\\npacket\\n'"_s
+                           : uR"(exec awk 'BEGIN {for(i=0;i<500001;i++) print "packet|pts="i}')"_s;
+            else if (args.contains(u"-show_frames"_s))
+                script =
+                    uR"(exec awk 'BEGIN {for(i=0;i<500001;i++) print "frame|best_effort_timestamp="i}')"_s;
+            else
+                script = u"printf '%s' \"$1\""_s;
+            child.start(u"/usr/bin/bash"_s, {u"-c"_s, script, u"fixture"_s, metadata});
+        });
+        std::optional<MediaError> error;
+        probeMedia(input.fileName(), error, {nullptr, &runner});
+        QVERIFY(error);
+        QCOMPARE(error->kind, MediaFailure::OutputInvalid);
+        QVERIFY(error->diagnostic.contains(frames ? u"frames"_s : u"packets"_s));
+        QVERIFY(error->diagnostic.contains(u"OutputTooLarge"_s));
     }
 
     void diagnostics() {

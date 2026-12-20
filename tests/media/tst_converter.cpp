@@ -4,6 +4,7 @@
 #include "media/probe.h"
 
 #include <QFileInfo>
+#include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -38,6 +39,27 @@ private slots:
         QCOMPARE(encoderCandidates(true), withVaapi);
         QCOMPARE(encoderCandidates(false), withoutVaapi);
         QVERIFY(!probeVaapi(u"not-a-local-node"_s));
+    }
+
+    void rejectsProgressWithoutABlockTerminator() {
+        const QTemporaryDir dir;
+        auto probe = parseProbeJson(
+            R"({"format":{"format_name":"mov,mp4","duration":"3"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","width":320,"height":240},{"index":1,"codec_type":"audio","codec_name":"aac"}]})");
+        probe.inputPath = dir.filePath(u"source.mp4"_s);
+        probe.streams[0].maxFrameRate = {25, 1};
+        const auto output = dir.filePath(u"out.m4v"_s);
+        for (const auto &body :
+             {u"printf 'frame=1\\n'"_s, u"for ((n=0;n<100;++n)); do printf 'frame=1\\n'; done"_s}) {
+            const ProcessRunner runner([&](QProcess &child, const auto &, const auto &) {
+                child.start(u"/usr/bin/bash"_s, {u"-c"_s, body});
+            });
+            const auto result = runConversionWithEncoder(
+                probe, chooseFraming(probe.streams[0], FramingPreference::Fill), output,
+                VideoEncoder::Libx264, {.renderNode = {}, .runner = &runner});
+            QVERIFY(!result.ok && !result.cancelled && result.error);
+            QCOMPARE(result.error->kind, MediaFailure::OutputInvalid);
+            QVERIFY(!QFileInfo::exists(output));
+        }
     }
 
     void cancelledBeforeStart() {

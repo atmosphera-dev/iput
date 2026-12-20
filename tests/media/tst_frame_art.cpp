@@ -61,6 +61,28 @@ private slots:
         }
     }
 
+    void extractsOnlyTheBestCandidate() {
+        const QTemporaryDir dir;
+        ProbeResult source{.inputPath = dir.filePath(u"source.mp4"_s), .durationMs = 1000};
+        source.streams.append({.index = 0, .type = StreamType::Video});
+        int count = 0;
+        const ProcessRunner runner([&](QProcess &child, const auto &, const auto &args) {
+            ++count;
+            const auto average = count == 2 ? u"70"_s : u"18"_s;
+            const auto body = u"printf '\\377\\330\\377%s\\377\\331' \"$2\" > \"$1\"; "
+                              u"printf 'lavfi.signalstats.YLOW=10\\nlavfi.signalstats.YAVG=%s\\n"
+                              u"lavfi.signalstats.YHIGH=100\\n' \"$3\""_s;
+            child.start(u"/bin/sh"_s, {u"-c"_s, body, u"fixture"_s, args.last(),
+                                       QString::number(count), average});
+        });
+        std::optional<MediaError> error;
+        const auto best = readFrameArt(source, dir.path(), {nullptr, &runner}, error);
+        QVERIFY(best && !error);
+        QCOMPARE(count, 6);
+        QCOMPARE(best->stats.average, 70.0);
+        QCOMPARE(best->jpeg.at(3), '2');
+    }
+
     void missingFfmpegIsMissingTool() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

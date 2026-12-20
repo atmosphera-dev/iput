@@ -32,6 +32,23 @@ struct Stream {
     const ProcessOutput &mode;
     QByteArray bytes;
 
+    ProcessStatus consumeLines(QByteArrayView incoming) {
+        while (!incoming.isEmpty()) {
+            const auto end = incoming.indexOf('\n');
+            const auto length = end < 0 ? incoming.size() : end;
+            if (length > mode.limit - bytes.size())
+                return ProcessStatus::OutputTooLarge;
+            bytes.append(incoming.first(length));
+            if (end < 0)
+                break;
+            if (const auto result = mode.onLine(bytes); result != ProcessStatus::Ok)
+                return result;
+            bytes.clear();
+            incoming = incoming.sliced(length + 1);
+        }
+        return ProcessStatus::Ok;
+    }
+
     ProcessStatus consume(QByteArray incoming) {
         using enum ProcessOutput::Mode;
         if (mode.mode == Tail) {
@@ -45,23 +62,14 @@ struct Stream {
             if (incoming.size() > mode.limit - bytes.size())
                 return ProcessStatus::OutputTooLarge;
             bytes += incoming;
-        } else {
-            qsizetype offset = 0;
-            while (const auto end = incoming.indexOf('\n', offset) + 1) {
-                bytes += incoming.sliced(offset, end - offset - 1);
-                if (!mode.onLine(bytes))
-                    return ProcessStatus::Cancelled;
-                bytes.clear();
-                offset = end;
-            }
-            bytes += incoming.sliced(offset);
-        }
+        } else
+            return consumeLines(incoming);
         return ProcessStatus::Ok;
     }
 
-    bool finish() {
+    ProcessStatus finish() {
         if (mode.mode != ProcessOutput::Mode::Lines || bytes.isEmpty())
-            return true;
+            return ProcessStatus::Ok;
         return mode.onLine(std::exchange(bytes, {}));
     }
 
@@ -69,6 +77,20 @@ struct Stream {
         return mode.mode == ProcessOutput::Mode::Lines ? QByteArray{} : std::move(bytes);
     }
 };
+
+constexpr qint64 outputChunkBytes = 16 * 1024;
+
+struct DrainResult {
+    ProcessStatus status;
+    bool read;
+};
+
+DrainResult drain(QProcess &process, QProcess::ProcessChannel channel, Stream &stream) {
+    process.setReadChannel(channel);
+    auto bytes = process.read(outputChunkBytes);
+    const bool read = !bytes.isEmpty();
+    return {stream.consume(std::move(bytes)), read};
+}
 
 QString statusText(ProcessStatus status) {
     switch (status) {
@@ -95,7 +117,7 @@ ProcessOutput ProcessOutput::collect(qsizetype cap) {
     return {Mode::Collect, cap, {}};
 }
 ProcessOutput ProcessOutput::lines(OnLine consumer) {
-    return {Mode::Lines, 0, std::move(consumer)};
+    return {Mode::Lines, maxLineBytes, std::move(consumer)};
 }
 
 QString ProcessResult::diagnostic(const ProcessRequest &request) const {
@@ -197,24 +219,29 @@ ProcessResult ProcessRunner::runChild(const ProcessRequest &request) const {
     QDeadlineTimer idle(request.idleMs, Qt::PreciseTimer);
     auto status = ProcessStatus::Ok;
     do {
-        auto stdoutBytes = process.readAllStandardOutput();
-        auto stderrBytes = process.readAllStandardError();
-        if (!stdoutBytes.isEmpty() || !stderrBytes.isEmpty())
+        const auto stderrChunk = drain(process, QProcess::StandardError, err);
+        const auto stdoutChunk = drain(process, QProcess::StandardOutput, out);
+        const bool read = stderrChunk.read || stdoutChunk.read;
+        if (read)
             idle.setRemainingTime(request.idleMs, Qt::PreciseTimer);
-        const auto stderrStatus = err.consume(std::move(stderrBytes));
-        const auto stdoutStatus = out.consume(std::move(stdoutBytes));
         if (cancelled())
             status = ProcessStatus::Cancelled;
-        else if (stdoutStatus != ProcessStatus::Ok || stderrStatus != ProcessStatus::Ok)
-            status = stdoutStatus != ProcessStatus::Ok ? stdoutStatus : stderrStatus;
+        else if (stdoutChunk.status != ProcessStatus::Ok || stderrChunk.status != ProcessStatus::Ok)
+            status =
+                stdoutChunk.status != ProcessStatus::Ok ? stdoutChunk.status : stderrChunk.status;
         else if (process.state() != QProcess::NotRunning && idle.hasExpired())
             status = ProcessStatus::IdleTimeout;
-        if (status != ProcessStatus::Ok || process.state() == QProcess::NotRunning)
+        if (status != ProcessStatus::Ok || (!read && process.state() == QProcess::NotRunning))
             break;
-        process.waitForReadyRead(waitSlice(idle));
+        if (!read)
+            process.waitForReadyRead(waitSlice(idle));
     } while (true);
 
-    if (status == ProcessStatus::Ok && (!out.finish() || !err.finish() || cancelled()))
+    if (status == ProcessStatus::Ok)
+        status = out.finish();
+    if (status == ProcessStatus::Ok)
+        status = err.finish();
+    if (status == ProcessStatus::Ok && cancelled())
         status = ProcessStatus::Cancelled;
     if (status == ProcessStatus::Ok &&
         (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0))

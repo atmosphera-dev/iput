@@ -24,31 +24,46 @@ bool cancelled(const ConvertOptions &options) {
     return options.cancel && options.cancel->load();
 }
 
-void deliverProgress(const QByteArray &line, QByteArray &block,
-                     const std::function<void(const EncodeProgress &)> &callback) {
-    block += line + '\n';
-    if (!line.startsWith("progress="))
-        return;
-    if (callback) {
-        if (const auto value = parseProgressBlock(block))
-            callback(*value);
+constexpr int maxProgressLines = 64;
+constexpr qsizetype maxProgressBytes = 64 * 1024;
+
+struct ProgressBlock {
+    QByteArray bytes;
+    int lines = 0;
+
+    ProcessStatus add(const QByteArray &line, const ConvertOptions &options) {
+        if (cancelled(options))
+            return ProcessStatus::Cancelled;
+        if (++lines > maxProgressLines || line.size() >= maxProgressBytes - bytes.size())
+            return ProcessStatus::OutputTooLarge;
+        bytes += line + '\n';
+        if (line.startsWith("progress=")) {
+            if (options.progress) {
+                if (const auto value = parseProgressBlock(bytes))
+                    options.progress(*value);
+            }
+            bytes.clear();
+            lines = 0;
+        }
+        return ProcessStatus::Ok;
     }
-    block.clear();
-}
+};
 
 ConvertResult encode(const QStringList &args, const QString &source, VideoEncoder encoder,
                      const ConvertOptions &options) {
-    QByteArray block;
-    const ProcessRequest request{.tool = u"ffmpeg"_s,
-                                 .step = u"encode"_s,
-                                 .file = source,
-                                 .args = args,
-                                 .out = ProcessOutput::lines([&](const auto &line) {
-                                     deliverProgress(line, block, options.progress);
-                                     return !cancelled(options);
-                                 }),
-                                 .idleMs = 120000};
-    const auto result = MediaProcess{options.cancel, options.runner}.run(request);
+    ProgressBlock block;
+    const ProcessRequest request{
+        .tool = u"ffmpeg"_s,
+        .step = u"encode"_s,
+        .file = source,
+        .args = args,
+        .out = ProcessOutput::lines([&](const auto &line) { return block.add(line, options); }),
+        .idleMs = 120000};
+    auto result = MediaProcess{options.cancel, options.runner}.run(request);
+    if (result.ok() && !block.bytes.isEmpty()) {
+        result.status = ProcessStatus::OutputTooLarge;
+        result.detail = QStringLiteral("Unterminated FFmpeg progress block");
+    }
     return {result.ok(), result.status == ProcessStatus::Cancelled, encoder,
             result.ok()
                 ? std::nullopt

@@ -14,7 +14,6 @@ LEGACY_READS = {
     # Installed desktop/SVG metadata and bundled Qt resources, not library media.
     "app/app-icon.cpp": {"current": 1, "input": 1, "file": 1, "desktop": 1},
     "app/bridge/device-artwork.cpp": {"file": 1},
-    "core/media/frame_art.cpp": {"file": 1},
 }
 
 WHOLE_FILE = re.compile(r"\b(?:[A-Za-z_]\w*\s*(?:\.|->|::)\s*)?\breadAll\s*\(\s*\)"
@@ -98,8 +97,8 @@ def self_test():
     assert len(list(violations("core/media/new.cpp", "return media.readAll();"))) == 1
     assert len(list(violations("daemon/new.h", "std :: ifstream input(path);"))) == 1
     legacy = "return file.readAll();"
-    assert not list(violations("core/media/frame_art.cpp", legacy))
-    assert len(list(violations("core/media/frame_art.cpp", legacy + "\n" + legacy))) == 1
+    assert not list(violations("app/bridge/device-artwork.cpp", legacy))
+    assert len(list(violations("app/bridge/device-artwork.cpp", legacy + "\n" + legacy))) == 1
     samples = (
         "while (start < end) { const auto b = file.read(qMin(end - start, chunk)); }",
         "for (auto n = ::pread(fd, buf, count, start); n > 0; n = 0) {}",

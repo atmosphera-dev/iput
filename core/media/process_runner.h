@@ -25,7 +25,8 @@ enum class ProcessStatus {
 
 struct ProcessOutput {
     enum class Mode { Tail, Collect, Lines };
-    using OnLine = std::function<bool(const QByteArray &)>;
+    static constexpr qsizetype maxLineBytes = 64 * 1024;
+    using OnLine = std::function<ProcessStatus(const QByteArray &)>;
     Mode mode = Mode::Tail;
     qsizetype limit = 64 * 1024;
     OnLine onLine;

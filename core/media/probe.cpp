@@ -19,6 +19,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <utility>
 
 namespace iput::core {
 
@@ -367,6 +368,8 @@ struct OrderedTiming {
     qint64 period() const { return count < 2 ? 0 : shortest; }
 };
 
+constexpr qsizetype maxCadenceRecords = 500000;
+
 struct PacketTiming {
     std::set<qint64> pts;
     qsizetype ptsCount = 0, count = 0, durationCount = 0;
@@ -374,15 +377,24 @@ struct PacketTiming {
     qint64 duration = std::numeric_limits<qint64>::max();
     bool invalid = false;
 
-    bool add(const QByteArray &line) {
-        if (invalid || (line != "packet" && !line.startsWith("packet|")))
-            return true;
-        ++count;
+    ProcessStatus add(const QByteArray &line) {
+        if (line != "packet" && !line.startsWith("packet|"))
+            return ProcessStatus::Ok;
+        if (++count > maxCadenceRecords)
+            return ProcessStatus::OutputTooLarge;
+        if (invalid)
+            return ProcessStatus::Ok;
+        bool seenPts = false, seenDts = false, seenDuration = false;
         for (const auto &field : line.split('|')) {
             const auto sep = field.indexOf('=');
             const auto key = field.first(qMax<qsizetype>(0, sep));
             if (key != "pts" && key != "dts" && key != "duration")
                 continue;
+            auto &seen = key == "pts" ? seenPts : key == "dts" ? seenDts : seenDuration;
+            if (std::exchange(seen, true)) {
+                invalid = true;
+                break;
+            }
             const auto value = field.sliced(sep + 1).trimmed();
             if (value == "N/A")
                 continue;
@@ -402,7 +414,7 @@ struct PacketTiming {
                 duration = qMin(duration, ticks);
             }
         }
-        return true;
+        return ProcessStatus::Ok;
     }
     std::optional<qint64> period() const {
         if (invalid)
@@ -425,12 +437,17 @@ struct PacketTiming {
 
 struct FrameTiming {
     OrderedTiming timing;
+    qsizetype count = 0;
     bool invalid = false;
-    bool add(const QByteArray &line) {
+    ProcessStatus add(const QByteArray &line) {
+        if (line != "frame" && !line.startsWith("frame|"))
+            return ProcessStatus::Ok;
+        if (++count > maxCadenceRecords)
+            return ProcessStatus::OutputTooLarge;
         if (line == "frame")
             invalid = true;
         if (invalid || !line.startsWith("frame|"))
-            return true;
+            return ProcessStatus::Ok;
         constexpr auto prefix = "frame|best_effort_timestamp=";
         bool ok = false;
         if (line.startsWith(prefix)) {
@@ -442,7 +459,7 @@ struct FrameTiming {
                 timing.add(ticks);
         }
         invalid = !ok;
-        return true;
+        return ProcessStatus::Ok;
     }
     qint64 period() const { return invalid ? 0 : timing.period(); }
 };
