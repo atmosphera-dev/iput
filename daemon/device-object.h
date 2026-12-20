@@ -22,6 +22,8 @@ struct DeviceCallbacks {
     std::function<QSet<QString>()> libraryFolders;
     std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
         checkDeviceSession;
+    std::function<WorkResult(const DeviceRequest &, const std::atomic_bool &, const Report &)>
+        runWork;
 };
 
 class DeviceObject : public BusObject {
@@ -50,6 +52,7 @@ public:
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
     QDBusObjectPath SyncAndEject();
+    void StopSync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
     QDBusObjectPath Prepare();
@@ -72,17 +75,18 @@ private:
         JobObject *object;
         bool automatic;
         std::optional<EditFields> edit;
+        bool combined = false;
     };
     DeviceRequest request(Operation operation, const QStringList &ids, const QString &argument);
     QDBusObjectPath job(Operation operation, const QStringList &ids = {},
                         const QString &argument = {}, bool automatic = false,
-                        const std::optional<EditFields> &edit = {});
+                        const std::optional<EditFields> &edit = {}, bool combined = false);
     void startJob(QueuedJob job);
     void startQueuedJob();
     void localCall(Operation operation, const QStringList &ids = {}, const QString &argument = {});
     void submit(DeviceRequest request, JobObject *job, Done done);
     void jobFinished(Operation operation, WorkResult result, JobObject *job, bool current,
-                     bool automatic);
+                     bool automatic, bool combined = false);
     void apply(WorkResult &out);
     void applyProblems(const ProblemUpdate &update, QVariantMap values = {});
     void updateProgress(const Progress &progress);
@@ -94,7 +98,6 @@ private:
     void publishDisplay();
     void setBusy(bool busy);
     void syncAndEjectAfterPrepare(const WorkResult &out);
-    QDBusObjectPath startSync(bool ejectAfter);
     void sessionChecked(const Attachment &live, const WorkResult &out);
     bool startPrepareIfReady();
     void refreshStaging();
@@ -140,8 +143,6 @@ private:
     Progress m_progress;
     Attachment m_jobAttachment;
     bool m_syncRunning = false;
-    Attachment m_ejectAttachment;
-    bool m_ejectQueued = false;
     Rows m_copyRows;
     QString m_removedTitle;
     QString m_undoToken;

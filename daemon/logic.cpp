@@ -247,9 +247,8 @@ bool shouldOpenAppImmediately(core::PlugAction action, bool graphical,
     return action == core::PlugAction::OpenIPut && graphical && !alreadyOpenedForAttach;
 }
 
-bool ejectsAfterSync(bool ejectRequested, bool cancelRequested, bool succeeded, bool current,
-                     bool ejectQueued) {
-    return ejectRequested && !cancelRequested && succeeded && current && !ejectQueued;
+bool ejectsAfterSync(bool ejectRequested, bool cancelRequested, bool succeeded, bool current) {
+    return ejectRequested && !cancelRequested && succeeded && current;
 }
 
 bool canTransition(JobState from, JobState to) {
@@ -349,7 +348,7 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     if (!attached || state == S::Disconnected || state == S::SafeToUnplug || state == S::Ejecting)
         return {false, false};
     if (state == S::Syncing)
-        return {false, busy && cancellableSync};
+        return {.canSync = false, .canEject = false, .canStopSync = busy && cancellableSync};
     const bool mounted = !busy && facts.mountedIdentity;
     const bool recoveryState = state == S::Ready || state == S::Problem;
     const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);

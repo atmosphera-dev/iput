@@ -348,7 +348,39 @@ run 0 link-eject "$online" off
 device_property SyncEjectLinked | grep -F 'boolean false'
 run 0 sync "$online" --eject
 device_property State | grep -F 'string "safe-to-unplug"'
+[[ $(job_count) == 1 ]]
 run 1 sync "$online" --eject
 expect 'NotConnected' err
 run 1 sync "$online"
 expect 'NotConnected' err
+
+start_fake --state idle --fail-eject
+run 1 sync "$online" --eject
+expect 'Cannot power off the iPod' err
+device_property State | grep -F 'string "ready"'
+[[ $(job_count) == 1 ]]
+
+start_fake --state syncing
+run 1 eject "$online"
+expect 'Eject is unavailable while a sync is running' err
+for ((i = 0; i < 100; ++i)); do
+    device_property State | grep -Fq 'string "ready"' && break
+    sleep 0.05
+done
+device_property State | grep -F 'string "ready"'
+property "$root/jobs/1" "$service.Job1" State | grep -F 'string "done"'
+device_property CanEject | grep -F 'boolean true'
+
+start_fake --state idle
+run 1 stop "$online"
+expect 'No sync can be stopped now' err
+start_fake --state syncing
+run 0 status --verbose
+expect 'Sync: stoppable'
+run 0 stop "$online"
+for ((i = 0; i < 100; ++i)); do
+    device_property State | grep -Fq 'string "ready"' && break
+    sleep 0.05
+done
+property "$root/jobs/1" "$service.Job1" State | grep -F 'string "cancelled"'
+device_property CanStopSync | grep -F 'boolean false'

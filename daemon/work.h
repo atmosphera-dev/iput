@@ -26,7 +26,8 @@ enum class BackgroundPhase {
     ScanStaging,
     ScanLibrary,
     UpdateLibrary,
-    ImportDevice
+    ImportDevice,
+    Eject
 };
 
 struct Progress {
@@ -42,6 +43,7 @@ struct Progress {
     BackgroundPhase phase = BackgroundPhase::None;
     QString folderName;
     QVariantMap observedProperties;
+    bool syncPublication = false;
 };
 Progress backupJobProgress(const core::BackupProgress &backup);
 Progress stagingJobProgress(const core::ScanProgress &scan);
@@ -133,6 +135,7 @@ struct DeviceRequest {
     QString argument;
     std::optional<EditFields> edit;
     std::optional<QSet<QString>> libraryFolders;
+    std::function<bool()> beginSyncPublication;
 };
 
 using IndexSavedFile =

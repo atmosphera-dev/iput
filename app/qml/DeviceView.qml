@@ -207,13 +207,14 @@ ColumnLayout {
                     Layout.fillHeight: true
                     Layout.maximumHeight: Number.POSITIVE_INFINITY
                     spacing: Theme.mediumGap
-                    Item {
+                    FocusScope {
                         id: headerActions
                         visible: screen.device !== null
                         Layout.alignment: Qt.AlignVCenter
                         implicitWidth: 2 * Theme.largeButton + Theme.gap
                         implicitHeight: Theme.largeButton
                         readonly property bool linked: screen.device?.syncEjectLinked ?? false
+                        readonly property bool syncing: screen.device?.syncing ?? false
                         readonly property color syncInk: screen.accent === Theme.sky ? Theme.skyInk
                             : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
                         component Crossfade: NumberAnimation {
@@ -221,24 +222,63 @@ ColumnLayout {
                             easing.type: Easing.BezierSpline
                             easing.bezierCurve: Theme.linkEasing
                         }
+                        component StopFace: ActionButton {
+                            display: AbstractButton.IconOnly
+                            large: true
+                            text: "Stop sync"
+                            glyph: Theme.assets + "i-player-stop.svg"
+                            edge: Theme.accentLine
+                        }
+                        onLinkedChanged: {
+                            if (activeFocus && (linked ? syncFace.focus || stopSquare.focus || ejectFace.focus
+                                                      : syncAndEject.focus || stopWide.focus))
+                                linkToggle.focusToggle()
+                        }
+                        onSyncingChanged: {
+                            if (activeFocus && (syncing ? syncFace.focus || syncAndEject.focus
+                                                       : stopSquare.focus || stopWide.focus))
+                                linkToggle.focusToggle()
+                        }
                         RowLayout {
                             anchors.fill: parent
                             spacing: Theme.gap
                             opacity: headerActions.linked ? Theme.zero : 1
                             visible: opacity > Theme.zero
+                            enabled: !headerActions.linked
                             Behavior on opacity { Crossfade {} }
-                            ActionButton {
-                                display: AbstractButton.IconOnly
-                                large: true
-                                text: "Sync"
-                                glyph: Theme.assets + "h-sync.svg"
-                                surface: screen.accent
-                                foreground: headerActions.syncInk
-                                edge: Theme.accentLine
-                                enabled: screen.device?.canSync ?? false
-                                onClicked: screen.device?.sync()
+                            Item {
+                                implicitWidth: Theme.largeButton
+                                implicitHeight: Theme.largeButton
+                                ActionButton {
+                                    id: syncFace
+                                    anchors.fill: parent
+                                    opacity: headerActions.syncing ? Theme.zero : 1
+                                    visible: opacity > Theme.zero
+                                    Behavior on opacity { Crossfade {} }
+                                    display: AbstractButton.IconOnly
+                                    large: true
+                                    text: "Sync"
+                                    glyph: Theme.assets + "h-sync.svg"
+                                    surface: screen.accent
+                                    foreground: headerActions.syncInk
+                                    edge: Theme.accentLine
+                                    enabled: !headerActions.syncing && (screen.device?.canSync ?? false)
+                                    onClicked: screen.device?.sync()
+                                }
+                                StopFace {
+                                    id: stopSquare
+                                    anchors.fill: parent
+                                    surface: screen.accent
+                                    foreground: headerActions.syncInk
+                                    opacity: headerActions.syncing ? 1 : Theme.zero
+                                    visible: opacity > Theme.zero
+                                    Behavior on opacity { Crossfade {} }
+                                    enabled: headerActions.syncing && (screen.device?.canStopSync ?? false)
+                                    onClicked: screen.device?.stopSync()
+                                }
                             }
                             ActionButton {
+                                id: ejectFace
                                 display: AbstractButton.IconOnly
                                 large: true
                                 text: "Eject"
@@ -250,7 +290,7 @@ ColumnLayout {
                         ActionButton {
                             id: syncAndEject
                             anchors.fill: parent
-                            opacity: headerActions.linked ? 1 : Theme.zero
+                            opacity: headerActions.linked && !headerActions.syncing ? 1 : Theme.zero
                             visible: opacity > Theme.zero
                             Behavior on opacity { Crossfade {} }
                             display: AbstractButton.IconOnly
@@ -259,7 +299,7 @@ ColumnLayout {
                             surface: screen.accent
                             foreground: headerActions.syncInk
                             edge: Theme.accentLine
-                            enabled: screen.device?.canSyncAndEject ?? false
+                            enabled: headerActions.linked && !headerActions.syncing && (screen.device?.canSyncAndEject ?? false)
                             onClicked: screen.device?.syncAndEject()
                             contentItem: Item {
                                 RowLayout {
@@ -288,7 +328,19 @@ ColumnLayout {
                                 }
                             }
                         }
+                        StopFace {
+                            id: stopWide
+                            anchors.fill: parent
+                            surface: screen.accent
+                            foreground: headerActions.syncInk
+                            opacity: headerActions.linked && headerActions.syncing ? 1 : Theme.zero
+                            visible: opacity > Theme.zero
+                            Behavior on opacity { Crossfade {} }
+                            enabled: headerActions.linked && headerActions.syncing && (screen.device?.canStopSync ?? false)
+                            onClicked: screen.device?.stopSync()
+                        }
                         SyncEjectLink {
+                            id: linkToggle
                             anchors.top: parent.bottom
                             anchors.topMargin: Theme.tinyGap
                             anchors.horizontalCenter: parent.horizontalCenter

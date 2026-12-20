@@ -36,7 +36,7 @@ bool rollbackDeletesFinal(bool published, bool referenced, const QByteArray &act
 struct SyncOperations {
     std::function<Result()> backup, identity, guard;
     std::function<Result()> mountGuard;
-    std::function<void()> publishing;
+    std::function<bool()> publishing;
     std::function<Result(const QSet<QString> &, qsizetype)> removeFiles;
     std::function<Result(qsizetype)> verify;
     std::function<Result()> commitPublication;

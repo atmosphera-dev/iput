@@ -2119,7 +2119,13 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     ops.mountGuard = [&] { return checkMount(request, true); };
     ops.guard = [&] { return cancel.load() ? cancelled() : ops.mountGuard(); };
     bool publishing = false;
-    ops.publishing = [&] { publishing = true; };
+    ops.publishing = [&] {
+        if (request.beginSyncPublication && !request.beginSyncPublication())
+            return false;
+        publishing = true;
+        report({.syncPublication = true});
+        return true;
+    };
     ops.backup = [&]() -> Result {
         const auto root = m_paths.backups(m_guid);
         if (!QDir().mkpath(root))

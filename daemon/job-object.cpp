@@ -28,8 +28,24 @@ void JobObject::setUndoToken(const QString &token) {
 
 void JobObject::Cancel() {
     m_activity();
-    if (running())
-        cancel->store(true);
+    requestCancel();
+}
+
+bool JobObject::requestCancel() {
+    if (!running())
+        return false;
+    auto open = SyncStop::Open;
+    if (!m_syncStop.compare_exchange_strong(open, SyncStop::Cancelled) &&
+        open != SyncStop::Unrestricted)
+        return false;
+    cancel->store(true);
+    emit cancelRequested();
+    return true;
+}
+
+bool JobObject::beginSyncPublication() {
+    auto open = SyncStop::Open;
+    return m_syncStop.compare_exchange_strong(open, SyncStop::Publishing);
 }
 
 void JobObject::start() {

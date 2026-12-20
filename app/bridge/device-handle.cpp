@@ -114,6 +114,11 @@ void DeviceHandle::eject() {
         m_session.watchIntent(m_session.connection().eject(m_path), u"Eject"_s, m_path);
 }
 
+void DeviceHandle::stopSync() {
+    if (ready())
+        m_session.watchIntent(m_session.connection().stopSync(m_path), u"Stop sync"_s, m_path);
+}
+
 void DeviceHandle::backup() {
     if (ready())
         m_session.watchIntent(m_session.connection().backup(m_path), u"Backup"_s, m_path);

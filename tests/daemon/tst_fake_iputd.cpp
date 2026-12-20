@@ -157,9 +157,15 @@ private slots:
             QVERIFY(linked != noObject());
             QCOMPARE(jobProperties(service, linked).value(u"Kind"_s).toString(), u"sync"_s);
             QCOMPARE(device->property("State").toString(), u"syncing"_s);
+            QTRY_COMPARE(device->property("State").toString(), u"ejecting"_s);
+            QCOMPARE(jobProperties(service, linked).value(u"State"_s).toString(), u"running"_s);
+            QVERIFY(jobProperties(service, linked)
+                        .value(u"ProgressText"_s)
+                        .toString()
+                        .contains(u"Ejecting"_s));
             QTRY_COMPARE(device->property("State").toString(), u"safe-to-unplug"_s);
             QCOMPARE(jobProperties(service, linked).value(u"State"_s).toString(), u"done"_s);
-            QCOMPARE(jobKinds(service), (QStringList{u"sync"_s, u"eject"_s}));
+            QCOMPARE(jobKinds(service), QStringList{u"sync"_s});
         }
         {
             FakeService service(bus);
@@ -463,15 +469,15 @@ private slots:
         QTRY_VERIFY(!service.GetManagedObjects().contains(queued));
     }
 
-    void ejectRunsBeforeQueuedStaging() {
+    void ejectIsRejectedWithoutInterruptingQueuedStaging() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"syncing"_s));
         auto *device = blueDevice(service);
         QVERIFY(device);
         const auto sync = device->property("ActiveJob").value<QDBusObjectPath>();
         const auto remove = device->Unstage({u"Playlists/for Athena.m3u8"_s});
-        const auto eject = device->Eject();
-        QCOMPARE(jobProperties(service, eject).value(u"State"_s).toString(), u"queued"_s);
+        QCOMPARE(device->Eject(), noObject());
+        QVERIFY(!device->property("CanEject").toBool());
         QCOMPARE(device->property("State").toString(), u"syncing"_s);
         QString stateAtRemoval;
         connect(device, &FakeDevice::StagingChanged, this, [&] {
@@ -479,9 +485,9 @@ private slots:
                 stateAtRemoval = device->property("State").toString();
         });
         QTRY_COMPARE(jobProperties(service, remove).value(u"State"_s).toString(), u"done"_s);
-        QCOMPARE(stateAtRemoval, u"safe-to-unplug"_s);
-        QCOMPARE(jobProperties(service, eject).value(u"State"_s).toString(), u"done"_s);
-        QCOMPARE(jobProperties(service, sync).value(u"State"_s).toString(), u"cancelled"_s);
+        QCOMPARE(stateAtRemoval, u"ready"_s);
+        QVERIFY(device->property("CanEject").toBool());
+        QCOMPARE(jobProperties(service, sync).value(u"State"_s).toString(), u"done"_s);
         QSignalSpy staging(device, &FakeDevice::StagingChanged);
         QSignalSpy library(&service, &FakeService::LibraryChanged);
         QString revision;

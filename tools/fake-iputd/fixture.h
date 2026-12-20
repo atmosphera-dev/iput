@@ -26,6 +26,7 @@ public:
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
     QDBusObjectPath SyncAndEject();
+    void StopSync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
     QDBusObjectPath Prepare();
@@ -60,8 +61,7 @@ private:
     void backupPreviewTick(quint64 bytes);
     Rows stagingPlaylists(const Rows &tracks) const;
     Rows stagingView(const QString &view, const QVariantMap &query, bool browse);
-    QDBusObjectPath mutation(const QString &kind, std::function<Result(JobObject *)> run,
-                             bool eject = false);
+    QDBusObjectPath mutation(const QString &kind, std::function<Result(JobObject *)> run);
     void drainQueue();
     Result stageItems(const QStringList &ids, bool paths = false);
     Result unstageItems(const QStringList &ids, JobObject *job);
@@ -86,7 +86,6 @@ private:
     QSet<QString> m_added;
     JobObject *m_active = nullptr;
     iput::daemon::Progress m_background;
-    bool m_ejectQueued = false;
     bool m_failedImport = false;
 };
 
@@ -96,6 +95,7 @@ public:
     struct CliFixture {
         bool enabled = false, failFolderBrowse = false;
         QString stageTerminal;
+        bool failEject = false;
     };
     explicit FakeService(const QDBusConnection &bus,
                          int retentionMs = iput::daemon::jobRetentionMs);

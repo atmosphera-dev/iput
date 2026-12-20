@@ -237,6 +237,8 @@ Arguments parseArguments(const QStringList &args) {
     if (operands.isEmpty()) {
         if (verb == "sync")
             return {Command::Sync, device, {}};
+        if (verb == "stop")
+            return {Command::Stop, device, {}};
         if (verb == "eject")
             return {Command::Eject, device, {}};
         if (verb == "backup")

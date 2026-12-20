@@ -164,6 +164,7 @@ private slots:
     void coverContextAndNotices();
     void settingsWriterReadback();
     void syncAndEjectIntents();
+    void stopSyncIntent();
 };
 
 void PortalChooserTest::options() {
@@ -615,6 +616,25 @@ void PortalChooserTest::syncAndEjectIntents() {
     QVERIFY(device->syncEjectLinked());
     device->setSyncEjectLinked(false);
     QTRY_VERIFY(!device->syncEjectLinked());
+    QCOMPARE(test.app.notices()->count(), 0);
+}
+
+void PortalChooserTest::stopSyncIntent() {
+    AppFixture test;
+    QVERIFY(test.start(u"idle"_s));
+    DeviceHandle *device = nullptr;
+    QTRY_VERIFY((device = test.app.selectedDevice(u"000A270021000001"_s)) && device->canSync());
+    QVERIFY(!device->syncing());
+    QVERIFY(!device->canStopSync());
+    device->syncAndEject();
+    QTRY_VERIFY(device->syncing() && device->canStopSync());
+    QVERIFY(!device->canEject());
+    QVERIFY(!device->canSyncAndEject());
+    device->stopSync();
+    QTRY_COMPARE(device->connectionState(), u"ready"_s);
+    QVERIFY(!device->syncing());
+    QVERIFY(!device->canStopSync());
+    QVERIFY(device->canEject());
     QCOMPARE(test.app.notices()->count(), 0);
 }
 

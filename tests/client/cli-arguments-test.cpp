@@ -289,6 +289,8 @@ void CliArgumentsTest::syncAndEjectCommands() {
     QCOMPARE(linked.device, QStringLiteral("My iPod"));
     QVERIFY(linked.values.isEmpty());
     QCOMPARE(parseArguments({"sync", "AABB"}).command, Command::Sync);
+    QCOMPARE(parseArguments({"stop", "AABB"}).command, Command::Stop);
+    QCOMPARE(parseArguments({"stop", "AABB", "extra"}).command, Command::Invalid);
     for (const auto &value : {QStringLiteral("on"), QStringLiteral("off")}) {
         const auto link = parseArguments({"link-eject", "AABB", value});
         QCOMPARE(link.command, Command::LinkEject);

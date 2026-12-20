@@ -29,7 +29,9 @@ int main(int argc, char **argv) {
     const QCommandLineOption stageTerminal(QStringLiteral("stage-terminal"),
                                            QStringLiteral("Force cancelled or unknown Stage"),
                                            QStringLiteral("outcome"));
-    parser.addOptions({cliFixture, folderError, stageTerminal});
+    const QCommandLineOption ejectError(QStringLiteral("fail-eject"),
+                                        QStringLiteral("Fail the eject operation"));
+    parser.addOptions({cliFixture, folderError, stageTerminal, ejectError});
     parser.process(app);
     const auto state = parser.value(mode);
     if (state != "idle" && state != "syncing" && state != "backup" && state != "disconnected" &&
@@ -44,7 +46,8 @@ int main(int argc, char **argv) {
     const auto terminal = parser.value(stageTerminal);
     if (!terminal.isEmpty() && terminal != "cancelled" && terminal != "unknown")
         parser.showHelp(2);
-    service.setCliFixture({parser.isSet(cliFixture), parser.isSet(folderError), terminal});
+    service.setCliFixture(
+        {parser.isSet(cliFixture), parser.isSet(folderError), terminal, parser.isSet(ejectError)});
     if (!service.setPreviewFiles(parser.value(audio), parser.value(video))) {
         qCritical("fake-iputd: preview fixture is not a playable local file of the expected kind");
         return 2;

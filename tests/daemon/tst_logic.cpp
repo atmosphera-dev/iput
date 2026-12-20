@@ -625,8 +625,8 @@ void LogicTest::deviceActionFlags_data() {
     QTest::newRow("busy") << int(S::Ready) << true << true << true << true << false << false
                           << false;
     QTest::newRow("syncing") << int(S::Syncing) << true << true << true << true << true << false
-                             << true;
-    QTest::newRow("already-queued")
+                             << false;
+    QTest::newRow("sync-publishing")
         << int(S::Syncing) << true << true << true << true << false << false << false;
     QTest::newRow("ejecting") << int(S::Ejecting) << true << false << true << true << false << false
                               << false;
@@ -650,6 +650,8 @@ void LogicTest::deviceActionFlags() {
                       busy, cancellableSync);
     QCOMPARE(actions.canSync, sync);
     QCOMPARE(actions.canEject, eject);
+    QCOMPARE(actions.canStopSync,
+             attached && state == int(DeviceState::Syncing) && busy && cancellableSync);
 }
 
 void LogicTest::independentDeviceReadiness() {
@@ -1148,13 +1150,12 @@ void LogicTest::plannedPlugAction() {
 }
 
 void LogicTest::ejectAfterSyncDecision() {
-    // requested, cancelled, succeeded, current attachment, eject already queued
-    QVERIFY(ejectsAfterSync(true, false, true, true, false));
-    QVERIFY(!ejectsAfterSync(false, false, true, true, false));
-    QVERIFY(!ejectsAfterSync(true, true, true, true, false));
-    QVERIFY(!ejectsAfterSync(true, false, false, true, false));
-    QVERIFY(!ejectsAfterSync(true, false, true, false, false));
-    QVERIFY(!ejectsAfterSync(true, false, true, true, true));
+    // requested, cancelled, succeeded, current attachment
+    QVERIFY(ejectsAfterSync(true, false, true, true));
+    QVERIFY(!ejectsAfterSync(false, false, true, true));
+    QVERIFY(!ejectsAfterSync(true, true, true, true));
+    QVERIFY(!ejectsAfterSync(true, false, false, true));
+    QVERIFY(!ejectsAfterSync(true, false, true, false));
 }
 
 void LogicTest::jobTransitions() {

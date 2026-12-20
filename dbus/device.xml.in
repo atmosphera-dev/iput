@@ -13,6 +13,7 @@
     <property name="Serial" type="s" access="read"/>
     <property name="State" type="s" access="read"/>
     <property name="CanSync" type="b" access="read"/>
+    <property name="CanStopSync" type="b" access="read"/>
     <property name="RecoveryAction" type="s" access="read"/>
     <property name="NeedsInfoCount" type="u" access="read"/>
     <property name="FixAllLabel" type="s" access="read"/>
@@ -109,6 +110,7 @@
     </method>
     <method name="Sync"><arg name="job" type="o" direction="out"/></method>
     <method name="SyncAndEject"><arg name="job" type="o" direction="out"/></method>
+    <method name="StopSync"/>
     <method name="Eject"><arg name="job" type="o" direction="out"/></method>
     <method name="Backup"><arg name="job" type="o" direction="out"/></method>
     <method name="Prepare"><arg name="job" type="o" direction="out"/></method>

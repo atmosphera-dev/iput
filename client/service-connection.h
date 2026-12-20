@@ -55,6 +55,7 @@ public:
                           const QString &folder);
     quint64 sync(const QString &device);
     quint64 syncAndEject(const QString &device);
+    quint64 stopSync(const QString &device);
     quint64 eject(const QString &device);
     quint64 backup(const QString &device);
     quint64 prepare(const QString &device);
