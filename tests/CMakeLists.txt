@@ -274,3 +274,8 @@ add_test(NAME iput-configure-without-qt-test COMMAND "${CMAKE_COMMAND}"
     -G "${CMAKE_GENERATOR}" "-DQt6_DIR=${Qt6_DIR}"
     "-DIPUT_BUILD_APP=${IPUT_BUILD_APP}" -DBUILD_TESTING=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Qt6Test=TRUE)
 set_tests_properties(iput-configure-without-qt-test PROPERTIES ENVIRONMENT "TMPDIR=${PROJECT_BINARY_DIR}")
+
+add_test(NAME iput-sanitize-option-validation COMMAND "${CMAKE_COMMAND}"
+    "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/sanitize-option"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-sanitize-option.cmake")
+set_tests_properties(iput-sanitize-option-validation PROPERTIES ENVIRONMENT "TMPDIR=${PROJECT_BINARY_DIR}")

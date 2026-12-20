@@ -42,7 +42,8 @@ function(check_registrations)
         # Non-daemon CMake script checks need no launcher.
         set(script_checks test-bus-isolation test-bus-long-paths iput-dbus-contract
             iput-configure-without-qt-test qml-is-ui-only qml-is-ui-only-checker
-            qml-highlight-source qml-highlight-source-checker)
+            qml-highlight-source qml-highlight-source-checker
+            iput-sanitize-option-validation)
         if((name IN_LIST script_checks AND runner STREQUAL CMAKE_COMMAND) OR
            (name STREQUAL "test-bus-special-paths" AND runner STREQUAL "${TESTS_DIR}/check-test-bus-special-paths"))
             continue()
