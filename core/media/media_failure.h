@@ -19,6 +19,8 @@ enum class MediaFailure {
     ArtworkFailed,
     TagWriteFailed,
     MetadataNotPreservable,
+    TrashUnavailable,
+    RestoreConflict,
     VerifyFailed,
     OutputInvalid,
     Io

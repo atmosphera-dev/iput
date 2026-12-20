@@ -25,6 +25,8 @@ public:
     QDBusObjectPath RescanLibrary();
     QDBusObjectPath RemoveLibraryItems(const QStringList &ids);
     QDBusObjectPath RestoreLibraryItems(const QStringList &paths);
+    QDBusObjectPath TrashLibraryItems(const QStringList &ids);
+    QDBusObjectPath UndoLibraryTrash(const QString &token);
 
 signals:
     void SettingsChanged(const QString &revision);

@@ -260,7 +260,7 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                           const core::LibraryWrite &write = {}, bool reconcile = false,
                           const LibraryBrowseCache *cached = nullptr);
 core::LibraryFolderKinds configuredLibraryFolders(const QJsonObject &settings);
-enum class LibraryFileAction { Remove, Restore };
+enum class LibraryFileAction { Remove, Restore, Trash, UndoTrash };
 WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
                                 const core::LibraryReaders &readers, const QStringList &staging,
                                 LibraryFileAction action, QStringList items,

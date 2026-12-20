@@ -1313,6 +1313,16 @@ QDBusObjectPath FakeService::RestoreLibraryItems(const QStringList &) {
     return noObject();
 }
 
+QDBusObjectPath FakeService::TrashLibraryItems(const QStringList &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
+QDBusObjectPath FakeService::UndoLibraryTrash(const QString &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
 QDBusObjectPath FakeService::scanLibrary(const QString &pendingFolder) {
     auto *job = startJob(u"scan"_s, noObject());
     if (!job) {

@@ -49,5 +49,46 @@ def test_exclusions(executable):
         assert restored["id"] == row["id"] and track.read_bytes() == original
 
 
+def test_trash(executable):
+    track = Path.home() / "Library/original.mp3"
+    original = track.read_bytes()
+    with launch_daemon([executable], os.environ) as daemon:
+        [row] = songs(daemon)
+        assert row["canTrash"]
+        trashed = job(daemon, "TrashLibraryItems", "as", "1", row["id"])
+        assert trashed["UndoToken"] and not track.exists() and not songs(daemon)
+        job(daemon, "UndoLibraryTrash", "s", trashed["UndoToken"])
+        assert track.read_bytes() == original
+        [row] = songs(daemon)
+        again = job(daemon, "TrashLibraryItems", "as", "1", row["id"])["UndoToken"]
+        assert again and not track.exists()
+    with launch_daemon([executable], os.environ) as daemon:
+        track.write_bytes(b"an unrelated file")
+        result = job(daemon, "UndoLibraryTrash", "s", again, state="failed", skipped=1)
+        assert result["ErrorCode"] == "RestoreConflict" and track.read_bytes() == b"an unrelated file"
+        track.unlink()
+        job(daemon, "UndoLibraryTrash", "s", again)
+        assert track.read_bytes() == original and songs(daemon)[0]["id"] == row["id"]
+
+
+def test_trashless_volume(executable, root):
+    folder = Path(root)
+    track = folder / "no-trash.mp3"
+    track.write_bytes((Path.home() / "Library/original.mp3").read_bytes())
+    source = track.read_bytes()
+    try:
+        with launch_daemon([executable], os.environ) as daemon:
+            job(daemon, "AddLibraryFolder", "ss", str(folder), "music")
+            [row] = [item for item in songs(daemon) if item["path"] == str(track)]
+            result = job(daemon, "TrashLibraryItems", "as", "1", row["id"], state="failed", skipped=1)
+            assert result["ErrorCode"] == "TrashUnavailable" and not result["UndoToken"], result
+            assert track.read_bytes() == source
+    finally:
+        track.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     test_exclusions(sys.argv[1])
+    test_trash(sys.argv[1])
+    if root := os.environ.get("IPUT_TEST_TRASHLESS_VOLUME"):
+        test_trashless_volume(sys.argv[1], root)

@@ -35,6 +35,8 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Method | `RescanLibrary` | `-` | `o` | scan job |
 | Method | `RemoveLibraryItems` | `as` | `o` | Track IDs -> remove-library-items job; hide without deleting |
 | Method | `RestoreLibraryItems` | `as` | `o` | Absolute paths -> restore-library-items job; restore excluded matching files |
+| Method | `TrashLibraryItems` | `as` | `o` | Track IDs -> trash-library-items job; `UndoToken` covers successfully moved files |
+| Method | `UndoLibraryTrash` | `s` | `o` | Persistent undo token -> undo-library-trash job; never overwrites |
 | Signal | `SettingsChanged` | `s` | - | new settings revision |
 | Signal | `LibraryChanged` | `-` | - | Invalidate both neutral and target-specific library views |
 | Signal | `DeviceAdded` | `o` | - | device path |

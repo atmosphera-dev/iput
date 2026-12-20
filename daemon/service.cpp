@@ -781,6 +781,14 @@ QDBusObjectPath Service::RestoreLibraryItems(const QStringList &paths) {
     return libraryFileJob(u"restore-library-items"_s, paths, LibraryFileAction::Restore);
 }
 
+QDBusObjectPath Service::TrashLibraryItems(const QStringList &ids) {
+    return libraryFileJob(u"trash-library-items"_s, ids, LibraryFileAction::Trash);
+}
+
+QDBusObjectPath Service::UndoLibraryTrash(const QString &token) {
+    return libraryFileJob(u"undo-library-trash"_s, {token}, LibraryFileAction::UndoTrash);
+}
+
 QDBusObjectPath Service::libraryFileJob(const QString &kind, const QStringList &items,
                                         LibraryFileAction action) {
     activity();

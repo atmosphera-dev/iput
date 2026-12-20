@@ -45,6 +45,8 @@ public:
     quint64 rescanLibrary();
     quint64 removeLibraryItems(const QStringList &ids);
     quint64 restoreLibraryItems(const QStringList &paths);
+    quint64 trashLibraryItems(const QStringList &ids);
+    quint64 undoLibraryTrash(const QString &token);
 
     quint64 listStaging(const QString &device, const QString &view, const QVariantMap &query = {});
     quint64 stage(const QString &device, const QStringList &libraryItemIds);

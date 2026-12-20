@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "staging/staging_folder.h"
+#include "files/trash.h"
 #include "library/local_scan.h"
 #include "library/sqlite_store.h"
 #include "media/artwork.h"
@@ -46,13 +47,6 @@ bool fail(QString *error, const QString &message) {
     if (error)
         *error = message;
     return false;
-}
-
-bool ensureTrashDataDirectory(QString *error) {
-    // Qt creates Trash, but not its XDG data directory parent.
-    const auto directory = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-    return QDir().mkpath(directory) ||
-           fail(error, u"Cannot create desktop Trash data directory: %1"_s.arg(directory));
 }
 
 void clearError(QString *error) {
@@ -514,15 +508,6 @@ bool publishRewrite(const QString &root, const QString &oldRelative, const QStri
         return fail(error, db.error());
     rollback.dismiss();
     return true;
-}
-
-bool cleanTrashInfo(const QString &trashPath) {
-    const QFileInfo info(trashPath);
-    auto dir = info.absoluteDir();
-    if (dir.dirName() != u"files"_s || !dir.cdUp())
-        return false;
-    const auto infoPath = dir.filePath(u"info/"_s + info.fileName() + u".trashinfo"_s);
-    return !QFileInfo::exists(infoPath) || QFile::remove(infoPath);
 }
 
 } // namespace
@@ -1298,11 +1283,12 @@ std::optional<QUuid> StagingFolder::unstage(const QString &relativePath, QString
     if (!readDevice(error))
         return std::nullopt;
     const auto path = existingItem(m_root, relativePath, error);
-    if (path.isEmpty() || !ensureTrashDataDirectory(error))
+    if (path.isEmpty())
         return std::nullopt;
     QString trashPath;
-    if (!QFile::moveToTrash(path, &trashPath)) {
-        fail(error, u"Cannot move staging item to desktop Trash"_s);
+    if (const auto failure = moveFileToTrash(path, trashPath)) {
+        fail(error, failure->diagnostic.isEmpty() ? u"Cannot move staging item to desktop Trash"_s
+                                                  : failure->diagnostic);
         return std::nullopt;
     }
     const auto id = QUuid::createUuid();
@@ -1337,10 +1323,11 @@ bool StagingFolder::undoUnstage(const QUuid &token, QString *error) {
     if (!source.isFile() || source.isSymLink() ||
         !safeDirectory(m_root, parentPart(it->relativePath), true))
         return fail(error, u"Trashed item or destination is no longer available"_s);
-    if (!renameNewFile(it->trashPath, QDir(m_root).filePath(it->relativePath), error))
-        return false;
-    if (!cleanTrashInfo(it->trashPath) && error)
-        *error = u"Restored file; could not remove the desktop Trash info entry"_s;
+    if (const auto failure =
+            restoreTrashedFile(it->trashPath, QDir(m_root).filePath(it->relativePath), error))
+        return fail(error, failure->diagnostic.isEmpty()
+                               ? userReason(failure->kind, MediaOperation::Inspect)
+                               : failure->diagnostic);
     m_undo.erase(it);
     return true;
 }
