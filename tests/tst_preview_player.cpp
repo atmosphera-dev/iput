@@ -1141,14 +1141,34 @@ void PreviewPlayerTest::midStreamReconfigure() {
              error.constData());
     QVERIFY(append(audioChange, {firstAudio, secondAudio}));
 
+    const auto decodedFrames = [&](const QString &path) -> quint64 {
+        PreviewSession player;
+        player.playFrom(context, {entry(path)}, 0);
+        if (!QTest::qWaitFor([&] { return player.playing(); }, 15000))
+            return 0;
+        if (!QTest::qWaitFor([&] { return !player.playing(); }, 15000))
+            return 0;
+        if (!player.errorText().isEmpty())
+            return 0;
+        return player.decodedAudioFrames();
+    };
+    const auto firstFrames = decodedFrames(firstAudio);
+    const auto secondFrames = decodedFrames(secondAudio);
+    // Each count is a decoded AAC AVFrame (1024 samples), not a PCM sample frame:
+    // the segments hold 15435 and 22050 PCM sample frames respectively.
+    QVERIFY(firstFrames > 0 && firstFrames < 100);
+    QVERIFY(secondFrames > 0 && secondFrames < 100);
+
     PreviewSession audioPlayer;
     audioPlayer.playFrom(context, {entry(audioChange)}, 0);
     QTRY_VERIFY_WITH_TIMEOUT(audioPlayer.playing(), 15000);
     QTRY_VERIFY_WITH_TIMEOUT(audioPlayer.decodedAudioFrames() > 0, 15000);
     QTRY_VERIFY_WITH_TIMEOUT(!audioPlayer.playing(), 15000);
     QVERIFY2(audioPlayer.errorText().isEmpty(), qPrintable(audioPlayer.errorText()));
-    // The first 0.35 s segment alone yields at most about 16 AAC frames.
-    QVERIFY(audioPlayer.decodedAudioFrames() > 25);
+    // The count proves the second segment was decoded: the first segment alone
+    // cannot reach it.
+    QVERIFY(audioPlayer.decodedAudioFrames() > firstFrames);
+    QVERIFY(audioPlayer.decodedAudioFrames() >= firstFrames + secondFrames - 1);
 }
 
 void PreviewPlayerTest::downscaledAndUnscaledVideo() {
