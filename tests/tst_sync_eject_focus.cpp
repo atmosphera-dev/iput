@@ -135,6 +135,8 @@ private slots:
         QVERIFY(stopSquare);
         QTRY_VERIFY(stopSquare->isVisible());
         QVERIFY(!sync->isEnabled() && !eject->isEnabled());
+        QCOMPARE(stopSquare->mapRectToScene(stopSquare->boundingRect()),
+                 sync->mapRectToScene(sync->boundingRect()));
         stopSquare->forceActiveFocus(Qt::TabFocusReason);
         update(true, false, false, true, true);
         QVERIFY(!stopSquare->isEnabled());
@@ -142,6 +144,9 @@ private slots:
         QVERIFY(stopWide && stopWide != stopSquare);
         QTRY_VERIFY(toggle->hasActiveFocus() || stopWide->hasActiveFocus());
         QTRY_VERIFY(stopWide->isVisible());
+        QCOMPARE(stopWide->mapRectToScene(stopWide->boundingRect()),
+                 combined->mapRectToScene(combined->boundingRect()));
+        QVERIFY(!button(page, u"Eject"_s, true));
         update(true, false, false, true, false);
         QVERIFY(!button(page, u"Stop sync"_s, true));
         QVERIFY(stopWide->isVisible());

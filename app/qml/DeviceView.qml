@@ -204,7 +204,7 @@ ColumnLayout {
                                     display: AbstractButton.IconOnly
                                     large: true
                                     text: "Sync"
-                                    glyph: Theme.assets + "h-sync.svg"
+                                    glyph: Theme.assets + "i-refresh.svg"
                                     surface: palette.highlight
                                     foreground: headerActions.syncInk
                                     edge: AccentColors.line(palette.highlight)
@@ -228,7 +228,7 @@ ColumnLayout {
                                 display: AbstractButton.IconOnly
                                 large: true
                                 text: "Eject"
-                                glyph: Theme.assets + "h-eject.svg"
+                                glyph: Theme.assets + "i-player-eject.svg"
                                 enabled: screen.device !== null && screen.device.canEject
                                 onClicked: screen.device?.eject()
                             }
@@ -252,21 +252,20 @@ ColumnLayout {
                                     anchors.centerIn: parent
                                     spacing: Theme.smallGap
                                     Impl.IconImage {
-                                        source: Theme.assets + "h-sync.svg"
+                                        source: Theme.assets + "i-refresh.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
                                         Layout.preferredHeight: Theme.icon
                                     }
-                                    Text {
-                                        text: "+"
-                                        textFormat: Text.PlainText
+                                    Impl.IconImage {
+                                        source: Theme.assets + "i-plus.svg"
                                         color: syncAndEject.displayInk
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.bodySize
+                                        Layout.preferredWidth: Theme.markerIcon
+                                        Layout.preferredHeight: Theme.markerIcon
                                         Accessible.ignored: true
                                     }
                                     Impl.IconImage {
-                                        source: Theme.assets + "h-eject.svg"
+                                        source: Theme.assets + "i-player-eject.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
                                         Layout.preferredHeight: Theme.icon
