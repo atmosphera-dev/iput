@@ -16,6 +16,7 @@ RowLayout {
     }
     ChoiceBox {
         id: selector
+        objectName: "folderKind"
         currentIndex: ChoiceCatalog.folderIndex(picker.committedKind)
         labels: ChoiceCatalog.folderLabels(picker.committedKind)
         tooltip: Accessible.name

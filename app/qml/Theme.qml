@@ -91,7 +91,6 @@ QtObject {
     readonly property int railDeviceHeight: 82 // .pod
     readonly property int railArtwork: 68 // .pod svg[data-art]
     readonly property int contentTypeTarget: 48
-    readonly property int libraryViewMenuWidth: 175
     readonly property real libraryMenuTintOpacity: 0.22
     readonly property int railMiniHeight: 42 // IpodDrawing mini
     readonly property int brandTop: 26 // .brand

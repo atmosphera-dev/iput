@@ -8,8 +8,6 @@ ActionButton {
     property int currentIndex: 0
     property string unselectedText: "Choose..."
     signal activated(int index)
-    readonly property real menuWidth: Math.ceil(Math.max(metrics.advanceWidth(unselectedText),
-        ...labels.map(label => metrics.advanceWidth(label)))) + 2 * Theme.buttonPadding
     implicitWidth: Theme.buttonHeight
     implicitHeight: Theme.buttonHeight
     topPadding: 0
@@ -17,20 +15,16 @@ ActionButton {
     glyph: Theme.assets + "i-chev-down.svg"
     text: labels[currentIndex] ?? unselectedText
 
-    FontMetrics { id: metrics; font: box.font }
     background: InputFrame {
         color: !box.enabled ? Theme.disabledSurface : box.hovered ? Theme.hover : Theme.field
         focused: box.visualFocus || popup.opened
     }
-    function openChoices() {
-        popup.openFor(Math.max(width, menuWidth + Theme.markerIcon + Theme.gap))
-    }
-
-    onClicked: openChoices()
-    Keys.onDownPressed: openChoices()
-    Keys.onUpPressed: openChoices()
+    onClicked: popup.openFor()
+    Keys.onDownPressed: popup.openFor()
+    Keys.onUpPressed: popup.openFor()
     ChoicePopup {
         id: popup
+        objectName: box.objectName + "Menu"
         trigger: box
         options: box.labels.map(label => ({ label: label }))
         currentIndex: box.currentIndex

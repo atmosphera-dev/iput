@@ -29,7 +29,6 @@ RowLayout {
         text: "Choose folder"
         options: bar.items.folderChoices
         selectedIndex: bar.items.scopeChoiceIndex
-        menuWidth: Theme.pickerMaxWidth
         onPicked: id => bar.items.selectFolder(id)
     }
     Separator {}
@@ -40,7 +39,6 @@ RowLayout {
         text: "Choose view"
         options: bar.items.viewChoices
         selectedIndex: bar.items.viewChoiceIndex
-        menuWidth: Theme.libraryViewMenuWidth
         onPicked: id => bar.items.selectViewChoice(id)
     }
     Separator { visible: bar.items.inGroup }
@@ -70,7 +68,6 @@ RowLayout {
         required property string label
         required property var options
         required property int selectedIndex
-        required property real menuWidth
         signal picked(string id)
         quiet: true
         edge: Theme.clear
@@ -98,8 +95,8 @@ RowLayout {
                 color: Theme.muted
             }
         }
-        onClicked: menu.openFor(menuWidth)
-        Keys.onDownPressed: menu.openFor(menuWidth)
+        onClicked: menu.openFor()
+        Keys.onDownPressed: menu.openFor()
         ChoicePopup {
             id: menu
             objectName: crumb.objectName + "Menu"
