@@ -38,13 +38,13 @@ private slots:
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
-    void retainsKnobGeometry_data() {
+    void retainsGlyphGeometry_data() {
         QTest::addColumn<bool>("mirrored");
         QTest::newRow("left-to-right") << false;
         QTest::newRow("right-to-left") << true;
     }
 
-    void retainsKnobGeometry() {
+    void retainsGlyphGeometry() {
         QFETCH(bool, mirrored);
         AppFiles files;
         QQmlEngine engine;
@@ -58,6 +58,7 @@ private slots:
                 required property bool testMirrored
                 LayoutMirroring.enabled: testMirrored
                 text: "Autoplay"
+                glyph: Theme.assets + "i-infinity.svg"
             }
         )",
                           QUrl());
@@ -66,9 +67,8 @@ private slots:
             component.createWithInitialProperties({{u"testMirrored"_s, mirrored}}));
         auto *control = qobject_cast<QQuickItem *>(object.get());
         QVERIFY2(control, qPrintable(component.errorString()));
-        auto *track = control->findChild<QQuickItem *>(u"switchTrack"_s);
-        auto *knob = control->findChild<QQuickItem *>(u"switchKnob"_s);
-        QVERIFY(track && knob);
+        auto *glyph = control->findChild<QQuickItem *>(u"switchGlyph"_s);
+        QVERIFY(glyph);
         QCOMPARE(control->property("mirrored").toBool(), mirrored);
 
         QQuickWindow window;
@@ -76,25 +76,21 @@ private slots:
         control->setParentItem(window.contentItem());
         control->setPosition({20, 20});
         window.show();
-        QCOMPARE(track->width(), 40.0);
-        QCOMPARE(track->height(), 20.0);
-        const auto *border = track->property("border").value<QObject *>();
-        QVERIFY(border);
-        const auto width = border->property("width").toDouble();
-        QVERIFY(width > 0);
-        const auto inset = knob->property("inset").toDouble();
         const auto click = control->mapToScene({control->width() / 2, control->height() / 2});
+        const auto size = control->size();
+        const auto iconRect = glyph->mapRectToScene(glyph->boundingRect());
+        // Qt may align the center to a whole logical pixel in an odd-sized slot.
+        QVERIFY(qAbs(iconRect.center().x() - click.x()) <= 0.5);
+        QVERIFY(qAbs(iconRect.center().y() - click.y()) <= 0.5);
+        QVERIFY(iconRect.width() > 0);
 
         bool checked = false;
         const auto verifyGeometry = [&] {
             QCOMPARE(control->property("checked").toBool(), checked);
-            QVERIFY(knob->width() > 0);
-            QCOMPARE(knob->width(), knob->height());
-            QVERIFY(knob->x() >= 0 && knob->x() + knob->width() <= track->width());
-            QCOMPARE(knob->x(),
-                     checked != mirrored ? track->width() - knob->width() - inset : inset);
-            QCOMPARE(knob->y(), inset);
-            QCOMPARE(border->property("width").toDouble(), width);
+            QCOMPARE(control->size(), size);
+            QCOMPARE(glyph->mapRectToScene(glyph->boundingRect()), iconRect);
+            QCOMPARE(control->property("tooltip").toString(),
+                     checked ? u"Autoplay: On"_s : u"Autoplay: Off"_s);
         };
         verifyGeometry();
         for (int i = 0; i < 5; ++i) {
