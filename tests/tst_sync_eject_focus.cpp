@@ -12,8 +12,11 @@
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
+#include <QStyleHints>
 #include <QtTest>
 #include <memory>
 
@@ -95,6 +98,79 @@ private slots:
             ChooserControl, ChoiceCatalog, ColorSelection, DeviceArtwork, DeviceHandle, EditDraft,
             SaveDraft, PreviewPlayer, SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
+    }
+
+    void storageUsesEffectiveMusicColor() {
+        auto *hints = QGuiApplication::styleHints();
+        hints->setColorScheme(Qt::ColorScheme::Light);
+        const auto restoreScheme = qScopeGuard([hints] { hints->unsetColorScheme(); });
+        DeviceViewFixture fixture;
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+
+        const auto update = [&](const QString &primary, const QString &secondary) {
+            QVERIFY(QQmlProperty::write(fixture.page, u"palette.highlight"_s, QColor(primary)));
+            fixture.device.update(
+                {{u"Guid"_s, u"000A270021000001"_s}, {u"SecondaryAccentColor"_s, secondary}}, {});
+        };
+        update(u"#ff5000"_s, u"#f7f9fb"_s);
+        QCOMPARE(fixture.page->property("secondaryMark").value<QColor>(), QColor(u"#7e7f80"_s));
+        QCOMPARE(fixture.page->property("videoSwatch").value<QColor>(), QColor(u"#ff5000"_s));
+        update(u"#d12b40"_s, u"#191b1e"_s);
+        QCOMPARE(fixture.page->property("secondaryMark").value<QColor>(), QColor(u"#191b1e"_s));
+        QCOMPARE(fixture.page->property("videoSwatch").value<QColor>(), QColor(u"#d12b40"_s));
+    }
+
+    void unavailableSyncKeepsDimAccent() {
+        DeviceViewFixture fixture;
+        const auto update = [&](bool linked, bool syncing) {
+            fixture.device.update({{u"Guid"_s, u"000A270021000001"_s},
+                                   {u"State"_s, syncing ? u"syncing"_s : u"ready"_s},
+                                   {u"SyncEjectLinked"_s, linked},
+                                   {u"CanSync"_s, false},
+                                   {u"CanEject"_s, false},
+                                   {u"CanStopSync"_s, syncing}},
+                                  {{u"Kind"_s, u"sync"_s}, {u"State"_s, u"running"_s}});
+        };
+        update(false, false);
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *sync = button(fixture.page, u"Sync"_s);
+        auto *eject = button(fixture.page, u"Eject"_s);
+        auto *combined = button(fixture.page, u"Sync and eject"_s);
+        QVERIFY(sync && eject && combined);
+        const auto checkFace = [](QQuickItem *face, qreal opacity, bool usesNormalColors) {
+            auto *background = face->property("background").value<QQuickItem *>();
+            auto *content = face->property("contentItem").value<QQuickItem *>();
+            QVERIFY(background && content);
+            QCOMPARE(background->opacity(), opacity);
+            QCOMPARE(content->opacity(), opacity);
+            if (usesNormalColors) {
+                QCOMPARE(background->property("color"), face->property("surface"));
+                if (!face->isEnabled())
+                    QCOMPARE(QQmlProperty::read(background, u"border.color"_s),
+                             face->property("edge"));
+                QCOMPARE(face->property("displayInk"), face->property("foreground"));
+            } else {
+                QVERIFY(background->property("color") != face->property("surface"));
+                QVERIFY(face->property("displayInk") != face->property("foreground"));
+            }
+        };
+        QVERIFY(sync->isVisible() && !sync->isEnabled());
+        QVERIFY(eject->isVisible() && !eject->isEnabled());
+        checkFace(sync, 0.38, true);
+        checkFace(eject, 1.0, false);
+
+        update(true, false);
+        QVERIFY(!combined->isEnabled());
+        QTRY_COMPARE(combined->opacity(), 1.0);
+        checkFace(combined, 0.38, true);
+
+        update(true, true);
+        auto *stop = button(fixture.page, u"Stop sync"_s, true);
+        QVERIFY(stop);
+        QTRY_COMPARE(stop->opacity(), 1.0);
+        checkFace(stop, 1.0, true);
     }
 
     void switchesInteractionAndHandsOffFocus() {
