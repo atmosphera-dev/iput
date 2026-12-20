@@ -3,23 +3,76 @@ import QtQuick
 import QtQuick.Controls.Basic
 import IPut.App
 
-ToolTip {
-    id: tip
-    delay: 350
-    padding: Theme.gap
-    width: Math.min(implicitWidth, Theme.pickerMaxWidth)
-    background: Rectangle {
-        color: Theme.field
-        radius: Theme.buttonRadius
-        border.width: Theme.ruleWidth
-        border.color: Theme.ruleStrong
+// Tooltip for the item it is declared in. `visible` says when the tip is
+// wanted (hover or focus); the tip opens once that has held for `delay` with
+// the pointer still, and stays open until `visible` turns false. Popup's own
+// `visible` is final, so this zero-size item owns the popup.
+Item {
+    id: root
+    property string text
+    property int delay: Theme.toolTipDelay
+
+    function restartStillness() {
+        intent.settled = false
+        if (root.visible)
+            stillness.restart()
+        else
+            stillness.stop()
     }
-    contentItem: Text {
-        text: tip.text
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        color: Theme.ink
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.labelSize
+
+    onVisibleChanged: restartStillness()
+    Component.onCompleted: restartStillness()
+
+    QtObject {
+        id: intent
+        property bool settled: false
+        property real pointerX: NaN
+        property real pointerY: NaN
+    }
+
+    HoverHandler {
+        id: pointer
+        parent: root.parent
+        onPointChanged: {
+            const position = pointer.point.scenePosition
+            if (position.x === intent.pointerX && position.y === intent.pointerY)
+                return
+            intent.pointerX = position.x
+            intent.pointerY = position.y
+            if (!tip.visible)
+                root.restartStillness()
+        }
+    }
+
+    Timer {
+        id: stillness
+        objectName: "toolTipStillness"
+        interval: root.delay
+        onTriggered: intent.settled = true
+    }
+
+    ToolTip {
+        id: tip
+        objectName: "appToolTip"
+        parent: root.parent
+        visible: root.visible && intent.settled
+        delay: 0
+        text: root.text
+        padding: Theme.gap
+        width: Math.min(implicitWidth, Theme.pickerMaxWidth)
+        background: Rectangle {
+            color: Theme.field
+            radius: Theme.buttonRadius
+            border.width: Theme.ruleWidth
+            border.color: Theme.ruleStrong
+        }
+        contentItem: Text {
+            text: tip.text
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Theme.ink
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.labelSize
+        }
     }
 }
