@@ -321,21 +321,27 @@ bool isDummyCoverHash(QByteArrayView bytes) {
 }
 
 QByteArray normalizeCoverArt(const QByteArray &bytes, int maxDim, const QString &workDir) {
-    return normalizeCoverArtWithProcess(bytes, maxDim, workDir, {}, workDir, nullptr);
+    std::optional<MediaError> error;
+    return normalizeCoverArtWithProcess(bytes, maxDim, workDir, {}, workDir, error);
 }
 
 QByteArray normalizeCoverArtWithProcess(const QByteArray &bytes, int maxDim, const QString &workDir,
                                         const MediaProcess &media, const QString &source,
-                                        QString *error) {
+                                        std::optional<MediaError> &error) {
+    error.reset();
     const auto format = coverFormat(bytes);
-    if (maxDim <= 0 || format == CoverFormat::Unknown || isDummyCoverHash(bytes))
+    if (maxDim <= 0 || format == CoverFormat::Unknown || isDummyCoverHash(bytes)) {
+        error = MediaError{MediaFailure::ArtworkFailed, {}};
         return {};
+    }
     const auto size = baselineJpegSize(bytes);
     if (!size.isEmpty() && size.width() == size.height() && size.width() <= maxDim)
         return bytes;
     const QFileInfo directory(workDir);
-    if (!directory.isAbsolute() || !directory.isDir())
+    if (!directory.isAbsolute() || !directory.isDir()) {
+        error = MediaError{MediaFailure::Io, {}};
         return {};
+    }
 
     const auto filter = u"crop=w='min(iw,ih)':h=ow:exact=1,"
                         u"scale=w='min(%1,iw)':h=ow,setsar=1"_s.arg(maxDim);
@@ -372,15 +378,16 @@ QByteArray normalizeCoverArtWithProcess(const QByteArray &bytes, int maxDim, con
                                  .workingDirectory = workDir};
     const auto result = media.run(request);
     if (!result.ok()) {
-        if (error)
-            *error = result.message(request);
+        error = processFailure(result, request, MediaFailure::ArtworkFailed);
+        media.logFailure(source, *error);
         return {};
     }
     const auto &jpeg = result.out;
     const auto output = baselineJpegSize(jpeg);
-    return !output.isEmpty() && output.width() == output.height() && output.width() <= maxDim
-               ? jpeg
-               : QByteArray();
+    if (!output.isEmpty() && output.width() == output.height() && output.width() <= maxDim)
+        return jpeg;
+    error = MediaError{MediaFailure::OutputInvalid, {}};
+    return {};
 }
 
 } // namespace iput::core

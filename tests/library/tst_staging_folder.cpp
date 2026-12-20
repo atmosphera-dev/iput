@@ -195,6 +195,30 @@ private slots:
         QVERIFY(!saved);
     }
 
+    void importCancellationAfterSuccessfulProbeKeepsKind() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        std::atomic_bool cancel{false};
+        StagingFolder staging(dir.filePath(u"stage"_s), {{[&](const QString &file) {
+                                                              cancel = true;
+                                                              return fakeProbe(file);
+                                                          },
+                                                          fakeTags},
+                                                         {}});
+        QVERIFY(staging.initialize(device));
+        const auto source = dir.filePath(u"song.mp3"_s);
+        QVERIFY(writeFile(source, "music"));
+        const auto sourceHash = sha256File(source);
+        QString error, kind;
+        QVERIFY(!staging.importDeviceTrack(source, songTags(), true, &error, nullptr, {&cancel},
+                                           &kind));
+        QCOMPARE(mediaFailureFromKey(kind), std::optional(MediaFailure::Cancelled));
+        QCOMPARE(error, userReason(MediaFailure::Cancelled, MediaOperation::Inspect));
+        const auto music = QDir(dir.filePath(u"stage/Music"_s));
+        QVERIFY(!QDirIterator(music.path(), QDir::Files, QDirIterator::Subdirectories).hasNext());
+        QCOMPARE(sha256File(source), sourceHash);
+    }
+
     void scanCancellationAfterSuccessfulProbeHasMessage() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

@@ -225,7 +225,7 @@ bool onlySkippedGeobDiagnostic(const QString &detail) {
 
 std::optional<QByteArray> ffprobe(const MediaProcess &media, const QString &step,
                                   const QString &path, const QStringList &args, int timeout,
-                                  ProcessOutput capture, QString *error,
+                                  ProcessOutput capture, std::optional<MediaError> &error,
                                   ProbeOutput output = ProbeOutput::Strict) {
     const ProcessRequest request{.tool = u"ffprobe"_s,
                                  .step = step,
@@ -242,8 +242,7 @@ std::optional<QByteArray> ffprobe(const MediaProcess &media, const QString &step
         return std::move(result.out);
     if (result.ok())
         result.status = ProcessStatus::ExitFailure;
-    if (error)
-        *error = result.message(request);
+    error = processFailure(result, request, MediaFailure::Unreadable);
     return std::nullopt;
 }
 
@@ -441,7 +440,8 @@ struct FrameTiming {
 };
 
 void readVideoCadence(ProbeResult &parsed, const ProbeStream &primary, const QByteArray &json,
-                      const MediaProcess &media, QString *error, const QString &purpose) {
+                      const MediaProcess &media, std::optional<MediaError> &error,
+                      const QString &purpose) {
     const auto objects = QJsonDocument::fromJson(json).object().value(u"streams"_s).toArray();
     for (const auto &entry : objects) {
         const auto obj = entry.toObject();
@@ -550,14 +550,12 @@ bool hasClassicMp4Layout(const QString &path) {
            !boxes->protectedOrFragmented;
 }
 
-ProbeResult runProbe(const QString &path, QString *error, const MediaProcess &media,
-                     const QString &purpose) {
-    if (error)
-        error->clear();
+ProbeResult probeMedia(const QString &path, std::optional<MediaError> &error,
+                       const MediaProcess &media, const QString &purpose) {
+    error.reset();
     const QFileInfo info(path);
     if (path.contains(u'\0') || !info.isFile()) {
-        if (error)
-            *error = u"Not a regular local media file"_s;
+        error = MediaError{MediaFailure::Unreadable, u"Not a regular local media file"_s};
         return {};
     }
     const QString absolutePath = info.absoluteFilePath();
@@ -572,8 +570,9 @@ ProbeResult runProbe(const QString &path, QString *error, const MediaProcess &me
     auto result = parseProbeJson(*json);
     result.inputPath = absolutePath;
     result.sizeBytes = info.size();
-    if (result.container == Container::Unknown && error)
-        *error = u"No container information from ffprobe"_s;
+    if (result.container == Container::Unknown)
+        error = MediaError{MediaFailure::UnsupportedContainer,
+                           u"No container information from ffprobe"_s};
     if (result.container == Container::Mp3) {
         if (const auto audio = selectPrimaryStream(result, StreamType::Audio))
             readMpegProperties(result, *audio);
@@ -587,6 +586,15 @@ ProbeResult runProbe(const QString &path, QString *error, const MediaProcess &me
         if (const auto video = selectPrimaryStream(result, StreamType::Video))
             readVideoCadence(result, *video, *json, media, error, step);
     }
+    return result;
+}
+
+ProbeResult runProbe(const QString &path, QString *error, const MediaProcess &media,
+                     const QString &purpose) {
+    std::optional<MediaError> failure;
+    auto result = probeMedia(path, failure, media, purpose);
+    if (error)
+        *error = failure ? userReason(failure->kind, MediaOperation::Inspect) : QString{};
     return result;
 }
 

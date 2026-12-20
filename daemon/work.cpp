@@ -36,6 +36,11 @@ namespace iput::daemon {
 using namespace Qt::StringLiterals;
 using namespace core;
 namespace {
+
+MediaProcess deviceMedia(const std::atomic_bool &cancel, const QString &operation,
+                         const QString &id = {}) {
+    return {&cancel, nullptr, mediaDiagnostics(operation, id)};
+}
 Result failed(QString text) {
     return {u"Failed"_s, std::move(text)};
 }
@@ -777,7 +782,7 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                           const QStringList &stagingRoots, const LibraryWrite &write,
                           bool reconcile, const LibraryBrowseCache *cached) {
     WorkResult out;
-    const MediaProcess process{&cancel};
+    const auto process = deviceMedia(cancel, u"Library scan"_s);
     const auto kinds = configuredLibraryFolders(settings);
     const LibraryIndex index(paths.library(), readers, process, true, stagingRoots,
                              scan || reconcile || settings.contains(u"libraryFolders"_s)
@@ -909,7 +914,9 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
         return out;
     out.properties.insert(u"LibraryProblems"_s, QVariant::fromValue(outcomeRows(
                                                     snapshot->outcomes, u"LibraryScanSkipped"_s)));
-    if (out.result.ok() && !out.librarySkips.isEmpty())
+    if (out.result.ok() && !out.librarySkips.isEmpty()) {
+        for (auto &item : out.librarySkips.skipped)
+            item.reason = libraryScanIssueReason(item.reasonKind);
         out.result = outcomeResult(
             out.librarySkips, u"LibraryScanSkipped"_s,
             std::count_if(snapshot->items.cbegin(), snapshot->items.cend(),
@@ -917,6 +924,7 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                 std::count_if(snapshot->playlists.cbegin(), snapshot->playlists.cend(),
                               [](const auto &item) { return item.available; }),
             OutcomeDetailDestination::Problems);
+    }
     out.libraryChanged = true;
     return out;
 }
@@ -1254,7 +1262,8 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         return failed(error);
     m_previous = *previous;
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    auto scan = scanStaging(out, error, report, false, {&cancel});
+    const auto stagingMedia = deviceMedia(cancel, u"Staging scan"_s);
+    auto scan = scanStaging(out, error, report, false, stagingMedia);
     if (!scan)
         return cancel.load() ? cancelled() : failed(error);
     m_snapshot = std::move(scan->tracks);
@@ -1322,9 +1331,9 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
             return Result{};
         };
         const auto skip = [&](quint64 id, const DatabaseTrack &track, const QString &title,
-                              const QString &reason) {
-            out.imports.skip(QString::number(id), track.mediaPath, title, reason,
-                             track.tags.artist());
+                              const QString &kind) {
+            out.imports.skip(QString::number(id), track.mediaPath, title, importFailureReason(kind),
+                             track.tags.artist(), kind);
             if (!preparing)
                 return Result{};
             importSkips.insert(id, out.imports.skipped.last());
@@ -1363,10 +1372,9 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                 fingerprint = sha256File(source);
             }
             if (fingerprint.isEmpty() || fingerprint != track.fingerprint) {
-                const auto saved =
-                    skip(id, track, title,
-                         fingerprint.isEmpty() ? u"Cannot read device media for fingerprinting"_s
-                                               : u"Device media fingerprint changed"_s);
+                const auto saved = skip(id, track, title,
+                                        fingerprint.isEmpty() ? u"fingerprint-unreadable"_s
+                                                              : u"fingerprint-changed"_s);
                 if (!saved.ok())
                     return saved;
                 continue;
@@ -1381,14 +1389,17 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                 }
             }
             if (relative.isEmpty()) {
+                QString kind;
+                const auto process = deviceMedia(cancel, preparing ? u"Prepare"_s : u"Import"_s,
+                                                 QString::number(id));
                 const auto path = m_staging->importDeviceTrack(
-                    source, track.tags, source != track.mediaPath, &error, &names, {&cancel});
+                    source, track.tags, source != track.mediaPath, &error, &names, process, &kind);
                 if (!path) {
                     if (cancel.load())
                         return cancelled();
                     if (const auto mounted = checkMount(request); !mounted.ok())
                         return mounted;
-                    if (const auto saved = skip(id, track, title, error); !saved.ok())
+                    if (const auto saved = skip(id, track, title, kind); !saved.ok())
                         return saved;
                     continue;
                 }
@@ -1420,7 +1431,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
                 return saved;
         }
         if (successful) {
-            scan = scanStaging(out, error, report, false, {&cancel});
+            scan = scanStaging(out, error, report, false, stagingMedia);
             if (!scan)
                 return cancel.load() ? cancelled() : failed(error);
             m_snapshot = std::move(scan->tracks);
@@ -1431,7 +1442,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
     out.properties.insert(u"PendingAdds"_s, uint(m_plan.adds.size()));
     out.properties.insert(u"PendingUpdates"_s, uint(m_plan.updates.size()));
     out.properties.insert(u"PendingRemoves"_s, uint(m_plan.removes.size()));
-    return readStaging(out, *scan, {&cancel});
+    return readStaging(out, *scan, stagingMedia);
 }
 
 std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, QString &error,
@@ -1683,9 +1694,11 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
     options.conversion.renderNode =
         conversion.value(u"renderNode"_s).toString(options.conversion.renderNode);
     options.conversion.cancel = &cancel;
+    const auto stageOperation =
+        request.operation == Operation::StagePaths ? u"StagePaths"_s : u"Stage"_s;
     const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
     StagingNameAllocator names(staging.path());
-    const auto current = scanStaging(out, error, {}, false, {&cancel});
+    const auto current = scanStaging(out, error, {}, false, deviceMedia(cancel, u"Staging scan"_s));
     if (!current)
         return cancel.load() ? cancelled() : failed(error);
     const auto linked = [&](const QString &id) {
@@ -1708,6 +1721,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
             return cancelled();
         const auto title =
             item.tags.title.isEmpty() ? QFileInfo(item.path).fileName() : item.tags.title;
+        options.reportDiagnostic = mediaDiagnostics(stageOperation, item.id);
         if (const auto existing = linked(item.id); mediaKindForStagingPath(existing)) {
             staged.insert(item.id, existing);
             ++out.processedCount;
@@ -1721,9 +1735,9 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
             auto tags = item.tags;
             tags.title = title;
             tags.kind = MediaKind::MusicVideo;
-            const auto art =
-                trackThumbnail(m_paths, item.path, tags.kind,
-                               readTags(item.path).value_or(ReadTagsResult{}).cover, {&cancel});
+            const auto art = trackThumbnail(m_paths, item.path, tags.kind,
+                                            readTags(item.path).value_or(ReadTagsResult{}).cover,
+                                            deviceMedia(cancel, stageOperation, item.id));
             row = trackRow(relative, tags, quint64(item.sizeBytes), quint64(item.durationMs), art);
             row.insert(u"libraryId"_s, item.id);
             report(conversionProgress(progress, row, 0.0));
@@ -1798,7 +1812,8 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                                             : ReportScan{};
     QString error;
     Result result;
-    const LibraryIndex index(m_paths.library(), {}, {&cancel}, true);
+    const auto process = deviceMedia(cancel, u"Staging scan"_s);
+    const LibraryIndex index(m_paths.library(), {}, process, true);
     if (operation == Operation::Stage || operation == Operation::StagePaths) {
         result = stage(request, out, cancel, report);
     } else if (operation == Operation::CleanUp || operation == Operation::Edit) {
@@ -1863,8 +1878,8 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 break;
             }
             report({id, done, uint(request.ids.size())});
-            const auto saved =
-                m_staging->publishToLibrary(id, request.argument, index, &error, &names, {&cancel});
+            const auto saved = m_staging->publishToLibrary(
+                id, request.argument, index, &error, &names, deviceMedia(cancel, u"Save"_s, id));
             if (cancel.load() && !saved) {
                 result = cancelled();
                 break;
@@ -1912,7 +1927,9 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         return result.ok() ? refreshed : result;
     }
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    auto scan = scanStaging(out, error, scanProgress, false, {refresh ? &cancel : nullptr});
+    auto processScan = process;
+    processScan.cancel = refresh ? &cancel : nullptr;
+    auto scan = scanStaging(out, error, scanProgress, false, processScan);
     if (!scan) {
         if (operation == Operation::Unstage && result.ok()) {
             qWarning().noquote() << error;
@@ -1953,7 +1970,7 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             return {u"NotFound"_s, u"Staging media item not found: "_s + id};
         paths = {id};
     } else {
-        const auto scan = scanStaging(out, error, {}, true, {&cancel});
+        const auto scan = scanStaging(out, error, {}, true, deviceMedia(cancel, u"Staging scan"_s));
         if (!scan)
             return cancel.load() ? cancelled() : failed(error);
         if (!scan->playlists)
@@ -1984,11 +2001,12 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             return cancelled();
         report({path, done, uint(paths.size())});
         const auto previous = rewriteFingerprints(m_state, root, path);
+        const auto process = deviceMedia(cancel, request.edit ? u"Edit"_s : u"Fix"_s, path);
         const auto change =
             request.edit ? m_staging->editStagedItem(path, request.edit->edits, normalizeCoverArt,
-                                                     &error, &names, {&cancel})
+                                                     &error, &names, process)
                          : m_staging->cleanUpStagedItem(path, aliases, normalizeCoverArt, &error,
-                                                        &names, {&cancel});
+                                                        &names, process);
         if (!change) {
             if (cancel.load())
                 return cancelled();

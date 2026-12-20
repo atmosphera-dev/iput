@@ -98,7 +98,7 @@ private slots:
         request.out = ProcessOutput::collect();
         const auto flood = shellStub(u"exec head -c 17000000 /dev/zero"_s).run(request);
         QCOMPARE(flood.status, ProcessStatus::OutputTooLarge);
-        QVERIFY(flood.message(request).contains(
+        QVERIFY(flood.diagnostic(request).contains(
             u"media-stub metadata for movie.mp4: OutputTooLarge"_s));
     }
 
@@ -116,7 +116,7 @@ private slots:
         const auto failed = shellStub(u"printf 'Invalid data' >&2; exit 7"_s).run(request);
         QCOMPARE(failed.status, ProcessStatus::ExitFailure);
         QCOMPARE(failed.exitCode, 7);
-        QVERIFY(failed.message(request).contains(
+        QVERIFY(failed.diagnostic(request).contains(
             u"metadata for corrupt.mp3: ExitFailure: Invalid data"_s));
     }
 
@@ -206,7 +206,8 @@ private slots:
             const auto result = runConversionWithEncoder(
                 input, chooseFraming(input.streams[0], FramingPreference::Fill), output,
                 VideoEncoder::Libx264, {.renderNode = {}, .cancel = &cancel, .runner = &script});
-            QVERIFY2(result.cancelled, qPrintable(result.error));
+            QVERIFY2(result.cancelled,
+                     qPrintable(result.error ? result.error->diagnostic : QString{}));
             QVERIFY(!QFile::exists(output));
         } else {
             runProbe(file, &error, {&cancel, &script});
@@ -248,7 +249,7 @@ private slots:
         const ProcessRequest generate{
             .tool = u"ffmpeg"_s, .file = path, .args = args, .idleMs = 120000};
         const auto made = ProcessRunner{}.run(generate);
-        QVERIFY2(made.ok(), qPrintable(made.message(generate)));
+        QVERIFY2(made.ok(), qPrintable(made.diagnostic(generate)));
         bool ok;
         const auto packets = wholePackets(path, &ok);
         QVERIFY(ok);

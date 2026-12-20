@@ -12,7 +12,7 @@ enum class LibraryKind { Music = 1, Movie = 2, MusicVideo = 32 };
 enum class FolderKind { Music = 1, Movies = 2, All = 32, MusicVideos = 33 };
 using LibraryFolderKinds = QMap<QString, FolderKind>;
 
-inline constexpr int kLibraryScanPolicy = 2;
+inline constexpr int kLibraryScanPolicy = 3;
 
 struct LibraryPolicy {
     explicit LibraryPolicy(const QStringList &exclusions = {});

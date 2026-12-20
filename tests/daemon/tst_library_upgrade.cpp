@@ -57,12 +57,76 @@ bool seedLegacy(const QString &dbPath, const QString &music, const QString &stag
 class LibraryUpgradeTest : public QObject {
     Q_OBJECT
 private slots:
+    void readOnlySnapshotAndPlaylistsBeforeKindMigration();
     void republishesBeforeAutomaticScan();
     void removedRootIssuesStayOutOfLibraryProblems_data();
     void removedRootIssuesStayOutOfLibraryProblems();
     void scanNeitherListsNorProbesStagingRoot();
     void browseRefreshesLivenessWithoutPruning();
 };
+
+void LibraryUpgradeTest::readOnlySnapshotAndPlaylistsBeforeKindMigration() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = dir.filePath(u"old.db"_s);
+    const auto folder = dir.path();
+    const auto playlist = dir.filePath(u"List.m3u"_s);
+    QFile list(playlist);
+    QVERIFY(list.open(QIODevice::WriteOnly));
+    QCOMPARE(list.write("Broken.mp3\n"), 11);
+    list.close();
+    {
+        const SqliteStore seed(path);
+        QVERIFY(seed.exec(R"sql(
+            CREATE TABLE folders(path TEXT PRIMARY KEY, video_kind INTEGER NOT NULL,
+                available INTEGER NOT NULL, volume_root TEXT NOT NULL, scan_policy_key TEXT NOT NULL);
+            CREATE TABLE items(folder TEXT NOT NULL, path TEXT NOT NULL, id TEXT NOT NULL,
+                hash BLOB NOT NULL, kind INTEGER NOT NULL, tags BLOB NOT NULL, duration INTEGER NOT NULL,
+                size INTEGER NOT NULL, generation INTEGER NOT NULL, scan_available INTEGER NOT NULL);
+            CREATE TABLE playlists(folder TEXT NOT NULL, path TEXT NOT NULL, content BLOB NOT NULL,
+                generation INTEGER NOT NULL, scan_available INTEGER NOT NULL);
+            CREATE TABLE scan_issues(folder TEXT NOT NULL, path TEXT NOT NULL, reason TEXT NOT NULL,
+                uncertain INTEGER NOT NULL, walk INTEGER NOT NULL, unsupported INTEGER NOT NULL,
+                generation INTEGER NOT NULL);
+        )sql"));
+        auto row = seed.prepare("INSERT INTO folders VALUES(?, 1, 1, '', '2:legacy')");
+        QVERIFY(row && SqliteStore::bind(row.get(), 1, folder));
+        QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+        row = seed.prepare("INSERT INTO playlists VALUES(?, ?, ?, 1, 1)");
+        QVERIFY(row && SqliteStore::bind(row.get(), 1, folder) &&
+                SqliteStore::bind(row.get(), 2, playlist) &&
+                SqliteStore::bind(row.get(), 3, QByteArray("Broken.mp3\n")));
+        QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+        for (const bool unsupported : {false, true}) {
+            row = seed.prepare("INSERT INTO scan_issues VALUES(?, ?, 'IPUT-STDERR-MARKER-legacy',"
+                               "?, 0, ?, 1)");
+            QVERIFY(
+                row && SqliteStore::bind(row.get(), 1, folder) &&
+                SqliteStore::bind(row.get(), 2,
+                                  dir.filePath(unsupported ? u"Old.flac"_s : u"Broken.mp3"_s)) &&
+                SqliteStore::bind(row.get(), 3, qint64(!unsupported)) &&
+                SqliteStore::bind(row.get(), 4, qint64(unsupported)));
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+        }
+    }
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto original = file.readAll();
+    const LibraryIndex index(path, {}, {}, true);
+    QString error;
+    const auto snapshot = index.snapshot(&error);
+    QVERIFY2(snapshot, qPrintable(error));
+    QCOMPARE(snapshot->outcomes.skipped.size(), 2);
+    QCOMPARE(snapshot->outcomes.skipped.first().reason, u"Could not read this file"_s);
+    QCOMPARE(snapshot->outcomes.skipped.last().reason, u"Unsupported audio format"_s);
+    QCOMPARE(snapshot->unsupportedPaths, QSet<QString>{dir.filePath(u"Old.flac"_s)});
+    const auto playlists = index.playlists(&error);
+    QVERIFY2(playlists, qPrintable(error));
+    QCOMPARE(playlists->size(), 1);
+    QCOMPARE(playlists->first().path, playlist);
+    QVERIFY(file.seek(0));
+    QCOMPARE(file.readAll(), original); // Neither read migrated or modified the old DB.
+}
 
 void LibraryUpgradeTest::republishesBeforeAutomaticScan() {
     const QTemporaryDir temp;
@@ -151,7 +215,8 @@ void LibraryUpgradeTest::removedRootIssuesStayOutOfLibraryProblems() {
     const auto addIssue = [&](const QString &folder, const QString &path) {
         const SqliteStore db(paths.library());
         auto stmt =
-            db.prepare("INSERT INTO scan_issues VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
+            db.prepare("INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
+                       "generation) VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
         return stmt && SqliteStore::bind(stmt.get(), 1, folder) &&
                SqliteStore::bind(stmt.get(), 2, path) && sqlite3_step(stmt.get()) == SQLITE_DONE;
     };
@@ -174,17 +239,17 @@ void LibraryUpgradeTest::removedRootIssuesStayOutOfLibraryProblems() {
     QVERIFY(Settings(paths.config + u"/settings.json"_s).save(settings).ok());
     auto bus = QDBusConnection::sessionBus();
     // Model an old writer that left an orphan issue after startup reconciliation.
-    Service service(
-        paths, bus, {.beginSnapshot = [&](QString *) {
-            const SqliteStore db(paths.library());
-            if (!db.exec("PRAGMA foreign_keys=OFF"))
-                return false;
-            auto stmt = db.prepare(
-                "INSERT INTO scan_issues VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
-            return stmt && SqliteStore::bind(stmt.get(), 1, old) &&
-                   SqliteStore::bind(stmt.get(), 2, staleIssue) &&
-                   sqlite3_step(stmt.get()) == SQLITE_DONE;
-        }});
+    Service service(paths, bus, {.beginSnapshot = [&](QString *) {
+                        const SqliteStore db(paths.library());
+                        if (!db.exec("PRAGMA foreign_keys=OFF"))
+                            return false;
+                        auto stmt = db.prepare(
+                            "INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
+                            "generation) VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
+                        return stmt && SqliteStore::bind(stmt.get(), 1, old) &&
+                               SqliteStore::bind(stmt.get(), 2, staleIssue) &&
+                               sqlite3_step(stmt.get()) == SQLITE_DONE;
+                    }});
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
     QVERIFY(service.start());

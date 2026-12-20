@@ -98,7 +98,7 @@ ProcessOutput ProcessOutput::lines(OnLine consumer) {
     return {Mode::Lines, 0, std::move(consumer)};
 }
 
-QString ProcessResult::message(const ProcessRequest &request) const {
+QString ProcessResult::diagnostic(const ProcessRequest &request) const {
     auto message =
         u"%1 %2 for %3: %4"_s.arg(request.tool, request.step, request.file, statusText(status));
     const auto diagnostic = QString::fromLocal8Bit(err).trimmed();
@@ -107,6 +107,32 @@ QString ProcessResult::message(const ProcessRequest &request) const {
     if (!diagnostic.isEmpty())
         message += u": "_s + diagnostic;
     return message;
+}
+
+MediaError processFailure(const ProcessResult &result, const ProcessRequest &request,
+                          MediaFailure exitFailure) {
+    auto kind = exitFailure;
+    switch (result.status) {
+    case ProcessStatus::MissingExecutable:
+        kind = MediaFailure::MissingTool;
+        break;
+    case ProcessStatus::StartFailed:
+        kind = MediaFailure::Io;
+        break;
+    case ProcessStatus::Cancelled:
+        kind = MediaFailure::Cancelled;
+        break;
+    case ProcessStatus::IdleTimeout:
+        kind = MediaFailure::TimedOut;
+        break;
+    case ProcessStatus::OutputTooLarge:
+        kind = MediaFailure::OutputInvalid;
+        break;
+    case ProcessStatus::ExitFailure:
+    case ProcessStatus::Ok:
+        break;
+    }
+    return {kind, result.diagnostic(request)};
 }
 
 ProcessResult ProcessRunner::run(const ProcessRequest &request) const {
@@ -183,6 +209,11 @@ bool MediaProcess::cancelled() const {
 ProcessResult MediaProcess::run(ProcessRequest request) const {
     request.cancel = cancel;
     return runner ? runner->run(request) : ProcessRunner{}.run(request);
+}
+
+void MediaProcess::logFailure(const QString &item, const MediaError &error) const {
+    if (report && !error.diagnostic.isEmpty())
+        report(item, error);
 }
 
 QString mediaToolVersion(const QString &tool, const std::atomic_bool *cancel) {

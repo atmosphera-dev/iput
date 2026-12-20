@@ -28,10 +28,11 @@ ImportSkips loadImportSkips(const QJsonObject &state) {
         const auto row = value.toObject();
         const auto id = row.value(u"id"_s).toString();
         const auto path = row.value(u"path"_s).toString();
-        const auto reason = row.value(u"reason"_s).toString();
-        if (const auto dbid = id.toULongLong(); dbid && !path.isEmpty() && !reason.isEmpty())
-            skips.insert(dbid, {id, path, row.value(u"title"_s).toString(), reason,
-                                row.value(u"artist"_s).toString()});
+        const auto kind = row.value(u"kind"_s).toString();
+        if (const auto dbid = id.toULongLong(); dbid && !path.isEmpty())
+            skips.insert(dbid, {id, path, row.value(u"title"_s).toString(),
+                                core::importFailureReason(kind), row.value(u"artist"_s).toString(),
+                                kind});
     }
     return skips;
 }
@@ -43,7 +44,8 @@ void storeImportSkips(QJsonObject &state, const ImportSkips &skips) {
                                 {u"path"_s, skip.path},
                                 {u"title"_s, skip.title},
                                 {u"artist"_s, skip.artist},
-                                {u"reason"_s, skip.reason}});
+                                {u"reason"_s, core::importFailureReason(skip.reasonKind)},
+                                {u"kind"_s, skip.reasonKind}});
     state.insert(u"ImportSkipped"_s, rows);
 }
 

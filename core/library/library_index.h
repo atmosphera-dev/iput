@@ -61,8 +61,8 @@ struct LibraryReaders {
     std::function<void()> afterEnumeration;
 };
 
-ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path, QString *error,
-                           const MediaProcess &media);
+ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path,
+                           std::optional<MediaError> *error, const MediaProcess &media);
 
 struct LibrarySnapshot {
     QList<LibraryFolder> folders;
@@ -76,6 +76,7 @@ QString libraryItemId(const QByteArray &contentHash, const QString &absolutePath
 std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind);
 bool folderAllowsLibraryKind(FolderKind folder, LibraryKind item);
 bool unsupportedLibraryAudioSuffix(const QString &suffix);
+QString libraryScanIssueReason(QStringView key);
 
 struct LibraryScanProgress {
     uint itemsDone = 0, itemsTotal = 0;

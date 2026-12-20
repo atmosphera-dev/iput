@@ -278,7 +278,7 @@ bool publicationAllowed(bool cancelled, QString *error) {
 
 QByteArray normalizedCover(const QByteArray &bytes, MediaKind kind, const QString &workDir,
                            const CoverNormalizer &normalizer, const MediaProcess &process,
-                           const QString &source, QString *error) {
+                           const QString &source, std::optional<MediaError> &error) {
     if (bytes.isEmpty() || isDummyCoverHash(bytes) || !normalizer)
         return {};
     const auto maxDim = kind == MediaKind::Music ? 600 : 400;
@@ -290,7 +290,7 @@ QByteArray normalizedCover(const QByteArray &bytes, MediaKind kind, const QStrin
 
 QByteArray chooseCover(const ProbeResult &probe, MediaKind kind, const QString &workDir,
                        const QByteArray &embedded, const CoverNormalizer &normalizer,
-                       const MediaProcess &process, QString *error,
+                       const MediaProcess &process, std::optional<MediaError> &error,
                        bool *normalizationFailed = nullptr) {
     const auto normal = [&](const QByteArray &bytes) {
         const auto cover =
@@ -306,7 +306,7 @@ QByteArray chooseCover(const ProbeResult &probe, MediaKind kind, const QString &
     if (!cover.isEmpty() || (normalizationFailed && *normalizationFailed))
         return cover;
     if (kind == MediaKind::MusicVideo) {
-        const auto frame = extractFrameArt(probe, workDir, process, error);
+        const auto frame = readFrameArt(probe, workDir, process, error);
         if (frame)
             return normal(frame->jpeg);
     }
@@ -332,7 +332,8 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
     if (!QDir().mkpath(cache))
         return fail(error, u"Cannot create conversion cache"_s);
     QString diagnosis;
-    const MediaProcess process{options.conversion.cancel, options.conversion.runner};
+    const MediaProcess process{options.conversion.cancel, options.conversion.runner,
+                               options.reportDiagnostic};
     const auto candidates = encoderCandidates(probeVaapi(options.conversion.renderNode, process));
     const auto version = mediaToolVersion(u"ffmpeg"_s, process.cancel);
     for (const auto encoder : candidates) {
@@ -343,8 +344,10 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
         const auto build = [&](const QString &output, QString *problem) {
             const auto result =
                 runConversionWithEncoder(probe, framing, output, encoder, options.conversion);
-            if (!result.ok)
-                return fail(problem, result.error);
+            if (!result.ok) {
+                process.logFailure(probe.inputPath, *result.error);
+                return fail(problem, userReason(result.error->kind, MediaOperation::Convert));
+            }
             return (sha256File(probe.inputPath) == hash && !isCancelled(options)) ||
                    fail(problem, u"Conversion cancelled or source changed"_s);
         };
@@ -363,12 +366,19 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
 bool writeAndVerify(const QString &path, const TrackTags &tags, const ArtworkIntent &artwork,
                     const StagingMedia &media, QString *error, const MediaProcess &process,
                     bool requireReady = true) {
-    if (!media.write(path, tags, artwork))
-        return fail(error, u"Cannot write staging tags and artwork"_s);
-    QString probeError;
+    const auto writeError =
+        media.write ? (media.write(path, tags, artwork)
+                           ? std::nullopt
+                           : std::optional(MediaError{MediaFailure::TagWriteFailed, {}}))
+                    : writeMediaTags(path, tags, artwork);
+    if (writeError) {
+        process.logFailure(path, *writeError);
+        return fail(error, userReason(writeError->kind, MediaOperation::Tags));
+    }
+    std::optional<MediaError> probeError;
     auto verified = readMediaProbe(media.readers, path, &probeError, process);
-    if (!probeError.isEmpty())
-        return fail(error, probeError);
+    if (probeError)
+        return fail(error, userReason(probeError->kind, MediaOperation::Tags));
     verified.inputPath = path;
     const auto problem = mediaProblem(verified, tags.kind);
     if (requireReady && !problem.isEmpty())
@@ -379,7 +389,7 @@ bool writeAndVerify(const QString &path, const TrackTags &tags, const ArtworkInt
             (artwork.mode == ArtworkIntent::Preserve || read->cover == artwork.bytes) &&
             (format != MusicAudioFormat::AacM4a || read->mp4MediaType == 1) &&
             (tags.kind != MediaKind::MusicVideo || read->mp4MediaType == 6)) ||
-           fail(error, u"Staging tags or artwork did not survive read-back"_s);
+           fail(error, userReason(MediaFailure::VerifyFailed, MediaOperation::Tags));
 }
 
 struct PlaylistChange {
@@ -626,8 +636,6 @@ StagingFolder::StagingFolder(const QString &root, StagingMedia media)
     : m_root(absolute(root)), m_media(std::move(media)) {
     if (!m_media.readers.tags)
         m_media.readers.tags = readTags;
-    if (!m_media.write)
-        m_media.write = writeTagsWithArtwork;
 }
 
 bool StagingFolder::initialize(const StagingDevice &device, QString *error) const {
@@ -876,7 +884,7 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     for (const auto &[file, relative, kind] : entries) {
         progress.currentItem = file.fileName();
         if (process.cancelled() || (report && !report(progress))) {
-            fail(error, u"Staging scan cancelled"_s);
+            fail(error, userReason(MediaFailure::Cancelled, MediaOperation::StagingScan));
             return std::nullopt;
         }
         const auto path = file.filePath();
@@ -889,18 +897,19 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
             ++progress.itemsDone;
             continue;
         }
-        QString probeError;
+        std::optional<MediaError> probeError;
         auto probed = readMediaProbe(m_media.readers, path, &probeError, process);
-        if (process.cancelled()) {
-            fail(error, probeError.isEmpty() ? u"Staging scan cancelled"_s : probeError);
+        if (process.cancelled() || (probeError && probeError->kind == MediaFailure::Cancelled)) {
+            fail(error, userReason(MediaFailure::Cancelled, MediaOperation::StagingScan));
             return std::nullopt;
         }
         probed.inputPath = path;
-        const auto compatibility = probeError.isEmpty() ? mediaProblem(probed, kind) : probeError;
+        const auto compatibility = probeError ? userReason(probeError->kind, MediaOperation::Scan)
+                                              : mediaProblem(probed, kind);
         QString admission;
-        if (compatibility.isEmpty() || !probeError.isEmpty()) {
+        if (compatibility.isEmpty() || probeError) {
             const auto tags = m_media.readers.tags(path, probed.container);
-            if (probeError.isEmpty()) {
+            if (!probeError) {
                 probed.sizeBytes = file.size();
                 admission = deviceAdmission(path, probed, kind, tags ? tags->cover : QByteArray{});
                 if (admission.isEmpty() && !tags)
@@ -923,7 +932,7 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
         *coverage = std::move(observed);
     progress.currentItem.clear();
     if (process.cancelled() || (report && !report(progress))) {
-        fail(error, u"Staging scan cancelled"_s);
+        fail(error, userReason(MediaFailure::Cancelled, MediaOperation::StagingScan));
         return std::nullopt;
     }
     return result;
@@ -1054,11 +1063,12 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         return std::nullopt;
     }
     const auto source = absolute(item.path);
-    const MediaProcess process{options.conversion.cancel, options.conversion.runner};
-    QString probeError;
+    const MediaProcess process{options.conversion.cancel, options.conversion.runner,
+                               options.reportDiagnostic};
+    std::optional<MediaError> probeError;
     auto probe = readMediaProbe(m_media.readers, source, &probeError, process);
-    if (!probeError.isEmpty()) {
-        fail(error, probeError);
+    if (probeError) {
+        fail(error, userReason(probeError->kind, MediaOperation::Inspect));
         return std::nullopt;
     }
     probe.inputPath = source;
@@ -1089,13 +1099,13 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
             originals.title == QFileInfo(source).completeBaseName())
             originals.title.clear();
     }
+    std::optional<MediaError> artworkError;
     const auto cover =
         chooseCover(probe, kind, artWork.path(), embedded ? embedded->cover : QByteArray(),
-                    options.coverNormalizer, process, &probeError);
+                    options.coverNormalizer, process, artworkError);
     if (kind == MediaKind::MusicVideo && cover.isEmpty()) {
-        fail(error, probeError.isEmpty()
-                        ? u"Could not obtain an embedded cover, sidecar or video frame"_s
-                        : probeError);
+        fail(error, userReason(artworkError ? artworkError->kind : MediaFailure::ArtworkFailed,
+                               MediaOperation::Inspect));
         return std::nullopt;
     }
     const auto tags =
@@ -1177,10 +1187,10 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
     if (source.isEmpty())
         return std::nullopt;
     const auto fingerprint = sha256File(source);
-    QString probeError;
+    std::optional<MediaError> probeError;
     auto probe = readMediaProbe(m_media.readers, source, &probeError, process);
-    if (!probeError.isEmpty()) {
-        fail(error, probeError);
+    if (probeError) {
+        fail(error, userReason(probeError->kind, MediaOperation::Inspect));
         return std::nullopt;
     }
     probe.inputPath = source;
@@ -1203,6 +1213,7 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
         return std::nullopt;
     }
     ArtworkIntent artwork;
+    std::optional<MediaError> artworkError;
     if (edits) {
         applyStagedItemEdits(tags, *edits);
         if (!edits->coverPath.isEmpty()) {
@@ -1213,14 +1224,14 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
             if (info.isAbsolute() && info.isFile() && file.open(QIODevice::ReadOnly) &&
                 file.size() <= maxCover) {
                 cover = normalizedCover(file.read(maxCover + 1), kind, work.path(), normalizer,
-                                        process, edits->coverPath, &probeError);
+                                        process, edits->coverPath, artworkError);
             } else {
                 cover.clear();
             }
             if (cover.isEmpty()) {
-                fail(error, probeError.isEmpty()
-                                ? u"Cover must be a readable local JPEG or PNG image"_s
-                                : probeError);
+                fail(error,
+                     userReason(artworkError ? artworkError->kind : MediaFailure::ArtworkFailed,
+                                MediaOperation::Artwork));
                 return std::nullopt;
             }
             artwork = {ArtworkIntent::Replace, cover};
@@ -1230,13 +1241,17 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
         tags = proposal.tags;
         bool normalizationFailed = false;
         const auto cover = chooseCover(probe, kind, work.path(), proposal.cover, normalizer,
-                                       process, &probeError, &normalizationFailed);
-        if (process.cancelled() || probeError.contains(u"MissingExecutable"_s)) {
-            fail(error, probeError);
+                                       process, artworkError, &normalizationFailed);
+        if (process.cancelled() ||
+            (artworkError && artworkError->kind == MediaFailure::MissingTool)) {
+            fail(error, userReason(process.cancelled() ? MediaFailure::Cancelled
+                                                       : MediaFailure::MissingTool,
+                                   MediaOperation::Artwork));
             return std::nullopt;
         }
         if (normalizationFailed) {
-            fail(error, probeError.isEmpty() ? u"Cannot normalize cover art"_s : probeError);
+            fail(error, userReason(artworkError ? artworkError->kind : MediaFailure::ArtworkFailed,
+                                   MediaOperation::Artwork));
             return std::nullopt;
         }
         if (!cover.isEmpty())
@@ -1363,10 +1378,10 @@ std::optional<QString> StagingFolder::publishToLibrary(const QString &relativePa
         return std::nullopt;
     }
     const auto kind = *mediaKindForStagingPath(relativePath);
-    QString probeError;
+    std::optional<MediaError> probeError;
     auto probe = readMediaProbe(m_media.readers, source, &probeError, process);
-    if (!probeError.isEmpty()) {
-        fail(error, probeError);
+    if (probeError) {
+        fail(error, userReason(probeError->kind, MediaOperation::Inspect));
         return std::nullopt;
     }
     probe.inputPath = source;
@@ -1413,26 +1428,41 @@ std::optional<QString> StagingFolder::publishToLibrary(const QString &relativePa
 std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags,
                                                         bool sourceIsBackup, QString *error,
                                                         StagingNameAllocator *batch,
-                                                        const MediaProcess &process) const {
+                                                        const MediaProcess &process,
+                                                        QString *failureKind) const {
+    const bool music = tags.kind == MediaKind::Music;
+    const auto reject = [&](MediaFailure failure, bool unknownContainer = false) {
+        const auto key = importFailureKey(failure, music && unknownContainer);
+        if (failureKind)
+            *failureKind = key;
+        fail(error, importFailureReason(key));
+        return std::optional<QString>{};
+    };
+    if (failureKind)
+        *failureKind = mediaFailureKey(MediaFailure::Io);
     if (!readDevice(error))
         return std::nullopt;
     const auto source = absolute(sourcePath);
-    QString probeError;
+    std::optional<MediaError> probeError;
     auto probe = readMediaProbe(m_media.readers, source, &probeError, process);
-    if (!probeError.isEmpty()) {
-        fail(error, probeError);
-        return std::nullopt;
-    }
+    if (process.cancelled())
+        return reject(MediaFailure::Cancelled);
+    if (probeError)
+        return reject(probeError->kind, true);
     probe.inputPath = source;
     const auto audio = musicAudioFormat(probe);
-    if (tags.kind == MediaKind::Music && !audio.format) {
-        fail(error, audio.compatibility.reason);
-        return std::nullopt;
+    if (music && !audio.format) {
+        if (probe.container == Container::Unknown)
+            return reject(MediaFailure::UnsupportedContainer, true);
+        if (!selectPrimaryStream(probe, StreamType::Audio))
+            return reject(MediaFailure::NoAudioStream);
+        return reject(probe.container != Container::Mp3 && probe.container != Container::Mp4
+                          ? MediaFailure::UnsupportedContainer
+                          : MediaFailure::UnsupportedCodec);
     }
     if (probe.durationMs <= 0 || probe.sizeBytes <= 0 ||
         (tags.kind == MediaKind::MusicVideo && probe.container != Container::Mp4)) {
-        fail(error, u"Device media does not match the supported kind or is unreadable"_s);
-        return std::nullopt;
+        return reject(MediaFailure::Unreadable);
     }
     StagingNameAllocator local(m_root);
     auto &names = batch ? *batch : local;
@@ -1440,8 +1470,8 @@ std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePat
     auto relative = targetFor(names, m_root, tags, false, error, probe);
     while (relative) {
         const auto destination = QDir(m_root).filePath(relative->relative);
-        if (!publicationAllowed(process.cancelled(), error))
-            return std::nullopt;
+        if (process.cancelled())
+            return reject(MediaFailure::Cancelled);
         int failure = 0;
         if (reflinkOrCopy(source, destination, !sourceIsBackup, &failure) != CopyResult::Failed) {
             relative->finish(true);
@@ -1449,12 +1479,11 @@ std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePat
         }
         relative->finish(false);
         if (!refreshPublishConflict(names, relative->relative, failure)) {
-            fail(error, u"Cannot copy device media into staging"_s);
-            return std::nullopt;
+            return reject(MediaFailure::Io);
         }
         relative = targetFor(names, m_root, tags, false, error, probe);
     }
-    return std::nullopt;
+    return process.cancelled() ? reject(MediaFailure::Cancelled) : std::nullopt;
 }
 
 } // namespace iput::core
