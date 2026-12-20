@@ -18,14 +18,40 @@ set(work "${root}/${work_name}")
 set(long_tmp "${root}/${tmp_name}")
 file(MAKE_DIRECTORY "${work}" "${root}/short" "${long_tmp}")
 
-function(check_bus label env_arg expect_fallback)
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "${env_arg}" ${bus_command}
-        dbus-send --session --print-reply --dest=org.freedesktop.DBus
-        /org/freedesktop/DBus org.freedesktop.DBus.GetId
+set(default_base "$ENV{TMPDIR}")
+if(NOT default_base STREQUAL "")
+    # The child runs in a different working directory than CTest.
+    cmake_path(ABSOLUTE_PATH default_base)
+endif()
+string(LENGTH "${default_base}/iput-bus-${uid}/dbus-XXXXXXXXXX" default_bytes)
+if(default_base STREQUAL "" OR default_bytes GREATER 99)
+    set(default_env "--unset=IPUT_TEST_BUS_DEFAULT_TMPDIR")
+    # Discover the system default without creating a temporary file there.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=TMPDIR
+        mktemp -u --tmpdir iput-bus-probe.XXXXXXXX OUTPUT_VARIABLE probe
+        OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    cmake_path(GET probe PARENT_PATH default_base)
+else()
+    set(default_env "IPUT_TEST_BUS_DEFAULT_TMPDIR=${default_base}")
+endif()
+
+function(check_bus label env_arg expected_base expect_fallback)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "${default_env}" "${env_arg}" ${bus_command}
+        bash -ec [=[
+            dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+                /org/freedesktop/DBus org.freedesktop.DBus.GetId
+            address=${DBUS_SESSION_BUS_ADDRESS#unix:path=}
+            address=${address%%,guid=*}
+            printf -v path '%b' "${address//%/\\x}"
+            if [[ $path != */dbus-?????????? || ! -S $path || ! ${path%/*} -ef $1 ]]; then
+                printf 'Expected a D-Bus socket in %s, got %s\n' "$1" "$DBUS_SESSION_BUS_ADDRESS" >&2
+                exit 1
+            fi
+        ]=] bash "${expected_base}/iput-bus-${uid}"
         WORKING_DIRECTORY "${work}" RESULT_VARIABLE status ERROR_VARIABLE error)
     if(NOT status STREQUAL "0")
-        message(SEND_ERROR "${label}: D-Bus GetId failed (${status}):\n${error}")
-    elseif(expect_fallback AND NOT error MATCHES "D-Bus test socket path exceeds 99 bytes; falling back to /tmp:")
+        message(SEND_ERROR "${label}: D-Bus socket check failed (${status}):\n${error}")
+    elseif(expect_fallback AND NOT error MATCHES "D-Bus test socket path exceeds 99 bytes; falling back to ")
         message(SEND_ERROR "${label}: missing fallback diagnostic:\n${error}")
     elseif(NOT expect_fallback AND NOT error STREQUAL "")
         message(SEND_ERROR "${label}: unexpected stderr:\n${error}")
@@ -34,14 +60,10 @@ function(check_bus label env_arg expect_fallback)
     endif()
 endfunction()
 
-check_bus("TMPDIR unset" "--unset=TMPDIR" FALSE)
+check_bus("TMPDIR unset" "--unset=TMPDIR" "${default_base}" FALSE)
 # A relative name keeps this fixture short even if the build tree is very deep.
-check_bus("Short TMPDIR" "TMPDIR=../short" FALSE)
-file(GLOB short_dirs "${root}/short/iput-bus-*")
-if(NOT short_dirs)
-    message(SEND_ERROR "Short TMPDIR was not used for the test bus")
-endif()
-check_bus("Long TMPDIR" "TMPDIR=${long_tmp}" TRUE)
+check_bus("Short TMPDIR" "TMPDIR=../short" "../short" FALSE)
+check_bus("Long TMPDIR" "TMPDIR=${long_tmp}" "${default_base}" TRUE)
 
 # Count bytes in the relative path passed to libdbus, independent of build depth.
 function(check_bus_boundary path_bytes expect_fallback)
@@ -51,10 +73,12 @@ function(check_bus_boundary path_bytes expect_fallback)
     string(REPEAT "b" ${padding_bytes} padding)
     set(tmp "${prefix}${padding}")
     file(MAKE_DIRECTORY "${work}/${tmp}")
-    check_bus("${path_bytes}-byte socket path" "TMPDIR=${tmp}" ${expect_fallback})
-    if(NOT expect_fallback AND NOT IS_DIRECTORY "${work}/${tmp}/iput-bus-${uid}")
-        message(SEND_ERROR "${path_bytes}-byte socket path: TMPDIR was not used for the test bus")
+    if(expect_fallback)
+        set(expected_base "${default_base}")
+    else()
+        set(expected_base "${tmp}")
     endif()
+    check_bus("${path_bytes}-byte socket path" "TMPDIR=${tmp}" "${expected_base}" ${expect_fallback})
 endfunction()
 
 check_bus_boundary(99 FALSE)

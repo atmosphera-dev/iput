@@ -9,7 +9,7 @@ root=/org/iput/IPut1
 online=000A270021000001
 device_path=$root/devices/$online
 wizard=000A270021397D25
-work=$(mktemp -d "${TMPDIR:-/tmp}/iput-cli.XXXXXXXX")
+work=$(mktemp -d --tmpdir iput-cli.XXXXXXXX)
 export HOME="$work/home"
 mkdir -- "$HOME"
 music=$HOME/Music
