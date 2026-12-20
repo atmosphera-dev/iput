@@ -68,6 +68,8 @@ private:
     void close();
     void playDevice(bool enabled);
     void clearRing();
+    void lockDevice();
+    void unlockDevice();
     size_t queued() const { return m_queued.load(std::memory_order_relaxed); }
 
     mutable std::mutex m_mutex;
@@ -78,6 +80,7 @@ private:
     bool m_configured = false;
 
     SdlDevice m_device;
+    int m_streamLockToken = 0;
     bool m_initialized = false;
     bool m_playing = false;
     size_t m_period = 0;

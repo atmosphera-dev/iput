@@ -36,7 +36,7 @@ case "$mode" in
             $(pkg-config --cflags --libs Qt6Core sdl2 libswscale libavutil) -lpthread
         export LD_PRELOAD="$shim${LD_PRELOAD:+:$LD_PRELOAD}"
         export TSAN_OPTIONS="halt_on_error=1:ignore_noninstrumented_modules=1:suppressions=$SCRIPT_DIR/tsan.supp"
-        for case in qhash sws_scale; do
+        for case in qhash sws_scale qt_queued; do
             set +e
             output="$("$BUILD_DIR/tsan-lane-self-test" "$case" 2>&1)"
             status=$?
