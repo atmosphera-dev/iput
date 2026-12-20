@@ -1,0 +1,11 @@
+Name:	ffmpeg worker
+State:	S (sleeping)
+Tgid:	4711
+Pid:	4711
+PPid:	4633
+VmHWM:	  309248 kB
+VmRSS:	  193536 kB
+RssAnon:	   65536 kB
+RssFile:	  126976 kB
+RssShmem:	    1024 kB
+Threads:	3

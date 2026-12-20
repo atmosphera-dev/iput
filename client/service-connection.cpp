@@ -669,6 +669,10 @@ quint64 ServiceConnection::getSettings() {
     return invoke<IPutROOTProxy>(Root, [](auto &proxy) { return proxy.GetSettings(); });
 }
 
+quint64 ServiceConnection::getMemoryReport() {
+    return invoke<IPutROOTProxy>(Root, [](auto &proxy) { return proxy.GetMemoryReport(); });
+}
+
 quint64 ServiceConnection::updateSettings(const QString &revision, const QString &patch) {
     return invoke<IPutROOTProxy>(
         Root, [&](auto &proxy) { return proxy.UpdateSettings(revision, patch); });

@@ -29,8 +29,34 @@ private slots:
     void renderJobCompletion();
     void mixedStageResults();
     void renderBackups();
+    void debugMemory();
     void waitsForBrowsePublication();
 };
+
+void CliArgumentsTest::debugMemory() {
+    QCOMPARE(parseArguments({"debug", "memory"}).command, Command::DebugMemory);
+    QCOMPARE(parseArguments({"debug"}).command, Command::Invalid);
+    QCOMPARE(parseArguments({"debug", "other"}).command, Command::Invalid);
+    QCOMPARE(parseArguments({"debug", "memory", "extra"}).command, Command::Invalid);
+
+    QString text;
+    QTextStream out(&text);
+    const QVariantList children{
+        QVariantMap{{"pid", 123LL}, {"name", "ffmpeg"}, {"VmRSS", 2048ULL}}};
+    writeMemoryReport(out, {{"memory.current", 3221225472ULL},
+                            {"memory.peak", 4294967296ULL},
+                            {"file", 1610612736ULL},
+                            {"anon", 1073741824ULL},
+                            {"shmem", 0ULL},
+                            {"children", children}});
+    QCOMPARE(text, QStringLiteral("memory.current: 3221225472 B\n"
+                                  "memory.peak: 4294967296 B\n"
+                                  "memory.stat file: 1610612736 B\n"
+                                  "memory.stat anon: 1073741824 B\n"
+                                  "memory.stat shmem: 0 B\n"
+                                  "iputd RssAnon: unavailable\n"
+                                  "Child 123 ffmpeg VmRSS: 2048 B\n"));
+}
 
 void CliArgumentsTest::fixMetadataAndEdit() {
     const auto all = parseArguments({"fix-metadata", "iPod"});

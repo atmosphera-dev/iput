@@ -17,6 +17,7 @@ public:
     bool start();
 
     QString GetSettings(QString &revision);
+    QVariantMap GetMemoryReport();
     QString UpdateSettings(const QString &expected, const QString &patch);
     QDBusObjectPath AddLibraryFolder(const QString &path, const QString &kindKey);
     void RemoveLibraryFolder(const QString &path);

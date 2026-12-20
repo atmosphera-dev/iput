@@ -1,0 +1,7 @@
+anon 4294967296
+file	1587204096
+kernel 1531904
+anon_thp 2097152
+file_dirty 12288
+shmem   0
+workingset_refault_file 27
