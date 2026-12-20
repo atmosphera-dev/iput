@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -25,16 +24,14 @@ Item {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: lcd.battery ? 606 * lcd.unit : lcd.syncing ? 526 * lcd.unit : lcd.stateIconSize
             Layout.preferredHeight: lcd.battery ? 286 * lcd.unit : lcd.syncing ? 526 * lcd.unit : lcd.stateIconSize
-            Image {
+            SvgImage {
                 anchors.fill: parent
-                fillMode: Image.PreserveAspectFit
                 visible: lcd.battery
                 source: lcd.battery ? DeviceArtwork.battery(lcd.charge, Theme.lcdInk) : ""
             }
-            Image {
+            SvgImage {
                 id: syncGlyph
                 anchors.fill: parent
-                fillMode: Image.PreserveAspectFit
                 visible: lcd.syncing
                 source: lcd.syncing ? DeviceArtwork.syncArrows(Theme.lcdInk) : ""
                 RotationAnimator {
@@ -47,10 +44,9 @@ Item {
                     onStopped: syncGlyph.rotation = 0
                 }
             }
-            Impl.IconImage {
+            SvgImage {
                 anchors.fill: parent
                 source: visible ? Theme.assets + "i-" + lcd.glyph + ".svg" : ""
-                sourceSize: Qt.size(width, height)
                 visible: lcd.visible && !lcd.battery && !lcd.syncing
                 color: Theme.lcdInk
             }

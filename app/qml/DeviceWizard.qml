@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -70,7 +69,7 @@ ColumnLayout {
                 contentItem: Item {
                     implicitWidth: Theme.tabIcon
                     implicitHeight: Theme.tabIcon
-                    Impl.IconImage {
+                    SvgImage {
                         anchors.centerIn: parent
                         width: Theme.tabIcon
                         height: width

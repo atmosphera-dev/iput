@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -273,20 +272,20 @@ ColumnLayout {
                                 RowLayout {
                                     anchors.centerIn: parent
                                     spacing: Theme.smallGap
-                                    Impl.IconImage {
+                                    SvgImage {
                                         source: Theme.assets + "i-refresh.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
                                         Layout.preferredHeight: Theme.icon
                                     }
-                                    Impl.IconImage {
+                                    SvgImage {
                                         source: Theme.assets + "i-plus.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.markerIcon
                                         Layout.preferredHeight: Theme.markerIcon
                                         Accessible.ignored: true
                                     }
-                                    Impl.IconImage {
+                                    SvgImage {
                                         source: Theme.assets + "i-player-eject.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon

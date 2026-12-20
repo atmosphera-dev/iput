@@ -245,6 +245,11 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME iput-app-sync-eject-focus COMMAND $<TARGET_FILE:tst_sync_eject_focus>)
     set_tests_properties(iput-app-sync-eject-focus PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
+    # The SVG edge test also runs at device pixel ratio 2.
+    iput_add_isolated_test(NAME iput-app-svg-edges-dpr2
+        COMMAND $<TARGET_FILE:tst_sync_eject_focus> headerArtEdgesAreAntialiased)
+    set_tests_properties(iput-app-svg-edges-dpr2 PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=2")
 
     add_executable(tst_app_switch tst_app_switch.cpp)
     set_target_properties(tst_app_switch PROPERTIES AUTOMOC ON)
@@ -275,6 +280,10 @@ if(IPUT_BUILD_APP)
         "${CMAKE_CURRENT_SOURCE_DIR}/qml-icon-controls.py" "${PROJECT_SOURCE_DIR}/app/qml")
     iput_add_isolated_test(NAME qml-icon-controls-checker COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/qml-icon-controls.py" --self-test)
+    iput_add_isolated_test(NAME qml-svg-images COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml-svg-images.py" "${PROJECT_SOURCE_DIR}/app/qml")
+    iput_add_isolated_test(NAME qml-svg-images-checker COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml-svg-images.py" --self-test)
     add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"
         "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-checker-fixtures"
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake"

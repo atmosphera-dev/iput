@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -66,7 +65,7 @@ T.Button {
             anchors.alignWhenCentered: control.display !== T.AbstractButton.IconOnly
             width: Math.min(implicitWidth, parent.width)
             spacing: Theme.gap
-            Impl.IconImage {
+            SvgImage {
                 source: control.glyph
                 color: control.displayInk
                 Layout.preferredWidth: control.icon.width

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -32,7 +31,7 @@ ColumnLayout {
                         border.width: Theme.ruleWidth
                         border.color: AccentColors.swatchEdge(color, Theme.swatchOutlineTint)
                     }
-                    Impl.IconImage {
+                    SvgImage {
                         Layout.preferredWidth: Theme.icon
                         Layout.preferredHeight: Theme.icon
                         source: Theme.assets + (option.modelData.key === "body" ? "i-device-mobile.svg" : "i-circle.svg")

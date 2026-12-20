@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.impl as Impl
 import IPut.App
 
 T.Button {
@@ -50,7 +49,7 @@ T.Button {
             bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.defaultBody
             wheelColor: control.device && control.device.wheelColor ? control.device.wheelColor : Theme.wheel
         }
-        Impl.IconImage {
+        SvgImage {
             anchors.horizontalCenter: miniature.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Theme.tinyGap
@@ -62,7 +61,7 @@ T.Button {
             opacity: control.device?.connected ? 1 : Theme.offlineOpacity
             Accessible.ignored: true
         }
-        Impl.IconImage {
+        SvgImage {
             anchors.centerIn: parent
             width: Theme.railIcon
             height: width

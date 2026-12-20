@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -33,7 +32,7 @@ ActionButton {
             font: picker.font
             Accessible.ignored: true
         }
-        Impl.IconImage {
+        SvgImage {
             Layout.preferredWidth: Theme.markerIcon
             Layout.preferredHeight: Theme.markerIcon
             color: Theme.muted

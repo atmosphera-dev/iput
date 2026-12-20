@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -16,7 +15,7 @@ ColumnLayout {
         Layout.topMargin: Theme.gap
         Layout.bottomMargin: Theme.gap
         spacing: Theme.rowPadding
-        Impl.IconImage {
+        SvgImage {
             Layout.preferredWidth: Theme.icon
             Layout.preferredHeight: Theme.icon
             color: folder.entry.available ? Theme.ink : Theme.muted

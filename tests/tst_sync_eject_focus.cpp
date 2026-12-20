@@ -631,6 +631,54 @@ private slots:
         QVERIFY(!imageWithSource(lcd, oldSource));
     }
 
+    // The artwork is rasterized at its painted size, so its rim keeps antialiased
+    // partial-alpha pixels; a 2048 px raster scaled down to 200 px loses most of them.
+    void headerArtEdgesAreAntialiased() {
+        const auto softEdges = [](const QImage &image) {
+            const auto argb = image.convertToFormat(QImage::Format_ARGB32);
+            int count = 0;
+            for (int y = 0; y < argb.height(); ++y) {
+                const auto *row = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+                for (int x = 0; x < argb.width(); ++x)
+                    count += qAlpha(row[x]) > 0 && qAlpha(row[x]) < 255;
+            }
+            return count;
+        };
+        const QColor connector(Qt::black);
+        const auto frame =
+            DeviceArtwork().frame(u"lit"_s, QColor(u"#79C6EE"_s), QColor(u"#F7F9FB"_s), connector);
+        DeviceViewFixture fixture;
+        fixture.device.update(batteryProperties(80), {});
+        fixture.window.resize(200, 200);
+        fixture.window.setColor(Qt::transparent);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, connector}});
+        QVERIFY(!QTest::currentTestFailed());
+        verifyReadyImage(imageWithSource(fixture.page, frame));
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = lcdContent(fixture.page);
+        QVERIFY(lcd);
+        lcd->setVisible(false);
+        const auto sized = softEdges(fixture.window.grabWindow());
+
+        QQmlComponent planted(&fixture.engine);
+        planted.setData("import QtQuick\nImage { anchors.fill: parent; smooth: true; "
+                        "fillMode: Image.PreserveAspectFit }",
+                        QUrl(u"qrc:/planted-unsized-image.qml"_s));
+        std::unique_ptr<QObject> unsized(
+            planted.createWithInitialProperties({{u"source"_s, frame}}));
+        auto *image = qobject_cast<QQuickItem *>(unsized.get());
+        QVERIFY2(image, qPrintable(planted.errorString()));
+        fixture.page->setVisible(false);
+        image->setParentItem(fixture.window.contentItem());
+        verifyReadyImage(image);
+        QVERIFY(!QTest::currentTestFailed());
+        const auto aliased = softEdges(fixture.window.grabWindow());
+        qInfo("partial-alpha pixels at DPR %g: sized %d, unsized %d",
+              fixture.window.effectiveDevicePixelRatio(), sized, aliased);
+        QVERIFY2(sized > 2 * aliased, qPrintable(u"%1 vs %2"_s.arg(sized).arg(aliased)));
+    }
+
     void centersLcdInFrameViewport_data() {
         QTest::addColumn<QSize>("headerSize");
         QTest::addColumn<QPointF>("origin");

@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -109,7 +108,7 @@ ColumnLayout {
                     bodyColor: section.sourceDevice && section.sourceDevice.bodyColor ? section.sourceDevice.bodyColor : Theme.defaultBody
                     wheelColor: section.sourceDevice && section.sourceDevice.wheelColor ? section.sourceDevice.wheelColor : Theme.wheel
                 }
-                Impl.IconImage {
+                SvgImage {
                     visible: section.sourceDevice === null
                     Layout.preferredWidth: Theme.tabIcon
                     Layout.preferredHeight: Theme.tabIcon

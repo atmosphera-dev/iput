@@ -10,14 +10,12 @@ Item {
     Accessible.ignored: true
     clip: true
 
-    Image {
-        readonly property int renderedPixels: Math.ceil(width * Screen.devicePixelRatio)
+    SvgImage {
         anchors.centerIn: parent
         // The asset's 818 x 1382 silhouette is centered in its square viewBox.
         width: miniature.preserveAssetMargins ? Math.min(miniature.width, miniature.height)
             : Math.min(miniature.width / 818, miniature.height / 1382) * 2048
         height: width
-        sourceSize: Qt.size(renderedPixels, renderedPixels)
         source: DeviceArtwork.miniature(miniature.bodyColor, miniature.wheelColor,
             Theme.podMiniScreen)
     }
