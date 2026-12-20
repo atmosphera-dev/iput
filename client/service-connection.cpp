@@ -718,6 +718,11 @@ quint64 ServiceConnection::trashLibraryItems(const QStringList &ids) {
     return invoke<IPutROOTProxy>(Root, [&](auto &proxy) { return proxy.TrashLibraryItems(ids); });
 }
 
+quint64 ServiceConnection::trashLibraryItemChecked(const QString &id, const QString &expectedPath) {
+    return invoke<IPutROOTProxy>(
+        Root, [&](auto &proxy) { return proxy.TrashLibraryItemChecked(id, expectedPath); });
+}
+
 quint64 ServiceConnection::undoLibraryTrash(const QString &token) {
     return invoke<IPutROOTProxy>(Root, [&](auto &proxy) { return proxy.UndoLibraryTrash(token); });
 }

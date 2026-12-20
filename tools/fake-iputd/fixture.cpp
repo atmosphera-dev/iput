@@ -1384,6 +1384,11 @@ QDBusObjectPath FakeService::TrashLibraryItems(const QStringList &) {
     return noObject();
 }
 
+QDBusObjectPath FakeService::TrashLibraryItemChecked(const QString &, const QString &) {
+    sendError({u"Failed"_s, u"not simulated"_s});
+    return noObject();
+}
+
 QDBusObjectPath FakeService::UndoLibraryTrash(const QString &) {
     sendError({u"Failed"_s, u"not simulated"_s});
     return noObject();

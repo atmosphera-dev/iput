@@ -80,6 +80,9 @@ private slots:
         QVERIFY(selection->matches(row, actions, 42));
         QVERIFY(!selection->matches(row, actions, 43));
         QVERIFY(!selection->matches(row, {}, 42));
+        auto other = row;
+        other.id = u"song:replacement"_s;
+        QVERIFY(!selection->matches(other, actions, 42));
         row.path += u".bak"_s;
         QVERIFY(!selection->matches(row, actions, 42));
     }

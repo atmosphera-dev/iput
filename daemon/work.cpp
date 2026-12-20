@@ -665,6 +665,12 @@ QString libraryFileFailureCode(const ItemOutcomes &failures) {
     return u"LibraryFileSkipped"_s;
 }
 
+bool matchesLibraryTrashConfirmation(const LibraryItem &item, const QString &id,
+                                     const QString &expectedPath) {
+    return item.id == id && item.path == expectedPath && !item.contentHash.isEmpty() &&
+           libraryItemId(item.contentHash, item.path) == id;
+}
+
 std::optional<MediaError> restoreLibraryTrashEntry(const LibraryTrashEntry &entry,
                                                    const LibraryIndex &index,
                                                    const LibrarySnapshot &snapshot) {
@@ -743,7 +749,7 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
                                 const LibraryReaders &readers, const QStringList &staging,
                                 LibraryFileAction action, QStringList items,
                                 const std::atomic_bool &cancel, const Report &report,
-                                Settings::Flush journalFlush) {
+                                Settings::Flush journalFlush, const QString &expectedPath) {
     WorkResult out;
     const auto process = deviceMedia(cancel, u"Library file action"_s);
     const LibraryIndex index(paths.library(), readers, process, false, staging,
@@ -753,6 +759,14 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
     if (!snapshot) {
         qWarning().noquote() << "Library file action:" << detail;
         out.result = failed(userReason(MediaFailure::Io, MediaOperation::Scan));
+        return out;
+    }
+    if (!expectedPath.isEmpty() &&
+        (items.size() != 1 ||
+         std::none_of(snapshot->items.cbegin(), snapshot->items.cend(), [&](const auto &item) {
+             return matchesLibraryTrashConfirmation(item, items.first(), expectedPath);
+         }))) {
+        out.result = {u"FileChanged"_s, u"The selected Library file changed. No file was moved."_s};
         return out;
     }
     Settings journal(QDir(paths.data).filePath(u"library-trash.json"_s), SettingsFile::DeviceState,

@@ -48,6 +48,7 @@ public:
     quint64 removeLibraryItems(const QStringList &ids);
     quint64 restoreLibraryItems(const QStringList &paths);
     quint64 trashLibraryItems(const QStringList &ids);
+    quint64 trashLibraryItemChecked(const QString &id, const QString &expectedPath);
     quint64 undoLibraryTrash(const QString &token);
     quint64 editLibraryItem(const QString &id, const QVariantMap &fields);
     quint64 fixLibraryMetadata(const QString &scope, const QStringList &ids,

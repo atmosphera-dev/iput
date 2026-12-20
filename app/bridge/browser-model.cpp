@@ -567,7 +567,8 @@ void BrowserModel::confirmTrash() {
         m_session.notify(u"Move to Trash"_s, u"The selected Library file changed."_s);
         return;
     }
-    const auto request = m_session.connection().trashLibraryItems({selection.id});
+    const auto request =
+        m_session.connection().trashLibraryItemChecked(selection.id, selection.path);
     m_libraryUndo.trashStarted(
         request, row->title.isEmpty() ? QFileInfo(selection.path).completeBaseName() : row->title);
     m_session.watchIntent(request, u"Move to Trash"_s);
