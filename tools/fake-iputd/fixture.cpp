@@ -693,6 +693,15 @@ QDBusObjectPath FakeDevice::SyncAndEject() {
     return startSync(true);
 }
 
+QDBusObjectPath FakeDevice::ChooseFirstSync(const QString &) {
+    unsupported();
+    return noObject();
+}
+
+void FakeDevice::SetBackupPolicy(const QString &) {
+    unsupported();
+}
+
 QDBusObjectPath FakeDevice::startSync(bool ejectAfter) {
     if (!property("CanSync").toBool()) {
         sendError(m_active ? Result{u"Busy"_s, u"This iPod already has work in progress"_s}

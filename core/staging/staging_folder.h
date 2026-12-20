@@ -60,6 +60,8 @@ using NeedStagingFingerprint = std::function<bool(const QString &, qint64)>;
 struct DeviceScanProgress {
     ScanProgress files;
     quint64 bytesDone = 0, bytesTotal = 0;
+    quint64 bytesRead = 0; // Actual source reads, excluding cached fingerprints.
+    qint64 readNsecs = 0;
 };
 using ReportDeviceScan = std::function<void(const DeviceScanProgress &)>;
 

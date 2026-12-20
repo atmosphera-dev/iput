@@ -374,6 +374,7 @@ void LogicTest::devicePlanReusesFingerprints() {
         }};
     const QByteArray original = sha256File(media.mediaPath);
     std::atomic_bool cancel{false};
+    double readRate = 0;
     for (int run = 0; run < 4; ++run) {
         if (run == 2) {
             QFile edited(media.mediaPath);
@@ -388,7 +389,9 @@ void LogicTest::devicePlanReusesFingerprints() {
         }
         DeviceWork work(paths, guid);
         work.m_mount = mount.path();
-        QVERIFY(work.m_state.save({{u"StagingPath"_s, staging.path()}}).ok());
+        QVERIFY(work.m_state
+                    .save({{u"StagingPath"_s, staging.path()}, {u"ReadBytesPerSecond"_s, readRate}})
+                    .ok());
         work.m_staging = std::make_unique<StagingFolder>(staging.path(), readers);
         QVERIFY(work.m_staging->initialize({guid, {}, {}}));
         const auto cached = work.m_staging->readDeviceCatalog(mount.path());
@@ -413,6 +416,11 @@ void LogicTest::devicePlanReusesFingerprints() {
                 }
             });
         QVERIFY2(result.ok(), qPrintable(result.message));
+        const auto measured = loadFirstSyncRates(work.m_state.value).readBytesPerSecond;
+        QVERIFY(measured > 0);
+        if (run == 1)
+            QCOMPARE(measured, readRate); // A fully cached reconnect must not replace the sample.
+        readRate = measured;
         const auto stagingDone = texts.indexOf(u"Checking staging files (1 of 1)..."_s);
         const auto checking = texts.indexOf(u"Checking iPod tracks (0 of 1)..."_s);
         QVERIFY(stagingDone >= 0 && checking > stagingDone);

@@ -1175,17 +1175,25 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
         if (opened.identity) {
             auto record = cache.lookup(key, *opened.identity);
             const bool miss = record.fingerprint.isEmpty();
-            if (miss)
+            if (miss) {
+                QElapsedTimer readTimer;
+                readTimer.start();
+                quint64 bytesRead = 0;
                 record.fingerprint = m_media.fingerprint(
                     opened.descriptor(), opened.identity->size, [&](qint64 bytes) {
+                        bytesRead = qMin(sizes[i], quint64(bytes));
                         if (report && timer.elapsed() >= 100) {
                             auto current = progress;
-                            current.bytesDone += qMin(sizes[i], quint64(bytes));
+                            current.bytesDone += bytesRead;
                             report(current);
                             timer.restart();
                         }
                         return !process.cancelled();
                     });
+                progress.bytesRead += bytesRead;
+                if (bytesRead)
+                    progress.readNsecs += readTimer.nsecsElapsed();
+            }
             if (!record.fingerprint.isEmpty() && opened.unchanged()) {
                 fingerprints.insert(path, record.fingerprint);
                 if (miss)

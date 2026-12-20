@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
+#include <unistd.h>
 
 namespace {
 using namespace IPut::Cli;
@@ -35,7 +36,8 @@ void printUsage(FILE *stream) {
     QTextStream(stream)
         << "usage: iput status [--verbose] | devices | log\n"
         << "       iput debug memory\n"
-        << "       iput sync <dev> [--eject] | stop <dev> | eject <dev>\n"
+        << "       iput sync <dev> [--eject] [--backup-first | --sync-now]\n"
+        << "       iput stop <dev> | eject <dev>\n"
         << "       iput plug-action <dev> nothing|open|sync-eject\n"
         << "       iput link-eject <dev> on|off\n"
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
@@ -64,6 +66,7 @@ void printUsage(FILE *stream) {
         << "           [--album ...] [--album-artist ...] [--track N] [--disc N]\n"
         << "           [--cover <path>] [--remember-alias]\n"
         << "       iput backup <dev> | backups <dev> | restore <dev> <backup-id>\n"
+        << "       iput <dev> backup-policy off|connect|sync\n"
         << "       iput prepare <dev>\n"
         << "<dev> is a GUID or an exact device name.\n"
         << R"(TSV fields escape backslash as \\, tab as \t, line feed as \n, and carriage return as \r.)"
@@ -134,6 +137,29 @@ IntentReply await(ServiceConnection &service, quint64 id, QTimer *timeout = null
         QObject::connect(timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
     loop.exec();
     return reply;
+}
+
+QString promptFirstSync(const QString &title, const QVariantMap &choice) {
+    const bool interactive = isatty(fileno(stdin)) && isatty(fileno(stderr));
+    QTextStream out(stderr);
+    for (const auto &line : firstSyncPromptLines(title, choice))
+        out << line << '\n';
+    if (!interactive) {
+        out << "First sync requires --backup-first or --sync-now." << Qt::endl;
+        return {};
+    }
+    QTextStream in(stdin);
+    while (true) {
+        out << "Choose [1 (default), 2, c=Cancel]: " << Qt::flush;
+        const auto line = in.readLine();
+        if (line.isNull() || line.trimmed().toLower() == u"c")
+            return {};
+        const auto answer = line.trimmed();
+        if (answer.isEmpty() || answer == u"1")
+            return u"backup-first"_s;
+        if (answer == u"2")
+            return u"sync-now"_s;
+    }
 }
 
 int waitForJob(ServiceConnection &service, const QString &owner, const QString &path) {
@@ -510,6 +536,7 @@ void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool
             << "  Staging: " << row.value("StagingPath").toString() << '\n'
             << "  Plan: " << row.value("PlanSummary").toString() << '\n'
             << "  Plug action: " << row.value("PlugAction").toString() << '\n'
+            << "  Backup policy: " << row.value("BackupPolicy").toString() << '\n'
             << "  " << syncEjectLinkLine(row) << '\n'
             << "  Last sync: " << row.value("LastSyncText").toString() << '\n';
         if (deviceSyncing(row, snapshot.jobs.value(row.value("ActiveJob").toString())))
@@ -583,13 +610,27 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
         break;
     }
     case Command::Sync:
-        returnsJob = true;
-        id = service.sync(path);
-        break;
-    case Command::SyncAndEject:
-        returnsJob = true;
-        id = service.syncAndEject(path);
-        break;
+    case Command::SyncAndEject: {
+        auto reply = await(service, args.command == Command::Sync ? service.sync(path)
+                                                                  : service.syncAndEject(path));
+        if (reply.error == iput::dbus::NeedsFirstSyncChoice) {
+            auto choice = args.firstSyncChoice;
+            if (choice.isEmpty()) {
+                const auto offer = await(service, service.readFirstSyncChoice(path));
+                if (!offer.error.isEmpty())
+                    return failure(offer.error, offer.message);
+                choice = promptFirstSync(reply.message, offer.result.toMap());
+            }
+            if (choice.isEmpty())
+                return 1;
+            if (service.owner() != owner)
+                return failure("The iPut service owner changed");
+            reply = await(service, service.chooseFirstSync(path, choice));
+        }
+        if (!reply.error.isEmpty())
+            return failure(reply.error, reply.message);
+        return waitForJob(service, owner, reply.result.toString());
+    }
     case Command::Stop:
         id = service.stopSync(path);
         break;
@@ -698,6 +739,9 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::Backup:
         returnsJob = true;
         id = service.backup(path);
+        break;
+    case Command::BackupPolicy:
+        id = service.setBackupPolicy(path, args.values.first());
         break;
     case Command::Prepare:
         returnsJob = true;
