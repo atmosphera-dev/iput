@@ -9,10 +9,10 @@ QtObject {
         === Qt.ReducedMotion
     readonly property color rail: "#1E222B" // --rail
     readonly property color railInk: "#F2F4F7" // --rail-ink
-    readonly property color railMuted: "#A9B1BC" // --rail-ink2
     readonly property color railRule: "#343A46" // --rail-rule
     readonly property color railEdge: "#2E333D" // .dark .rail
     readonly property color brandOrange: "#FF5000" // iPod cable artwork
+    readonly property color lcdInk: "#202B3D" // supplied lit LCD artwork
     readonly property color appSelected: "#2C313B" // .src.app.sel
     readonly property color deviceSelected: "#2A3B4A" // --acc-rail
     readonly property color canvas: dark ? "#0D0E12" : "#E8ECEF" // --canvas
@@ -28,8 +28,8 @@ QtObject {
     readonly property color disabledSurface: dark ? "#1C2028" : "#E6EAEE"
     readonly property color disabledInk: dark ? "#A9B1BD" : "#5F6B77"
     readonly property color disabledLine: dark ? "#697482" : "#8B97A3"
+    readonly property real disabledAccentOpacity: 0.38
     readonly property color quietLine: dark ? "#41566A" : "#A4BFD0" // --btn-line2
-    readonly property color music: dark ? "#8297A9" : "#35495A" // --mu
     readonly property color free: dark ? "#252932" : "#DCE2E7" // --free
     readonly property color storageLine: dark ? "#576171" : "#9DA8B3"
     readonly property color storageVideoFallback: dark ? "#4F637A" : "#7599B5"
@@ -80,12 +80,15 @@ QtObject {
     readonly property int minimumHeight: 600 // desktop layout: list remains scrollable
     readonly property int railWidth: 76
     readonly property real railDeviceShare: 0.55 // allow many devices to scroll without hiding Settings
-    readonly property int brandIcon: 30 // .brand svg
+    readonly property int brandTargetWidth: 56
+    readonly property int brandTargetHeight: 30
+    readonly property int wordmarkWidth: 42 // 75% of the approved mock's wordmark
     readonly property int appIconPreview: 40 // app icon choice: show artwork at a readable size
     readonly property int appIconSlot: appIconPreview + 2 * gap
-    readonly property int railIcon: 26 // .src .ico, .src .mini
-    readonly property int railMiniHeight: 42 // .src .mini
-    readonly property int railStatusDot: 7
+    readonly property int railIcon: 26 // .src .ico
+    readonly property int railDeviceHeight: 82 // .pod
+    readonly property int railArtwork: 68 // .pod svg[data-art]
+    readonly property int railMiniHeight: 42 // IpodDrawing mini
     readonly property int brandTop: 26 // .brand
     readonly property int bandTop: 22 // .band
     readonly property int sourceTop: 16 // .src
@@ -102,8 +105,9 @@ QtObject {
     readonly property int legendGap: 21 // .legend
     readonly property int toolWidth: 132 // .band
     readonly property int diagramHeight: 226 // .diagram
-    readonly property int headerArtworkWidth: 84
     readonly property int headerArtworkHeight: 104
+    readonly property int headerDeviceSize: 200
+    readonly property int lcdRotationDuration: 1800
     readonly property int footerBodyHeight: 34
     readonly property int previewHeight: 262 // .preview .diagram
     readonly property int diagramWidthUnits: 140 // #dia-plugged viewBox
@@ -167,8 +171,8 @@ QtObject {
     readonly property int previewHeaderHeight: 2 * rowPadding + previewTitleLane + tinyGap + previewMetadataLane
     readonly property int previewControlsHeight: buttonHeight + 2 * rowPadding
     readonly property int previewTimeWidth: 50
-    readonly property int previewAutoplayWidth: 132
-    readonly property int previewActionWidth: 152
+    readonly property int previewAutoplayWidth: buttonHeight
+    readonly property int previewActionWidth: buttonHeight
     readonly property int previewBadgeMaxWidth: 160
     readonly property int previewMetaWidth: 245
     readonly property color previewButtonSurface: "#D909101B"

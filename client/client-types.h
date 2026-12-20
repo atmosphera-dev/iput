@@ -44,6 +44,10 @@ struct Item {
     bool operator==(const Item &) const = default;
 };
 
+struct RowMarker {
+    QString text, icon;
+};
+
 struct BrowseTarget {
     enum class Surface { Library, Staging };
     Surface surface = Surface::Library;
@@ -90,14 +94,21 @@ struct DeviceBattery {
     QString text, detail, icon;
 };
 
+struct DeviceLcd {
+    QString artwork, icon, text;
+    DeviceBattery battery{};
+};
+
 // Converts the wire types used in property maps to QtCore/QML-friendly values.
 QVariant unpack(const QVariant &value);
 void mergeProperties(QVariantMap &snapshot, const QVariantMap &changed,
                      const QStringList &invalidated);
 QList<Item> decodeItems(const QVariantList &rows);
+RowMarker presentRowMarker(const Item &row, bool syncing);
 BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summary);
 QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query);
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties);
+DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob);
 QString restoreHint(const QVariantMap &device);
 // The device setting that shows Sync and Eject as one Sync + Eject action.
 bool syncEjectLinked(const QVariantMap &device);

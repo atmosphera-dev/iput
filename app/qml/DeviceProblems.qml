@@ -36,6 +36,7 @@ RowLayout {
         Layout.rightMargin: Theme.contentInset
         visible: panel.device?.canRetry ?? false
         text: "Retry"
+        glyph: Theme.assets + "i-refresh.svg"
         onClicked: panel.device?.retry()
     }
 

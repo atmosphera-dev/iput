@@ -2,7 +2,6 @@
 import QtQuick
 import QtQuick.Templates as T
 import QtQuick.Controls.impl as Impl
-import QtQuick.Layouts
 import IPut.App
 
 T.Button {
@@ -14,12 +13,11 @@ T.Button {
     property bool keyboardCurrent: false
     readonly property color mark: device ? AccentColors.sidebarAccent(device.accentColor, Theme.deviceSelected)
         : AccentColors.mark(palette.highlight, Theme.appSelected)
-    readonly property bool connected: (device?.connectionState ?? "disconnected") !== "disconnected"
     readonly property string sourceDescription: detail ? text + " - " + detail : text
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
-    topPadding: Theme.sourceTop
-    bottomPadding: Theme.sourceBottom
-    leftPadding: Theme.mediumGap
+    topPadding: device ? Theme.zero : Theme.sourceTop
+    bottomPadding: device ? Theme.zero : Theme.sourceBottom
+    leftPadding: device ? Theme.zero : Theme.mediumGap
     rightPadding: leftPadding
     hoverEnabled: true
     display: T.AbstractButton.IconOnly
@@ -39,31 +37,22 @@ T.Button {
             visible: control.selected
         }
     }
-    contentItem: ColumnLayout {
-        spacing: Theme.tinyGap
-        IpodDrawing {
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: Theme.railIcon
-            Layout.preferredHeight: Theme.railMiniHeight
-            mini: true
+    contentItem: Item {
+        implicitWidth: control.device ? Theme.railArtwork : Theme.railIcon
+        implicitHeight: control.device ? Theme.railDeviceHeight : Theme.railIcon
+        DeviceMiniature {
+            anchors.centerIn: parent
+            width: Theme.railArtwork
+            height: width
+            preserveAssetMargins: true
             visible: control.device !== null
             bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.defaultBody
             wheelColor: control.device && control.device.wheelColor ? control.device.wheelColor : Theme.wheel
         }
-        Rectangle {
-            visible: control.device !== null
-            Layout.alignment: Qt.AlignHCenter
-            implicitWidth: Theme.railStatusDot
-            implicitHeight: Theme.railStatusDot
-            radius: width / 2
-            color: control.connected ? control.mark : Theme.clear
-            border.width: control.connected ? Theme.zero : Theme.ruleWidth
-            border.color: Theme.railMuted
-        }
         Impl.IconImage {
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: Theme.railIcon
-            Layout.preferredHeight: Theme.railIcon
+            anchors.centerIn: parent
+            width: Theme.railIcon
+            height: width
             visible: control.device === null
             source: control.symbol ? Theme.assets + "i-" + control.symbol + ".svg" : ""
             color: Theme.railInk

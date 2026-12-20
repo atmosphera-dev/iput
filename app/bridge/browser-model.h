@@ -26,8 +26,10 @@ class BrowserRow {
     IPUT_ROW_ROLE(QString, countText)
     IPUT_ROW_ROLE(QString, durationText)
     IPUT_ROW_ROLE(QString, sizeText)
-    IPUT_ROW_ROLE(QString, marker)
-    IPUT_ROW_ROLE(QString, markerIcon)
+    Q_PROPERTY(QString marker READ marker CONSTANT)
+    Q_PROPERTY(QString markerIcon READ markerIcon CONSTANT)
+    QString marker() const { return m_marker.text; }
+    QString markerIcon() const { return m_marker.icon; }
     IPUT_ROW_ROLE(QString, needsInfoLabel)
     IPUT_ROW_ROLE(QString, needsInfoReason)
     IPUT_ROW_ROLE(QString, undoLabel)
@@ -50,11 +52,13 @@ class BrowserRow {
 
 public:
     BrowserRow() = default;
-    explicit BrowserRow(const IPut::Client::Item &row) : m_row(row) {}
+    BrowserRow(const IPut::Client::Item &row, const IPut::Client::RowMarker &marker)
+        : m_row(row), m_marker(marker) {}
 
 private:
     friend class BrowserModel;
     IPut::Client::Item m_row;
+    IPut::Client::RowMarker m_marker;
 };
 
 class BrowserActions {
@@ -270,6 +274,7 @@ private:
     EditDraft m_edit;
     SaveDraft m_save;
     QPointer<DeviceHandle> m_defaultDevice, m_device;
+    bool m_syncing = false;
     QPointer<BrowserModel> m_destinations;
     QPointer<PreviewPlayer> m_preview;
     const QUuid m_previewScope = QUuid::createUuid();

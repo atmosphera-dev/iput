@@ -10,6 +10,7 @@ import IPut.App
 Item {
     id: link
     required property bool linked
+    readonly property bool toggleFocused: toggle.activeFocus
     signal activated()
 
     function focusToggle(): void { toggle.forceActiveFocus(Qt.TabFocusReason) }
@@ -79,7 +80,7 @@ Item {
         height: Theme.linkTarget
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
-        text: link.linked ? "Unlink Sync and Eject" : "Link Sync and Eject"
+        text: link.linked ? "Unlink" : "Link Sync and Eject"
         Accessible.role: Accessible.Button
         Accessible.name: text
         Accessible.checkable: true

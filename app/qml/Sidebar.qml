@@ -11,9 +11,7 @@ Rectangle {
     required property DeviceHandle selectedDevice
     required property int page
     required property string folderCount
-    required property url appIconSource
     signal devicePicked(string guid)
-    signal homePicked()
     signal libraryPicked()
     signal settingsPicked()
     signal closeRequested()
@@ -26,27 +24,31 @@ Rectangle {
             Layout.topMargin: Theme.brandTop
             Layout.bottomMargin: Theme.bandTop
             Layout.alignment: Qt.AlignHCenter
-            implicitWidth: Theme.brandIcon
-            implicitHeight: Theme.brandIcon
+            implicitWidth: Theme.brandTargetWidth
+            implicitHeight: Theme.brandTargetHeight
             AbstractButton {
                 id: brand
                 anchors.fill: parent
-                enabled: deviceList.count === 0
                 padding: Theme.zero
-                Accessible.name: "iPut home"
-                contentItem: Image {
-                    source: rail.appIconSource
-                    fillMode: Image.PreserveAspectFit
+                Accessible.name: "Library"
+                contentItem: Item {
+                    Image {
+                        anchors.centerIn: parent
+                        width: Theme.wordmarkWidth
+                        height: Theme.brandTargetHeight
+                        source: Theme.assets + "wordmark.png"
+                        fillMode: Image.PreserveAspectFit
+                    }
                 }
                 background: InputFrame { visible: brand.visualFocus; color: Theme.clear; focused: true }
-                onClicked: rail.homePicked()
+                onClicked: rail.libraryPicked()
                 Keys.onReturnPressed: brand.click()
                 Keys.onEnterPressed: brand.click()
             }
             HoverHandler { id: brandHover }
             AppToolTip {
                 visible: brandHover.hovered || brand.visualFocus
-                text: "iPut"
+                text: brand.Accessible.name
             }
         }
         ListView {

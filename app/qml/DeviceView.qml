@@ -11,7 +11,8 @@ ColumnLayout {
     required property PreviewPlayer preview
     required property DeviceHandle device
     required property BrowserModel folders
-    readonly property color videoSwatch: AccentColors.storageVideo(palette.highlight, Theme.music, Theme.free, Theme.storageVideoFallback)
+    readonly property color secondaryMark: AccentColors.sharedMark(device?.secondaryAccentColor ?? "", Theme.free, Theme.canvas)
+    readonly property color videoSwatch: AccentColors.storageVideo(palette.highlight, secondaryMark, Theme.free, Theme.storageVideoFallback)
     readonly property bool hasStorage: device !== null && device.capacityBytes > Theme.zero
     readonly property bool onboarding: device?.needsSetup ?? false
     readonly property bool loaded: onboarding ? wizard.active && wizard.status === Loader.Ready : stagingItems.loaded
@@ -39,47 +40,27 @@ ColumnLayout {
                 Layout.leftMargin: Theme.contentInset
                 Layout.rightMargin: Theme.contentInset
                 spacing: Theme.bandGap
-                Image {
-                    id: artwork
+                DeviceHeaderArt {
+                    id: headerArt
                     visible: screen.device !== null
-                    Layout.alignment: Qt.AlignTop
-                    Layout.preferredWidth: Theme.headerArtworkWidth
-                    Layout.preferredHeight: Theme.headerArtworkHeight
-                    source: Theme.assets + (Screen.devicePixelRatio >= 1.5 ? "header-ipod-2x.png" : "header-ipod-1x.png")
-                    fillMode: Image.PreserveAspectFit
-                    mipmap: false
-                    smooth: true
-
-                    readonly property string statusText: screen.device?.statusText ?? ""
-                    activeFocusOnTab: statusText !== ""
-                    Accessible.role: Accessible.Graphic
-                    Accessible.description: statusText
-                    Accessible.ignored: statusText === ""
-                    HoverHandler { id: artworkHover; enabled: artwork.statusText !== "" }
-                    AppToolTip {
-                        visible: artwork.visible && text !== "" && (artworkHover.hovered || artwork.activeFocus)
-                        text: artwork.statusText
-                    }
-
-                    Rectangle {
-                        anchors.fill: parent
-                        visible: artwork.activeFocus
-                        color: Theme.clear
-                        border.color: AccentColors.mark(artwork.palette.highlight, Theme.canvas)
-                        border.width: Theme.outlineWidth
-                        radius: Theme.buttonRadius
-                    }
+                    Layout.alignment: Qt.AlignVCenter
+                    device: screen.device
+                    connector: screen.secondaryMark
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: Theme.tinyGap
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: Theme.gap
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.gap
                         Text {
+                            objectName: "deviceHeaderTitle"
+                            readonly property real naturalWidth: Math.ceil(implicitWidth)
                             Layout.fillWidth: true
                             Layout.minimumWidth: Theme.zero
-                            Layout.maximumWidth: implicitWidth
+                            Layout.preferredWidth: naturalWidth
+                            Layout.maximumWidth: naturalWidth
                             Layout.alignment: Qt.AlignVCenter
                             text: screen.onboarding ? screen.device.suggestedName : screen.device?.name ?? "On this iPod"
                             textFormat: Text.PlainText
@@ -90,36 +71,10 @@ ColumnLayout {
                             font.letterSpacing: Theme.titleTracking
                             font.bold: true
                         }
-                        RowLayout {
-                            id: batteryBadge
-                            visible: screen.device !== null && screen.device.batteryText !== ""
-                            Layout.alignment: Qt.AlignVCenter
-                            spacing: Theme.tinyGap
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: screen.device?.batteryDetail ?? ""
-                            Accessible.ignored: !visible
-                            HoverHandler { id: batteryHover }
-                            AppToolTip {
-                                visible: batteryBadge.visible && batteryHover.hovered
-                                text: screen.device?.batteryDetail ?? ""
-                            }
-
-                            Impl.IconImage {
-                                Layout.preferredWidth: Theme.tabIcon
-                                Layout.preferredHeight: Theme.tabIcon
-                                Layout.alignment: Qt.AlignVCenter
-                                source: screen.device?.batteryIcon ? Theme.assets + "i-" + screen.device.batteryIcon + ".svg" : ""
-                                color: Theme.muted
-                                Accessible.ignored: true
-                            }
-                            Text {
-                                Layout.alignment: Qt.AlignVCenter
-                                text: screen.device?.batteryText ?? ""
-                                color: Theme.muted
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.smallSize
-                                Accessible.ignored: true
-                            }
+                        ProgressLine {
+                            objectName: "deviceHeaderProgress"
+                            Layout.preferredWidth: Theme.statusProgressWidth
+                            fraction: screen.device?.syncProgress ?? -1
                         }
                         Item { Layout.fillWidth: true; Layout.preferredWidth: Theme.zero }
                     }
@@ -142,7 +97,7 @@ ColumnLayout {
                         antialiasing: true
                         readonly property real musicShare: screen.hasStorage ? screen.device.musicBytes / screen.device.capacityBytes : Theme.zero
                         readonly property real videoShare: screen.hasStorage ? screen.device.videoBytes / screen.device.capacityBytes : Theme.zero
-                        readonly property color musicColor: Theme.music
+                        readonly property color musicColor: screen.secondaryMark
                         readonly property color videoColor: screen.videoSwatch
                         readonly property color freeColor: Theme.free
                         readonly property color lineColor: Theme.storageLine
@@ -190,7 +145,7 @@ ColumnLayout {
                             }
                             Text { text: legendKey.label; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.labelSize }
                         }
-                        Key { swatch: Theme.music; label: screen.hasStorage ? "Music " + screen.device.musicText : "" }
+                        Key { swatch: screen.secondaryMark; label: screen.hasStorage ? "Music " + screen.device.musicText : "" }
                         Key { swatch: screen.videoSwatch; label: screen.hasStorage ? "Videos " + screen.device.videoText : "" }
                         Item { Layout.fillWidth: true }
                         Text {
@@ -228,14 +183,26 @@ ColumnLayout {
                             edge: AccentColors.line(palette.highlight)
                         }
                         onLinkedChanged: {
-                            if (activeFocus && (linked ? syncFace.focus || stopSquare.focus || ejectFace.focus
-                                                      : syncAndEject.focus || stopWide.focus))
-                                linkToggle.focusToggle()
+                            if (activeFocus && (linked
+                                    ? syncFace.focus || stopSquare.focus || ejectFace.focus || (syncing && linkToggle.toggleFocused)
+                                    : syncAndEject.focus || stopWide.focus))
+                                handoffFocus()
                         }
                         onSyncingChanged: {
-                            if (activeFocus && (syncing ? syncFace.focus || syncAndEject.focus
-                                                       : stopSquare.focus || stopWide.focus))
+                            if (activeFocus && (syncing
+                                    ? syncFace.focus || syncAndEject.focus || (linked && linkToggle.toggleFocused)
+                                    : stopSquare.focus || stopWide.focus))
+                                handoffFocus()
+                        }
+                        function handoffFocus(): void {
+                            if (linked && syncing) {
+                                if (screen.device?.canStopSync ?? false)
+                                    stopWide.forceActiveFocus(Qt.TabFocusReason)
+                                else
+                                    headerArt.forceActiveFocus(Qt.TabFocusReason)
+                            } else {
                                 linkToggle.focusToggle()
+                            }
                         }
                         RowLayout {
                             anchors.fill: parent
@@ -256,7 +223,8 @@ ColumnLayout {
                                     display: AbstractButton.IconOnly
                                     large: true
                                     text: "Sync"
-                                    glyph: Theme.assets + "h-sync.svg"
+                                    glyph: Theme.assets + "i-refresh.svg"
+                                    dimAccentWhenDisabled: true
                                     surface: palette.highlight
                                     foreground: headerActions.syncInk
                                     edge: AccentColors.line(palette.highlight)
@@ -280,7 +248,7 @@ ColumnLayout {
                                 display: AbstractButton.IconOnly
                                 large: true
                                 text: "Eject"
-                                glyph: Theme.assets + "h-eject.svg"
+                                glyph: Theme.assets + "i-player-eject.svg"
                                 enabled: screen.device !== null && screen.device.canEject
                                 onClicked: screen.device?.eject()
                             }
@@ -294,31 +262,32 @@ ColumnLayout {
                             display: AbstractButton.IconOnly
                             large: true
                             text: "Sync and eject"
+                            dimAccentWhenDisabled: true
                             surface: palette.highlight
                             foreground: headerActions.syncInk
                             edge: AccentColors.line(palette.highlight)
                             enabled: headerActions.linked && !headerActions.syncing && (screen.device?.canSyncAndEject ?? false)
                             onClicked: screen.device?.syncAndEject()
                             contentItem: Item {
+                                opacity: syncAndEject.faceOpacity
                                 RowLayout {
                                     anchors.centerIn: parent
                                     spacing: Theme.smallGap
                                     Impl.IconImage {
-                                        source: Theme.assets + "h-sync.svg"
+                                        source: Theme.assets + "i-refresh.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
                                         Layout.preferredHeight: Theme.icon
                                     }
-                                    Text {
-                                        text: "+"
-                                        textFormat: Text.PlainText
+                                    Impl.IconImage {
+                                        source: Theme.assets + "i-plus.svg"
                                         color: syncAndEject.displayInk
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.bodySize
+                                        Layout.preferredWidth: Theme.markerIcon
+                                        Layout.preferredHeight: Theme.markerIcon
                                         Accessible.ignored: true
                                     }
                                     Impl.IconImage {
-                                        source: Theme.assets + "h-eject.svg"
+                                        source: Theme.assets + "i-player-eject.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
                                         Layout.preferredHeight: Theme.icon
@@ -339,6 +308,8 @@ ColumnLayout {
                         }
                         SyncEjectLink {
                             id: linkToggle
+                            objectName: "syncEjectLink"
+                            visible: !(headerActions.linked && headerActions.syncing)
                             anchors.top: parent.bottom
                             anchors.topMargin: Theme.tinyGap
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -375,6 +346,7 @@ ColumnLayout {
         footerActions: [
             ActionButton {
                 text: stagingItems.categoryCleanUpLabel
+                glyph: Theme.assets + "i-wand.svg"
                 visible: text !== ""
                 quiet: true
                 enabled: screen.device?.canCleanUp ?? false
@@ -382,6 +354,7 @@ ColumnLayout {
             },
             ActionButton {
                 text: screen.device?.fixAllLabel ?? ""
+                glyph: Theme.assets + "i-sparkles.svg"
                 visible: text !== "" && (screen.device?.canCleanUp ?? false)
                 quiet: true
                 onClicked: stagingItems.cleanUpAll()
@@ -419,6 +392,7 @@ ColumnLayout {
         Layout.alignment: Qt.AlignHCenter
         Layout.bottomMargin: Theme.pageBottom
         text: "Reconnect"
+        glyph: Theme.assets + "i-plug-connected.svg"
         onClicked: AppSession.reconnect()
     }
 
@@ -467,6 +441,7 @@ ColumnLayout {
                     required property int index
                     width: destinations.width
                     text: modelData.title
+                    glyph: Theme.assets + "i-folder-down.svg"
                     enabled: saveDialog.draft.active
                     keyboardCurrent: ListView.isCurrentItem && destinations.activeFocus
                     onClicked: saveDialog.draft.submit(destination.index, destination.modelData.id)

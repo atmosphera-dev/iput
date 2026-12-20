@@ -3,36 +3,87 @@
 #include "accent-bridge.h"
 #include "browser-model.h"
 #include "chooser-bridge.h"
+#include "device-artwork.h"
 #include "device-handle.h"
 #include "preview-player.h"
 #include "settings-bridge.h"
 #include "video-surface.h"
 
+#include <QBuffer>
+#include <QFile>
+#include <QImageReader>
+#include <QMetaProperty>
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
+#include <QStyleHints>
 #include <QtTest>
 #include <memory>
 
 using namespace Qt::StringLiterals;
 
 namespace {
-// Load the app's real QML and assets from the build and source trees, without
-// relying on the app executable's embedded resources or entering its main().
+const QColor lcdInk(u"#202B3D"_s);
+
+QByteArray svgBytes(const QUrl &source) {
+    return QByteArray::fromBase64(source.toString().section(u',', 1).toLatin1());
+}
+
+QImage renderSvg(const QByteArray &svg) {
+    QBuffer input;
+    input.setData(svg);
+    input.open(QIODevice::ReadOnly);
+    return QImageReader(&input, "svg").read().convertToFormat(QImage::Format_ARGB32);
+}
+
+template <typename Predicate> QRect pixelBounds(const QImage &image, Predicate includes) {
+    QRect bounds;
+    for (int y = 0; y < image.height(); ++y) {
+        const auto *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            if (includes(row[x], x, y))
+                bounds |= QRect(x, y, 1, 1);
+        }
+    }
+    return bounds;
+}
+
+QVariantMap batteryProperties(int percent) {
+    const auto caption = u"%1%"_s.arg(percent);
+    return {{u"Guid"_s, u"000A270021000001"_s},
+            {u"State"_s, u"ready"_s},
+            {u"BatteryPercent"_s, percent},
+            {u"BatteryState"_s, u"discharging"_s},
+            {u"BatteryText"_s, caption},
+            {u"BatteryDetail"_s, u"Battery "_s + caption},
+            {u"BatteryIcon"_s, percent == 80 ? u"battery-4"_s : u"battery-1"_s}};
+}
+
+QQuickItem *lcdContent(QQuickItem *item) {
+    if (item->metaObject()->indexOfProperty("glyph") >= 0 &&
+        item->metaObject()->indexOfProperty("charge") >= 0)
+        return item;
+    for (auto *child : item->childItems()) {
+        if (auto *lcd = lcdContent(child))
+            return lcd;
+    }
+    return nullptr;
+}
+
+// Load the app's real QML from the build tree. Leave /iput URLs in qrc so the
+// views use the same packaged artwork as the executable.
 class AppFiles : public QQmlAbstractUrlInterceptor {
     QUrl intercept(const QUrl &url, DataType) override {
         const auto path = url.path();
         if (url.scheme() == u"qrc") {
             constexpr QLatin1StringView modulePath("/qt/qml/IPut/App/");
-            constexpr QLatin1StringView assetPath("/iput/");
             if (path.startsWith(modulePath))
                 return QUrl::fromLocalFile(
                     u"%1/IPut/App/%2"_s.arg(IPUT_QML_BUILD, path.mid(modulePath.size())));
-            if (path.startsWith(assetPath))
-                return QUrl::fromLocalFile(
-                    u"%1/%2"_s.arg(IPUT_APP_SOURCE, path.mid(assetPath.size())));
         }
         return url;
     }
@@ -48,23 +99,462 @@ QQuickItem *button(QQuickItem *item, const QString &label, bool enabledOnly = fa
     }
     return nullptr;
 }
+
+QQuickItem *imageWithSource(QQuickItem *item, const QUrl &source) {
+    if (!item)
+        return nullptr;
+    if (item->property("source").toUrl() == source &&
+        item->metaObject()->indexOfProperty("status") >= 0)
+        return item;
+    for (auto *child : item->childItems()) {
+        if (auto *found = imageWithSource(child, source))
+            return found;
+    }
+    return nullptr;
+}
+
+void verifyReadyImage(QQuickItem *image) {
+    QVERIFY(image && image->isVisible());
+    const auto *meta = image->metaObject();
+    const auto status = meta->property(meta->indexOfProperty("status"));
+    bool hasReady = false;
+    const int ready = status.enumerator().keyToValue("Ready", &hasReady);
+    QVERIFY(hasReady);
+    QTRY_COMPARE(status.read(image).toInt(), ready);
+    QTRY_VERIFY(!image->size().isEmpty());
+}
+
+void click(QQuickWindow &window, QQuickItem *target) {
+    QVERIFY(target->isVisible() && target->isEnabled());
+    QTRY_VERIFY(!target->size().isEmpty());
+    const auto center = target->mapToScene(target->boundingRect().center()).toPoint();
+    QVERIFY(QRect(QPoint(), window.size()).contains(center));
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center);
+}
+
+struct DeviceViewFixture {
+    DeviceViewFixture() {
+        engine.addImportPath(IPUT_QML_BUILD);
+        engine.addUrlInterceptor(&files);
+        window.resize(1000, 680);
+    }
+
+    IPut::Client::ServiceConnection connection{QDBusConnection::sessionBus()};
+    AppSession session{connection};
+    DeviceHandle device{session, u"/org/iput/IPut1/devices/000A270021000001"_s, 1};
+    PreviewPlayer player;
+    BrowserModel folders;
+    AppFiles files;
+    QQmlEngine engine;
+    QQuickWindow window;
+    std::unique_ptr<QObject> view;
+    QQuickItem *page = nullptr;
+
+    void show() {
+        show(u"DeviceView"_s, {{u"device"_s, QVariant::fromValue(&device)},
+                               {u"preview"_s, QVariant::fromValue(&player)},
+                               {u"folders"_s, QVariant::fromValue(&folders)}});
+    }
+
+    void show(const QString &type, const QVariantMap &properties = {}) {
+        QQmlComponent component(&engine, u"IPut.App"_s, type);
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        view.reset(component.createWithInitialProperties(properties));
+        page = qobject_cast<QQuickItem *>(view.get());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        page->setParentItem(window.contentItem());
+        page->setSize(window.size());
+        window.show();
+        window.requestActivate();
+        QTRY_VERIFY(window.isActive());
+    }
+};
 } // namespace
 
 class SyncEjectFocusTest : public QObject {
     Q_OBJECT
 private slots:
-    void switchesInteractionAndHandsOffFocus() {
+    void initTestCase() {
         qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
                                      BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
-                                     ColorSelection, DeviceHandle, EditDraft, SaveDraft,
-                                     PreviewPlayer, SetupWizard, iput::preview::VideoSurface>(
-            "IPut.App", 1);
+                                     ColorSelection, DeviceArtwork, DeviceHandle, DeviceListModel,
+                                     EditDraft, SaveDraft, PreviewPlayer, SetupWizard,
+                                     iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
-        IPut::Client::ServiceConnection connection(QDBusConnection::sessionBus());
-        AppSession session(connection);
-        DeviceHandle device(session, u"/org/iput/IPut1/devices/000A270021000001"_s, 1);
-        PreviewPlayer player;
-        BrowserModel folders;
+    }
+
+    void cropsMatchDonorGeometry_data() {
+        QTest::addColumn<QString>("donorName");
+        QTest::addColumn<bool>("transformed");
+        QTest::newRow("battery") << u"battery"_s << false;
+        QTest::newRow("sync") << u"sync"_s << false;
+        QTest::newRow("nested-battery") << u"battery"_s << true;
+    }
+
+    void cropsMatchDonorGeometry() {
+        QFETCH(QString, donorName);
+        QFETCH(bool, transformed);
+        QFile source(u":/iput/assets/ipod_top_screen_%1.svg"_s.arg(donorName));
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        auto donor = source.readAll();
+        const bool battery = donorName == u"battery";
+        const QRect crop = battery ? QRect(721, 495, 606, 286) : QRect(761, 541, 526, 526);
+        const auto layer = u"screen-"_s + donorName;
+        DeviceArtwork artwork;
+        QByteArray svg;
+        if (transformed) {
+            donor.replace("<g id=\"ipod\">", "<g id=\"ipod\" transform=\"translate(-13 19)\">");
+            donor.replace("<g id=\"screen-group\">",
+                          "<g id=\"screen-group\" transform=\"translate(205 230) scale(.8 .64)\">");
+            donor.replace("<g id=\"screen-battery\">",
+                          "<g transform=\"rotate(9 1024 638)\">"
+                          "<g id=\"screen-battery\" transform=\"translate(3 -4)\">");
+            donor.replace("<!-- Editable percentage label -->", "</g>");
+            svg = DeviceArtworkSvg::draw(donor, {}, {}, layer, u"721 495 606 286"_s);
+        } else {
+            svg = svgBytes(battery ? artwork.battery(58, lcdInk) : artwork.syncArrows(lcdInk));
+        }
+
+        // The donor glyph groups contain no nested groups. Render against the same
+        // donor with only that group removed: the chassis and caption cancel out.
+        auto withoutGlyph = donor;
+        const auto begin = donor.indexOf("<g id=\"" + layer.toUtf8() + '"');
+        QVERIFY(begin >= 0);
+        const auto end = donor.indexOf("</g>", begin);
+        QVERIFY(end > begin);
+        withoutGlyph.remove(begin, end + 4 - begin);
+
+        const auto full = renderSvg(donor);
+        const auto background = renderSvg(withoutGlyph);
+        const auto cropped = renderSvg(svg);
+        QCOMPARE(full.size(), QSize(2048, 2048));
+        QCOMPARE(background.size(), full.size());
+        QCOMPARE(cropped.size(), crop.size());
+        const auto expected = pixelBounds(full, [&](QRgb pixel, int x, int y) {
+            return qBlue(background.pixel(x, y)) - qBlue(pixel) >= 64;
+        });
+        const auto actual = pixelBounds(cropped, [](QRgb pixel, int, int) {
+                                return qAlpha(pixel) >= 128;
+                            }).translated(crop.topLeft());
+        QVERIFY(!expected.isEmpty() && !actual.isEmpty());
+        const auto matches = [](QPoint a, QPoint b) {
+            return qAbs(a.x() - b.x()) <= 1 && qAbs(a.y() - b.y()) <= 1;
+        };
+        if (!matches(actual.topLeft(), expected.topLeft()) ||
+            !matches(actual.bottomRight(), expected.bottomRight()))
+            QCOMPARE(actual, expected);
+    }
+
+    void liveBatteryUpdatesHeader() {
+        DeviceViewFixture fixture;
+        int changes = 0;
+        int percent = 80;
+        connect(&fixture.device, &DeviceHandle::changed, this, [&] {
+            ++changes;
+            QCOMPARE(fixture.device.lcdIcon(), u"battery"_s);
+            QCOMPARE(fixture.device.lcdCharge(), percent);
+            QCOMPARE(fixture.device.lcdText(), u"%1%"_s.arg(percent));
+            QCOMPARE(fixture.device.batteryDetail(), u"Battery %1%"_s.arg(percent));
+        });
+        fixture.device.update(batteryProperties(percent), {});
+        QCOMPARE(changes, 1);
+        QVERIFY(fixture.device.ready());
+        QCOMPARE(fixture.device.connectionState(), u"ready"_s);
+        fixture.window.resize(200, 200);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, QColor(Qt::black)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = lcdContent(fixture.page);
+        QVERIFY(lcd);
+        const auto checkHeader = [&] {
+            QTRY_COMPARE(lcd->property("charge").toInt(), percent);
+            QCOMPARE(lcd->property("caption").toString(), u"%1%"_s.arg(percent));
+            QCOMPARE(fixture.page->property("batteryDetail").toString(),
+                     u"Battery %1%"_s.arg(percent));
+            verifyReadyImage(imageWithSource(lcd, DeviceArtwork().battery(percent, lcdInk)));
+        };
+        checkHeader();
+        QVERIFY(!QTest::currentTestFailed());
+        const auto oldSource = DeviceArtwork().battery(percent, lcdInk);
+        percent = 20;
+        fixture.device.update(batteryProperties(percent), {});
+        QCOMPARE(changes, 2);
+        checkHeader();
+        QVERIFY(!imageWithSource(lcd, oldSource));
+    }
+
+    void centersLcdInFrameViewport_data() {
+        QTest::addColumn<QSize>("headerSize");
+        QTest::addColumn<QPointF>("origin");
+        QTest::newRow("square") << QSize(200, 200) << QPointF(36.82, 28.03);
+        QTest::newRow("landscape") << QSize(320, 200) << QPointF(96.82, 28.03);
+        QTest::newRow("portrait") << QSize(200, 320) << QPointF(36.82, 88.03);
+    }
+
+    void centersLcdInFrameViewport() {
+        QFETCH(QSize, headerSize);
+        QFETCH(QPointF, origin);
+        DeviceViewFixture fixture;
+        fixture.device.update(batteryProperties(80), {});
+        fixture.window.resize(headerSize);
+        const QColor connector(Qt::black);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, connector}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *header = fixture.page;
+        auto *lcd = lcdContent(header);
+        QVERIFY(lcd);
+        QCOMPARE(QSizeF(header->implicitWidth(), header->implicitHeight()), QSizeF(200, 200));
+        // Match the real loaded frame without depending on the viewport's object tree.
+        const auto frame =
+            DeviceArtwork().frame(u"lit"_s, QColor(u"#79C6EE"_s), QColor(u"#F7F9FB"_s), connector);
+        verifyReadyImage(imageWithSource(header, frame));
+        QVERIFY(!QTest::currentTestFailed());
+        const auto rect = lcd->mapRectToItem(header, lcd->boundingRect());
+        const auto expected = QRectF(origin, QSizeF(126.37, 99.61));
+        if (qAbs(rect.x() - expected.x()) > 0.5 || qAbs(rect.y() - expected.y()) > 0.5 ||
+            qAbs(rect.width() - expected.width()) > 0.5 ||
+            qAbs(rect.height() - expected.height()) > 0.5)
+            QCOMPARE(rect, expected);
+    }
+
+    void syncRotationDoesNotLeakIntoBattery() {
+        DeviceViewFixture fixture;
+        fixture.window.resize(260, 204);
+        fixture.window.setColor(Qt::white);
+        fixture.show(u"LcdContent"_s, {{u"glyph"_s, u"battery"_s},
+                                       {u"caption"_s, u"80%"_s},
+                                       {u"charge"_s, 80},
+                                       {u"reducedMotion"_s, true}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = fixture.page;
+        const auto battery = DeviceArtwork().battery(80, lcdInk);
+        const auto arrows = DeviceArtwork().syncArrows(lcdInk);
+        const auto scene = [&] { return fixture.window.grabWindow(); };
+        verifyReadyImage(imageWithSource(lcd, battery));
+        QVERIFY(!QTest::currentTestFailed());
+        const auto idle = scene();
+        QVERIFY(!idle.isNull());
+
+        QVERIFY(lcd->setProperty("glyph", u"sync"_s));
+        QVERIFY(lcd->setProperty("caption", u"2 of 7"_s));
+        auto *sync = imageWithSource(lcd, arrows);
+        verifyReadyImage(sync);
+        QVERIFY(!QTest::currentTestFailed());
+        const auto upright = scene();
+        QVERIFY(!upright.isNull() && upright != idle);
+        QCOMPARE(upright.size(), fixture.window.size());
+        auto *slot = sync->parentItem();
+        const auto glyphRect = slot->mapRectToScene(slot->boundingRect()).toAlignedRect();
+        QVERIFY(!glyphRect.isEmpty() && upright.rect().contains(glyphRect));
+        const int captionTop = glyphRect.bottom() + 3;
+        const QRect captionRect(0, captionTop, upright.width(), upright.height() - captionTop);
+        const auto hasRotated = [&] {
+            const auto frame = scene();
+            if (frame.size() != upright.size())
+                return false;
+            int different = 0;
+            for (int y = glyphRect.top(); y <= glyphRect.bottom(); ++y) {
+                for (int x = glyphRect.left(); x <= glyphRect.right(); ++x)
+                    different += frame.pixel(x, y) != upright.pixel(x, y);
+            }
+            return different > 200 && frame.copy(captionRect) == upright.copy(captionRect);
+        };
+        QVERIFY(lcd->setProperty("reducedMotion", false));
+        QTRY_VERIFY(hasRotated());
+        QVERIFY(lcd->setProperty("glyph", u"battery"_s));
+        QVERIFY(lcd->setProperty("caption", u"80%"_s));
+        verifyReadyImage(imageWithSource(lcd, battery));
+        QTRY_COMPARE(scene(), idle);
+
+        QVERIFY(lcd->setProperty("glyph", u"sync"_s));
+        QVERIFY(lcd->setProperty("caption", u"2 of 7"_s));
+        verifyReadyImage(imageWithSource(lcd, arrows));
+        QTRY_VERIFY(hasRotated());
+        QVERIFY(lcd->setProperty("reducedMotion", true));
+        QTRY_COMPARE(scene(), upright);
+    }
+
+    void dialogActionsUsePackagedGlyphsAndRouteClicks() {
+        DeviceViewFixture fixture;
+        fixture.show(u"DialogActions"_s, {{u"acceptText"_s, u"Save"_s}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *save = button(fixture.page, u"Save"_s);
+        auto *cancel = button(fixture.page, u"Cancel"_s);
+        QVERIFY(save && cancel);
+
+        const auto checkGlyph = [](QQuickItem *action, const QUrl &source) {
+            QCOMPARE(action->property("glyph").toUrl(), source);
+            auto *content = action->property("contentItem").value<QQuickItem *>();
+            verifyReadyImage(imageWithSource(content, source));
+        };
+        checkGlyph(save, QUrl(u"qrc:/iput/assets/i-check.svg"_s));
+        checkGlyph(cancel, QUrl(u"qrc:/iput/assets/i-close.svg"_s));
+        QVERIFY(!QTest::currentTestFailed());
+
+        QSignalSpy accepted(fixture.page, SIGNAL(accepted()));
+        QSignalSpy rejected(fixture.page, SIGNAL(rejected()));
+        QVERIFY(accepted.isValid() && rejected.isValid());
+        click(fixture.window, save);
+        QCOMPARE(accepted.size(), 1);
+        QVERIFY(rejected.isEmpty());
+        click(fixture.window, cancel);
+        QCOMPARE(accepted.size(), 1);
+        QCOMPARE(rejected.size(), 1);
+    }
+
+    void sidebarWordmarkPicksLibrary() {
+        DeviceViewFixture fixture;
+        fixture.window.resize(76, 680);
+        fixture.show(u"Sidebar"_s, {{u"devices"_s, QVariant::fromValue(fixture.session.devices())},
+                                    {u"selectedDevice"_s, QVariant::fromValue(&fixture.device)},
+                                    {u"page"_s, 0},
+                                    {u"folderCount"_s, u"0 folders"_s}});
+        QVERIFY(!QTest::currentTestFailed());
+        const auto *meta = fixture.page->metaObject();
+        QCOMPARE(meta->indexOfProperty("appIconSource"), -1);
+        QCOMPARE(meta->indexOfSignal("homePicked()"), -1);
+        QSignalSpy picked(fixture.page, SIGNAL(libraryPicked()));
+        QVERIFY(picked.isValid());
+
+        auto *wordmark = imageWithSource(fixture.page, QUrl(u"qrc:/iput/assets/wordmark.png"_s));
+        verifyReadyImage(wordmark);
+        QVERIFY(!QTest::currentTestFailed());
+        click(fixture.window, wordmark);
+        QCOMPARE(picked.size(), 1);
+    }
+
+    void browserTabsUsePackagedGlyphsAndKeepBrowseIds() {
+        DeviceViewFixture fixture;
+        fixture.show(u"BrowserTabs"_s);
+        QVERIFY(!QTest::currentTestFailed());
+        QSignalSpy picked(fixture.page, SIGNAL(picked(QString)));
+        QVERIFY(picked.isValid());
+        const struct {
+            QString label;
+            QString icon;
+            QString id;
+        } tabs[] = {{u"Playlists"_s, u"i-playlist.svg"_s, u"playlists"_s},
+                    {u"Artists"_s, u"i-user.svg"_s, u"artists"_s},
+                    {u"Albums"_s, u"i-disc.svg"_s, u"albums"_s},
+                    {u"Songs"_s, u"i-music.svg"_s, u"songs"_s},
+                    {u"Music Videos"_s, u"i-movie.svg"_s, u"music-videos"_s}};
+        for (const auto &entry : tabs) {
+            auto *tab = button(fixture.page, entry.label);
+            QVERIFY2(tab, qPrintable(entry.label));
+            const QUrl source(u"qrc:/iput/assets/"_s + entry.icon);
+            auto *content = tab->property("contentItem").value<QQuickItem *>();
+            verifyReadyImage(imageWithSource(content, source));
+            QVERIFY(!QTest::currentTestFailed());
+            click(fixture.window, tab);
+            QCOMPARE(picked.size(), 1);
+            QCOMPARE(picked.takeFirst().constFirst().toString(), entry.id);
+        }
+    }
+
+    void centersRailArtworkInDeviceTarget() {
+        DeviceViewFixture fixture;
+        QQmlComponent component(&fixture.engine, u"IPut.App"_s, u"SourceButton"_s);
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> source(component.createWithInitialProperties(
+            {{u"device"_s, QVariant::fromValue(&fixture.device)}, {u"width"_s, 76}}));
+        auto *tile = qobject_cast<QQuickItem *>(source.get());
+        QVERIFY2(tile, qPrintable(component.errorString()));
+        tile->setParentItem(fixture.window.contentItem());
+        auto *lane = tile->property("contentItem").value<QQuickItem *>();
+        QVERIFY(lane);
+        QQuickItem *artwork = nullptr;
+        for (auto *child : lane->childItems()) {
+            if (child->isVisible()) {
+                QVERIFY(!artwork);
+                artwork = child;
+            }
+        }
+        QVERIFY(artwork);
+        QCOMPARE(tile->size(), QSizeF(76, 82));
+        QCOMPARE(lane->size(), tile->size());
+        QCOMPARE(artwork->size(), QSizeF(68, 68));
+        QCOMPARE(artwork->mapToItem(tile, QPointF(34, 34)), QPointF(38, 41));
+        QCOMPARE(artwork->childItems().constFirst()->size(), artwork->size());
+    }
+
+    void storageUsesEffectiveMusicColor() {
+        auto *hints = QGuiApplication::styleHints();
+        hints->setColorScheme(Qt::ColorScheme::Light);
+        const auto restoreScheme = qScopeGuard([hints] { hints->unsetColorScheme(); });
+        DeviceViewFixture fixture;
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+
+        const auto update = [&](const QString &primary, const QString &secondary) {
+            QVERIFY(QQmlProperty::write(fixture.page, u"palette.highlight"_s, QColor(primary)));
+            fixture.device.update(
+                {{u"Guid"_s, u"000A270021000001"_s}, {u"SecondaryAccentColor"_s, secondary}}, {});
+        };
+        update(u"#ff5000"_s, u"#f7f9fb"_s);
+        QCOMPARE(fixture.page->property("secondaryMark").value<QColor>(), QColor(u"#7e7f80"_s));
+        QCOMPARE(fixture.page->property("videoSwatch").value<QColor>(), QColor(u"#ff5000"_s));
+        update(u"#d12b40"_s, u"#191b1e"_s);
+        QCOMPARE(fixture.page->property("secondaryMark").value<QColor>(), QColor(u"#191b1e"_s));
+        QCOMPARE(fixture.page->property("videoSwatch").value<QColor>(), QColor(u"#d12b40"_s));
+    }
+
+    void unavailableSyncKeepsDimAccent() {
+        DeviceViewFixture fixture;
+        const auto update = [&](bool linked, bool syncing) {
+            fixture.device.update({{u"Guid"_s, u"000A270021000001"_s},
+                                   {u"State"_s, syncing ? u"syncing"_s : u"ready"_s},
+                                   {u"SyncEjectLinked"_s, linked},
+                                   {u"CanSync"_s, false},
+                                   {u"CanEject"_s, false},
+                                   {u"CanStopSync"_s, syncing}},
+                                  {{u"Kind"_s, u"sync"_s}, {u"State"_s, u"running"_s}});
+        };
+        update(false, false);
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *sync = button(fixture.page, u"Sync"_s);
+        auto *eject = button(fixture.page, u"Eject"_s);
+        auto *combined = button(fixture.page, u"Sync and eject"_s);
+        QVERIFY(sync && eject && combined);
+        const auto checkFace = [](QQuickItem *face, qreal opacity, bool usesNormalColors) {
+            auto *background = face->property("background").value<QQuickItem *>();
+            auto *content = face->property("contentItem").value<QQuickItem *>();
+            QVERIFY(background && content);
+            QCOMPARE(background->opacity(), opacity);
+            QCOMPARE(content->opacity(), opacity);
+            if (usesNormalColors) {
+                QCOMPARE(background->property("color"), face->property("surface"));
+                if (!face->isEnabled())
+                    QCOMPARE(QQmlProperty::read(background, u"border.color"_s),
+                             face->property("edge"));
+                QCOMPARE(face->property("displayInk"), face->property("foreground"));
+            } else {
+                QVERIFY(background->property("color") != face->property("surface"));
+                QVERIFY(face->property("displayInk") != face->property("foreground"));
+            }
+        };
+        QVERIFY(sync->isVisible() && !sync->isEnabled());
+        QVERIFY(eject->isVisible() && !eject->isEnabled());
+        checkFace(sync, 0.38, true);
+        checkFace(eject, 1.0, false);
+
+        update(true, false);
+        QVERIFY(!combined->isEnabled());
+        QTRY_COMPARE(combined->opacity(), 1.0);
+        checkFace(combined, 0.38, true);
+
+        update(true, true);
+        auto *stop = button(fixture.page, u"Stop sync"_s, true);
+        QVERIFY(stop);
+        QTRY_COMPARE(stop->opacity(), 1.0);
+        checkFace(stop, 1.0, true);
+    }
+
+    void switchesInteractionAndHandsOffFocus() {
+        DeviceViewFixture fixture;
+        auto &device = fixture.device;
+        auto &window = fixture.window;
         const auto update = [&](bool linked, bool canSync = true, bool canEject = true,
                                 bool syncing = false, bool canStop = false) {
             device.update({{u"Guid"_s, u"000A270021000001"_s},
@@ -77,31 +567,16 @@ private slots:
         };
         update(false);
 
-        AppFiles files;
-        QQmlEngine engine;
-        engine.addImportPath(IPUT_QML_BUILD);
-        engine.addUrlInterceptor(&files);
-        QQuickWindow window;
-        window.resize(1000, 680);
-        QQmlComponent component(&engine, u"IPut.App"_s, u"DeviceView"_s);
-        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-        std::unique_ptr<QObject> view(
-            component.createWithInitialProperties({{u"device"_s, QVariant::fromValue(&device)},
-                                                   {u"preview"_s, QVariant::fromValue(&player)},
-                                                   {u"folders"_s, QVariant::fromValue(&folders)}}));
-        auto *page = qobject_cast<QQuickItem *>(view.get());
-        QVERIFY2(page, qPrintable(component.errorString()));
-        page->setParentItem(window.contentItem());
-        page->setSize(window.size());
-        window.show();
-        window.requestActivate();
-        QTRY_VERIFY(window.isActive());
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *page = fixture.page;
 
         auto *sync = button(page, u"Sync"_s);
         auto *eject = button(page, u"Eject"_s);
         auto *combined = button(page, u"Sync and eject"_s);
         auto *toggle = button(page, u"Link Sync and Eject"_s);
-        QVERIFY(sync && eject && combined && toggle);
+        const auto *bracket = page->findChild<QQuickItem *>(u"syncEjectLink"_s);
+        QVERIFY(sync && eject && combined && toggle && bracket);
         QVERIFY(sync->isEnabled() && eject->isEnabled());
         sync->forceActiveFocus(Qt::TabFocusReason);
         QCOMPARE(window.activeFocusItem(), sync);
@@ -111,6 +586,7 @@ private slots:
         QVERIFY(combined->isEnabled());
         QTRY_VERIFY(combined->hasActiveFocus() || toggle->hasActiveFocus());
         QTRY_VERIFY(combined->isVisible());
+        QVERIFY(bracket->isVisible() && toggle->isVisible());
 
         combined->forceActiveFocus(Qt::TabFocusReason);
         QCOMPARE(window.activeFocusItem(), combined);
@@ -135,6 +611,9 @@ private slots:
         QVERIFY(stopSquare);
         QTRY_VERIFY(stopSquare->isVisible());
         QVERIFY(!sync->isEnabled() && !eject->isEnabled());
+        QVERIFY(eject->isVisible() && bracket->isVisible() && toggle->isVisible());
+        QCOMPARE(stopSquare->mapRectToScene(stopSquare->boundingRect()),
+                 sync->mapRectToScene(sync->boundingRect()));
         stopSquare->forceActiveFocus(Qt::TabFocusReason);
         update(true, false, false, true, true);
         QVERIFY(!stopSquare->isEnabled());
@@ -142,9 +621,189 @@ private slots:
         QVERIFY(stopWide && stopWide != stopSquare);
         QTRY_VERIFY(toggle->hasActiveFocus() || stopWide->hasActiveFocus());
         QTRY_VERIFY(stopWide->isVisible());
+        QTRY_VERIFY(!combined->isVisible() && !eject->isVisible());
+        QVERIFY(!bracket->isVisible() && !toggle->isVisible());
+        QCOMPARE(stopWide->mapRectToScene(stopWide->boundingRect()),
+                 combined->mapRectToScene(combined->boundingRect()));
+        QVERIFY(!button(page, u"Eject"_s, true));
         update(true, false, false, true, false);
         QVERIFY(!button(page, u"Stop sync"_s, true));
         QVERIFY(stopWide->isVisible());
+        QVERIFY(!bracket->isVisible());
+        update(true);
+        QTRY_VERIFY(bracket->isVisible() && combined->isVisible() && !stopWide->isVisible());
+    }
+
+    void linkKeepsFocusUntilLinkedSyncSnapshot() {
+        DeviceViewFixture fixture;
+        auto snapshot = batteryProperties(80);
+        snapshot.insert(u"CanSync"_s, true);
+        snapshot.insert(u"CanEject"_s, true);
+        fixture.device.update(snapshot, {});
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *toggle = button(fixture.page, u"Link Sync and Eject"_s);
+        auto *combined = button(fixture.page, u"Sync and eject"_s);
+        auto *bracket = fixture.page->findChild<QQuickItem *>(u"syncEjectLink"_s);
+        QVERIFY(toggle && combined && bracket);
+        toggle->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(fixture.window.activeFocusItem(), toggle);
+
+        snapshot.insert(u"State"_s, u"syncing"_s);
+        snapshot.insert(u"CanSync"_s, false);
+        snapshot.insert(u"CanEject"_s, false);
+        snapshot.insert(u"CanStopSync"_s, true);
+        fixture.device.update(snapshot, {});
+        auto *squareStop = button(fixture.page, u"Stop sync"_s, true);
+        QVERIFY(squareStop);
+        QTRY_VERIFY(squareStop->isVisible());
+        QVERIFY(bracket->isVisible() && toggle->isVisible() && toggle->isEnabled());
+        QCOMPARE(fixture.window.activeFocusItem(), toggle);
+
+        QSignalSpy activated(bracket, SIGNAL(activated()));
+        QVERIFY(activated.isValid());
+        QTest::keyClick(&fixture.window, Qt::Key_Return);
+        QCOMPARE(activated.size(), 1);
+        QVERIFY(!fixture.device.syncEjectLinked());
+        QVERIFY(toggle->isVisible());
+        QCOMPARE(fixture.window.activeFocusItem(), toggle);
+
+        // The daemon snapshot, not activation itself, makes the link disappear.
+        snapshot.insert(u"SyncEjectLinked"_s, true);
+        fixture.device.update(snapshot, {});
+        auto *wideStop = button(fixture.page, u"Stop sync"_s, true);
+        QVERIFY(wideStop && wideStop != squareStop);
+        QTRY_VERIFY(!bracket->isVisible() && !toggle->isVisible());
+        QTRY_COMPARE(wideStop->opacity(), 1.0);
+        QVERIFY(wideStop->isVisible() && wideStop->isEnabled());
+        QCOMPARE(wideStop->mapRectToScene(wideStop->boundingRect()),
+                 combined->mapRectToScene(combined->boundingRect()));
+        QTRY_COMPARE(fixture.window.activeFocusItem(), wideStop);
+    }
+
+    void linkedSyncSnapshotHandsOffOnlyLinkFocus_data() {
+        QTest::addColumn<bool>("canStop");
+        QTest::addColumn<bool>("focusLink");
+        QTest::newRow("stoppable") << true << true;
+        QTest::newRow("non-stoppable") << false << true;
+        QTest::newRow("unrelated-stoppable") << true << false;
+        QTest::newRow("unrelated-non-stoppable") << false << false;
+    }
+
+    void linkedSyncSnapshotHandsOffOnlyLinkFocus() {
+        QFETCH(bool, canStop);
+        QFETCH(bool, focusLink);
+        DeviceViewFixture fixture;
+        auto snapshot = batteryProperties(80);
+        snapshot.insert(u"SyncEjectLinked"_s, true);
+        snapshot.insert(u"CanSync"_s, true);
+        snapshot.insert(u"StatusText"_s, u"Ready to sync"_s);
+        fixture.device.update(snapshot, {});
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *toggle = button(fixture.page, u"Unlink"_s);
+        auto *combined = button(fixture.page, u"Sync and eject"_s);
+        auto *tab = button(fixture.page, u"Songs"_s);
+        QVERIFY(toggle && combined && tab);
+        auto *start = focusLink ? toggle : tab;
+        QVERIFY(start->isVisible() && start->isEnabled());
+        start->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(fixture.window.activeFocusItem(), start);
+
+        snapshot.insert(u"State"_s, u"syncing"_s);
+        snapshot.insert(u"CanSync"_s, false);
+        snapshot.insert(u"CanStopSync"_s, canStop);
+        snapshot.insert(u"StatusText"_s, u"Syncing"_s);
+        fixture.device.update(snapshot, {{u"Kind"_s, u"sync"_s}, {u"State"_s, u"running"_s}});
+        QTRY_VERIFY(!toggle->isVisible());
+        QTRY_VERIFY(!combined->isVisible());
+
+        if (!focusLink) {
+            QCOMPARE(fixture.window.activeFocusItem(), tab);
+        } else if (canStop) {
+            auto *stop = button(fixture.page, u"Stop sync"_s, true);
+            QVERIFY(stop && stop->isVisible());
+            QCOMPARE(stop->mapRectToScene(stop->boundingRect()),
+                     combined->mapRectToScene(combined->boundingRect()));
+            QTRY_COMPARE(fixture.window.activeFocusItem(), stop);
+        } else {
+            QVERIFY(!button(fixture.page, u"Stop sync"_s, true));
+            const auto atStatusArt = [&] {
+                const auto *item = fixture.window.activeFocusItem();
+                return item && item->isVisible() && item->isEnabled() && item->activeFocusOnTab() &&
+                       item->property("statusText").toString() == u"Syncing"_s;
+            };
+            QTRY_VERIFY(atStatusArt());
+        }
+    }
+
+    void keepsHeaderTitleAndProgressAdjacent() {
+        constexpr int normalWidth = 1400;
+        constexpr int narrowWidth = 1024;
+        const auto shortName = u"Orange iPod"_s;
+        const auto longName = u"Orange iPod with a deliberately long device name"_s;
+        DeviceViewFixture fixture;
+        const auto resize = [&](int width) {
+            fixture.window.resize(width, 680);
+            fixture.page->setSize(fixture.window.size());
+        };
+        const auto update = [&](const QString &name, bool running) {
+            fixture.device.update({{u"Guid"_s, u"000A270021000001"_s},
+                                   {u"Name"_s, name},
+                                   {u"State"_s, running ? u"syncing"_s : u"ready"_s},
+                                   {u"CanSync"_s, !running},
+                                   {u"CanStopSync"_s, running}},
+                                  running ? QVariantMap{{u"Kind"_s, u"sync"_s},
+                                                        {u"State"_s, u"running"_s},
+                                                        {u"Progress"_s, 0.5}}
+                                          : QVariantMap{});
+        };
+        update(shortName, false);
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        const auto *title = fixture.page->findChild<QQuickItem *>(u"deviceHeaderTitle"_s);
+        const auto *progress = fixture.page->findChild<QQuickItem *>(u"deviceHeaderProgress"_s);
+        QVERIFY(title && progress);
+        const auto truncated = [&] { return title->property("truncated").toBool(); };
+        const auto textFits = [&] {
+            return title->width() >= title->implicitWidth() && !truncated();
+        };
+        const auto *sync = button(fixture.page, u"Sync"_s);
+        QVERIFY(sync);
+        const auto slot = [](const QQuickItem *item) {
+            return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        };
+        const auto gap = [&] { return slot(progress).left() - slot(title).right(); };
+        const auto checkRunningGeometry = [&] {
+            QTRY_VERIFY(progress->isVisible());
+            QTRY_COMPARE(progress->width(), 160.0);
+            QTRY_COMPARE(gap(), title->parentItem()->property("spacing").toReal());
+            QVERIFY(qAbs(slot(title).center().y() - slot(progress).center().y()) <= 0.5);
+            QVERIFY(title->mapRectToScene(title->boundingRect()).right() <= slot(progress).left());
+            QVERIFY(slot(progress).right() <= slot(sync).left());
+        };
+
+        for (const int width : {normalWidth, narrowWidth}) {
+            resize(width);
+            update(shortName, false);
+            QTRY_VERIFY(!progress->isVisible());
+            QCOMPARE(title->property("text").toString(), shortName);
+            QTRY_VERIFY(textFits());
+            update(shortName, true);
+            QTRY_VERIFY(progress->isVisible());
+            QTRY_VERIFY(textFits());
+            checkRunningGeometry();
+            QVERIFY(!QTest::currentTestFailed());
+        }
+
+        update(longName, true);
+        QCOMPARE(title->property("text").toString(), longName);
+        QTRY_VERIFY(truncated());
+        checkRunningGeometry();
+        QVERIFY(!QTest::currentTestFailed());
+        resize(normalWidth);
+        QTRY_VERIFY(textFits());
+        checkRunningGeometry();
     }
 };
 

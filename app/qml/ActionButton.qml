@@ -9,13 +9,17 @@ T.Button {
     id: control
     property bool large: false
     property bool quiet: false
+    property bool dimAccentWhenDisabled: false
     property bool keyboardCurrent: false
     property url glyph
     property color surface: quiet ? Theme.clear : Theme.field
     property color foreground: Theme.ink
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
+    display: T.AbstractButton.IconOnly
     property string tooltip: display === T.AbstractButton.IconOnly ? text : ""
-    readonly property color displayInk: enabled ? foreground : Theme.disabledInk
+    readonly property bool usesNormalFaceColors: enabled || dimAccentWhenDisabled
+    readonly property real faceOpacity: !enabled && dimAccentWhenDisabled ? Theme.disabledAccentOpacity : 1
+    readonly property color displayInk: usesNormalFaceColors ? foreground : Theme.disabledInk
 
     implicitWidth: display === T.AbstractButton.IconOnly ? implicitHeight
         : implicitContentWidth + leftPadding + rightPadding
@@ -34,10 +38,11 @@ T.Button {
     Accessible.name: control.text
 
     background: Rectangle {
-        color: control.enabled ? control.surface : Theme.disabledSurface
+        opacity: control.faceOpacity
+        color: control.usesNormalFaceColors ? control.surface : Theme.disabledSurface
         radius: Theme.buttonRadius
         border.width: control.visualFocus || control.keyboardCurrent || control.checked ? Theme.outlineWidth : Theme.ruleWidth
-        border.color: !control.enabled ? Theme.disabledLine
+        border.color: !control.enabled ? (control.dimAccentWhenDisabled ? control.edge : Theme.disabledLine)
             : control.visualFocus || control.keyboardCurrent
                 ? AccentColors.mark(control.palette.highlight, control.surface.a ? control.surface : Theme.page)
                 : control.checked ? Theme.ink : control.edge
@@ -51,6 +56,7 @@ T.Button {
     }
 
     contentItem: Item {
+        opacity: control.faceOpacity
         anchors.alignWhenCentered: control.display !== T.AbstractButton.IconOnly
         implicitWidth: content.implicitWidth
         implicitHeight: content.implicitHeight

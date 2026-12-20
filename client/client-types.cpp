@@ -130,6 +130,25 @@ BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summa
     return {decodeItems(unpack(QVariant::fromValue(rows)).toList()), summary};
 }
 
+RowMarker presentRowMarker(const Item &row, bool syncing) {
+    using namespace Qt::StringLiterals;
+    if (row.state == u"queued"_s || (row.state == u"will-be-added"_s && syncing))
+        return {u"Queued"_s, u"clock"_s};
+    if (row.state == u"will-be-added"_s)
+        return {row.marker, u"circle-plus"_s};
+    if (row.state == u"on-device"_s)
+        return {row.marker, u"device-tablet-check"_s};
+    if (row.state == u"added"_s)
+        return {row.marker, u"circle-check"_s};
+    if (row.state == u"copying"_s)
+        return {row.marker, u"transfer"_s};
+    if (row.state == u"converting"_s)
+        return {row.marker, u"transform"_s};
+    if (row.state == u"missing"_s)
+        return {u"File missing"_s, u"file-off"_s};
+    return {row.marker, row.markerIcon};
+}
+
 BrowseRequest browseRequest(const QString &view, const BrowseQuery &query) {
     return {query.parent.isEmpty() && query.groupKind.isEmpty() ? view : QStringLiteral("members"),
             query};
@@ -175,6 +194,38 @@ DeviceBattery decodeDeviceBattery(const QVariantMap &properties) {
             properties.value("BatteryText").toString(),
             properties.value("BatteryDetail").toString(),
             properties.value("BatteryIcon").toString()};
+}
+
+DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob) {
+    using namespace Qt::StringLiterals;
+    const auto state = properties.value("State").toString();
+    if (state == u"safe-to-unplug"_s)
+        return {.artwork = u"off"_s};
+    if (state == u"first-connect"_s)
+        return {u"lit"_s, u"database-export"_s};
+    if (state == u"ejecting"_s)
+        return {u"lit"_s, u"player-eject"_s};
+    if (state == u"syncing"_s) {
+        const auto total = activeJob.value("ItemsTotal").toUInt();
+        const auto done = std::min(activeJob.value("ItemsDone").toUInt(), total);
+        return {u"lit"_s, u"sync"_s, total ? u"%1 of %2"_s.arg(done).arg(total) : QString{}};
+    }
+    if (state != u"connected"_s && state != u"ready"_s && state != u"problem"_s)
+        return {.artwork = u"unplugged"_s};
+
+    const auto problems = properties.value("Problems").toList();
+    for (const auto &problem : problems) {
+        if (problem.toMap().value("code") == u"NotEnoughDeviceSpace"_s)
+            return {u"lit"_s, u"database-off"_s};
+    }
+    if (state == u"problem"_s)
+        return {u"lit"_s, u"alert-triangle"_s};
+
+    const auto battery = decodeDeviceBattery(properties);
+    auto caption = battery.text;
+    if (caption.isEmpty() && battery.percent >= 0)
+        caption = u"%1%"_s.arg(battery.percent);
+    return {u"lit"_s, u"battery"_s, caption, battery};
 }
 
 QString restoreHint(const QVariantMap &device) {

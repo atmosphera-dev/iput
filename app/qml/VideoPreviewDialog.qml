@@ -112,6 +112,9 @@ OverlayDialog {
                 }
             }
             ActionButton {
+                objectName: "videoClose"
+                Layout.alignment: Qt.AlignTop
+                Layout.topMargin: Theme.smallGap
                 Layout.minimumWidth: Theme.buttonHeight
                 Layout.maximumWidth: Theme.buttonHeight
                 Layout.minimumHeight: Theme.buttonHeight
@@ -119,7 +122,8 @@ OverlayDialog {
                 text: "Close"
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-close.svg"
-                quiet: true
+                surface: Theme.clear
+                edge: Theme.clear
                 onClicked: dialog.close()
             }
         }

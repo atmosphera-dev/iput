@@ -6,6 +6,7 @@
 #include <QtTest>
 
 using namespace IPut::Client;
+using namespace Qt::StringLiterals;
 
 class ClientTypesTest : public QObject {
     Q_OBJECT
@@ -13,7 +14,11 @@ class ClientTypesTest : public QObject {
 private slots:
     void unpackWireTypes();
     void mergePartialProperties();
-    void decodeBattery();
+    void lcdBatteryPresentation();
+    void lcdMapping_data();
+    void lcdMapping();
+    void rowMarkerIcons();
+    void rowMarkerUsesCurrentWireState();
     void restoreHintUsesGuid();
     void syncEjectFacts();
     void displayProblemReason();
@@ -56,10 +61,10 @@ void ClientTypesTest::mergePartialProperties() {
     QCOMPARE(snapshot, expected);
 }
 
-void ClientTypesTest::decodeBattery() {
-    QVariantMap properties;
-    QCOMPARE(decodeDeviceBattery(properties).percent, -1);
-    QCOMPARE(decodeDeviceBattery(properties).state, QStringLiteral("unknown"));
+void ClientTypesTest::lcdBatteryPresentation() {
+    QVariantMap properties{{"State", QStringLiteral("ready")}};
+    QCOMPARE(deviceLcd(properties, {}).battery.percent, -1);
+    QCOMPARE(deviceLcd(properties, {}).battery.state, QStringLiteral("unknown"));
     mergeProperties(properties,
                     {{"BatteryPercent", 82},
                      {"BatteryState", QStringLiteral("charging")},
@@ -67,14 +72,25 @@ void ClientTypesTest::decodeBattery() {
                      {"BatteryDetail", QStringLiteral("Charging (82%)")},
                      {"BatteryIcon", QStringLiteral("battery-charging")}},
                     {});
-    const auto charged = decodeDeviceBattery(properties);
+    const auto lcd = deviceLcd(properties, {});
+    QCOMPARE(lcd.text, QStringLiteral("82%"));
+    const auto charged = lcd.battery;
     QCOMPARE(charged.percent, 82);
     QCOMPARE(charged.state, QStringLiteral("charging"));
     QCOMPARE(charged.text, QStringLiteral("82%"));
     QCOMPARE(charged.detail, QStringLiteral("Charging (82%)"));
     QCOMPARE(charged.icon, QStringLiteral("battery-charging"));
+    for (const auto level : {"battery-4", "battery-3", "battery-2", "battery-1", "battery"}) {
+        mergeProperties(properties,
+                        {{"BatteryState", QStringLiteral("discharging")},
+                         {"BatteryIcon", QString::fromLatin1(level)}},
+                        {});
+        const auto discharging = deviceLcd(properties, {}).battery;
+        QCOMPARE(discharging.state, QStringLiteral("discharging"));
+        QCOMPARE(discharging.icon, QString::fromLatin1(level));
+    }
     mergeProperties(properties, {{"BatteryPercent", -1}}, {});
-    const auto detached = decodeDeviceBattery(properties);
+    const auto detached = deviceLcd(properties, {}).battery;
     QCOMPARE(detached.percent, -1);
     QCOMPARE(detached.state, QStringLiteral("unknown"));
     QVERIFY(detached.text.isEmpty());
@@ -93,6 +109,56 @@ void ClientTypesTest::restoreHintUsesGuid() {
     QVERIFY(restoreHint({}).isEmpty());
 }
 
+void ClientTypesTest::lcdMapping_data() {
+    QTest::addColumn<QVariantMap>("device");
+    QTest::addColumn<QVariantMap>("job");
+    QTest::addColumn<QString>("artwork");
+    QTest::addColumn<QString>("icon");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<int>("charge");
+    const auto row = [](const char *name, const char *state, const char *artwork, const char *icon,
+                        const char *text = "", QVariantMap device = {}, QVariantMap job = {},
+                        int charge = -1) {
+        device.insert("State", QString::fromLatin1(state));
+        QTest::newRow(name) << device << job << QString::fromLatin1(artwork)
+                            << QString::fromLatin1(icon) << QString::fromLatin1(text) << charge;
+    };
+    const QVariantMap lowSpace{
+        {"Problems", QVariantList{QVariantMap{{"code", QStringLiteral("NotEnoughDeviceSpace")}}}}};
+    row("disconnected", "disconnected", "unplugged", "", "", lowSpace);
+    row("connected", "connected", "lit", "battery");
+    row("ready", "ready", "lit", "battery", "82%", {{"BatteryPercent", 82}}, {}, 82);
+    row("ready-2", "ready", "lit", "battery", "58%", {{"BatteryPercent", 58}}, {}, 58);
+    row("empty-battery", "ready", "lit", "battery", "0%", {{"BatteryPercent", 0}}, {}, 0);
+    row("unknown-battery", "ready", "lit", "battery", "", {{"BatteryPercent", -1}});
+    row("first-connect", "first-connect", "lit", "database-export");
+    row("syncing", "syncing", "lit", "sync", "2 of 3", lowSpace,
+        {{"ItemsDone", 2u}, {"ItemsTotal", 3u}});
+    row("syncing-2", "syncing", "lit", "sync", "2 of 40", {},
+        {{"ItemsDone", 2u}, {"ItemsTotal", 40u}});
+    row("syncing-without-count", "syncing", "lit", "sync");
+    row("ejecting", "ejecting", "lit", "player-eject");
+    row("safe-to-unplug", "safe-to-unplug", "off", "", "", lowSpace);
+    row("problem", "problem", "lit", "alert-triangle");
+    row("ready-low-space", "ready", "lit", "database-off", "", lowSpace);
+    row("problem-low-space", "problem", "lit", "database-off", "", lowSpace);
+    row("unknown", "unknown", "unplugged", "");
+}
+
+void ClientTypesTest::lcdMapping() {
+    QFETCH(QVariantMap, device);
+    QFETCH(QVariantMap, job);
+    QFETCH(QString, artwork);
+    QFETCH(QString, icon);
+    QFETCH(QString, text);
+    QFETCH(int, charge);
+    const auto actual = deviceLcd(device, job);
+    QCOMPARE(actual.artwork, artwork);
+    QCOMPARE(actual.icon, icon);
+    QCOMPARE(actual.text, text);
+    QCOMPARE(actual.battery.percent, charge);
+}
+
 void ClientTypesTest::syncEjectFacts() {
     QVERIFY(!syncEjectLinked({}));
     QVERIFY(!canSyncAndEject({}));
@@ -108,6 +174,70 @@ void ClientTypesTest::syncEjectFacts() {
     QVERIFY(!deviceSyncing({{"State", "ejecting"}}, sync));
     const QVariantMap restore{{"Kind", "restore"}, {"State", "running"}};
     QVERIFY(!deviceSyncing({{"State", "syncing"}}, restore));
+}
+
+void ClientTypesTest::rowMarkerIcons() {
+    const QList<QPair<QString, QString>> cases{
+        {"will-be-added", "circle-plus"}, {"queued", "clock"},
+        {"added", "circle-check"},        {"on-device", "device-tablet-check"},
+        {"copying", "transfer"},          {"converting", "transform"},
+        {"missing", "file-off"},          {"not-in-library", "folder-off"}};
+    for (const auto &[state, icon] : cases) {
+        Item row;
+        row.state = state;
+        row.markerIcon = "folder-off";
+        row.progress = 0.42;
+        const auto marker = presentRowMarker(row, false);
+        QCOMPARE(marker.icon, icon);
+        QCOMPARE(row.progress, 0.42);
+    }
+    Item waiting;
+    waiting.state = "will-be-added";
+    const auto marker = presentRowMarker(waiting, true);
+    QCOMPARE(marker.text, QStringLiteral("Queued"));
+    QCOMPARE(marker.icon, QStringLiteral("clock"));
+}
+
+void ClientTypesTest::rowMarkerUsesCurrentWireState() {
+    Item row;
+    row.id = u"album"_s;
+    row.count = 12;
+    row.countText = u"12 songs"_s;
+    row.state = u"will-be-added"_s;
+    row.marker = u"3 songs will be added"_s;
+    row.markerIcon = u"plus"_s;
+    const auto check = [&](bool syncing, const QString &text, const QString &icon) {
+        const auto original = row;
+        const auto result = presentRowMarker(row, syncing);
+        QCOMPARE(result.text, text);
+        QCOMPARE(result.icon, icon);
+        QCOMPARE(row.count, 12u);
+        QCOMPARE(row.countText, u"12 songs"_s);
+        QVERIFY(row == original);
+    };
+    check(false, u"3 songs will be added"_s, u"circle-plus"_s);
+    check(true, u"Queued"_s, u"clock"_s);
+    check(false, u"3 songs will be added"_s, u"circle-plus"_s);
+
+    row.state = u"converting"_s;
+    row.marker = u"Converting 2 of 3"_s;
+    row.markerIcon = u"convert"_s;
+    check(true, u"Converting 2 of 3"_s, u"transform"_s);
+
+    row.state = u"added"_s;
+    row.marker = u"Added"_s;
+    row.markerIcon = u"check"_s;
+    check(true, u"Added"_s, u"circle-check"_s);
+
+    row.state = u"missing"_s;
+    row.marker = u"Missing"_s;
+    row.markerIcon = u"folder-off"_s;
+    check(false, u"File missing"_s, u"file-off"_s);
+
+    row.state = u"will-be-updated"_s;
+    row.marker = u"Will be updated"_s;
+    row.markerIcon = u"sync"_s;
+    check(false, u"Will be updated"_s, u"sync"_s);
 }
 
 void ClientTypesTest::displayProblemReason() {
