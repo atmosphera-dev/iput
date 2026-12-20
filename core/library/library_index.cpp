@@ -19,6 +19,9 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <algorithm>
+#include <cerrno>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <utility>
 
@@ -179,6 +182,7 @@ std::optional<LibraryItem> inspectGeneration(const QString &path, const QString 
     item.durationMs = probe.durationMs;
     item.sizeBytes = size;
     item.available = true;
+    item.sourceStatus = SourceStatus::Available;
     return item;
 }
 
@@ -278,10 +282,25 @@ bool inside(const QString &root, const QString &path) {
 bool online(const QString &path, const QString &expectedRoot) {
     const QStorageInfo volume(path);
     return QFileInfo(path).isDir() && volume.isReady() &&
+           ::access(QFile::encodeName(path).constData(), R_OK | X_OK) == 0 &&
            (expectedRoot.isEmpty() || volume.rootPath() == expectedRoot);
 }
 
 } // namespace
+
+SourceStatus sourceStatusFor(const QString &path, bool rootOnline) {
+    if (!rootOnline)
+        return SourceStatus::Offline;
+    if (path.contains(u'\0'))
+        return SourceStatus::Unreadable;
+    const auto native = QFile::encodeName(path);
+    struct stat file{};
+    if (::stat(native.constData(), &file) != 0)
+        return errno == ENOENT ? SourceStatus::Missing : SourceStatus::Unreadable;
+    return S_ISREG(file.st_mode) && ::access(native.constData(), R_OK) == 0
+               ? SourceStatus::Available
+               : SourceStatus::Unreadable;
+}
 
 QString libraryItemId(const QByteArray &contentHash, const QString &absolutePath) {
     return absolutePath.startsWith(u'/') && !absolutePath.contains(u'\0')
@@ -766,9 +785,25 @@ QHash<QString, LibraryFolder> foldersByPath(const QList<LibraryFolder> &folders)
     return result;
 }
 
+class SourceStatuses {
+public:
+    SourceStatus get(const QString &path, bool online, bool uncertain) {
+        if (!online)
+            return SourceStatus::Offline;
+        auto found = m_live.constFind(path);
+        if (found == m_live.cend())
+            found = m_live.insert(path, sourceStatusFor(path, true));
+        return uncertain && *found == SourceStatus::Available ? SourceStatus::Unreadable : *found;
+    }
+
+private:
+    QHash<QString, SourceStatus> m_live;
+};
+
 std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
                                             const QHash<QString, LibraryFolder> &folders,
-                                            const LibraryPolicy &policy, QString *error) {
+                                            const LibraryPolicy &policy, SourceStatuses &sources,
+                                            QString *error) {
     auto stmt = db.prepare(
         "SELECT id, path, hash, kind, tags, duration, size, folder, "
         "NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i WHERE i.folder=items.folder AND "
@@ -790,8 +825,9 @@ std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
         if (!item.unverified && !policy.admits(item.path, item.folder, folder->kind, item.kind))
             continue;
         item.id = SqliteStore::text(stmt.get(), 0);
-        item.available =
-            !item.unverified && folder->available && sqlite3_column_int(stmt.get(), 8) == 0;
+        item.sourceStatus =
+            sources.get(item.path, folder->available, sqlite3_column_int(stmt.get(), 8) != 0);
+        item.available = !item.unverified && item.sourceStatus == SourceStatus::Available;
         const auto position = positions.value(item.id, -1);
         if (position >= 0 && (result.at(position).available || !item.available))
             continue;
@@ -814,7 +850,8 @@ std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
 
 std::optional<QList<LibraryPlaylist>> readPlaylists(const SqliteStore &db,
                                                     const QHash<QString, LibraryFolder> &folders,
-                                                    const LibraryPolicy &policy, QString *error) {
+                                                    const LibraryPolicy &policy,
+                                                    SourceStatuses &sources, QString *error) {
     auto stmt = db.prepare(
         "SELECT path, content, folder, NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i "
         "WHERE i.folder=playlists.folder AND i.uncertain AND (i.path=playlists.path "
@@ -831,14 +868,16 @@ std::optional<QList<LibraryPlaylist>> readPlaylists(const SqliteStore &db,
         const bool unverified = !folder->covered;
         if (!unverified && !policy.admits(path, folderPath, folder->kind))
             continue;
-        const bool available =
-            !unverified && folder->available && sqlite3_column_int(stmt.get(), 3) == 0;
+        const auto status =
+            sources.get(path, folder->available, sqlite3_column_int(stmt.get(), 3) != 0);
+        const bool available = !unverified && status == SourceStatus::Available;
         const bool duplicate = !result.isEmpty() && result.last().path == path;
         if (duplicate && (result.last().available || !available))
             continue;
         const auto content = SqliteStore::blob(stmt.get(), 1);
-        LibraryPlaylist row{path, parseM3u8(content, QFileInfo(path).absolutePath()), available,
-                            folderPath, unverified};
+        LibraryPlaylist row{path,       parseM3u8(content, QFileInfo(path).absolutePath()),
+                            available,  folderPath,
+                            unverified, status};
         if (duplicate)
             result.last() = std::move(row);
         else
@@ -867,7 +906,8 @@ std::optional<QList<LibraryItem>> LibraryIndex::items(QString *error) const {
         return std::nullopt;
     }
     const auto rows = readFolders(db, error, m_readers, m_policy, m_configured);
-    return rows ? readItems(db, foldersByPath(*rows), m_policy, error) : std::nullopt;
+    SourceStatuses sources;
+    return rows ? readItems(db, foldersByPath(*rows), m_policy, sources, error) : std::nullopt;
 }
 
 std::optional<QList<LibraryPlaylist>> LibraryIndex::playlists(QString *error) const {
@@ -891,8 +931,9 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
     if (!folders)
         return std::nullopt;
     const auto foldersById = foldersByPath(*folders);
-    auto items = readItems(db, foldersById, m_policy, error);
-    auto lists = items ? readPlaylists(db, foldersById, m_policy, error) : std::nullopt;
+    SourceStatuses sources;
+    auto items = readItems(db, foldersById, m_policy, sources, error);
+    auto lists = items ? readPlaylists(db, foldersById, m_policy, sources, error) : std::nullopt;
     if (!lists)
         return std::nullopt;
     auto stmt = db.prepare(

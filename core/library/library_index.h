@@ -27,6 +27,9 @@ struct LibraryFolder {
     bool covered = false;
 };
 
+enum class SourceStatus { Available, Missing, Offline, Unreadable };
+SourceStatus sourceStatusFor(const QString &path, bool rootOnline);
+
 struct LibraryItem {
     QString id;
     QString path;
@@ -38,6 +41,7 @@ struct LibraryItem {
     bool available = false;
     QString folder;
     bool unverified = false;
+    SourceStatus sourceStatus = SourceStatus::Offline;
 };
 
 struct LibraryPlaylist {
@@ -46,6 +50,7 @@ struct LibraryPlaylist {
     bool available = false;
     QString folder;
     bool unverified = false;
+    SourceStatus sourceStatus = SourceStatus::Offline;
 };
 
 struct LibraryReaders {

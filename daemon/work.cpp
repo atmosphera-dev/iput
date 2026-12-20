@@ -80,6 +80,33 @@ QString trackThumbnail(const Paths &paths, const QString &file, MediaKind kind,
 
 } // namespace
 
+QString sourceStatusKey(SourceStatus status) {
+    switch (status) {
+    case SourceStatus::Available:
+        return u"available"_s;
+    case SourceStatus::Missing:
+        return u"missing"_s;
+    case SourceStatus::Offline:
+        return u"offline"_s;
+    case SourceStatus::Unreadable:
+        return u"unreadable"_s;
+    }
+    return {};
+}
+
+void setLibrarySource(QVariantMap &row, SourceStatus status, bool unverified) {
+    const auto key = sourceStatusKey(status);
+    row.insert(u"sourceStatus"_s, key);
+    row.insert(u"state"_s, unverified                          ? u"unverified"_s
+                           : status == SourceStatus::Available ? u"none"_s
+                                                               : key);
+    row.insert(u"reason"_s, unverified                           ? u"Updating library"_s
+                            : status == SourceStatus::Missing    ? u"Library file is missing"_s
+                            : status == SourceStatus::Offline    ? u"Library folder is offline"_s
+                            : status == SourceStatus::Unreadable ? u"Library file cannot be read"_s
+                                                                 : QString{});
+}
+
 Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVariantMap> &tracks,
                   const QDir &root, bool library) {
     Rows rows;
@@ -114,10 +141,7 @@ Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVari
             if (list.available)
                 row.insert(u"stageMembers"_s, stageMembers);
             row.insert(u"folder"_s, list.folder);
-            if (list.unverified) {
-                row.insert(u"state"_s, u"unverified"_s);
-                row.insert(u"reason"_s, u"Updating library"_s);
-            }
+            setLibrarySource(row, list.sourceStatus, list.unverified);
         } else {
             row.insert(u"skippedCount"_s, skipped);
         }
@@ -330,12 +354,7 @@ QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork,
     tags.kind = item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
     auto row = trackRow(item.id, tags, quint64(item.sizeBytes), quint64(item.durationMs), artwork);
     row.insert(u"available"_s, item.available);
-    row.insert(u"state"_s, item.unverified  ? u"unverified"_s
-                           : item.available ? u"none"_s
-                                            : u"offline"_s);
-    row.insert(u"reason"_s, item.unverified  ? u"Updating library"_s
-                            : item.available ? QString()
-                                             : u"Library folder is offline"_s);
+    setLibrarySource(row, item.sourceStatus, item.unverified);
     row.insert(u"folder"_s, item.folder);
     if (item.available && item.kind != LibraryKind::Movie)
         setPreviewMedia(row, item.path, {}, process);
@@ -723,11 +742,38 @@ LibraryFolderKinds configuredLibraryFolders(const QJsonObject &settings) {
     return result;
 }
 
+bool librarySourcesChanged(const LibraryBrowseCache &cached, const LibrarySnapshot &snapshot) {
+    if (libraryAvailabilityChanged(cached.folders, snapshot.folders) ||
+        cached.playlists.size() != snapshot.playlists.size())
+        return true;
+    const auto matches = [](const auto &row, const auto &source, const QString &id) {
+        return row.value(u"id"_s) == id && row.value(u"folder"_s) == source.folder &&
+               row.value(u"sourceStatus"_s) == sourceStatusKey(source.sourceStatus) &&
+               row.value(u"available"_s).toBool() == source.available &&
+               (row.value(u"state"_s) == u"unverified"_s) == source.unverified;
+    };
+    qsizetype i = 0;
+    for (const auto &item : snapshot.items) {
+        if (item.kind == LibraryKind::Movie)
+            continue;
+        if (i >= cached.tracks.size() || !matches(cached.tracks.at(i++), item, item.id))
+            return true;
+    }
+    if (i != cached.tracks.size())
+        return true;
+    for (qsizetype j = 0; j < snapshot.playlists.size(); ++j) {
+        const auto &list = snapshot.playlists.at(j);
+        if (!matches(cached.playlists.at(j), list, list.path))
+            return true;
+    }
+    return false;
+}
+
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
                           const QString &onlyFolder, LibraryReaders readers,
                           const QStringList &stagingRoots, const LibraryWrite &write,
-                          bool reconcile) {
+                          bool reconcile, const LibraryBrowseCache *cached) {
     WorkResult out;
     const MediaProcess process{&cancel};
     const auto kinds = configuredLibraryFolders(settings);
@@ -790,6 +836,20 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
         if (out.result.ok())
             out.result = failed(error);
         return out;
+    }
+    if (cached && !librarySourcesChanged(*cached, *snapshot))
+        return out;
+    if (cached) {
+        for (const auto &folder : snapshot->folders) {
+            if (!folder.available || folder.covered)
+                continue;
+            const auto old =
+                std::find_if(cached->folders.cbegin(), cached->folders.cend(),
+                             [&](const auto &row) { return row.value(u"id"_s) == folder.path; });
+            if (old == cached->folders.cend() || !old->value(u"available"_s).toBool() ||
+                old->value(u"covered"_s).toBool())
+                out.pendingLibraryScans.append(folder.path);
+        }
     }
     if (reconcile) {
         QSet<QString> complete;
@@ -870,31 +930,6 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
         return out;
     }
     return refreshLibrary(paths, settings, false, cancel, report, {}, {}, stagingRoots);
-}
-
-WorkResult refreshLibraryAvailability(const Paths &paths, const LibraryReaders &readers,
-                                      const QJsonObject &settings, const QStringList &stagingRoots,
-                                      const Rows &cached, const std::atomic_bool &cancel,
-                                      const Report &report) {
-    const auto folders = LibraryIndex(paths.library(), readers, {}, true, stagingRoots,
-                                      configuredLibraryFolders(settings))
-                             .folders();
-    if (folders && !libraryAvailabilityChanged(cached, *folders))
-        return {};
-    auto out = refreshLibrary(paths, settings, false, cancel, report, {}, readers, stagingRoots);
-    if (folders) {
-        for (const auto &folder : *folders) {
-            if (!folder.available || folder.covered)
-                continue;
-            const auto old = std::find_if(cached.cbegin(), cached.cend(), [&](const auto &row) {
-                return row.value(u"id"_s) == folder.path;
-            });
-            if (old == cached.cend() || !old->value(u"available"_s).toBool() ||
-                old->value(u"covered"_s).toBool())
-                out.pendingLibraryScans.append(folder.path);
-        }
-    }
-    return out;
 }
 
 DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers,
