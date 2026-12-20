@@ -114,10 +114,11 @@ public:
     std::optional<TypedFolderMounts> readLastSyncMounts(QString *error = nullptr) const;
     bool replaceLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
                          QString *error = nullptr);
-    std::optional<StagingSnapshot> scan(QString *error = nullptr, const ReportScan &progress = {},
-                                        ItemOutcomes *outcomes = nullptr,
-                                        StagingCoverage *coverage = nullptr,
-                                        const MediaProcess &process = {}) const;
+    std::optional<StagingSnapshot>
+    scan(QString *error = nullptr, const ReportScan &progress = {},
+         ItemOutcomes *outcomes = nullptr, StagingCoverage *coverage = nullptr,
+         const MediaProcess &process = {},
+         const std::optional<QSet<QString>> &changedPaths = {}) const;
     std::optional<QList<LibraryPlaylist>>
     scanPlaylists(QString *error = nullptr, ItemOutcomes *outcomes = nullptr,
                   ItemOutcomes *entrySkips = nullptr, bool requireReadable = false,

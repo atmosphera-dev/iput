@@ -2039,9 +2039,13 @@ std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, 
                                                                const MediaProcess &process) {
     ItemOutcomes mediaProblems, playlistProblems, entrySkips;
     StagingScan scan;
-    auto tracks = m_staging->scan(&error, report, &mediaProblems, &scan.coverage, process);
-    if (!tracks)
+    const auto changed =
+        m_stagingWatcher.beginScan(m_state.value.value(u"StagingPath"_s).toString());
+    auto tracks = m_staging->scan(&error, report, &mediaProblems, &scan.coverage, process, changed);
+    if (!tracks) {
+        m_stagingWatcher.scanFailed();
         return std::nullopt;
+    }
     scan.tracks = std::move(*tracks);
     scan.playlists = m_staging->scanPlaylists(&scan.playlistError, &playlistProblems, &entrySkips,
                                               requireReadablePlaylists, &scan.coverage.uncertain);

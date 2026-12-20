@@ -21,6 +21,7 @@ add_library(iput-daemon STATIC
     presentation.cpp presentation.h
     service.cpp service.h
     settings.cpp settings.h
+    staging-watcher.cpp staging-watcher.h
     sync.cpp sync.h
     udisks-watcher.cpp udisks-watcher.h
     work.cpp work.h

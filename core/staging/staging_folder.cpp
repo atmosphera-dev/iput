@@ -843,7 +843,8 @@ stagingScanEntries(const QDir &dir, quint64 rootDevice, const LastSyncRecord &re
 std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportScan &report,
                                                    ItemOutcomes *outcomes,
                                                    StagingCoverage *coverage,
-                                                   const MediaProcess &process) const {
+                                                   const MediaProcess &process,
+                                                   const std::optional<QSet<QString>> &) const {
     const auto device = readDevice(error);
     if (!device)
         return std::nullopt;

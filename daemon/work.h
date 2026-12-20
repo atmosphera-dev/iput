@@ -2,6 +2,7 @@
 #pragma once
 
 #include "settings.h"
+#include "staging-watcher.h"
 #include "backup/backup.h"
 #include "udisks-watcher.h"
 #include "device/device_database.h"
@@ -240,6 +241,7 @@ private:
     QString m_guid;
     Settings m_state;
     std::unique_ptr<core::StagingFolder> m_staging;
+    StagingWatcher m_stagingWatcher;
     QByteArray m_raw;
     QString m_mount;
     quint64 m_mountId = 0;
