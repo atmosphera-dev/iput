@@ -1253,7 +1253,7 @@ void PreviewPlayerTest::downscaledAndUnscaledVideo() {
 void PreviewPlayerTest::paddedFrameRows() {
     const QTemporaryDir scratch;
     QVERIFY(scratch.isValid());
-    for (const auto &size : {QSize(17, 13), QSize(641, 361)}) {
+    for (const auto &size : {QSize(17, 13), QSize(641, 361), QSize(641, 480)}) {
         const auto path =
             scratch.filePath(u"padded-%1x%2.mkv"_s.arg(size.width()).arg(size.height()));
         QByteArray error;
