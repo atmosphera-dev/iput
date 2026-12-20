@@ -18,8 +18,7 @@ Slider {
         radius: height / 2
         color: Theme.ruleStrong
         Rectangle {
-            anchors.left: slider.mirrored ? undefined : parent.left
-            anchors.right: slider.mirrored ? parent.right : undefined
+            x: slider.mirrored ? parent.width - width : 0
             width: slider.position * parent.width
             height: parent.height
             radius: parent.radius

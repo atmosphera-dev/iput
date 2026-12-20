@@ -125,6 +125,15 @@ if(IPUT_BUILD_APP)
     add_test(NAME iput-app-sync-eject-focus COMMAND tst_sync_eject_focus)
     set_tests_properties(iput-app-sync-eject-focus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    add_executable(tst_app_switch tst_app_switch.cpp)
+    set_target_properties(tst_app_switch PROPERTIES AUTOMOC ON)
+    target_compile_definitions(tst_app_switch PRIVATE
+        IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+    target_link_libraries(tst_app_switch PRIVATE iput-app-test-bridge Qt6::Test)
+    add_dependencies(tst_app_switch iput-app)
+    add_test(NAME iput-app-switch COMMAND tst_app_switch)
+    set_tests_properties(iput-app-switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_test(NAME qml-is-ui-only COMMAND "${CMAKE_COMMAND}"
         "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake")
     add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"

@@ -35,10 +35,6 @@ QtObject {
     readonly property color storageVideoFallback: dark ? "#4F637A" : "#7599B5"
     readonly property color defaultBody: "#79C6EE" // --ipod-body
     readonly property color wheel: "#F7F9FB" // --ipod-wheel
-    // These three legacy tokens are still used by the Autoplay switch.
-    readonly property color sky: "#79C6EE"
-    readonly property color skyInk: "#0B2433" // --on-acc
-    readonly property color accentLine: "#5DAED7" // --acc-line
     readonly property color podMenuHighlightInk: "#FFFFFF" // iPod screen artwork
     readonly property real accentTintOpacity: dark ? 0.17 : 0.24 // --acc-tint
     readonly property real playingTintOpacity: dark ? 0.14 : 0.07

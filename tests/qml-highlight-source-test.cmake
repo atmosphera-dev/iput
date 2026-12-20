@@ -28,3 +28,11 @@ foreach(function IN ITEMS rgba hsla hsva)
 endforeach()
 check_fixture(default-outside "Item { color: Theme.defaultAccent }" "Theme.defaultAccent" Example)
 check_fixture(brand-outside "Item { color: Theme.brandOrange }" "Theme.brandOrange" Example)
+check_fixture(conditional-left "Item { anchors.left: checked ? undefined : parent.left }" "conditional anchors" Example)
+check_fixture(conditional-right "Item { anchors.right: checked ? parent.right : undefined }" "conditional anchors" Example)
+check_fixture(grouped-anchor "Item { anchors { top: checked ? parent.top : undefined } }" "conditional anchors" Example)
+check_fixture(next-binding [=[Item {
+    anchors.left: parent.left
+    property var payload: enabled ? 1 : undefined
+}]=] "" Example)
+check_fixture(position "Item { x: checked ? parent.width - width : 0 }" "" Example)
