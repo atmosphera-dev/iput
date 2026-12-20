@@ -49,7 +49,6 @@ public:
     bool canOpenFolder(const Item &row) const;
     void openFolder(qsizetype index, const QString &id, const Browser &source);
     void openGroup(qsizetype index, const QString &id);
-    void openGroup(qsizetype index, const QString &id, const Browser &source);
     void back();
     void navigateTo(qsizetype index);
 
