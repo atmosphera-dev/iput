@@ -43,6 +43,43 @@ Item item(const QString &id, const QString &kind = u"song"_s, bool available = t
 class BrowserPolicyTest final : public QObject {
     Q_OBJECT
 private slots:
+    void libraryUndoExpiryPreservesPendingTrash() {
+        LibraryUndoRequests requests;
+        requests.trashStarted(1, u"A"_s);
+        // A completes at t=0, B starts at t=9, then A's notice expires at t=10.
+        QVERIFY(requests.complete(1, {.state = u"done"_s, .undoToken = u"token-a"_s}));
+        requests.trashStarted(2, u"B"_s);
+        requests.dismiss(); // The BrowserModel timer calls this same operation.
+        QVERIFY(requests.message().isEmpty());
+        QVERIFY(requests.complete(2, {.state = u"done"_s, .undoToken = u"token-b"_s}));
+        QCOMPARE(requests.token(), u"token-b"_s);
+        QCOMPARE(requests.message(), u"B deleted"_s);
+    }
+
+    void unknownFolderKindDoesNotRestrictScope() {
+        BrowseFixture library, catalogue;
+        auto folder = item(u"/Music"_s, u"folder"_s);
+        QVERIFY(folder.folderKind.isEmpty());
+        catalogue.browser.selectView(u"folders"_s);
+        catalogue.browser.setContext(Surface::Library, 1, true, {});
+        QTRY_COMPARE(catalogue.calls.size(), 1);
+        catalogue.reply({folder});
+        auto &browser = library.browser;
+        browser.setContext(Surface::Library, 1, true, {});
+        browser.openFolder(0, folder.id, catalogue.browser);
+        QCOMPARE(browser.folderScope(), folder.id);
+        QVERIFY(browser.folderChoices(&catalogue.browser).last().available);
+        browser.selectContentType(u"music-videos"_s, &catalogue.browser);
+        QCOMPARE(browser.currentRequest().query.folder, folder.id);
+        QVERIFY(browser.folderChoices(&catalogue.browser).last().available);
+
+        catalogue.browser.reload();
+        QTRY_COMPARE(catalogue.calls.size(), 2);
+        catalogue.reply({});
+        browser.selectContentType(u"music"_s, &catalogue.browser);
+        QVERIFY(browser.folderScope().isEmpty());
+    }
+
     void libraryUndoKeepsTheRightToken() {
         LibraryUndoRequests requests;
         requests.trashStarted(10, u"Kalashnikov"_s);

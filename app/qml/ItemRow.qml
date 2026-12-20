@@ -108,6 +108,7 @@ FocusScope {
                 spacing: Theme.gap
                 PlainText {
                     id: subtitle
+                    Layout.fillWidth: true
                     Layout.maximumWidth: implicitWidth
                     text: row.entry.subtitle ?? ""
                     visible: text !== ""
@@ -127,7 +128,7 @@ FocusScope {
                     id: pathText
                     objectName: "libraryRowPath"
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
+                    Layout.minimumWidth: Theme.libraryRowPathMinimum
                     text: row.library ? row.entry.path : ""
                     visible: row.reveal && text !== ""
                     elide: Text.ElideRight

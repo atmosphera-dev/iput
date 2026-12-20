@@ -39,7 +39,13 @@ QList<Choice> contentViews(const ContentType &type) {
 }
 
 bool folderHoldsContentType(const ContentType &type, const QString &folderKind) {
-    return type.folderKinds.contains(folderKind);
+    if (type.folderKinds.contains(folderKind))
+        return true;
+    // A catalogue that has not classified a folder does not narrow its scope.
+    for (const auto &known : ContentTypeRegistry::all())
+        if (known.folderKinds.contains(folderKind))
+            return false;
+    return true;
 }
 
 } // namespace IPut::Client

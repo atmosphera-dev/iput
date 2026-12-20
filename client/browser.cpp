@@ -219,7 +219,7 @@ void Browser::selectContentType(const QString &id, const Browser *folders) {
     if (const auto *folder = folderLocation()) {
         const auto *current = catalogFolder(folders, folder->id);
         const auto kind = current ? current->folderKind : folders ? QString() : folder->folderKind;
-        if (folderHoldsContentType(*type, kind))
+        if ((current || !folders) && folderHoldsContentType(*type, kind))
             path.append({folder->kind, folder->id, current ? current->title : folder->title, kind});
     }
     m_defaultView.clear();

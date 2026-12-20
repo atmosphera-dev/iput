@@ -195,6 +195,7 @@ QtObject {
     readonly property int rowStatusWidth: 240 // Shared status and inline Undo column
     readonly property int libraryRowActionsWidth: 4 * buttonHeight + 3 * hairGap
     readonly property int libraryRowStatusWidth: 64
+    readonly property int libraryRowPathMinimum: 96
     readonly property int markerHeight: 28 // .st
     readonly property int markerRadius: 14 // .st
     readonly property int undoRadius: 8 // .undo
