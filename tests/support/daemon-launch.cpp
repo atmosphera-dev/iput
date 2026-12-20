@@ -50,7 +50,7 @@ void waitForEvent(QEventLoop &loop, QDeadlineTimer deadline) {
     loop.exec();
 }
 
-class LibraryWakeup : public QObject {
+class BrowseWakeup : public QObject {
     Q_OBJECT
 
 public:
@@ -64,20 +64,19 @@ public slots:
     }
 };
 
-QDBusMessage awaitBrowse(QDBusConnection bus, const QString &owner, const QString &view,
-                         QDeadlineTimer deadline, QProcess *process = nullptr) {
-    LibraryWakeup wakeup;
-    if (!bus.connect(owner, root, rootInterface, u"LibraryChanged"_s, &wakeup,
-                     SLOT(invalidate()))) {
-        fail(u"Could not subscribe to %1 LibraryChanged: %2"_s.arg(owner,
-                                                                   errorText(bus.lastError())));
+QDBusMessage awaitBrowse(QDBusConnection bus, const QString &owner, const QString &path,
+                         const QString &interface, const QString &method, const QString &signal,
+                         const QString &view, QDeadlineTimer deadline,
+                         QProcess *process = nullptr) {
+    BrowseWakeup wakeup;
+    if (!bus.connect(owner, path, interface, signal, &wakeup, SLOT(invalidate()))) {
+        fail(u"Could not subscribe to %1 %2: %3"_s.arg(owner, signal, errorText(bus.lastError())));
         return {};
     }
     if (process)
         QObject::connect(process, &QProcess::finished, &wakeup.loop, &QEventLoop::quit);
 
-    const auto query =
-        methodCall(owner, root, rootInterface, u"BrowseLibrary"_s, {view, QVariantMap{}});
+    const auto query = methodCall(owner, path, interface, method, {view, QVariantMap{}});
     QString lastError;
     while (!deadline.hasExpired() && (!process || process->state() == QProcess::Running)) {
         wakeup.changed = false;
@@ -102,9 +101,16 @@ QDBusMessage awaitBrowse(QDBusConnection bus, const QString &owner, const QStrin
                (!process || process->state() == QProcess::Running))
             waitForEvent(wakeup.loop, deadline);
     }
-    fail(u"BrowseLibrary on %1 did not become ready: %2"_s.arg(
-        owner, lastError.isEmpty() ? u"no reply (timeout or daemon exited)"_s : lastError));
+    fail(u"%1 on %2 %3 did not become ready: %4"_s.arg(
+        method, owner, path,
+        lastError.isEmpty() ? u"no reply (timeout or daemon exited)"_s : lastError));
     return {};
+}
+
+QDBusMessage awaitLibrary(const QDBusConnection &bus, const QString &owner, const QString &view,
+                          QDeadlineTimer deadline, QProcess *process = nullptr) {
+    return awaitBrowse(bus, owner, root, rootInterface, u"BrowseLibrary"_s, u"LibraryChanged"_s,
+                       view, deadline, process);
 }
 } // namespace
 
@@ -202,7 +208,7 @@ LaunchedDaemon launchDaemon(const QStringList &args, const QProcessEnvironment &
                 const auto pid = bus->servicePid(owner.value());
                 if (pid.isValid() && pid.value() == process.processId()) {
                     daemon.m_owner = owner.value();
-                    if (awaitBrowse(daemon.m_bus, daemon.m_owner, u"folders"_s, deadline, &process)
+                    if (awaitLibrary(daemon.m_bus, daemon.m_owner, u"folders"_s, deadline, &process)
                             .type() != QDBusMessage::ReplyMessage)
                         daemon.stop();
                     return daemon;
@@ -226,7 +232,14 @@ LaunchedDaemon launchDaemon(const QStringList &args, const QProcessEnvironment &
 
 QDBusMessage waitForLibrary(const QDBusConnection &client, const QString &owner,
                             const QString &view) {
-    return awaitBrowse(client, owner, view, QDeadlineTimer(timeoutMs));
+    return awaitLibrary(client, owner, view, QDeadlineTimer(timeoutMs));
+}
+
+QDBusMessage waitForStaging(const QDBusConnection &client, const QString &owner,
+                            const QString &path) {
+    return awaitBrowse(client, owner, path, QString::fromLatin1(dbus::DeviceInterface),
+                       u"BrowseStaging"_s, u"StagingChanged"_s, u"songs"_s,
+                       QDeadlineTimer(timeoutMs));
 }
 
 } // namespace iput::test

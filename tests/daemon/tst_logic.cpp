@@ -5,6 +5,7 @@
 #include "work.h"
 #include "job-object.h"
 #include "service.h"
+#include "daemon-launch.h"
 #include "backup/backup.h"
 #include "device/gpod_database.h"
 #include "../media/ffmpeg_fixture.h"
@@ -26,6 +27,13 @@ using namespace iput::daemon;
 using namespace iput::core;
 
 namespace {
+QDBusMessage waitForOwnLibrary(const QDBusConnection &server) {
+    const auto name = u"logic-library-client"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+    const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(name); });
+    return iput::test::waitForLibrary(client, server.baseService());
+}
+
 void countRootScans(Service &service, const QDBusConnection &bus, qsizetype &count) {
     // JobAdded carries only the path. Snapshot the properties while the job
     // is still registered, rather than looking up the path after the test waits.
@@ -885,7 +893,6 @@ void LogicTest::startsWithDamagedSettings() {
     QVERIFY(bus.isConnected());
     qsizetype rootScans = 0;
     Service service(paths, bus);
-    QSignalSpy publication(&service, &Service::LibraryChanged);
     countRootScans(service, bus, rootScans);
     QVERIFY(service.start());
     const auto unregister =
@@ -916,7 +923,7 @@ void LogicTest::startsWithDamagedSettings() {
     QVERIFY(read(path) != damaged);
     QCOMPARE(read(path), read(copy));
     QCOMPARE(read(preservedPath), damaged);
-    QTRY_VERIFY(!publication.isEmpty());
+    QCOMPARE(waitForOwnLibrary(bus).type(), QDBusMessage::ReplyMessage);
     QCOMPARE(rootScans, 0);
 }
 
@@ -1416,8 +1423,10 @@ void LogicTest::reconcilesLibraryBeforeFirstSnapshot() {
     QVERIFY(service.start());
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
-    QTRY_VERIFY(!snapshots.isEmpty() && !snapshots.last().isEmpty());
+    QCOMPARE(waitForOwnLibrary(bus).type(), QDBusMessage::ReplyMessage);
+    QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
     QCOMPARE(rootScans, 1);
+    QVERIFY(!snapshots.isEmpty());
     QVERIFY(snapshots.first().isEmpty());
     QCOMPARE(snapshots.last().size(), 1);
     QCOMPARE(snapshots.last().first().value(u"title"_s).toString(), u"Original"_s);
@@ -1473,7 +1482,6 @@ void LogicTest::saveSurvivesConcurrentScan() {
                          continuation.acquire();
                      }});
     const auto resume = qScopeGuard([&] { continuation.release(); });
-    QSignalSpy ready(&service, &Service::LibraryChanged);
     QVERIFY(service.start());
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
@@ -1482,9 +1490,14 @@ void LogicTest::saveSurvivesConcurrentScan() {
     QVERIFY(device);
     // Startup loads staging after discovery settles. An idle ActiveJob alone can
     // also mean the initial refresh has not started yet.
-    QSignalSpy stagingLoaded(device, &DeviceObject::StagingChanged);
-    QTRY_VERIFY(!ready.isEmpty());
-    QVERIFY(!stagingLoaded.isEmpty() || stagingLoaded.wait());
+    const auto client =
+        QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"save-startup-client"_s);
+    const auto disconnect =
+        qScopeGuard([] { QDBusConnection::disconnectFromBus(u"save-startup-client"_s); });
+    QCOMPARE(iput::test::waitForLibrary(client, bus.baseService()).type(),
+             QDBusMessage::ReplyMessage);
+    QCOMPARE(iput::test::waitForStaging(client, bus.baseService(), device->path().path()).type(),
+             QDBusMessage::ReplyMessage);
     QTRY_COMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), noObject());
     const auto scan = service.RescanLibrary();
     QVERIFY(scan != noObject());
@@ -1571,7 +1584,6 @@ void LogicTest::snapshotBrowseWhileWorkersBlocked() {
         indexRelease.release();
         availabilityRelease.release();
     });
-    QSignalSpy publication(&service, &Service::LibraryChanged);
     QVERIFY(service.start());
     const auto first =
         QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"snapshot-first"_s);
@@ -1599,15 +1611,15 @@ void LogicTest::snapshotBrowseWhileWorkersBlocked() {
     QCOMPARE(early.reply().errorName(), u"org.iput.IPut1.Error.NotReady"_s);
     QCOMPARE(early.reply().errorMessage(), u"The library is still loading"_s);
     indexRelease.release();
-    QTRY_VERIFY(!publication.isEmpty());
+    QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).size(), 1);
 
+    // The readiness browse itself can start the worker. Arm the hold first.
     holdAvailability.store(true);
     const QVariantList page{u"songs"_s, QVariantMap{{u"limit"_s, 1u}}};
-    QDBusPendingCallWatcher trigger(call(first, root, rootIf, browse, page));
+    const auto trigger = iput::test::waitForLibrary(first, bus.baseService(), u"songs"_s);
+    QCOMPARE(trigger.type(), QDBusMessage::ReplyMessage);
     QTRY_COMPARE(availabilityVisits.load(), 1);
-    QTRY_VERIFY(trigger.isFinished());
-    QVERIFY2(!trigger.isError(), qPrintable(trigger.error().message()));
-    const auto oldRows = qdbus_cast<Rows>(trigger.reply().arguments().first());
+    const auto oldRows = qdbus_cast<Rows>(trigger.arguments().first());
     QCOMPARE(oldRows.size(), 1);
     holdIndex.store(true);
     QDBusPendingCallWatcher stage(call(first, device, deviceIf, u"Stage"_s,

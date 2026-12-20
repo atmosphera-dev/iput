@@ -55,5 +55,11 @@ iput_add_isolated_test(NAME iput-cli-fake-fixture COMMAND
     bash "${CMAKE_CURRENT_SOURCE_DIR}/cli-fake-fixture" $<TARGET_FILE:iput> $<TARGET_FILE:fake-iputd>)
 set_tests_properties(iput-cli-fake-fixture PROPERTIES TIMEOUT 90)
 
-iput_add_isolated_test(NAME iput-cli-indexed-paths COMMAND
-    bash "${CMAKE_CURRENT_SOURCE_DIR}/cli-indexed-paths" $<TARGET_FILE:iput> $<TARGET_FILE:iputd>)
+add_executable(iput-cli-indexed-paths-test cli-indexed-paths-test.cpp)
+set_target_properties(iput-cli-indexed-paths-test PROPERTIES AUTOMOC ON)
+target_link_libraries(iput-cli-indexed-paths-test PRIVATE iput-test-daemon-launch Qt6::Test)
+target_compile_definitions(iput-cli-indexed-paths-test PRIVATE
+    IPUT_INDEXED_CLI="$<TARGET_FILE:iput>"
+    IPUT_INDEXED_SERVICE="$<TARGET_FILE:iputd>")
+add_dependencies(iput-cli-indexed-paths-test iput iputd)
+iput_add_isolated_test(NAME iput-cli-indexed-paths COMMAND $<TARGET_FILE:iput-cli-indexed-paths-test>)

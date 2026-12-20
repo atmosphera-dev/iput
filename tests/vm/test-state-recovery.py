@@ -19,7 +19,7 @@ def run(root, src, build):
     mount = Path("/run/media/tester/MOCKIPOD")
     assert h.command("findmnt", "-n", "-o", "SOURCE", "--mountpoint", mount) == "/dev/sda1"
     assert h.command("lsblk", "-dn", "-o", "SERIAL", "/dev/sda") == "MOCKIPOD0001"
-    cli, daemon = build / "cli/iput", build / "daemon/iputd"
+    cli, executable = build / "cli/iput", build / "daemon/iputd"
     state_file = Path(os.environ["XDG_DATA_HOME"]) / "iput/devices" / (h.GUID + ".json")
     last_good = state_file.with_suffix(".json.last-good")
     backups = Path(os.environ["XDG_DATA_HOME"]) / "iput/backups" / h.GUID
@@ -38,20 +38,21 @@ def run(root, src, build):
     def action(cmd, *args):
         print(h.command(cli, cmd, h.GUID, *args))
 
-    def props(label, expected, recovery, sync):
-        p = h.wait_for(h.device, lambda p: p["State"] == expected and p["ActiveJob"] == "/")
+    def props(daemon, label, expected, recovery, sync):
+        p = h.wait_for(lambda: h.device(daemon),
+                       lambda p: p["State"] == expected and p["ActiveJob"] == "/")
         print(label, {k: p[k] for k in ("State", "CanSync", "RecoveryAction", "Problems")})
         assert (p["RecoveryAction"], p["CanSync"]) == (recovery, sync), p
         return p
 
     def daemon_log(name):
-        return h.daemon(daemon, root / "evidence" / (name + ".log"))
+        return h.logged_daemon(executable, root / "evidence" / (name + ".log"))
 
     sentinel = mount / "iPod_Control/Music/F00/recovery-marker.mp3"
     sentinel.parent.mkdir(exist_ok=True, parents=True)
     sentinel.write_bytes(b"file named by the inherited journal")
-    with daemon_log("seed"):
-        p = props("Initial Prepare", "ready", "", True)
+    with daemon_log("seed") as daemon:
+        p = props(daemon, "Initial Prepare", "ready", "", True)
         initial = state()["InitialBackup"]
         staging = Path(p["StagingPath"])
         (staging / "Music").mkdir(exist_ok=True)
@@ -99,8 +100,9 @@ def run(root, src, build):
     damage()
     h.command("sudo", "-n", "mv", rule, parked)
     try:
-        with daemon_log("disconnected-refresh") as first_pid:
-            p = h.wait_for(h.device, lambda p: p["State"] == "disconnected" and p["ActiveJob"] == "/"
+        with daemon_log("disconnected-refresh") as daemon:
+            first_pid = daemon.pid
+            p = h.wait_for(lambda: h.device(daemon), lambda p: p["State"] == "disconnected" and p["ActiveJob"] == "/"
                            and state_file.read_bytes().rstrip().endswith(b"}"))
             assert not p["CanSync"] and state()["StateRecovered"] is True
             assert all(state()[key] == inherited[key] for key in journals)
@@ -109,9 +111,9 @@ def run(root, src, build):
         h.command("sudo", "-n", "mv", parked, rule)
     assert rule.read_bytes() == rule_bytes
 
-    with daemon_log("after-restart") as second_pid:
-        assert first_pid != second_pid
-        props(f"Prepare after real restart (iputd {second_pid})", "ready", "", True)
+    with daemon_log("after-restart") as daemon:
+        assert first_pid != daemon.pid
+        props(daemon, f"Prepare after real restart (iputd {daemon.pid})", "ready", "", True)
         assert not (journals | {"StateRecovered"}) & state().keys()
         assert sentinel.is_file()
 
@@ -122,8 +124,8 @@ def run(root, src, build):
             partial.write_bytes(b"interrupted")
         else:
             media.unlink()
-        with daemon_log(fault):
-            p = props(f"Failed Prepare ({fault})", "problem", "restore", False)
+        with daemon_log(fault) as daemon:
+            p = props(daemon, f"Failed Prepare ({fault})", "problem", "restore", False)
             assert any(r.get("detail") == reason for r in p["Problems"])
             assert sentinel.is_file()
             before = set(backups.iterdir())
@@ -134,38 +136,38 @@ def run(root, src, build):
                 check("restoreSafetyBackupCapturesSyncRecords",
                       safety_state.is_file() and
                       json.loads(safety_state.read_bytes()) == snapshot)
-            p = props(f"Fresh Restore ({fault})", "ready", "retry-prepare", False)
+            p = props(daemon, f"Fresh Restore ({fault})", "ready", "retry-prepare", False)
             assert not p["HasInitialBackup"] and not p["Problems"]
             assert not (journals | {"StateRecovered"}) & state().keys()
             for path in (sentinel, media, mount / "iPod_Control/iTunes/iTunesDB"):
                 assert path.read_bytes() == (selected / path.relative_to(mount)).read_bytes(), path
             if fault == "partial":
                 assert not partial.exists()
-            [job] = h.call(h.DEVICE, h.DEVICE_IFACE, "Prepare")
-            h.finish_job(job)
-            props(f"Prepare after Restore ({fault})", "ready", "", True)
+            [job] = daemon.call(h.DEVICE, h.DEVICE_IFACE, "Prepare")
+            h.finish_job(daemon, job)
+            props(daemon, f"Prepare after Restore ({fault})", "ready", "", True)
 
     damage()
     partial = media.with_suffix(media.suffix + ".iput-test.partial")
     partial.write_bytes(b"interrupted")
-    with daemon_log("fresh-after-recovery"):
-        props("Failed Prepare before fresh Restore", "problem", "restore", False)
+    with daemon_log("fresh-after-recovery") as daemon:
+        props(daemon, "Failed Prepare before fresh Restore", "problem", "restore", False)
         # The safety backup reads the existing records. Hold a competing writer
         # to make only record application (BEGIN IMMEDIATE) fail after verification.
         with sqlite3.connect(staging / ".iput/state.db") as records:
             records.execute("BEGIN IMMEDIATE")
-            [job] = h.call(h.DEVICE, h.DEVICE_IFACE, "Restore", "s", selected.name)
-            outcome = h.finish_job(job, "failed")
+            [job] = daemon.call(h.DEVICE, h.DEVICE_IFACE, "Restore", "s", selected.name)
+            outcome = h.finish_job(daemon, job, "failed")
             assert "locked" in outcome["Message"], outcome
-        p = props("Fresh verified Restore still requires recovery", "problem", "restore", False)
+        p = props(daemon, "Fresh verified Restore still requires recovery", "problem", "restore", False)
         retained = state()
         assert retained["PendingRestore"] == {"backup": selected.name, "scope": "full", "verified": True}
         check("freshRestoreDropsInheritedJournalsBeforeRecordApplication",
               "StateRecovered" not in retained and not ({"PendingPublication", "Retired"} & retained.keys())
               and not p["CanSync"])
-        [job] = h.call(h.DEVICE, h.DEVICE_IFACE, "Prepare")
-        h.finish_job(job)
-        props("Prepare completes the trusted Restore", "ready", "", True)
+        [job] = daemon.call(h.DEVICE, h.DEVICE_IFACE, "Prepare")
+        h.finish_job(daemon, job)
+        props(daemon, "Prepare completes the trusted Restore", "ready", "", True)
         check("prepareResumesFreshRestoreRecords", state().get("LastSync") == expected_last_sync
               and "PendingRestore" not in state())
 
