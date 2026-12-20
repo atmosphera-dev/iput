@@ -136,6 +136,12 @@ QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query
         arguments.insert("offset", QVariant::fromValue(*query.offset));
     if (query.limit)
         arguments.insert("limit", QVariant::fromValue(*query.limit));
+    if (!query.folder.isEmpty())
+        arguments.insert("folder", query.folder);
+    if (!query.groupKind.isEmpty())
+        arguments.insert("groupKind", query.groupKind);
+    if (!query.groupId.isEmpty())
+        arguments.insert("groupId", query.groupId);
     return arguments;
 }
 
