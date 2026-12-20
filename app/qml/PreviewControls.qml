@@ -7,6 +7,7 @@ import IPut.App
 RowLayout {
     id: controls
     required property PreviewPlayer player
+    readonly property bool volumeHandlesSpace: volumeTrigger.activeFocus || volumePopup.visible
     spacing: Theme.gap
 
     ActionButton {
@@ -59,35 +60,37 @@ RowLayout {
         text: controls.player.durationText
     }
     ActionButton {
+        id: volumeTrigger
+        objectName: "previewVolumeTrigger"
         Layout.minimumWidth: Theme.buttonHeight
         Layout.maximumWidth: Theme.buttonHeight
         Layout.minimumHeight: Theme.buttonHeight
         Layout.maximumHeight: Theme.buttonHeight
-        readonly property bool silent: controls.player.silent
-        text: silent ? "Unmute" : "Mute"
+        text: "Volume controls"
+        Accessible.description: volumePopup.visible ? "Open" : "Closed"
         enabled: controls.player.audioAvailable
-        tooltip: !enabled ? controls.player.audioUnavailableReason
-            : silent ? "Unmute" : "Volume " + Math.round(controls.player.volume * 100) + "%"
+        tooltip: volumePopup.visible ? "" : !enabled ? controls.player.audioUnavailableReason
+            : controls.player.silent ? "Muted" : "Volume " + Math.round(controls.player.volume * 100) + "%"
         display: AbstractButton.IconOnly
-        glyph: Theme.assets + (silent ? "i-volume-off.svg"
+        glyph: Theme.assets + (controls.player.volume === 0 ? "i-volume-3.svg"
+            : controls.player.silent ? "i-volume-off.svg"
             : controls.player.volume < 0.5 ? "i-volume-low.svg" : "i-volume.svg")
         quiet: true
-        onClicked: controls.player.toggleMuted()
+        onClicked: volumePopup.open()
     }
-    SeekSlider {
-        Layout.minimumWidth: Theme.previewVolumeWidth
-        Layout.maximumWidth: Theme.previewVolumeWidth
-        surface: Theme.previewBand
-        from: 0
-        to: 1
-        stepSize: 0.05
-        snapMode: Slider.SnapAlways
-        value: controls.player.volume
-        enabled: controls.player.audioAvailable
-        Accessible.name: "Volume"
-        onMoved: controls.player.volume = value
+    VolumePopup {
+        id: volumePopup
+        trigger: volumeTrigger
+        player: controls.player
+        onClosed: {
+            if (volumeTrigger.visible && volumeTrigger.enabled)
+                volumeTrigger.forceActiveFocus(Qt.TabFocusReason)
+            else if (autoplay.visible && autoplay.enabled)
+                autoplay.forceActiveFocus(Qt.TabFocusReason)
+        }
     }
     AppSwitch {
+        id: autoplay
         Layout.minimumWidth: Theme.previewAutoplayWidth
         Layout.maximumWidth: Theme.previewAutoplayWidth
         Layout.minimumHeight: Theme.buttonHeight

@@ -17,4 +17,5 @@ PreviewPlayer::PreviewPlayer(QObject *parent) : QObject(parent) {
     connect(&m_session, &PreviewSession::durationChanged, this, &PreviewPlayer::durationChanged);
     connect(&m_session, &PreviewSession::volumeChanged, this, &PreviewPlayer::volumeChanged);
     connect(&m_session, &PreviewSession::autoplayChanged, this, &PreviewPlayer::autoplayChanged);
+    connect(&m_session, &PreviewSession::playbackEnded, this, &PreviewPlayer::playbackEnded);
 }

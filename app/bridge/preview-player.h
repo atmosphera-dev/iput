@@ -75,6 +75,7 @@ signals:
     void durationChanged();
     void volumeChanged();
     void autoplayChanged();
+    void playbackEnded();
 
 private:
     iput::preview::PreviewSession m_session;
