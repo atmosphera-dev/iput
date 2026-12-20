@@ -10,6 +10,7 @@ Item {
     required property string caption
     required property int charge
     readonly property real unit: height / 1020
+    readonly property real stateIconSize: 720 * unit
     readonly property bool battery: glyph === "battery"
     readonly property bool syncing: glyph === "sync"
     visible: glyph !== ""
@@ -21,8 +22,8 @@ Item {
 
         Item {
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: (lcd.battery ? 606 : lcd.syncing ? 526 : 704) * lcd.unit
-            Layout.preferredHeight: (lcd.battery ? 286 : lcd.syncing ? 526 : 704) * lcd.unit
+            Layout.preferredWidth: lcd.battery ? 606 * lcd.unit : lcd.syncing ? 526 * lcd.unit : lcd.stateIconSize
+            Layout.preferredHeight: lcd.battery ? 286 * lcd.unit : lcd.syncing ? 526 * lcd.unit : lcd.stateIconSize
             Image {
                 id: svgGlyph
                 anchors.fill: parent
@@ -42,6 +43,7 @@ Item {
             Impl.IconImage {
                 anchors.fill: parent
                 source: visible ? Theme.assets + "i-" + lcd.glyph + ".svg" : ""
+                sourceSize: Qt.size(width, height)
                 visible: lcd.visible && !lcd.battery && !lcd.syncing
                 color: Theme.lcdInk
             }
