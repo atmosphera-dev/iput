@@ -365,6 +365,9 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     } else if (state == u"not-in-library"_s) {
         marker = u"Not in library"_s;
         icon = u"folder-off"_s;
+    } else if (state == u"unverified"_s) {
+        marker = u"Updating library"_s;
+        icon = u"sync"_s;
     } else if (state == u"missing"_s || state == u"offline"_s) {
         marker = state == u"missing"_s ? u"Missing"_s : u"Offline"_s;
         icon = u"folder-off"_s;
@@ -387,7 +390,8 @@ QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     const auto previewPath = row.value(u"previewPath"_s).toString();
     const bool canPreview = (kind == u"song"_s || kind == u"music-video"_s) &&
                             state != u"offline"_s && state != u"missing"_s &&
-                            state != u"will-be-removed"_s && !previewPath.isEmpty();
+                            state != u"unverified"_s && state != u"will-be-removed"_s &&
+                            !previewPath.isEmpty();
     result.insert(u"canPreview"_s, canPreview);
     result.insert(u"previewPath"_s, canPreview ? previewPath : QString());
     result.insert(u"videoResolution"_s, kind == u"music-video"_s
@@ -482,6 +486,7 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
     for (const auto &raw : rows) {
         auto row = presentRow(raw, surface);
         row.remove(u"unindexed"_s);
+        row.remove(u"covered"_s);
         if (raw.value(u"kind"_s) == u"folder"_s) {
             const auto id = raw.value(u"id"_s).toString();
             row.insert(u"path"_s, id);

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QMap>
+#include <QStringList>
+#include <optional>
+
+namespace iput::core {
+
+enum class LibraryKind { Music = 1, Movie = 2, MusicVideo = 32 };
+// Values 2 and 32 preserve the meaning of the existing SQLite video_kind column.
+enum class FolderKind { Music = 1, Movies = 2, All = 32, MusicVideos = 33 };
+using LibraryFolderKinds = QMap<QString, FolderKind>;
+
+inline constexpr int kLibraryScanPolicy = 1;
+
+struct LibraryPolicy {
+    explicit LibraryPolicy(const QStringList &exclusions = {});
+    QString scanPolicyKey(FolderKind kind) const;
+    bool admits(const QString &path, const QString &folder, FolderKind kind,
+                std::optional<LibraryKind> media = {}) const;
+    bool excludes(const QString &path, const QString &folder) const;
+
+private:
+    QStringList m_exclusions;
+};
+
+bool folderCovered(const QString &storedKey, const LibraryPolicy &policy, FolderKind kind);
+
+} // namespace iput::core

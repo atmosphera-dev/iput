@@ -11,6 +11,7 @@ add_library(iput-core STATIC
     device/scsi_sysinfo.cpp
     files/rename.cpp
     library/library_index.cpp
+    library/library_policy.cpp
     library/m3u8.cpp
     media/artwork.cpp
     media/cleanup.cpp

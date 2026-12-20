@@ -12,6 +12,11 @@ foreach(unit IN ITEMS logic sync presentation device_queue item_outcomes)
 endforeach()
 
 if(DBUS_RUN_SESSION)
+    add_executable(tst_daemon_library_upgrade tst_library_upgrade.cpp)
+    set_target_properties(tst_daemon_library_upgrade PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_daemon_library_upgrade PRIVATE iput-daemon Qt6::Test PkgConfig::SQLITE3)
+    add_test(NAME iput-daemon-library-upgrade COMMAND "${DBUS_RUN_SESSION}" ${iput_test_bus_args} --
+        $<TARGET_FILE:tst_daemon_library_upgrade>)
     add_executable(tst_daemon_profile_upgrade tst_profile_upgrade.cpp)
     set_target_properties(tst_daemon_profile_upgrade PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_daemon_profile_upgrade PRIVATE iput-daemon Qt6::Test)

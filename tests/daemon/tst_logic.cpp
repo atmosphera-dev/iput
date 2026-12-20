@@ -1433,7 +1433,8 @@ void LogicTest::saveSurvivesConcurrentScan() {
                 .save({{u"libraryFolders"_s,
                         QJsonArray{QJsonObject{{u"path"_s, library}, {u"kind"_s, u"music"_s}}}}})
                 .ok());
-    QVERIFY(LibraryIndex(paths.library()).scanFolder(library, FolderKind::Music));
+    QVERIFY(LibraryIndex(paths.library(), {}, {}, false, {staging})
+                .scanFolder(library, FolderKind::Music));
     QSemaphore continuation;
     std::atomic_bool enumerated{false};
     auto bus = QDBusConnection::sessionBus();
@@ -1466,7 +1467,7 @@ void LogicTest::saveSurvivesConcurrentScan() {
     auto *job = qobject_cast<JobObject *>(bus.objectRegisteredAt(save.path()));
     QVERIFY(job);
     QTRY_COMPARE(job->property("State").toString(), u"done"_s);
-    const auto indexed = LibraryIndex(paths.library(), {}, {}, true).items();
+    const auto indexed = LibraryIndex(paths.library(), {}, {}, true, {staging}).items();
     QVERIFY(indexed && indexed->size() == (rejectIndex ? 0 : 1));
     QDirIterator files(library, {u"*.mp3"_s}, QDir::Files, QDirIterator::Subdirectories);
     QVERIFY(files.hasNext());
@@ -1499,7 +1500,8 @@ void LogicTest::snapshotBrowseWhileWorkersBlocked() {
                                  QDir(music).filePath(u"Track.mp3"_s)},
                                 error),
              error.constData());
-    QVERIFY(LibraryIndex(paths.library()).scanFolder(music, FolderKind::Music));
+    QVERIFY(LibraryIndex(paths.library(), {}, {}, false, {paths.staging})
+                .scanFolder(music, FolderKind::Music));
     const auto guid = u"000A27000000F00D"_s;
     QVERIFY(Settings(paths.deviceSettings(guid)).save({{u"name"_s, u"Test iPod"_s}}).ok());
     QVERIFY(Settings(paths.config + u"/settings.json"_s)

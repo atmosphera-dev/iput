@@ -19,7 +19,7 @@ struct DeviceCallbacks {
     std::function<void(JobObject *, const Result &)> finishJob;
     std::function<void(const QString &, quint64)> forgotten;
     IndexSavedFile indexSavedFile;
-    std::function<QSet<QString>()> libraryFolders;
+    std::function<QStringList()> libraryStagingRoots;
     std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
         checkDeviceSession;
     std::function<WorkResult(const DeviceRequest &, const std::atomic_bool &, const Report &)>

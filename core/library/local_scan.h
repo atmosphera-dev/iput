@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "library/library_policy.h"
 #include "model/item_outcome.h"
 #include "model/sync_types.h"
 
@@ -62,23 +63,21 @@ inline QStringList listCoveredLocalFiles(const QDir &root, const QString &relati
 }
 
 inline QStringList scanLocalPaths(const QString &root, ItemOutcomes &outcomes,
-                                  QSet<QString> &listed, const QStringList &excluded) {
+                                  QSet<QString> &listed, FolderKind kind,
+                                  const LibraryPolicy &policy) {
     namespace fs = std::filesystem;
     QStringList pending{root}, files;
     while (!pending.isEmpty()) {
         const auto path = pending.takeLast();
-        if (std::any_of(excluded.cbegin(), excluded.cend(),
-                        [&](const auto &prefix) { return pathAtOrBelow(path, prefix); }))
-            continue;
         std::error_code error;
         const auto report = [&](const QString &item, const std::error_code &diagnosis) {
             outcomes.skip(item, item, {}, QString::fromLocal8Bit(diagnosis.message().c_str()));
         };
         for (fs::directory_iterator it(QFile::encodeName(path).constData(), error), end;
              !error && it != end; it.increment(error)) {
-            if (it->path().filename().native().starts_with('.'))
-                continue;
             const auto child = QFile::decodeName(it->path().c_str());
+            if (!policy.admits(child, root, kind))
+                continue;
             std::error_code statusError;
             const auto status = it->symlink_status(statusError);
             if (statusError)
