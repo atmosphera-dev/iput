@@ -15,6 +15,17 @@ struct FileGeneration {
     qint64 size, mtimeSeconds, mtimeNs, ctimeSeconds, ctimeNs;
     bool operator==(const FileGeneration &) const = default;
 
+    QString key() const {
+        return QStringLiteral("%1:%2:%3:%4:%5:%6:%7")
+            .arg(device)
+            .arg(inode)
+            .arg(size)
+            .arg(mtimeSeconds)
+            .arg(mtimeNs)
+            .arg(ctimeSeconds)
+            .arg(ctimeNs);
+    }
+
     bool sameMovedObject(const FileGeneration &other) const {
         return device == other.device && inode == other.inode && size == other.size &&
                mtimeSeconds == other.mtimeSeconds && mtimeNs == other.mtimeNs;
@@ -54,6 +65,8 @@ public:
     QString descriptorPath() const {
         return QStringLiteral("/proc/%1/fd/%2").arg(::getpid()).arg(m_file.handle());
     }
+
+    int descriptor() const { return m_file.handle(); }
 
     bool unchanged() const {
         return identity && FileGeneration::read(m_path, m_file.handle()) == identity &&

@@ -35,6 +35,7 @@ void writeTsvRow(QTextStream &out, std::initializer_list<QStringView> fields) {
 void printUsage(FILE *stream) {
     QTextStream(stream)
         << "usage: iput status [--verbose] | devices | log\n"
+        << "       iput debug memory\n"
         << "       iput sync <dev> [--eject] [--backup-first | --sync-now]\n"
         << "       iput stop <dev> | eject <dev>\n"
         << "       iput plug-action <dev> nothing|open|sync-eject\n"
@@ -568,6 +569,14 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     quint64 id = 0;
     bool returnsJob = false;
     switch (args.command) {
+    case Command::DebugMemory: {
+        const auto reply = await(service, service.getMemoryReport());
+        if (!reply.error.isEmpty())
+            return failure(reply.error, reply.message);
+        QTextStream out(stdout);
+        writeMemoryReport(out, reply.result.toMap());
+        return 0;
+    }
     case Command::Status:
     case Command::Devices: {
         QTextStream out(stdout);

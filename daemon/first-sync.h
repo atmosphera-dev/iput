@@ -13,6 +13,11 @@ struct FirstSyncRates {
     double encodeSecondsPerMediaSecond = 0;
 };
 
+struct FirstSyncReadSample {
+    quint64 bytes = 0;
+    std::chrono::nanoseconds elapsed{};
+};
+
 struct FirstSyncEstimate {
     quint64 backupBytes = 0, syncBytes = 0;
     uint backupSeconds = 0, syncSeconds = 0;

@@ -1289,6 +1289,10 @@ QString FakeService::GetSettings(QString &revision) {
     return json(effectiveAppSettings(m_settings));
 }
 
+QVariantMap FakeService::GetMemoryReport() {
+    return {{u"children"_s, QVariant::fromValue(Rows{})}};
+}
+
 ArtistAliases FakeService::aliases() const {
     return artistAliases(m_settings);
 }

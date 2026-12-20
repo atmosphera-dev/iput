@@ -51,6 +51,7 @@ struct LibraryPlaylist {
     QString folder;
     bool unverified = false;
     SourceStatus sourceStatus = SourceStatus::Offline;
+    QByteArray fingerprint;
 };
 
 struct LibraryReaders {

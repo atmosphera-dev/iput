@@ -290,6 +290,9 @@ Arguments parseArguments(const QStringList &args) {
         return {};
     const auto &verb = args.first();
     const auto values = args.mid(1);
+    if (verb == "debug")
+        return values == QStringList{"memory"} ? Arguments{Command::DebugMemory, {}, {}}
+                                               : Arguments{};
     if (verb == "library" && values.size() > 1) {
         const auto &action = values.first();
         if (action == "edit" || action == "fix-metadata" || action == "restore" ||
@@ -418,6 +421,35 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::LinkEject, device, operands};
     }
     return {};
+}
+
+void writeMemoryReport(QTextStream &out, const QVariantMap &report) {
+    const auto printValue = [&out](const QVariantMap &fields, const QString &key) {
+        if (const auto value = fields.constFind(key); value != fields.cend())
+            out << value->toULongLong() << " B";
+        else
+            out << "unavailable";
+        out << '\n';
+    };
+    for (const auto &key : {"memory.current", "memory.peak"}) {
+        out << key << ": ";
+        printValue(report, QString::fromLatin1(key));
+    }
+    for (const auto &key : {"file", "anon", "shmem"}) {
+        out << "memory.stat " << key << ": ";
+        printValue(report, QString::fromLatin1(key));
+    }
+    out << "iputd RssAnon: ";
+    printValue(report, QStringLiteral("RssAnon"));
+    const auto children = report.value("children").toList();
+    if (children.isEmpty())
+        out << "Children: none\n";
+    for (const auto &child : children) {
+        const auto row = child.toMap();
+        out << "Child " << row.value("pid").toLongLong() << ' '
+            << Client::escapeField(row.value("name").toString()) << " VmRSS: ";
+        printValue(row, QStringLiteral("VmRSS"));
+    }
 }
 
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector) {

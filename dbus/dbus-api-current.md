@@ -28,6 +28,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Property | `Devices` | `ao` | - | All known devices, including disconnected devices |
 | Property | `Jobs` | `ao` | - | Queued and running jobs only |
 | Method | `GetSettings` | `-` | `ss` | settings JSON, revision |
+| Method | `GetMemoryReport` | `-` | `a{sv}` | Linux memory snapshot used by `iput debug memory` |
 | Method | `UpdateSettings` | `ss` | `s` | expected revision, RFC 7386 object merge patch JSON -> new revision |
 | Method | `AddLibraryFolder` | `ss` | `o` | absolute path, `music`, `music-videos` or `all` (`movies` accepted for legacy use) -> scan job |
 | Method | `RemoveLibraryFolder` | `s` | `-` | absolute path; removes index entries, not source files |
@@ -47,6 +48,14 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Signal | `DeviceAdded` | `o` | - | device path |
 | Signal | `DeviceRemoved` | `o` | - | device path |
 | Signal | `JobAdded` | `o` | - | job path |
+
+`GetMemoryReport` returns `memory.current`, `memory.peak`, `file`, `anon`, and
+`shmem` from the daemon's cgroup v2 directory, and `RssAnon` from the daemon's
+`/proc/self/status`. All sizes are bytes (`t`). The `children` key (`aa{sv}`)
+lists the daemon's descendants by `pid` (`x`), with `name` (`s`) and `VmRSS`
+(`t`, total resident bytes). Unavailable values are omitted, not zeroed; a
+process that exits during sampling may not appear. Values are not sampled
+atomically. `shmem` is included in `file`; don't add them together.
 
 App settings JSON includes `appIconStyle`. Omission (or deletion via a `null`
 merge-patch value) resolves to `plastic`; other values are rejected. The app
@@ -116,6 +125,9 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `AddText` | `s` | - | Formatted Add action for the device |
 | Property | `CapacityBytes` | `t` | - | Last known capacity |
 | Property | `FreeBytes` | `t` | - | Last known free space |
+| Property | `TrackCount` | `u` | - | Last known number of iPod database tracks |
+| Property | `MusicCount` | `u` | - | Last known number of music tracks |
+| Property | `VideoCount` | `u` | - | Last known number of music videos |
 | Property | `MusicBytes` | `t` | - | Last known music size |
 | Property | `VideoBytes` | `t` | - | Last known music video size |
 | Property | `BodyColor` | `s` | - | `#RRGGBB` |

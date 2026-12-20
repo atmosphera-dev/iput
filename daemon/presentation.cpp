@@ -273,6 +273,12 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
         return progress.total ? u"%1 (%2 of %3)"_s.arg(label).arg(progress.done).arg(progress.total)
                               : label;
     };
+    const auto checking = [&](const QString &label) {
+        auto text = label;
+        if (!progress.current.isEmpty())
+            text += u": "_s + progress.current;
+        return items(text) + (shortForm ? QString() : u"..."_s);
+    };
     switch (progress.phase) {
     case Mount:
         return shortForm ? u"Mounting iPod"_s : u"Mounting iPod..."_s;
@@ -287,7 +293,11 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     case VerifyBackup:
         return items(u"Verifying backup"_s) + (shortForm ? QString() : u"..."_s);
     case ScanStaging:
-        return items(u"Checking staging files"_s) + (shortForm ? QString() : u"..."_s);
+        return checking(u"Checking staging files"_s);
+    case CheckDevice:
+        return checking(u"Checking iPod tracks"_s);
+    case PreparePlan:
+        return shortForm ? u"Preparing sync plan"_s : u"Preparing sync plan..."_s;
     case ImportDevice:
         return progress.total ? u"Importing %1 of %2: %3"_s.arg(progress.done + 1)
                                     .arg(progress.total)

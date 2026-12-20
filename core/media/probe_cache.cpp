@@ -79,7 +79,11 @@ template <typename Stream, typename Field> void streamFields(Stream &s, Field fi
     field(u"mpegLayer"_s, s.mpegLayer);
 }
 
-QJsonObject encodeResult(const ProbeResult &probe) {
+} // namespace
+
+namespace detail {
+
+QJsonObject encodeProbeResult(const ProbeResult &probe) {
     QJsonArray streams;
     for (const auto &stream : probe.streams) {
         QJsonObject object;
@@ -95,7 +99,7 @@ QJsonObject encodeResult(const ProbeResult &probe) {
             {u"streams"_s, streams}};
 }
 
-bool cacheable(const ProbeResult &result) {
+bool reusableProbe(const ProbeResult &result) {
     if (result.container <= Container::Unknown || result.container > Container::Other ||
         result.streams.isEmpty())
         return false;
@@ -104,11 +108,11 @@ bool cacheable(const ProbeResult &result) {
     return !video || video->maxFrameRate.denominator > 0;
 }
 
-std::optional<ProbeResult> decodeResult(const QByteArray &bytes, const QFileInfo &file) {
-    const auto object = QJsonDocument::fromJson(bytes).object();
+std::optional<ProbeResult> decodeProbeResult(const QJsonObject &object, const QString &path,
+                                             qint64 size) {
     ProbeResult result;
-    result.inputPath = file.absoluteFilePath();
-    result.sizeBytes = file.size();
+    result.inputPath = path;
+    result.sizeBytes = size;
     result.container = decodeValue<Container>(object.value(u"container"_s));
     result.durationMs = object.value(u"durationMs"_s).toInteger();
     result.ordinaryUnencryptedMp4 =
@@ -121,10 +125,14 @@ std::optional<ProbeResult> decodeResult(const QByteArray &bytes, const QFileInfo
         });
         result.streams.append(stream);
     }
-    if (encodeResult(result) != object || !cacheable(result))
+    if (encodeProbeResult(result) != object || !reusableProbe(result))
         return std::nullopt;
     return result;
 }
+
+} // namespace detail
+
+namespace {
 
 struct CacheKey {
     QString path;
@@ -138,16 +146,8 @@ CacheKey cacheKey(const QFileInfo &file, const QString &toolVersion) {
 }
 
 bool bindKey(sqlite3_stmt *statement, const CacheKey &key) {
-    const auto &file = *key.file;
-    const auto generation = u"%1:%2:%3:%4:%5:%6:%7"_s.arg(file.device)
-                                .arg(file.inode)
-                                .arg(file.size)
-                                .arg(file.mtimeSeconds)
-                                .arg(file.mtimeNs)
-                                .arg(file.ctimeSeconds)
-                                .arg(file.ctimeNs);
     return SqliteStore::bind(statement, 1, key.path) &&
-           SqliteStore::bind(statement, 2, generation) &&
+           SqliteStore::bind(statement, 2, key.file->key()) &&
            SqliteStore::bind(statement, 3, key.toolVersion) &&
            SqliteStore::bind(statement, 4, SchemaVersion);
 }
@@ -178,16 +178,19 @@ ProbeResult cachedProbeForGeneration(const QString &dbPath, const QString &fileP
         const auto stmt = db.prepare("SELECT payload FROM probe_generations WHERE path=?1 AND "
                                      "file_generation=?2 AND tool_version=?3 AND version=?4");
         if (stmt && bindKey(stmt.get(), key) && sqlite3_step(stmt.get()) == SQLITE_ROW)
-            if (auto hit = decodeResult(SqliteStore::blob(stmt.get(), 0), file))
+            if (auto hit = detail::decodeProbeResult(
+                    QJsonDocument::fromJson(SqliteStore::blob(stmt.get(), 0)).object(),
+                    file.absoluteFilePath(), key.file->size))
                 if (cacheKey(QFileInfo(filePath), version) == key)
                     return *hit;
     }
     auto result = probe();
-    if (cacheable(result) && cacheKey(QFileInfo(filePath), version) == key &&
+    if (detail::reusableProbe(result) && cacheKey(QFileInfo(filePath), version) == key &&
         FileGeneration::read(descriptorPath) == key.file) {
         const auto stmt =
             db.prepare("INSERT OR REPLACE INTO probe_generations VALUES(?1,?2,?3,?4,?5)");
-        const auto payload = QJsonDocument(encodeResult(result)).toJson(QJsonDocument::Compact);
+        const auto payload =
+            QJsonDocument(detail::encodeProbeResult(result)).toJson(QJsonDocument::Compact);
         if (stmt && bindKey(stmt.get(), key) && SqliteStore::bind(stmt.get(), 5, payload))
             sqlite3_step(stmt.get());
     }

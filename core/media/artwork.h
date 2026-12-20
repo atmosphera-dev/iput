@@ -22,6 +22,7 @@ struct ArtworkSource {
 ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, bool hasEmbeddedArt,
                                    const QSet<QString> &sidecars = {});
 QByteArray readArtworkCover(const QString &trackPath, MediaKind kind, const QByteArray &embedded);
+QString artworkSidecarGeneration(const QString &trackPath);
 QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &cover,
                               const MediaProcess &media = {}, const QString &source = {});
 

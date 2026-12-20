@@ -16,6 +16,7 @@ enum class MpegVersion { Unknown, V1, V2, V2_5 };
 struct Ratio {
     int numerator = 0;
     int denominator = 0;
+    bool operator==(const Ratio &) const = default;
 };
 
 struct ProbeStream {
@@ -44,6 +45,7 @@ struct ProbeStream {
     int sampleRate = 0;
     MpegVersion mpegVersion = MpegVersion::Unknown; // Only set for valid standard MPEG headers.
     int mpegLayer = 0;
+    bool operator==(const ProbeStream &) const = default;
 };
 
 struct ProbeResult {
@@ -53,6 +55,7 @@ struct ProbeResult {
     qint64 durationMs = 0;
     std::optional<bool> ordinaryUnencryptedMp4;
     QList<ProbeStream> streams;
+    bool operator==(const ProbeResult &) const = default;
 };
 
 } // namespace iput::core

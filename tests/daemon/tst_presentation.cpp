@@ -322,8 +322,8 @@ private slots:
         QCOMPARE(deviceStatus(u"first-connect"_s, 120, 341, false, status), status);
         QCOMPARE(formatBackgroundProgress(backupJobProgress({u"verify"_s, 120, 341})),
                  u"Verifying backup (120 of 341)..."_s);
-        QCOMPARE(formatBackgroundProgress(stagingJobProgress({42, 337})),
-                 u"Checking staging files (42 of 337)..."_s);
+        QCOMPARE(formatBackgroundProgress(stagingJobProgress({42, 337, u"clip.m4v"_s})),
+                 u"Checking staging files: clip.m4v (42 of 337)..."_s);
         QVERIFY(formatBackgroundProgress({}).isEmpty());
     }
 
