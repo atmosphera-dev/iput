@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.11] - 2026-12-20
+
+- The Library list returns to the top when you switch views, folders, or groups, and keeps your row on refresh (`432e9ae`).
+- The daemon drops cached pages after one-pass file reads, runs one video conversion at a time, and bounds job progress, tool output, and reads of settings and playlists (`2260cd7`).
+- Tests now fail on any QML warning (`7d1ad35`).
+
 ## [0.1.10] - 2026-12-20
 
 The daemon's D-Bus API is now `io.github.alexindigo.IPut.Service`, replacing `org.iput.IPut1`. Device and job interfaces are now `io.github.alexindigo.IPut.Device` and `io.github.alexindigo.IPut.Job`, with object paths under `/io/github/alexindigo/IPut/Service`. Scripts that use the old names or paths must update (`f4d3129`).
