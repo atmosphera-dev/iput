@@ -21,8 +21,8 @@ ApplicationWindow {
     palette.button: Theme.field
     palette.buttonText: Theme.ink
     palette.mid: Theme.ruleStrong
-    palette.highlight: Theme.sky
-    palette.highlightedText: Theme.skyInk
+    palette.highlight: accent
+    palette.highlightedText: AccentColors.ink(accent)
     palette.placeholderText: Theme.muted
     palette.toolTipBase: Theme.field
     palette.toolTipText: Theme.ink
@@ -37,8 +37,8 @@ ApplicationWindow {
     palette.inactive.text: Theme.ink
     palette.inactive.button: Theme.field
     palette.inactive.buttonText: Theme.ink
-    palette.inactive.highlight: Theme.sky
-    palette.inactive.highlightedText: Theme.skyInk
+    palette.inactive.highlight: accent
+    palette.inactive.highlightedText: AccentColors.ink(accent)
     palette.inactive.placeholderText: Theme.muted
 
     property int page: 0
@@ -51,6 +51,7 @@ ApplicationWindow {
     readonly property bool showNullState: AppSession.ready && devices.length === 0
     readonly property DeviceHandle pageDevice: page === 1 ? libraryScreen.targetDevice
         : page === 2 ? settingsScreen.device : selectedDevice
+    readonly property color accent: AccentColors.resolve(pageDevice?.accentColor ?? "")
     Binding { target: AppSession; property: "foldersLoaded"; value: folderItems.loaded }
     Binding { target: AppSession; property: "selectedPageLoaded"; value: window.selectedDevice !== null && deviceScreen.loaded }
     Binding { target: AppSession; property: "nullPageVisible"; value: emptyDevice.visible }

@@ -10,7 +10,7 @@ ColumnLayout {
     id: bar
     property string heading
     property string selected: "music-videos"
-    property color accent: Theme.ink
+    property bool inkUnderline: false
     property bool offlineVideos: false
     signal picked(string key)
     spacing: Theme.zero
@@ -78,14 +78,14 @@ ColumnLayout {
                     }
                     background: Rectangle {
                         color: Theme.clear
-                        border.color: Theme.orange
+                        border.color: AccentColors.mark(tab.palette.highlight, Theme.page)
                         border.width: tab.visualFocus ? Theme.ruleWidth : Theme.zero
                         Rectangle {
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: Theme.tabBar
-                            color: bar.accent
+                            color: bar.inkUnderline ? Theme.ink : AccentColors.mark(tab.palette.highlight, Theme.page)
                             visible: tab.modelData.key === bar.selected
                         }
                     }

@@ -23,6 +23,11 @@ add_iput_core_test(device_identity)
 add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
 
+add_executable(tst_accent_colors colors/tst_accent_colors.cpp)
+set_target_properties(tst_accent_colors PROPERTIES AUTOMOC ON)
+target_link_libraries(tst_accent_colors PRIVATE iput-colors Qt6::Test)
+add_test(NAME iput-accent-colors COMMAND tst_accent_colors)
+
 find_program(DBUS_RUN_SESSION dbus-run-session)
 set(iput_test_bus_daemon "--dbus-daemon=${CMAKE_CURRENT_SOURCE_DIR}/test-bus-daemon")
 set(iput_test_bus_args "${iput_test_bus_daemon}"
@@ -39,6 +44,14 @@ if(DBUS_RUN_SESSION)
 endif()
 
 if(IPUT_BUILD_APP)
+    add_executable(tst_accent_bridge colors/tst_accent_bridge.cpp
+        ../app/bridge/accent-bridge.cpp ../app/bridge/accent-bridge.h)
+    set_target_properties(tst_accent_bridge PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_accent_bridge PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge")
+    target_link_libraries(tst_accent_bridge PRIVATE iput-colors Qt6::Quick Qt6::Test)
+    add_test(NAME iput-accent-bridge COMMAND tst_accent_bridge)
+    set_tests_properties(iput-accent-bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(tst_app_icon tst_app_icon.cpp ../app/app-icon.h ../app/app-icon.cpp)
     set_target_properties(tst_app_icon PROPERTIES AUTOMOC ON)
     target_include_directories(tst_app_icon PRIVATE "${PROJECT_SOURCE_DIR}/app" "${PROJECT_BINARY_DIR}/app")
@@ -81,11 +94,12 @@ if(IPUT_BUILD_APP)
         "${app_bridge}/draft-bridge.cpp" "${app_bridge}/draft-bridge.h"
         "${app_bridge}/chooser-bridge.cpp" "${app_bridge}/chooser-bridge.h"
         "${app_bridge}/settings-bridge.cpp" "${app_bridge}/settings-bridge.h"
+        "${app_bridge}/accent-bridge.cpp" "${app_bridge}/accent-bridge.h"
         "${app_bridge}/preview-player.h" "${app_bridge}/preview-player.cpp"
         "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
     set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
     target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
-    target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick)
+    target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick PRIVATE iput-colors)
 
     if(DBUS_RUN_SESSION)
         add_executable(tst_portal_chooser tst_portal_chooser.cpp)
@@ -114,12 +128,27 @@ if(IPUT_BUILD_APP)
     add_test(NAME iput-app-sync-eject-focus COMMAND tst_sync_eject_focus)
     set_tests_properties(iput-app-sync-eject-focus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    add_executable(tst_app_switch tst_app_switch.cpp)
+    set_target_properties(tst_app_switch PROPERTIES AUTOMOC ON)
+    target_compile_definitions(tst_app_switch PRIVATE
+        IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+    target_link_libraries(tst_app_switch PRIVATE iput-app-test-bridge Qt6::Test)
+    add_dependencies(tst_app_switch iput-app)
+    add_test(NAME iput-app-switch COMMAND tst_app_switch)
+    set_tests_properties(iput-app-switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_test(NAME qml-is-ui-only COMMAND "${CMAKE_COMMAND}"
         "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake")
     add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"
         "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-checker-fixtures"
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only-test.cmake")
+    add_test(NAME qml-highlight-source COMMAND "${CMAKE_COMMAND}"
+        "-DQML_DIR=${PROJECT_SOURCE_DIR}/app/qml" -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source.cmake")
+    add_test(NAME qml-highlight-source-checker COMMAND "${CMAKE_COMMAND}"
+        "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-highlight-fixtures"
+        "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source.cmake"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/qml-highlight-source-test.cmake")
 endif()
 
 add_subdirectory(media)

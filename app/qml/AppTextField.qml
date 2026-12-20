@@ -13,8 +13,8 @@ TextField {
     font.pixelSize: Theme.bodySize
     color: enabled ? Theme.ink : Theme.disabledInk
     placeholderTextColor: enabled ? Theme.muted : Theme.disabledInk
-    selectionColor: Theme.sky
-    selectedTextColor: Theme.skyInk
+    selectionColor: palette.highlight
+    selectedTextColor: palette.highlightedText
     background: InputFrame {
         focused: field.activeFocus
         color: field.enabled ? Theme.field : Theme.disabledSurface

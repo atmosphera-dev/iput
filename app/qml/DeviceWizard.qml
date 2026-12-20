@@ -9,10 +9,9 @@ ColumnLayout {
     id: wizard
     required property DeviceHandle device
     required property BrowserModel folders
-    required property color accent
     readonly property int step: setup.step
     readonly property string name: setup.name
-    readonly property color bodyColor: device?.bodyColor || Theme.sky
+    readonly property color bodyColor: device?.bodyColor || Theme.defaultBody
     readonly property color wheelColor: device?.wheelColor || Theme.wheel
     readonly property bool hasFolders: folders.hasRows
     spacing: Theme.zero
@@ -72,12 +71,12 @@ ColumnLayout {
                 }
                 background: Rectangle {
                     color: tab.hovered && tab.enabled && !tab.selected ? Theme.hover : Theme.clear
-                    border.color: Theme.orange
+                    border.color: AccentColors.mark(tab.palette.highlight, Theme.page)
                     border.width: tab.visualFocus ? Theme.ruleWidth : Theme.zero
                     Rectangle {
                         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                         height: Theme.tabBar
-                        color: wizard.accent
+                        color: AccentColors.mark(tab.palette.highlight, Theme.page)
                         visible: tab.selected
                     }
                 }
@@ -163,7 +162,7 @@ ColumnLayout {
                         part: "body"
                         title: "Device color"
                         defaultName: "iPut Sky"
-                        defaultColor: Theme.sky
+                        defaultColor: Theme.defaultBody
                         value: wizard.bodyColor
                     }
                 }
@@ -194,7 +193,7 @@ ColumnLayout {
             DevicePreviewColumn {
                 bodyColor: wizard.bodyColor
                 wheelColor: wizard.wheelColor
-                accentColor: wizard.accent
+                accentColor: wizard.device?.accentColor || wizard.bodyColor
             }
         }
     }
@@ -303,7 +302,7 @@ ColumnLayout {
                             mini: true
                             bodyColor: wizard.bodyColor
                             wheelColor: wizard.wheelColor
-                            accentColor: wizard.accent
+                            accentColor: wizard.device?.accentColor || wizard.bodyColor
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -315,7 +314,7 @@ ColumnLayout {
                     Rule {}
                     Repeater {
                         model: [
-                            { label: "Device color", value: setup.colorName("body", wizard.bodyColor, Theme.sky, Palette.colors.body), sample: wizard.bodyColor },
+                            { label: "Device color", value: setup.colorName("body", wizard.bodyColor, Theme.defaultBody, Palette.colors.body), sample: wizard.bodyColor },
                             { label: "Click wheel color", value: setup.colorName("wheel", wizard.wheelColor, Theme.wheel, Palette.colors.wheel), sample: wizard.wheelColor },
                             { label: "Library folders", value: AppSession.librarySummary },
                             { label: "Video framing", value: setup.framingLabel },
@@ -334,7 +333,7 @@ ColumnLayout {
                                 radius: implicitWidth
                                 color: entry.modelData.sample ?? Theme.clear
                                 border.width: Theme.ruleWidth
-                                border.color: Theme.swatchEdge(color)
+                                border.color: AccentColors.swatchEdge(color, Theme.swatchOutlineTint)
                             }
                             LabelText { Layout.fillWidth: true; text: entry.modelData.value }
                         }
@@ -378,9 +377,9 @@ ColumnLayout {
                     Layout.minimumWidth: Theme.folderTitleWidth
                     Layout.maximumWidth: Theme.nameWidth
                     text: wizard.step === 2 ? "Start using " + wizard.name : "Next"
-                    surface: Theme.sky
-                    foreground: Theme.skyInk
-                    edge: Theme.accentLine
+                    surface: palette.highlight
+                    foreground: palette.highlightedText
+                    edge: AccentColors.line(palette.highlight)
                     font.bold: true
                     enabled: setup.continueEnabled
                     onClicked: setup.advance()

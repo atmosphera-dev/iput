@@ -53,7 +53,8 @@ OverlayDialog {
             anchors.centerIn: parent
             width: Theme.markerIcon
             height: width
-            color: end.enabled && end.pressed ? Theme.orange : end.enabled ? Theme.ink : Theme.disabledLine
+            color: end.enabled && end.pressed ? AccentColors.mark(end.palette.highlight, Theme.field)
+                : end.enabled ? Theme.ink : Theme.disabledLine
             source: Theme.assets + "i-" + end.symbol + ".svg"
         }
     }
@@ -124,8 +125,6 @@ OverlayDialog {
                 clip: true
                 font: trackField.font
                 color: Theme.ink
-                selectionColor: Theme.sky
-                selectedTextColor: Theme.skyInk
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 validator: trackField.validator

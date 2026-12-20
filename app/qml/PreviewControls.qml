@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -26,6 +25,7 @@ RowLayout {
     }
     SeekSlider {
         id: scrub
+        surface: Theme.previewBand
         Layout.fillWidth: true
         Layout.minimumWidth: Theme.measureWidth
         from: Theme.zero
@@ -63,7 +63,7 @@ RowLayout {
     }
     SeekSlider {
         Layout.preferredWidth: Theme.previewVolumeWidth
-        fill: Theme.muted
+        surface: Theme.previewBand
         from: 0
         to: 1
         stepSize: 0.05
@@ -73,48 +73,9 @@ RowLayout {
         Accessible.name: "Volume"
         onMoved: controls.player.volume = value
     }
-    ActionButton {
-        id: autoplay
+    AppSwitch {
         text: "Autoplay"
-        tooltip: checked ? "Autoplay: On" : "Autoplay: Off"
-        Accessible.name: text
-        checkable: true
         checked: controls.player.autoplay
-        quiet: true
-        onClicked: controls.player.autoplay = checked
-        contentItem: RowLayout {
-            spacing: Theme.smallGap
-            Text {
-                text: autoplay.text
-                font: autoplay.font
-                color: autoplay.displayInk
-                textFormat: Text.PlainText
-            }
-            Rectangle {
-                Layout.preferredHeight: Theme.icon
-                Layout.preferredWidth: 2 * Theme.icon
-                radius: height / 2
-                color: autoplay.checked ? Theme.sky : Theme.free
-                border.color: autoplay.checked ? Theme.accentLine : Theme.ruleStrong
-                border.width: Theme.ruleWidth
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: autoplay.checked ? undefined : parent.left
-                    anchors.right: autoplay.checked ? parent.right : undefined
-                    anchors.margins: Theme.hairGap
-                    height: parent.height - 2 * Theme.hairGap
-                    width: height
-                    radius: height / 2
-                    color: autoplay.checked ? Theme.skyInk : Theme.muted
-                    Impl.IconImage {
-                        anchors.centerIn: parent
-                        width: parent.width - 2 * Theme.hairGap
-                        height: width
-                        source: Theme.assets + "i-player-play.svg"
-                        color: autoplay.checked ? Theme.sky : Theme.field
-                    }
-                }
-            }
-        }
+        onToggled: controls.player.autoplay = checked
     }
 }

@@ -56,7 +56,7 @@ Rectangle {
                 radius: width / 2
                 color: Theme.previewButtonSurface
                 border.width: previewButton.visualFocus ? Theme.outlineWidth : Theme.zero
-                border.color: Theme.orange
+                border.color: AccentColors.mark(palette.highlight, Theme.previewButtonSurface)
                 visible: tile.showPreview || previewButton.hovered || previewButton.activeFocus
                 Impl.IconImage {
                     anchors.centerIn: parent

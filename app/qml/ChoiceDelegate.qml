@@ -9,7 +9,7 @@ ItemDelegate {
     id: choice
     property bool committed: false
     readonly property bool emphasized: pressed || highlighted
-    readonly property color ink: !enabled ? Theme.disabledInk : emphasized ? Theme.skyInk : Theme.ink
+    readonly property color ink: !enabled ? Theme.disabledInk : emphasized ? palette.highlightedText : Theme.ink
     hoverEnabled: true
     focusPolicy: Qt.NoFocus
     padding: Theme.buttonPadding
@@ -21,7 +21,7 @@ ItemDelegate {
 
     background: Rectangle {
         radius: Theme.buttonRadius
-        color: !choice.enabled ? Theme.disabledSurface : choice.emphasized ? Theme.sky
+        color: !choice.enabled ? Theme.disabledSurface : choice.emphasized ? choice.palette.highlight
             : choice.hovered ? Theme.hover : Theme.field
     }
     contentItem: RowLayout {

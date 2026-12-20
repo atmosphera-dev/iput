@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.h"
+#include "accent-colors.h"
 #include "device/battery.h"
 #include "media/cleanup.h"
 #include "work.h"
@@ -12,7 +13,6 @@
 #include <QLocale>
 #include <QUrl>
 #include <algorithm>
-#include <cmath>
 
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
@@ -324,20 +324,7 @@ bool useLightAccentText(const QString &accent) {
     const auto rgb = accent.mid(1).toUInt(&valid, 16);
     if (accent.size() != 7 || !accent.startsWith(u'#') || !valid)
         return false;
-    const auto linear = [](uint channel) {
-        const auto s = channel / 255.0;
-        return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4);
-    };
-    const auto luminance = [&linear](uint color) {
-        return 0.2126 * linear((color >> 16) & 255) + 0.7152 * linear((color >> 8) & 255) +
-               0.0722 * linear(color & 255);
-    };
-    const auto contrast = [](double a, double b) {
-        return (qMax(a, b) + 0.05) / (qMin(a, b) + 0.05);
-    };
-    const auto background = luminance(rgb);
-    // Black and white guarantee at least 4.5:1 when the better of the two is used.
-    return contrast(background, 1) > contrast(background, 0);
+    return IPut::Colors::useLightInk(0xff000000 | rgb);
 }
 
 QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {

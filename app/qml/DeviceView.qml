@@ -11,8 +11,7 @@ ColumnLayout {
     required property PreviewPlayer preview
     required property DeviceHandle device
     required property BrowserModel folders
-    readonly property color accent: device && device.accentColor ? device.accentColor : Theme.sky
-    readonly property color videoSwatch: Theme.storageVideo(accent)
+    readonly property color videoSwatch: AccentColors.storageVideo(palette.highlight, Theme.music, Theme.free, Theme.storageVideoFallback)
     readonly property bool hasStorage: device !== null && device.capacityBytes > Theme.zero
     readonly property bool onboarding: device?.needsSetup ?? false
     readonly property bool loaded: onboarding ? wizard.active && wizard.status === Loader.Ready : stagingItems.loaded
@@ -66,7 +65,7 @@ ColumnLayout {
                         anchors.fill: parent
                         visible: artwork.activeFocus
                         color: Theme.clear
-                        border.color: Theme.orange
+                        border.color: AccentColors.mark(artwork.palette.highlight, Theme.canvas)
                         border.width: Theme.outlineWidth
                         radius: Theme.buttonRadius
                     }
@@ -215,8 +214,7 @@ ColumnLayout {
                         implicitHeight: Theme.largeButton
                         readonly property bool linked: screen.device?.syncEjectLinked ?? false
                         readonly property bool syncing: screen.device?.syncing ?? false
-                        readonly property color syncInk: screen.accent === Theme.sky ? Theme.skyInk
-                            : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
+                        readonly property color syncInk: palette.highlightedText
                         component Crossfade: NumberAnimation {
                             duration: Theme.linkMotion
                             easing.type: Easing.BezierSpline
@@ -227,7 +225,7 @@ ColumnLayout {
                             large: true
                             text: "Stop sync"
                             glyph: Theme.assets + "i-player-stop.svg"
-                            edge: Theme.accentLine
+                            edge: AccentColors.line(palette.highlight)
                         }
                         onLinkedChanged: {
                             if (activeFocus && (linked ? syncFace.focus || stopSquare.focus || ejectFace.focus
@@ -259,16 +257,16 @@ ColumnLayout {
                                     large: true
                                     text: "Sync"
                                     glyph: Theme.assets + "h-sync.svg"
-                                    surface: screen.accent
+                                    surface: palette.highlight
                                     foreground: headerActions.syncInk
-                                    edge: Theme.accentLine
+                                    edge: AccentColors.line(palette.highlight)
                                     enabled: !headerActions.syncing && (screen.device?.canSync ?? false)
                                     onClicked: screen.device?.sync()
                                 }
                                 StopFace {
                                     id: stopSquare
                                     anchors.fill: parent
-                                    surface: screen.accent
+                                    surface: palette.highlight
                                     foreground: headerActions.syncInk
                                     opacity: headerActions.syncing ? 1 : Theme.zero
                                     visible: opacity > Theme.zero
@@ -296,9 +294,9 @@ ColumnLayout {
                             display: AbstractButton.IconOnly
                             large: true
                             text: "Sync and eject"
-                            surface: screen.accent
+                            surface: palette.highlight
                             foreground: headerActions.syncInk
-                            edge: Theme.accentLine
+                            edge: AccentColors.line(palette.highlight)
                             enabled: headerActions.linked && !headerActions.syncing && (screen.device?.canSyncAndEject ?? false)
                             onClicked: screen.device?.syncAndEject()
                             contentItem: Item {
@@ -331,7 +329,7 @@ ColumnLayout {
                         StopFace {
                             id: stopWide
                             anchors.fill: parent
-                            surface: screen.accent
+                            surface: palette.highlight
                             foreground: headerActions.syncInk
                             opacity: headerActions.linked && headerActions.syncing ? 1 : Theme.zero
                             visible: opacity > Theme.zero
@@ -365,7 +363,6 @@ ColumnLayout {
         visible: screen.device !== null && !screen.onboarding
         heading: "On this iPod"
         selected: stagingItems.view
-        accent: screen.accent
         onPicked: key => stagingItems.selectView(key)
     }
     ItemList {
@@ -375,7 +372,6 @@ ColumnLayout {
         Layout.fillHeight: true
         items: stagingItems
         preview: screen.preview
-        accent: screen.accent
         footerActions: [
             ActionButton {
                 text: stagingItems.categoryCleanUpLabel
@@ -415,7 +411,7 @@ ColumnLayout {
         Layout.fillWidth: true
         active: screen.onboarding
         visible: active
-        sourceComponent: DeviceWizard { device: screen.device; folders: screen.folders; accent: screen.accent }
+        sourceComponent: DeviceWizard { device: screen.device; folders: screen.folders }
     }
     Item { visible: screen.device === null; Layout.fillHeight: true }
     ActionButton {

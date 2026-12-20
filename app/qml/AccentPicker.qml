@@ -28,7 +28,7 @@ ColumnLayout {
                         radius: Theme.largeGap
                         color: option.modelData.key === "body" ? picker.bodyColor : picker.wheelColor
                         border.width: Theme.ruleWidth
-                        border.color: Theme.swatchEdge(color)
+                        border.color: AccentColors.swatchEdge(color, Theme.swatchOutlineTint)
                     }
                     Text { text: option.text; color: Theme.ink; font: option.font }
                 }

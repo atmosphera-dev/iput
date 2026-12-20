@@ -43,7 +43,7 @@ RowLayout {
                 Layout.preferredHeight: Theme.swatch
                 radius: Theme.swatch
                 color: option.sample
-                border.color: Theme.swatchEdge(option.sample)
+                border.color: AccentColors.swatchEdge(option.sample, Theme.swatchOutlineTint)
                 border.width: Theme.ruleWidth
                 Rectangle {
                     anchors.fill: parent
@@ -52,7 +52,7 @@ RowLayout {
                     color: Theme.clear
                     visible: option.selected || option.visualFocus
                     border.width: Theme.outlineWidth
-                    border.color: option.visualFocus ? Theme.orange : Theme.ink
+                    border.color: option.visualFocus ? AccentColors.mark(option.palette.highlight, Theme.page) : Theme.ink
                 }
             }
             Text {
@@ -151,7 +151,7 @@ RowLayout {
                         color: choice.modelData.hex
                         radius: Theme.dot
                         border.width: Theme.ruleWidth
-                        border.color: Theme.swatchEdge(color)
+                        border.color: AccentColors.swatchEdge(color, Theme.swatchOutlineTint)
                     }
                     Text { Layout.fillWidth: true; text: choice.modelData.name; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
                 }

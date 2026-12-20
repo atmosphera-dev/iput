@@ -16,7 +16,7 @@ set(qml_files
     qml/ChoiceRadio.qml qml/VideoFramingCards.qml qml/PlugActionPicker.qml qml/AccentPicker.qml
     qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/MetadataBadge.qml
     qml/ChoiceBox.qml qml/ChoicePopup.qml qml/ChoiceDelegate.qml qml/AppToolTip.qml qml/AppTextField.qml
-    qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml
+    qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml qml/AppSwitch.qml
     qml/FormRow.qml qml/DevicePreviewColumn.qml qml/SyncEjectLink.qml)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/eoe-colors.json)
 file(READ data/eoe-colors.json iput_palette_json)
@@ -36,6 +36,7 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
             bridge/app-session.h bridge/app-session.cpp bridge/device-handle.h bridge/device-handle.cpp
             bridge/browser-model.h bridge/browser-model.cpp bridge/draft-bridge.h bridge/draft-bridge.cpp
             bridge/chooser-bridge.h bridge/chooser-bridge.cpp bridge/settings-bridge.h bridge/settings-bridge.cpp
+            bridge/accent-bridge.h bridge/accent-bridge.cpp
             bridge/preview-player.h bridge/preview-player.cpp
             preview/video-surface.h preview/video-surface.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
@@ -43,7 +44,7 @@ qt_add_resources(iput-app app-assets PREFIX /iput BASE "${CMAKE_CURRENT_SOURCE_D
     FILES ${artwork} assets/header-ipod-1x.png assets/header-ipod-2x.png
     assets/null-state-ipod-1x.png assets/null-state-ipod-2x.png data/eoe-colors.json)
 target_include_directories(iput-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/bridge" "${CMAKE_CURRENT_SOURCE_DIR}/preview" "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(iput-app PRIVATE iput-client iput-dbus-contract iput-playback Qt6::DBus Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(iput-app PRIVATE iput-client iput-colors iput-dbus-contract iput-playback Qt6::DBus Qt6::Quick Qt6::QuickControls2)
 
 set(icon_dir "${PROJECT_SOURCE_DIR}/data/icons")
 foreach(size IN ITEMS 16 32 48 64 128 256 512)

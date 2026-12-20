@@ -29,7 +29,6 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredWidth: Theme.progressWidth
                 fraction: strip.status.fraction
-                accent: Theme.orange
                 animated: true
             }
             LabelText {

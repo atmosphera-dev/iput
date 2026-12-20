@@ -35,7 +35,7 @@ ColumnLayout {
                 mini: true
                 Layout.preferredWidth: Theme.pickerMiniWidth
                 Layout.preferredHeight: Theme.pickerMiniHeight
-                bodyColor: picker.selectedDevice?.bodyColor || Theme.sky
+                bodyColor: picker.selectedDevice?.bodyColor || Theme.defaultBody
                 wheelColor: picker.selectedDevice?.wheelColor || Theme.wheel
             }
             Text {

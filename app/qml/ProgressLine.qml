@@ -5,7 +5,6 @@ import IPut.App
 Rectangle {
     id: line
     required property real fraction
-    required property color accent
     property bool animated: false
     implicitWidth: Theme.progressWidth
     implicitHeight: Theme.progressHeight
@@ -22,6 +21,6 @@ Rectangle {
             NumberAnimation { duration: 150 }
         }
         radius: line.radius
-        color: line.accent
+        color: line.palette.highlight
     }
 }

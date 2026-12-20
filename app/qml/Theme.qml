@@ -12,7 +12,7 @@ QtObject {
     readonly property color railMuted: "#A9B1BC" // --rail-ink2
     readonly property color railRule: "#343A46" // --rail-rule
     readonly property color railEdge: "#2E333D" // .dark .rail
-    readonly property color orange: "#FF5000" // --orange
+    readonly property color brandOrange: "#FF5000" // iPod cable artwork
     readonly property color appSelected: "#2C313B" // .src.app.sel
     readonly property color deviceSelected: "#2A3B4A" // --acc-rail
     readonly property color canvas: dark ? "#0D0E12" : "#E8ECEF" // --canvas
@@ -33,16 +33,12 @@ QtObject {
     readonly property color free: dark ? "#252932" : "#DCE2E7" // --free
     readonly property color storageLine: dark ? "#576171" : "#9DA8B3"
     readonly property color storageVideoFallback: dark ? "#4F637A" : "#7599B5"
-    readonly property color sky: "#79C6EE" // --acc, --ipod-body
+    readonly property color defaultBody: "#79C6EE" // --ipod-body
     readonly property color wheel: "#F7F9FB" // --ipod-wheel
-    readonly property color skyInk: "#0B2433" // --on-acc
-    readonly property color accentLine: "#5DAED7" // --acc-line
-    readonly property color accentRing: "#3885AA" // --acc-ring
-    readonly property color accentDarkInk: "#000000" // contrast fallback to --on-acc
-    readonly property color accentLightInk: "#FFFFFF" // contrast fallback to --on-acc
+    readonly property color podMenuHighlightInk: "#FFFFFF" // iPod screen artwork
     readonly property real accentTintOpacity: dark ? 0.17 : 0.24 // --acc-tint
+    readonly property real playingTintOpacity: dark ? 0.14 : 0.07
     readonly property color linkIdle: muted // Sync + Eject link: icon and bracket, unlinked
-    readonly property color linkActive: dark ? sky : accentRing // Sync + Eject link: linked
     readonly property color linkHover: field // Sync + Eject link: toggle hover fill
     readonly property real linkIdleOpacity: 0.76 // unlinked icon at rest
     readonly property real linkArmsIdleOpacity: 0.34 // bracket, unlinked
@@ -167,7 +163,6 @@ QtObject {
     readonly property int previewThumbSize: 12
     readonly property int previewHeadingSize: 18
     readonly property int previewMetaWidth: 245
-    readonly property color previewHighlight: dark ? "#33231F" : "#FBEEE7"
     readonly property color previewButtonSurface: "#D909101B"
     readonly property color previewButtonInk: "#FFFFFF"
     readonly property color previewBand: dark ? field : canvas
@@ -209,42 +204,5 @@ QtObject {
     readonly property int wizardFramingWidth: 440
     readonly property int wizardLibraryTwoColumnWidth: 1020
     readonly property int libraryFolderViewport: 164
-
-    function linearChannel(channel: real): real {
-        return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
-    }
-
-    function luminance(value: color): real {
-        return 0.2126 * linearChannel(value.r) + 0.7152 * linearChannel(value.g)
-                + 0.0722 * linearChannel(value.b)
-    }
-
-    function contrast(first: color, second: color): real {
-        const a = luminance(first)
-        const b = luminance(second)
-        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-    }
-
-    function sidebarAccent(accent: color): color {
-        // Use the first tint that clears the non-text contrast threshold.
-        if (contrast(accent, deviceSelected) >= 3)
-            return accent
-        for (let light = 0.1; light < 1; light += 0.1) {
-            const tint = Qt.tint(accent, Qt.alpha(accentLightInk, light))
-            if (contrast(tint, deviceSelected) >= 3)
-                return tint
-        }
-        return accentLightInk
-    }
-
-    function storageVideo(accent: color): color {
-        return contrast(accent, music) >= 2 && contrast(accent, free) >= 1.35
-                ? accent : storageVideoFallback
-    }
-
-    function swatchEdge(sample: color): color {
-        const edge = luminance(sample) > 0.24 ? accentDarkInk : accentLightInk
-        return Qt.tint(sample, Qt.alpha(edge, swatchOutlineTint))
-    }
 
 }

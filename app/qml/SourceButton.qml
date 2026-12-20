@@ -12,7 +12,8 @@ T.Button {
     property string symbol
     property bool selected: false
     property bool keyboardCurrent: false
-    readonly property color mark: device && device.accentColor ? Theme.sidebarAccent(device.accentColor) : Theme.orange
+    readonly property color mark: device ? AccentColors.sidebarAccent(device.accentColor, Theme.deviceSelected)
+        : AccentColors.mark(palette.highlight, Theme.appSelected)
     readonly property bool connected: (device?.connectionState ?? "disconnected") !== "disconnected"
     readonly property string sourceDescription: detail ? text + " - " + detail : text
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
@@ -28,7 +29,7 @@ T.Button {
         color: control.selected && control.device ? Theme.deviceSelected
             : control.selected || control.hovered ? Theme.appSelected : Theme.clear
         border.width: control.visualFocus || control.keyboardCurrent ? Theme.outlineWidth : Theme.zero
-        border.color: Theme.orange
+        border.color: AccentColors.mark(control.palette.highlight, Theme.rail)
         Rectangle {
             anchors.left: parent.left
             anchors.top: parent.top
@@ -46,7 +47,7 @@ T.Button {
             Layout.preferredHeight: Theme.railMiniHeight
             mini: true
             visible: control.device !== null
-            bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.sky
+            bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.defaultBody
             wheelColor: control.device && control.device.wheelColor ? control.device.wheelColor : Theme.wheel
         }
         Rectangle {

@@ -5,8 +5,8 @@ import IPut.App
 
 Slider {
     id: slider
-    property color fill: Theme.orange
-    readonly property color mark: !enabled ? Theme.ruleStrong : pressed || hovered ? Theme.ink : fill
+    property color surface: Theme.page
+    readonly property color mark: AccentColors.mark(palette.highlight, surface)
     implicitHeight: Theme.buttonHeight
     padding: Theme.hairGap
     hoverEnabled: true
@@ -18,12 +18,11 @@ Slider {
         radius: height / 2
         color: Theme.ruleStrong
         Rectangle {
-            anchors.left: slider.mirrored ? undefined : parent.left
-            anchors.right: slider.mirrored ? parent.right : undefined
+            x: slider.mirrored ? parent.width - width : 0
             width: slider.position * parent.width
             height: parent.height
             radius: parent.radius
-            color: slider.enabled ? slider.fill : Theme.ruleStrong
+            color: slider.enabled ? slider.palette.highlight : Theme.ruleStrong
         }
     }
     handle: Rectangle {
@@ -32,8 +31,8 @@ Slider {
         implicitWidth: Theme.previewThumbSize
         implicitHeight: implicitWidth
         radius: width / 2
-        color: slider.mark
+        color: !slider.enabled ? Theme.ruleStrong : slider.visualFocus ? slider.surface : slider.mark
         border.width: slider.visualFocus ? Theme.outlineWidth : 0
-        border.color: Theme.ink
+        border.color: slider.mark
     }
 }
