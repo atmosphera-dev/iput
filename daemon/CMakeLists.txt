@@ -13,6 +13,7 @@ qt_add_dbus_adaptor(adaptors "${PROJECT_SOURCE_DIR}/dbus/object-manager.xml"
 add_library(iput-daemon STATIC
     ${adaptors}
     bus-object.cpp bus-object.h
+    connect-timing.cpp connect-timing.h
     device-object.cpp device-object.h
     first-sync.cpp first-sync.h
     job-object.cpp job-object.h
@@ -23,6 +24,7 @@ add_library(iput-daemon STATIC
     presentation.cpp presentation.h
     service.cpp service.h
     settings.cpp settings.h
+    staging-watcher.cpp staging-watcher.h
     sync.cpp sync.h
     udisks-watcher.cpp udisks-watcher.h
     work.cpp work.h

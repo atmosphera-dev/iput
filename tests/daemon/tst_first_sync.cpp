@@ -19,7 +19,15 @@ private slots:
         const StagingSnapshot staging{{u"new"_s, {.sizeBytes = 500'000'000}},
                                       {u"updated"_s, {.sizeBytes = 100'000'000}},
                                       {u"convert"_s, {.durationMs = 60'000}}};
-        const auto defaults = estimateFirstSync(14'600'000'000, plan, staging);
+        QStringList items;
+        const auto defaults = estimateFirstSync(14'600'000'000, plan, staging, {},
+                                                [&](uint done, uint total, const QString &item) {
+                                                    QCOMPARE(total, 3u);
+                                                    QCOMPARE(done, uint(items.size()));
+                                                    if (!item.isEmpty())
+                                                        items.append(item);
+                                                });
+        QCOMPARE(items, (QStringList{u"new"_s, u"updated"_s, u"convert"_s}));
         QCOMPARE(defaults.backupBytes, 14'600'000'000ULL);
         QCOMPARE(defaults.backupSeconds, 1043u);
         QCOMPARE(defaults.syncBytes, 600'000'000ULL);

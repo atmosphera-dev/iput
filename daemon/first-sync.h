@@ -4,6 +4,7 @@
 #include "model/sync_types.h"
 #include <QJsonObject>
 #include <chrono>
+#include <functional>
 
 namespace iput::daemon {
 
@@ -24,9 +25,11 @@ struct FirstSyncEstimate {
     uint removesOrReplaces = 0;
 };
 
+using ReportFirstSyncEstimate = std::function<void(uint, uint, const QString &)>;
 FirstSyncEstimate estimateFirstSync(quint64 usedBytes, const core::SyncPlan &plan,
                                     const core::StagingSnapshot &staging,
-                                    const FirstSyncRates &rates = {});
+                                    const FirstSyncRates &rates = {},
+                                    const ReportFirstSyncEstimate &report = {});
 
 enum class BackupPolicy { Off, Connect, Sync };
 enum class FirstSyncDecision { None, BackupFirst, SyncNow };

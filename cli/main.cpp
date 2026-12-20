@@ -520,8 +520,11 @@ void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool
     const auto &devices = snapshot.devices;
     for (const auto &path : sortedDevicePaths(devices)) {
         const auto row = devices.value(path);
-        writeTsvRow(out, {row.value("Guid").toString(), row.value("Name").toString(),
-                          row.value("StatusText").toString()});
+        const auto job = snapshot.jobs.value(row.value("ActiveJob").toString());
+        auto text = row.value("StatusText").toString();
+        if (status && text.isEmpty())
+            text = job.value("ProgressText").toString();
+        writeTsvRow(out, {row.value("Guid").toString(), row.value("Name").toString(), text});
         if (const auto warning = row.value("UnplugWarning").toString();
             status && !warning.isEmpty())
             out << "  " << warning << '\n';
@@ -539,7 +542,7 @@ void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool
             << "  Backup policy: " << row.value("BackupPolicy").toString() << '\n'
             << "  " << syncEjectLinkLine(row) << '\n'
             << "  Last sync: " << row.value("LastSyncText").toString() << '\n';
-        if (deviceSyncing(row, snapshot.jobs.value(row.value("ActiveJob").toString())))
+        if (deviceSyncing(row, job))
             out << (row.value("CanStopSync").toBool() ? "  Sync: stoppable\n"
                                                       : "  Sync: finishing\n");
         if (const auto battery = decodeDeviceBattery(row); !battery.detail.isEmpty())
@@ -591,10 +594,25 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
         if (!discovery.isEmpty())
             out << discovery << '\n';
         printDevices(out, snapshot, args.verbose, args.command == Command::Status);
-        if (args.verbose) {
+        if (args.verbose)
             out << "API version: " << snapshot.root.value("ApiVersion").toUInt() << '\n';
-            for (const auto &job : snapshot.root.value("Jobs").toStringList())
-                out << jobProgressLine(job, snapshot.jobs.value(job)) << '\n';
+        if (args.command == Command::Status) {
+            for (const auto &path : snapshot.root.value("Jobs").toStringList()) {
+                const auto job = snapshot.jobs.value(path);
+                if (job.isEmpty())
+                    continue;
+                if (args.verbose) {
+                    out << jobProgressLine(path, job) << '\n';
+                    out << "  Phase: " << job.value("Phase").toString()
+                        << "; items: " << job.value("ItemsDone").toUInt() << '/'
+                        << job.value("ItemsTotal").toUInt()
+                        << "; bytes: " << job.value("BytesDone").toULongLong() << '/'
+                        << job.value("BytesTotal").toULongLong()
+                        << "; item: " << job.value("CurrentItem").toString() << '\n';
+                } else if (!snapshot.devices.contains(job.value("Device").toString())) {
+                    out << job.value("ProgressText").toString() << '\n';
+                }
+            }
         }
         return 0;
     }

@@ -30,7 +30,7 @@ bool unchanged(const struct stat &a, const struct stat &b) {
            a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
 
-CopyResult copyData(QFile &in, QFile &out, bool forceCopy) {
+CopyResult copyData(QFile &in, QFile &out, bool forceCopy, const ReportReadBytes &report) {
     if (!forceCopy) {
         int rc;
         do {
@@ -50,7 +50,14 @@ CopyResult copyData(QFile &in, QFile &out, bool forceCopy) {
             return CopyResult::Failed;
         }
     }
-    return copyFile(in, out) ? CopyResult::Copied : CopyResult::Failed;
+    return copyFile(in, out,
+                    [&](QByteArrayView chunk) {
+                        if (report)
+                            report(quint64(chunk.size()));
+                        return true;
+                    })
+               ? CopyResult::Copied
+               : CopyResult::Failed;
 }
 
 } // namespace
@@ -64,9 +71,15 @@ QString cacheKey(const QByteArray &sourceSha256, const QString &recipeId) {
 }
 
 QByteArray sha256File(const QString &path) {
+    return sha256FileProgress(path, {});
+}
+
+QByteArray sha256FileProgress(const QString &path, const ReportReadBytes &report) {
     QCryptographicHash hash(QCryptographicHash::Sha256);
     if (!streamFile(path, [&](QByteArrayView chunk) {
             hash.addData(chunk);
+            if (report)
+                report(quint64(chunk.size()));
             return true;
         }))
         return {};
@@ -178,8 +191,8 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
            fail(u"Cannot copy conversion from cache"_s);
 }
 
-CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
-                         int *publishError) {
+CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy, int *publishError,
+                         const ReportReadBytes &report) {
     if (publishError)
         *publishError = 0;
     const QFileInfo target(dst);
@@ -200,7 +213,7 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
         !S_ISREG(before.st_mode) || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
         return CopyResult::Failed;
 
-    const auto result = copyData(in, out, forceCopy);
+    const auto result = copyData(in, out, forceCopy, report);
     if (result == CopyResult::Failed || !out.flush() || ::fstat(out.handle(), &written) ||
         written.st_size != before.st_size || ::fstat(in.handle(), &after) ||
         !unchanged(before, after))

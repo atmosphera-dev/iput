@@ -13,6 +13,7 @@
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLocale>
+#include <QMetaEnum>
 #include <QUrl>
 #include <algorithm>
 
@@ -269,25 +270,34 @@ QVariantMap appearanceLabels() {
 
 QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     using enum BackgroundPhase;
-    const auto items = [&progress](const QString &label) {
-        return progress.total ? u"%1 (%2 of %3)"_s.arg(label).arg(progress.done).arg(progress.total)
-                              : label;
+    const auto items = [&progress](const QString &label, bool appendCurrent = true) {
+        auto text = label;
+        if (progress.total)
+            text += u" (%1 of %2)"_s.arg(progress.done).arg(progress.total);
+        else if (progress.done)
+            text += u" (%1)"_s.arg(progress.done);
+        if (progress.totalBytes)
+            text +=
+                u" (%1 of %2)"_s.arg(formatSize(progress.bytes), formatSize(progress.totalBytes));
+        else if (progress.bytes)
+            text += u" (%1)"_s.arg(formatSize(progress.bytes));
+        if (appendCurrent && !progress.current.isEmpty())
+            text += u": "_s + progress.current;
+        return text;
     };
     const auto checking = [&](const QString &label) {
         auto text = label;
         if (!progress.current.isEmpty())
             text += u": "_s + progress.current;
-        return items(text) + (shortForm ? QString() : u"..."_s);
+        return items(text, false) + (shortForm ? QString() : u"..."_s);
     };
     switch (progress.phase) {
     case Mount:
         return shortForm ? u"Mounting iPod"_s : u"Mounting iPod..."_s;
     case ReadBackupSource:
     case CopyBackup: {
-        auto text = progress.phase == CopyBackup ? u"Backing up iPod"_s : u"Reading iPod files"_s;
-        if (progress.totalBytes)
-            text +=
-                u" (%1 of %2)"_s.arg(formatSize(progress.bytes), formatSize(progress.totalBytes));
+        const auto text =
+            items(progress.phase == CopyBackup ? u"Backing up iPod"_s : u"Reading iPod files"_s);
         return shortForm ? text : text + u" -- do not unplug"_s;
     }
     case VerifyBackup:
@@ -297,12 +307,9 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     case CheckDevice:
         return checking(u"Checking iPod tracks"_s);
     case PreparePlan:
-        return shortForm ? u"Preparing sync plan"_s : u"Preparing sync plan..."_s;
+        return items(u"Preparing sync plan"_s) + (shortForm ? QString() : u"..."_s);
     case ImportDevice:
-        return progress.total ? u"Importing %1 of %2: %3"_s.arg(progress.done + 1)
-                                    .arg(progress.total)
-                                    .arg(progress.current)
-                              : u"Importing device tracks"_s;
+        return items(u"Importing device tracks"_s);
     case ScanLibrary:
         return items(u"Scanning %1"_s.arg(progress.folderName)) +
                (shortForm ? QString() : u"..."_s);
@@ -311,11 +318,65 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     case WaitingMedia:
         return shortForm ? u"Waiting for media work"_s : u"Waiting for media work..."_s;
     case Eject:
-        return shortForm ? u"Ejecting iPod"_s : u"Ejecting iPod..."_s;
+        return items(u"Ejecting iPod"_s) + (shortForm ? QString() : u"..."_s);
+    case PowerOffDevice:
+        return items(u"Powering off iPod"_s);
+    case ReadDevice:
+        return items(u"Reading iPod database"_s);
+    case StageMedia:
+        return items(u"Staging media"_s);
+    case ConvertMedia:
+        return items(u"Converting media"_s);
+    case UpdateStaging:
+        return items(u"Updating staging"_s);
+    case PrepareSync:
+        return items(u"Preparing media for sync"_s);
+    case CopyDevice:
+        return items(u"Copying media to iPod"_s);
+    case EditDevice:
+        return items(u"Updating iPod tracks and playlists"_s);
+    case PublishDevice:
+        return items(u"Publishing iPod database"_s);
+    case VerifyDevice:
+        return items(u"Checking synced iPod"_s);
+    case CleanDevice:
+        return items(u"Cleaning up iPod files"_s);
+    case RecordSync:
+        return items(u"Recording sync results"_s);
+    case ListBackupFiles:
+        return items(u"Listing backup files"_s);
+    case InspectBackupSource:
+        return items(u"Checking files for backup"_s);
+    case FindBackupBase:
+        return items(u"Checking previous backups"_s);
+    case CompareBackupBase:
+        return items(u"Checking for unchanged backup files"_s);
+    case EstimateFirstSync:
+        return items(u"Estimating the first sync"_s);
+    case PublishBackup:
+        return items(u"Saving backup"_s);
+    case CheckRestore:
+        return items(u"Checking iPod for restore"_s);
+    case CopyRestore:
+        return items(u"Restoring iPod files"_s);
+    case CleanRestore:
+        return items(u"Removing files outside the backup"_s);
+    case FinishRestore:
+        return items(u"Finishing restore"_s);
+    case ListLibraryFiles:
+        return items(u"Listing library files"_s);
+    case IndexLibrary:
+        return items(u"Saving library index"_s);
     case None:
         return {};
     }
     return {};
+}
+
+QString backgroundPhaseKey(BackgroundPhase phase) {
+    return phase == BackgroundPhase::None
+               ? QString{}
+               : QString::fromLatin1(QMetaEnum::fromType<BackgroundPhase>().valueToKey(int(phase)));
 }
 
 QString unplugWarning(const QString &runningJobKind, const Progress &progress) {

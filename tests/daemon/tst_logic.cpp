@@ -284,10 +284,11 @@ void LogicTest::backgroundProgressProperties() {
     QCOMPARE(job.property("BytesTotal").toULongLong(), 8000);
     QCOMPARE(job.property("CurrentItem").toString(), u"song.mp3"_s);
     QCOMPARE(job.property("ProgressText").toString(),
-             u"Backing up iPod (4 KB of 8 KB) -- do not unplug"_s);
+             u"Backing up iPod (1 of 4) (4 KB of 8 KB): song.mp3 -- do not unplug"_s);
     job.update(backupJobProgress({u"verify"_s, 3, 4, 4999, 8000, u"ArtworkDB"_s}));
     QCOMPARE(job.property("Progress").toDouble(), 0.75);
-    QCOMPARE(job.property("ProgressText").toString(), u"Verifying backup (3 of 4)..."_s);
+    QCOMPARE(job.property("ProgressText").toString(),
+             u"Verifying backup (3 of 4) (5 KB of 8 KB): ArtworkDB..."_s);
     job.update(stagingJobProgress({2, 5, u"clip.m4v"_s}));
     QCOMPARE(job.property("ItemsDone").toUInt(), 2);
     QCOMPARE(job.property("ItemsTotal").toUInt(), 5);
@@ -403,11 +404,19 @@ void LogicTest::devicePlanReusesFingerprints() {
         JobObject job(bus, 1, u"refresh"_s, noObject(), [] {}, nullptr);
         job.start();
         QStringList texts;
+        qsizetype stagingDone = -1, checking = -1;
         bool finishedBytes = false;
         const auto result = work.planMountedDevice(
             {Operation::Refresh}, out, cancel, false, {}, [&](const Progress &p) {
                 job.update(p);
                 observed.insert(p.observedProperties);
+                if (p.phase == BackgroundPhase::ScanStaging && p.done == p.total &&
+                    p.current.isEmpty()) {
+                    stagingDone = texts.size();
+                    QCOMPARE(p.bytesRead, run == 0 ? 17u : 0u);
+                }
+                if (p.phase == BackgroundPhase::CheckDevice && checking < 0)
+                    checking = texts.size();
                 texts.append(job.property("ProgressText").toString());
                 if (p.phase == BackgroundPhase::CheckDevice && p.done == p.total) {
                     QCOMPARE(job.property("Progress").toDouble(), 1.0);
@@ -421,9 +430,9 @@ void LogicTest::devicePlanReusesFingerprints() {
         if (run == 1)
             QCOMPARE(measured, readRate); // A fully cached reconnect must not replace the sample.
         readRate = measured;
-        const auto stagingDone = texts.indexOf(u"Checking staging files (1 of 1)..."_s);
-        const auto checking = texts.indexOf(u"Checking iPod tracks (0 of 1)..."_s);
         QVERIFY(stagingDone >= 0 && checking > stagingDone);
+        QVERIFY(texts.value(stagingDone).startsWith(u"Checking staging files (1 of 1)"_s));
+        QCOMPARE(texts.value(checking), u"Checking iPod tracks (0 of 1)..."_s);
         QCOMPARE(texts.value(stagingDone + 1), u"Preparing sync plan..."_s);
         QVERIFY(texts.indexOf(u"Preparing sync plan..."_s, checking) > checking);
         QVERIFY(finishedBytes);

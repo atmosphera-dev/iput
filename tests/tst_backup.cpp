@@ -110,9 +110,20 @@ void BackupTest::incrementalBackupReadsOnlyChangedMedia() {
 
     MediaReads second;
     const auto two = backups.filePath(u"2"_s);
-    QCOMPARE(createInitialBackup(mount.path(), two, "raw", {}, {}, std::nullopt, second.counter()),
-             QString{});
+    QMap<QString, BackupProgress> progress;
+    QStringList compared;
+    const auto report = [&](const BackupProgress &p) {
+        progress.insert(p.phase, p);
+        if (p.phase == u"compare-base"_s && !p.currentItem.isEmpty())
+            compared.append(p.currentItem);
+    };
+    QCOMPARE(
+        createInitialBackup(mount.path(), two, "raw", {}, report, std::nullopt, second.counter()),
+        QString{});
     QCOMPARE(second.total(), quint64(0));
+    QVERIFY(compared.contains(kept));
+    QVERIFY(progress.value(u"find-base"_s).bytesRead > 0);
+    QCOMPARE(progress.value(u"read"_s).bytesRead, quint64(4 + 7)); // DB and artwork only.
     QCOMPARE(verifyBackup(two), QString{});
     QCOMPARE(readFile(QDir(two), kept), QByteArray(4096, 'k'));
 
@@ -289,9 +300,15 @@ void BackupTest::initialBackupProgress() {
     QVERIFY(putFile(mount, artwork, {}));
     const auto backup = temp.filePath(u"backup"_s);
     QMap<QString, QList<BackupProgress>> phases;
-    const ReportBackup report = [&phases](const BackupProgress &p) { phases[p.phase].append(p); };
+    QStringList order;
+    const ReportBackup report = [&](const BackupProgress &p) {
+        phases[p.phase].append(p);
+        if (order.isEmpty() || order.last() != p.phase)
+            order.append(p.phase);
+    };
     QCOMPARE(createInitialBackup(mount.path(), backup, capture, {}, report), QString());
-    QCOMPARE(phases.keys(), (QStringList{u"copy"_s, u"read"_s, u"verify"_s}));
+    QCOMPARE(order, (QStringList{u"list"_s, u"inspect-source"_s, u"find-base"_s, u"read"_s,
+                                 u"copy"_s, u"list"_s, u"verify"_s, u"publish"_s}));
     const auto assertPhase = [&](const QString &phase, quint32 files, quint64 bytes) {
         const auto updates = phases.value(phase);
         QVERIFY(!updates.isEmpty());
@@ -318,9 +335,10 @@ void BackupTest::initialBackupProgress() {
     const auto bytes = song.size() + 2 + capture.size();
     assertPhase(u"copy"_s, 4, bytes);
     assertPhase(u"verify"_s, 4, bytes);
+    QCOMPARE(phases[u"copy"_s].last().bytesRead, quint64(song.size() + 2));
     phases.clear();
     QCOMPARE(verifyInitialBackup(backup, {}, nullptr, report), QString());
-    QCOMPARE(phases.keys(), QStringList{u"verify"_s});
+    QCOMPARE(phases.keys(), (QStringList{u"list"_s, u"verify"_s}));
     assertPhase(u"verify"_s, 4, bytes);
 }
 

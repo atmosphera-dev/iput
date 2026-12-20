@@ -28,14 +28,25 @@ uint wholeSeconds(double seconds) {
 
 FirstSyncEstimate estimateFirstSync(quint64 usedBytes, const core::SyncPlan &plan,
                                     const core::StagingSnapshot &staging,
-                                    const FirstSyncRates &rates) {
+                                    const FirstSyncRates &rates,
+                                    const ReportFirstSyncEstimate &report) {
     FirstSyncEstimate estimate;
     estimate.backupBytes = usedBytes;
     estimate.backupSeconds =
         wholeSeconds(double(usedBytes) / rateOrDefault(rates.readBytesPerSecond, 14'000'000));
     estimate.removesOrReplaces = uint(plan.removes.size() + plan.updates.size());
     double conversionSeconds = 0;
+    uint done = 0;
+    const auto total = uint(plan.adds.size() + plan.updates.size() + plan.problems.size());
+    if (report)
+        report(done, total, {});
+    const auto visit = [&](const QString &path) {
+        if (report)
+            report(done, total, path);
+        ++done;
+    };
     const auto add = [&](const QString &path) {
+        visit(path);
         const auto it = staging.constFind(path);
         if (it == staging.cend())
             return;
@@ -49,6 +60,7 @@ FirstSyncEstimate estimateFirstSync(quint64 usedBytes, const core::SyncPlan &pla
     for (auto it = plan.updates.cbegin(); it != plan.updates.cend(); ++it)
         add(it.key());
     for (const auto &problem : plan.problems) {
+        visit(problem.path);
         // The planner leaves pending conversions out of the write sets until ready.
         if (problem.kind == core::SyncProblemKind::NeedsConversion &&
             !plan.adds.contains(problem.path) && !plan.updates.contains(problem.path)) {
@@ -262,10 +274,11 @@ Result DeviceWork::fullBackup(const DeviceRequest &request, const std::atomic_bo
                               const Report &report) {
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
     const auto progress = [&report](const core::BackupProgress &p) {
-        report(backupJobProgress(p));
+        if (report)
+            report(backupJobProgress(p));
     };
     const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                            m_backupSizes, false, cancel);
+                                            m_backupSizes, false, cancel, progress);
     if (verified.code == u"Cancelled")
         return verified;
     const bool first = !verified.ok();
@@ -292,8 +305,12 @@ Result DeviceWork::requireSyncBackup(const DeviceRequest &request, WorkResult &o
     if (policy == BackupPolicy::Off)
         return {};
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
+    const auto progress = [&report](const core::BackupProgress &p) {
+        if (report)
+            report(backupJobProgress(p));
+    };
     auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                      m_backupSizes, false, cancel);
+                                      m_backupSizes, false, cancel, progress);
     out.initialBackupChecked = verified.code != u"Cancelled";
     if (!out.initialBackupChecked)
         return verified;
@@ -316,22 +333,34 @@ Result DeviceWork::requireSyncBackup(const DeviceRequest &request, WorkResult &o
     return policy == BackupPolicy::Sync ? fullBackup(request, cancel, report) : Result{};
 }
 
-Result DeviceWork::checkSyncBackup(const DeviceRequest &request, const std::atomic_bool &cancel) {
+Result DeviceWork::checkSyncBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
+                                   const Report &report) {
     if (backupPolicy(request.settings) == BackupPolicy::Off)
         return {};
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
-    const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                            m_backupSizes, false, cancel);
+    const auto verified =
+        initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial, m_backupSizes, false,
+                          cancel, [&report](const core::BackupProgress &p) {
+                              if (report)
+                                  report(backupJobProgress(p));
+                          });
     if (verified.code != u"Cancelled" && request.argument == u"sync-now")
         return {};
     return verified;
 }
 
-void DeviceWork::updateFirstSyncEstimate(WorkResult &out) const {
+void DeviceWork::updateFirstSyncEstimate(WorkResult &out, const Report &report) const {
     const auto capacity = m_state.value.value(u"CapacityBytes"_s).toString().toULongLong();
     const auto free = m_state.value.value(u"FreeBytes"_s).toString().toULongLong();
-    out.firstSyncEstimate = estimateFirstSync(capacity - std::min(capacity, free), m_plan,
-                                              m_snapshot, loadFirstSyncRates(m_state.value));
+    out.firstSyncEstimate = estimateFirstSync(
+        capacity - std::min(capacity, free), m_plan, m_snapshot, loadFirstSyncRates(m_state.value),
+        [&report](uint done, uint total, const QString &path) {
+            if (report)
+                report({.current = path,
+                        .done = done,
+                        .total = total,
+                        .phase = BackgroundPhase::EstimateFirstSync});
+        });
 }
 
 void DeviceWork::rememberRate(const QString &key, double rate) {

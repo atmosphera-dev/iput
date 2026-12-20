@@ -398,6 +398,7 @@ void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
 }
 
 void DeviceObject::updateProgress(const Progress &progress) {
+    const bool phaseChanged = m_progress.phase != progress.phase;
     m_progress = progress;
     if (!progress.observedProperties.isEmpty())
         publish(progress.observedProperties);
@@ -412,6 +413,8 @@ void DeviceObject::updateProgress(const Progress &progress) {
         m_copyRows = progress.copies->rows.values();
     }
     publishDisplay();
+    if (phaseChanged)
+        flushProperties();
     if (conversionChanged || copyChanged)
         emit StagingChanged();
     if (conversionChanged)

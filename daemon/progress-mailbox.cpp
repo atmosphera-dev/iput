@@ -10,6 +10,8 @@ bool ProgressMailbox::submit(const Progress &progress) {
     if (!m_deliver)
         return false;
     const std::lock_guard lock(m_mutex);
+    if (m_pending && !progress.syncPublication && m_latest.phase != progress.phase)
+        m_transitions.append(m_latest);
     const bool publication = m_latest.syncPublication || progress.syncPublication;
     auto observed = std::move(m_latest.observedProperties);
     auto copies = std::move(m_latest.copies);
@@ -26,15 +28,19 @@ bool ProgressMailbox::submit(const Progress &progress) {
 }
 
 void ProgressMailbox::deliver() {
+    QList<Progress> transitions;
     Progress latest;
     {
         const std::lock_guard lock(m_mutex);
         if (!std::exchange(m_pending, false))
             return;
+        transitions.swap(m_transitions);
         latest = m_latest;
         m_latest.syncPublication = false;
         m_latest.observedProperties.clear();
     }
+    for (const auto &progress : transitions)
+        m_deliver(progress);
     m_deliver(latest);
 }
 

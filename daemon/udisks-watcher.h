@@ -53,7 +53,8 @@ struct EjectResult {
     Result result;
     std::optional<EjectOutcome> outcome;
 };
-EjectResult ejectDevice(const Disk &disk, const Attachment &live);
+using ReportEject = std::function<void(uint, uint, const QString &, bool)>;
+EjectResult ejectDevice(const Disk &disk, const Attachment &live, const ReportEject &report = {});
 QString activationFailure(const QString &guid, const QDBusMessage &reply);
 void activateApp(const QString &guid, QObject *context);
 

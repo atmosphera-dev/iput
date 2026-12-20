@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outcomes media_work_gate progress_mailbox memory_report)
+foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outcomes media_work_gate progress_mailbox memory_report staging_watcher background_progress)
     add_executable(tst_daemon_${unit} tst_${unit}.cpp)
     set_target_properties(tst_daemon_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_daemon_${unit} PRIVATE iput-daemon Qt6::Test)
