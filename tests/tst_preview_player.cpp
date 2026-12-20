@@ -564,12 +564,12 @@ void PreviewPlayerTest::audioOpenFailureIsUnavailable() {
     QVERIFY2(
         iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.4"_s, song}, error),
         error.constData());
-    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=2"_s, u"-f"_s,
-                                 u"lavfi"_s, u"-i"_s, u"testsrc2=s=160x120:r=10:d=2"_s, u"-c:a"_s,
-                                 u"aac"_s, u"-c:v"_s, u"libx264"_s, u"-preset"_s, u"ultrafast"_s,
-                                 movie},
-                                error),
-             error.constData());
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=2"_s, u"-f"_s, u"lavfi"_s,
+                            u"-i"_s, u"testsrc2=s=160x120:r=10:d=2"_s, u"-c:a"_s, u"aac"_s,
+                            u"-c:v"_s, u"libx264"_s, u"-preset"_s, u"ultrafast"_s, movie},
+                           error),
+        error.constData());
 
     PreviewSession player;
     PreviewSessionTestAccess::replaceAudio(player, audio);
@@ -1177,8 +1177,8 @@ void PreviewPlayerTest::publishedFrameStaysImmutableDuringDecode() {
     QVERIFY(scratch.isValid());
     const auto path = scratch.filePath(u"changing-frames.mkv"_s);
     QByteArray error;
-    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s,
-                                 u"testsrc2=s=160x120:r=10:d=0.8"_s, u"-c:v"_s, u"ffv1"_s, path},
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"testsrc2=s=160x120:r=10:d=0.8"_s,
+                                 u"-c:v"_s, u"ffv1"_s, path},
                                 error),
              error.constData());
     PreviewSession player;

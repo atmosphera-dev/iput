@@ -1270,16 +1270,17 @@ void Worker::submit(QObject *context, Work work, Done done,
                     std::shared_ptr<std::atomic_bool> cancel, Report report) {
     QMetaObject::invokeMethod(
         m_runner,
-        [payload = Handoff<SubmitMessage>{SubmitMessage{
-             context, std::move(work), std::move(done), std::move(cancel), std::move(report)}}]() mutable {
+        [payload = Handoff<SubmitMessage>{SubmitMessage{context, std::move(work), std::move(done),
+                                                        std::move(cancel),
+                                                        std::move(report)}}]() mutable {
             auto &message = payload.acquire();
             const auto postProgress = [context = message.context,
                                        report = message.report](const Progress &p) {
                 if (report)
                     QMetaObject::invokeMethod(
                         context,
-                        [progress = Handoff<ProgressMessage>{
-                             ProgressMessage{report, p}}]() mutable {
+                        [progress =
+                             Handoff<ProgressMessage>{ProgressMessage{report, p}}]() mutable {
                             auto &progressMessage = progress.acquire();
                             progressMessage.report(progressMessage.progress);
                         },
@@ -1288,7 +1289,8 @@ void Worker::submit(QObject *context, Work work, Done done,
             auto result = message.work(*message.cancel, postProgress);
             QMetaObject::invokeMethod(
                 message.context,
-                [done = Handoff<DoneMessage>{DoneMessage{message.done, std::move(result)}}]() mutable {
+                [done =
+                     Handoff<DoneMessage>{DoneMessage{message.done, std::move(result)}}]() mutable {
                     auto &doneMessage = done.acquire();
                     doneMessage.done(std::move(doneMessage.result));
                 },

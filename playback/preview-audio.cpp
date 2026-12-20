@@ -120,9 +120,8 @@ PreviewAudio::OpenResult PreviewAudio::open() {
     wanted.callback = callback;
     wanted.userdata = this;
     SDL_AudioSpec obtained{};
-    const Uint32 device =
-        m_openDevice ? m_openDevice(nullptr, 0, &wanted, &obtained, 0)
-                     : SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
+    const Uint32 device = m_openDevice ? m_openDevice(nullptr, 0, &wanted, &obtained, 0)
+                                       : SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
     m_device = makeSdlDevice(device);
     m_period = size_t(obtained.samples);
     if (!m_device)
