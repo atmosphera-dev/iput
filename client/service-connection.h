@@ -2,6 +2,7 @@
 #pragma once
 
 #include "client-types.h"
+#include "job-tracker.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -21,7 +22,8 @@ class ServiceConnection final : public QObject {
 
 public:
     explicit ServiceConnection(QDBusConnection bus = QDBusConnection::sessionBus(),
-                               QObject *parent = nullptr);
+                               QObject *parent = nullptr,
+                               int retiredJobRetentionMs = 10 * 60 * 1000);
 
     void start();
     void refresh();
@@ -96,6 +98,8 @@ private slots:
     void inventoryChanged(const QDBusObjectPath &path, const QDBusMessage &message);
     void onLibraryChanged(const QDBusMessage &message);
     void onStagingChanged(const QDBusMessage &message);
+    void onInterfacesRemoved(const QDBusObjectPath &path, const QStringList &interfaces,
+                             const QDBusMessage &message);
     void onJobFinished(const QString &state, const QString &errorCode, const QString &text,
                        const QDBusMessage &message);
 
@@ -116,10 +120,11 @@ private:
     bool fromOwner(const QDBusMessage &message) const;
     void readProperties(const QString &path);
     void refreshDeviceState();
-    void finishMissingJob(const QString &path);
+    void removeJob(const QString &path, const QVariantMap &observed = {});
     void reconcileInventory();
     void observeDeviceJob(const QVariantMap &device);
     void rememberTerminal(const QString &path);
+    void scheduleRemovedJobExpiry(const QString &path);
     void reportJobOutcome(const QString &path, const JobResult &result, const QString &owner);
     void abandonSettingsRefreshes(const QString &path);
     void finish(quint64 id, const QVariant &value, const QString &error = {},
@@ -127,14 +132,17 @@ private:
     template <typename Proxy, typename Call> quint64 invoke(const QString &path, Call call);
 
     QDBusConnection m_bus;
+    const int m_retiredJobRetentionMs;
     QString m_owner, m_connectionError;
     Snapshot m_snapshot;
     QHash<QString, Read> m_reads;
     QMap<QString, QString> m_readErrors;
+    // Terminal jobs remain tracked with their snapshots until removal. Removed
+    // jobs have no live snapshot, but keep their outcomes until cache expiry.
     QSet<QString> m_followedJobs, m_retainedJobs;
     QSet<QString> m_reportedJobs;
     QHash<QString, QList<quint64>> m_jobIntents, m_settingsRefreshes;
-    QHash<QString, JobResult> m_results;
+    QHash<QString, JobTracker> m_jobs;
     QHash<QString, QHash<QString, JobResult>> m_retiredResults;
     QString m_lastOwner;
     QHash<quint64, bool> m_intents;

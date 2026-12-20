@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iput-dbus-contract.h"
+#include "job-tracker.h"
 #include "service-connection.h"
 
 #include <QDBusError>
@@ -34,15 +35,19 @@ public:
 
         QVariantMap properties;
         if (path == QString::fromLatin1(contract::Root)) {
-            properties = {{u"ApiVersion"_s, 1u},
-                          {u"Devices"_s, QVariant::fromValue(QList{QDBusObjectPath(device)})},
-                          {u"Jobs"_s, QVariant::fromValue(QList<QDBusObjectPath>{})}};
+            properties = {
+                {u"ApiVersion"_s, 1u},
+                {u"Devices"_s, QVariant::fromValue(QList{QDBusObjectPath(device)})},
+                {u"Jobs"_s, QVariant::fromValue(listJob ? QList{QDBusObjectPath(activeJob)}
+                                                        : QList<QDBusObjectPath>{})}};
         } else if (path == device) {
             properties.insert(u"State"_s, state);
         } else if (path == activeJob) {
+            if (!jobExported)
+                return bus.send(message.createErrorReply(QDBusError::UnknownObject, u"Expired"_s));
             properties.insert(u"State"_s, jobState);
             properties.insert(u"ErrorCode"_s, QString());
-            properties.insert(u"Message"_s, QString());
+            properties.insert(u"Message"_s, jobMessage);
         } else {
             return false;
         }
@@ -51,6 +56,9 @@ public:
 
     QString state = u"ready"_s;
     QString jobState = u"running"_s;
+    QString jobMessage;
+    bool listJob = false;
+    bool jobExported = true;
 };
 } // namespace
 
@@ -58,6 +66,93 @@ class ClientJobsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void removalResolvesOnceAndRejectsStaleReply() {
+        JobTracker job;
+        QVariantMap running{{"State", "running"}};
+        QVERIFY(job.applyReply(running));
+        QVERIFY(job.result().state.isEmpty());
+        QVERIFY(job.onRemoved({}));
+        QVERIFY(job.removed());
+        QCOMPARE(job.result().state, unknownJobResult().state);
+        QVERIFY(!job.applyReply(running));
+        QVERIFY(!job.onRemoved({{"State", "done"}}));
+        job.observeResult({u"done"_s, {}, {}});
+        QCOMPARE(job.result().state, unknownJobResult().state);
+    }
+
+    void removalPreservesTerminalResult() {
+        JobTracker fromState;
+        QVERIFY(fromState.onRemoved({{"State", "done"}, {"SkippedCount", 2u}}));
+        QCOMPARE(fromState.result().state, u"done"_s);
+        QCOMPARE(fromState.result().skippedCount, 2u);
+
+        JobTracker fromFinished;
+        fromFinished.observeResult({u"cancelled"_s, u"Cancelled"_s, u"Original result"_s});
+        QVariantMap running{{"State", "running"}};
+        QVERIFY(fromFinished.applyReply(running));
+        QCOMPARE(running.value("State").toString(), u"cancelled"_s);
+        QVERIFY(fromFinished.onRemoved({}));
+        QCOMPARE(fromFinished.result().message, u"Original result"_s);
+    }
+
+    void terminalResultSurvivesExpiryWhileExported_data() {
+        QTest::addColumn<bool>("ownerLoss");
+        QTest::newRow("interface-removed") << false;
+        QTest::newRow("owner-lost") << true;
+    }
+
+    void terminalResultSurvivesExpiryWhileExported() {
+        QFETCH(bool, ownerLoss);
+        const auto serverName = u"iput-long-lived-job"_s;
+        auto server = QDBusConnection::connectToBus(QDBusConnection::SessionBus, serverName);
+        const auto root = QString::fromLatin1(contract::Root);
+        Stub stub;
+        stub.listJob = true; // The client still has a cached inventory entry for this job.
+        stub.jobState = u"done"_s;
+        stub.jobMessage = u"Saved result"_s;
+        QVERIFY(server.registerVirtualObject(root, &stub, QDBusConnection::SubPath));
+        QVERIFY(server.registerService(name));
+        const auto owner = server.baseService();
+        ServiceConnection client(QDBusConnection::sessionBus(), nullptr, 0);
+        QSignalSpy outcomes(&client, &ServiceConnection::operationFinished);
+        client.start();
+        QVERIFY(outcomes.wait());
+        // Process the zero-duration cache timer while the daemon still exports the job.
+        QCoreApplication::processEvents();
+        QVERIFY(client.snapshot().jobs.contains(activeJob));
+        const auto whileExported = client.jobResult(activeJob, owner);
+
+        bool observedLoss = false;
+        JobResult atLoss;
+        connect(&client, &ServiceConnection::changed, &client, [&] {
+            if (!observedLoss && (ownerLoss ? client.owner().isEmpty()
+                                            : !client.snapshot().jobs.contains(activeJob))) {
+                observedLoss = true;
+                atLoss = client.jobResult(activeJob, owner);
+            }
+        });
+        stub.listJob = false;
+        stub.jobExported = false;
+        if (ownerLoss) {
+            QVERIFY(server.unregisterService(name));
+        } else {
+            auto removed = QDBusMessage::createSignal(root, u"org.freedesktop.DBus.ObjectManager"_s,
+                                                      u"InterfacesRemoved"_s);
+            removed << QVariant::fromValue(QDBusObjectPath(activeJob))
+                    << QStringList{QString::fromLatin1(contract::JobInterface)};
+            QVERIFY(server.send(removed));
+        }
+        QTRY_VERIFY(observedLoss);
+        QCOMPARE(atLoss.state, u"done"_s);
+        QCOMPARE(atLoss.message, stub.jobMessage);
+        QCOMPARE(whileExported.state, u"done"_s);
+        QCOMPARE(whileExported.message, stub.jobMessage);
+        QCOMPARE(outcomes.size(), 1);
+        QTRY_VERIFY(client.jobResult(activeJob, owner).state.isEmpty());
+        server.unregisterService(name);
+        QDBusConnection::disconnectFromBus(serverName);
+    }
+
     void missingJobRefreshesDevices() {
         auto server = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"iput-stub"_s);
         QVERIFY(server.isConnected());

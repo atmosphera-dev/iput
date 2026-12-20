@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Catch ad hoc real-daemon launches and waits on library invalidations."""
+"""Catch ad hoc daemon launches and polling for daemon readiness."""
 
 import argparse
 import ast
@@ -13,6 +13,9 @@ DAEMON = r"(?<![\w-])iputd(?![\w-])|\bIPUT_\w*DAEMON\b"
 CPP_TOKEN = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|R"(\w*)\([\s\S]*?\)\1"'
                        r'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[{}]')
 SPY = re.compile(r"\bQSignalSpy\s+(\w+)\s*[({][^;]*\bLibraryChanged\b[^;]*;")
+SHELL_LOOP = re.compile(r"^\s*(?:for|while|until)\b[\s\S]*?^\s*done\b", re.M)
+SHELL_QUERY = re.compile(r"\b(?:GetNameOwner|NameHasOwner|LibraryChanged|\w*_property)\b"
+                         r"|\b(?:org\.freedesktop\.DBus\.Properties\.Get|busctl\s+[^\n]*get-property)\b")
 
 
 def cpp_checks(text):
@@ -76,6 +79,12 @@ def python_checks(text):
                 yield node.lineno, "subprocess launch of iputd"
 
 
+def shell_checks(text):
+    for loop in SHELL_LOOP.finditer(text):
+        if SHELL_QUERY.search(loop[0]):
+            yield text.count("\n", 0, loop.start()) + 1, "shell polling for daemon state"
+
+
 def violations(root):
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
@@ -83,6 +92,11 @@ def violations(root):
             checks = cpp_checks
         elif rel.parent == Path("vm") and path.suffix == ".py" and rel.name != "daemon_launch.py":
             checks = python_checks
+        elif path.is_file() and path.suffix in {"", ".sh"} and rel != Path("support/daemon-launch.sh"):
+            with path.open("rb") as candidate:
+                if not re.match(rb"#![^\n]*\b(?:bash|sh)\b", candidate.readline(256)):
+                    continue
+            checks = shell_checks
         else:
             continue
         for line, problem in checks(path.read_text(encoding="utf-8")):
@@ -106,14 +120,23 @@ def self_test():
         run = 'from subprocess import run as start\nprogram = build / "daemon/iputd"\nstart([program])\n'
         (root / "vm/run.py").write_text(run)
         (root / "vm/daemon_launch.py").write_text(run)
+        (root / "owner-poll").write_text("#!/usr/bin/env bash\nwhile ! GetNameOwner; do\n"
+                                         "    sleep 0.05\ndone\n")
+        (root / "property-poll.sh").write_text("#!/bin/bash\nfor ((i=0; i<10; ++i)); do\n"
+                                               "    device_property State | grep ready && break\n"
+                                               "    sleep 0.05\ndone\n")
+        (root / "icon-wait").write_text("#!/bin/bash\nwhile ! test -f icon.png; do\n"
+                                        "    sleep 0.05\ndone\n")
         actual = list(violations(root))
         for failure in actual:
             print(failure)
         expected = {"process.cpp:1: QProcess launch of iputd", "spy-wait.cpp:2: LibraryChanged readiness wait",
                     "spy.cpp:2: LibraryChanged readiness wait", "vm/popen.py:2: subprocess launch of iputd",
-                    "vm/run.py:3: subprocess launch of iputd"}
+                    "vm/run.py:3: subprocess launch of iputd",
+                    "owner-poll:2: shell polling for daemon state",
+                    "property-poll.sh:2: shell polling for daemon state"}
         assert {line.split(";", 1)[0] for line in actual} == expected, actual
-        print("Guard self-test caught all five planted violations and allowed the controls.")
+        print("Guard self-test caught all seven planted violations and allowed the controls.")
 
 
 def main():

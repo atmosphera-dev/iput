@@ -2,39 +2,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/support/daemon-launch.sh"
+
 app=$1
 app_id=$2
 shift 2
 log="$XDG_RUNTIME_DIR/app.log"
-"$@" &
-daemon=$!
 
 cleanup() {
     if [[ -n ${running_app:-} ]]; then
         kill "$running_app" 2>/dev/null || :
         wait "$running_app" 2>/dev/null || :
     fi
-    kill "$daemon" 2>/dev/null || :
-    wait "$daemon" 2>/dev/null || :
+    test_daemon_stop
 }
 trap cleanup EXIT
 
-wait_for_daemon() {
-    local attempt
-    for ((attempt = 0; attempt < 100; ++attempt)); do
-        if dbus-send --session --print-reply --dest=org.freedesktop.DBus \
-            /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner \
-            string:org.iput.IPut1 >/dev/null 2>&1; then
-            return 0
-        fi
-        kill -0 "$daemon" 2>/dev/null || break
-        sleep 0.05
-    done
-    printf 'iput-app cold load: daemon did not acquire org.iput.IPut1\n' >&2
-    return 1
-}
-
-wait_for_daemon
+test_daemon_start songs "$@"
 icon_dir="$(dirname "$0")/../app/icons"
 launcher="$XDG_DATA_HOME/applications/$app_id.desktop"
 user_icons="$XDG_DATA_HOME/icons/hicolor"
@@ -72,10 +56,10 @@ if [[ ${IPUT_CHECK_LIVE_ICON:-} == 1 ]]; then
         sleep 0.05
     done
     cmp "$icon_dir/plastic-light/64.png" "$plastic"
-    revision=$(dbus-send --session --print-reply --dest=org.iput.IPut1 /org/iput/IPut1 \
+    revision=$(dbus-send --session --print-reply --dest="$test_daemon_owner" /org/iput/IPut1 \
         org.freedesktop.DBus.Properties.Get string:org.iput.IPut1 string:SettingsRevision |
         awk -F '"' '/string / && !seen++ {print $2}')
-    dbus-send --session --print-reply --dest=org.iput.IPut1 /org/iput/IPut1 \
+    dbus-send --session --print-reply --dest="$test_daemon_owner" /org/iput/IPut1 \
         org.iput.IPut1.UpdateSettings "string:$revision" 'string:{"appIconStyle":"neon"}' >/dev/null
     for ((attempt = 0; attempt < 100; ++attempt)); do
         grep -Fxq "Icon=$app_id-neon-light" "$launcher" && break

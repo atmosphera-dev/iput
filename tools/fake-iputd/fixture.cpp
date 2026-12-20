@@ -10,6 +10,7 @@
 #include "staging/staging_path.h"
 
 #include <QCryptographicHash>
+#include <QDBusVirtualObject>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -29,6 +30,45 @@ constexpr auto WizardGuid = "000A270021397D25";
 const auto music = QDir::home().filePath(u"Music"_s);
 const auto nas = u"/mnt/NAS/Video/Music videos"_s;
 const Result notSimulated{u"Failed"_s, u"not simulated"_s};
+
+class RemovalProbe final : public QDBusVirtualObject {
+public:
+    RemovalProbe(const QString &order, JobObject *job, std::function<void()> remove)
+        : QDBusVirtualObject(job), m_order(order), m_job(job), m_remove(std::move(remove)) {}
+
+    QString introspect(const QString &) const override { return {}; }
+
+    bool handleMessage(const QDBusMessage &request, const QDBusConnection &bus) override {
+        if (request.interface() == u"org.freedesktop.DBus.Properties" &&
+            request.member() == u"GetAll") {
+            auto running = m_job->interfaces().value(QString::fromLatin1(iput::dbus::JobInterface));
+            running.insert(u"ProgressText"_s, u"Waiting for removal"_s);
+            if (m_order != u"after") {
+                if (m_order == u"finished") {
+                    auto finished = QDBusMessage::createSignal(
+                        request.path(), QString::fromLatin1(iput::dbus::JobInterface),
+                        u"Finished"_s);
+                    finished << u"cancelled"_s << u"Cancelled"_s << u"Finished before removal"_s;
+                    bus.send(finished);
+                }
+                m_remove();
+            }
+            // In the before/finished modes this is a successful but stale reply.
+            return bus.send(request.createReply(QVariant::fromValue(running)));
+        }
+        if (m_order == u"after" && request.interface() == u"org.iput.Test.JobRemoval" &&
+            request.member() == u"Remove") {
+            m_remove();
+            return bus.send(request.createReply(QVariant::fromValue(true)));
+        }
+        return false;
+    }
+
+private:
+    QString m_order;
+    JobObject *m_job;
+    std::function<void()> m_remove;
+};
 
 struct VideoSample {
     const char *title, *artist, *art, *state;
@@ -513,6 +553,8 @@ Result FakeDevice::stageItems(const QStringList &ids, bool paths) {
 }
 
 QDBusObjectPath FakeDevice::Stage(const QStringList &ids) {
+    if (!m_service->cliFixture().jobRemovalOrder.isEmpty())
+        return m_service->startRemovalProbe(path());
     const auto terminal = m_service->cliFixture().stageTerminal;
     if (terminal == u"unknown") {
         auto *job = m_service->startJob(u"stage"_s, path());
@@ -1175,6 +1217,30 @@ void FakeService::loseJob(JobObject *job) {
         m_jobs.removeOne(job->path());
         updateRoot();
     });
+}
+
+QDBusObjectPath FakeService::startRemovalProbe(const QDBusObjectPath &device) {
+    auto *job = startJob(u"stage"_s, device);
+    if (!job)
+        return noObject();
+    job->unexportObject();
+    job->start();
+    const auto path = job->path();
+    const auto remove = [this, job] { removeJob(job); };
+    if (!m_bus.registerVirtualObject(path.path(),
+                                     new RemovalProbe(m_cli.jobRemovalOrder, job, remove))) {
+        remove();
+        return noObject();
+    }
+    return path;
+}
+
+void FakeService::removeJob(JobObject *job) {
+    m_bus.unregisterObject(job->path().path());
+    m_jobs.removeOne(job->path());
+    updateRoot();
+    removeManaged(job);
+    job->deleteLater();
 }
 
 QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {

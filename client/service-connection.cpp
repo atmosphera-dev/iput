@@ -21,20 +21,21 @@ using iput::dbus::Jobs;
 using iput::dbus::Root;
 using iput::dbus::Service;
 constexpr auto Properties = "org.freedesktop.DBus.Properties";
+constexpr auto ObjectManager = "org.freedesktop.DBus.ObjectManager";
 constexpr auto Bus = "org.freedesktop.DBus";
 constexpr auto BusPath = "/org/freedesktop/DBus";
 constexpr auto NoOwner = "org.freedesktop.DBus.Error.NameHasNoOwner";
 constexpr auto Disconnected = "org.freedesktop.DBus.Error.Disconnected";
 constexpr auto TimeoutMs = 10000;
-constexpr auto RetentionMs = 10 * 60 * 1000;
 
 bool isJobPath(const QString &path) {
     return path.startsWith(Jobs) && path.size() > QLatin1StringView(Jobs).size();
 }
 } // namespace
 
-ServiceConnection::ServiceConnection(QDBusConnection bus, QObject *parent)
-    : QObject(parent), m_bus(std::move(bus)) {
+ServiceConnection::ServiceConnection(QDBusConnection bus, QObject *parent,
+                                     int retiredJobRetentionMs)
+    : QObject(parent), m_bus(std::move(bus)), m_retiredJobRetentionMs(retiredJobRetentionMs) {
     qDBusRegisterMetaType<DictionaryList>();
 }
 
@@ -64,6 +65,8 @@ void ServiceConnection::start() {
                       SLOT(ownerChanged(QString, QString, QString))) &&
         m_bus.connect({}, {}, Properties, "PropertiesChanged", this,
                       SLOT(propertiesChanged(QString, QVariantMap, QStringList, QDBusMessage))) &&
+        m_bus.connect({}, Root, ObjectManager, "InterfacesRemoved", this,
+                      SLOT(onInterfacesRemoved(QDBusObjectPath, QStringList, QDBusMessage))) &&
         m_bus.connect({}, Root, IPutROOTProxy::staticInterfaceName(), "SettingsChanged", this,
                       SLOT(settingsChanged(QString, QDBusMessage))) &&
         m_bus.connect({}, Root, IPutROOTProxy::staticInterfaceName(), "DeviceAdded", this,
@@ -147,11 +150,8 @@ JobResult ServiceConnection::jobResult(const QString &path, const QString &owner
         const auto retired = m_retiredResults.constFind(owner);
         return retired == m_retiredResults.cend() ? JobResult{} : retired->value(path);
     }
-    const auto result = m_results.constFind(path);
-    if (result != m_results.constEnd())
-        return result.value();
-    // Finished is not replayed for retained jobs; use the exported result.
-    return jobResultFromProperties(m_snapshot.jobs.value(path));
+    const auto job = m_jobs.constFind(path);
+    return job == m_jobs.cend() ? JobResult{} : job->result();
 }
 
 void ServiceConnection::discover(bool activate) {
@@ -199,12 +199,14 @@ QStringList ServiceConnection::retireJobNamespace(const QString &owner) {
     auto &terminal = m_retiredResults[owner];
     QStringList unknown;
     for (const auto &path : m_retainedJobs | m_followedJobs) {
-        const auto result = jobResult(path, owner);
-        terminal.insert(path, result.state.isEmpty() ? unknownJobResult() : result);
-        if (result.state.isEmpty())
+        auto &job = m_jobs[path];
+        if (job.onRemoved(m_reads.value(path).changed) &&
+            job.result().state == unknownJobResult().state)
             unknown.append(path);
+        terminal.insert(path, job.result());
     }
-    QTimer::singleShot(RetentionMs, this, [this, owner] { m_retiredResults.remove(owner); });
+    QTimer::singleShot(m_retiredJobRetentionMs, this,
+                       [this, owner] { m_retiredResults.remove(owner); });
     return unknown;
 }
 
@@ -231,7 +233,7 @@ void ServiceConnection::adopt(const QString &owner, const QString &error) {
     m_readErrors.clear();
     m_followedJobs.clear();
     m_retainedJobs.clear();
-    m_results.clear();
+    m_jobs.clear();
     for (const auto &path : tracked) {
         if (!oldOwner.isEmpty() && !unknown.contains(path) && !m_reportedJobs.contains(path))
             reportJobOutcome(path, retired.value(path), oldOwner);
@@ -272,6 +274,8 @@ void ServiceConnection::readProperties(const QString &path) {
     const bool device = path.startsWith(Devices);
     if (!root && !device && !path.startsWith(Jobs))
         return;
+    if (!root && !device && m_jobs.value(path).removed())
+        return;
     const auto interface = root     ? IPutROOTProxy::staticInterfaceName()
                            : device ? IPutDEVICEProxy::staticInterfaceName()
                                     : IPutJOBProxy::staticInterfaceName();
@@ -295,15 +299,13 @@ void ServiceConnection::readProperties(const QString &path) {
         if (!ok) {
             const auto error = reply.isError() ? reply.error().name() : QString();
             if (!root && !device && isMissingJobReply(error, !reply.isError())) {
-                finishMissingJob(path);
-                refreshDeviceState();
-                emit changed();
+                removeJob(path, pending.changed);
                 return;
             }
             const auto name =
                 reply.isError() ? error : QString("org.iput.Client.Error.InvalidReply");
             m_readErrors.insert(path, name);
-            const auto saved = m_results.value(path);
+            const auto saved = jobResult(path);
             if (!saved.state.isEmpty()) {
                 reportJobOutcome(path, saved, m_owner);
             } else if (m_followedJobs.remove(path) && jobResult(path).state.isEmpty()) {
@@ -328,19 +330,12 @@ void ServiceConnection::readProperties(const QString &path) {
                 m_snapshot.devices.insert(path, props);
                 observeDeviceJob(props);
             } else {
-                const auto result = m_results.value(path);
-                if (result.state == unknownJobResult().state) {
-                    m_results.remove(path);
-                    m_retainedJobs.remove(path);
-                } else if (!result.state.isEmpty()) {
-                    props.insert("State", result.state);
-                    props.insert("ErrorCode", result.errorCode);
-                    props.insert("Message", result.message);
-                }
+                auto &job = m_jobs[path];
+                if (!job.applyReply(props))
+                    return;
                 m_snapshot.jobs.insert(path, props);
-                const auto terminal = jobResultFromProperties(props);
+                const auto terminal = job.result();
                 if (!terminal.state.isEmpty()) {
-                    m_results.insert(path, terminal);
                     rememberTerminal(path);
                     reportJobOutcome(path, terminal, m_owner);
                 }
@@ -408,6 +403,9 @@ void ServiceConnection::propertiesChanged(const QString &interface, const QVaria
     if (!fromOwner(message))
         return;
     const auto path = message.path();
+    const bool job = isJobPath(path) && interface == IPutJOBProxy::staticInterfaceName();
+    if (job && m_jobs.value(path).removed())
+        return;
     const bool root = path == Root && interface == IPutROOTProxy::staticInterfaceName();
     QVariantMap *props = nullptr;
     if (root) {
@@ -415,10 +413,10 @@ void ServiceConnection::propertiesChanged(const QString &interface, const QVaria
     } else if (interface == IPutDEVICEProxy::staticInterfaceName() &&
                m_snapshot.devices.contains(path)) {
         props = &m_snapshot.devices[path];
-    } else if (interface == IPutJOBProxy::staticInterfaceName() && m_snapshot.jobs.contains(path)) {
+    } else if (job && m_snapshot.jobs.contains(path)) {
         props = &m_snapshot.jobs[path];
     } else if (!(path.startsWith(Devices) && interface == IPutDEVICEProxy::staticInterfaceName()) &&
-               !(path.startsWith(Jobs) && interface == IPutJOBProxy::staticInterfaceName())) {
+               !job) {
         return;
     }
     if (auto pending = m_reads.find(path); pending != m_reads.end()) {
@@ -429,15 +427,19 @@ void ServiceConnection::propertiesChanged(const QString &interface, const QVaria
         pending->again |= !invalidated.isEmpty();
     } else if (props && !invalidated.isEmpty()) {
         readProperties(path);
+    } else if (job && !props) {
+        // A terminal State can arrive before the intent reply identifies this job.
+        if (m_jobs[path].observeProperties(changed))
+            rememberTerminal(path);
     }
     if (props) {
         mergeProperties(*props, changed, invalidated);
         if (interface == IPutDEVICEProxy::staticInterfaceName()) {
             observeDeviceJob(*props);
-        } else if (interface == IPutJOBProxy::staticInterfaceName()) {
+        } else if (job) {
             const auto terminal = jobResultFromProperties(*props);
             if (!terminal.state.isEmpty()) {
-                m_results.insert(path, terminal);
+                m_jobs[path].observeResult(terminal);
                 rememberTerminal(path);
                 reportJobOutcome(path, terminal, m_owner);
             }
@@ -494,35 +496,55 @@ void ServiceConnection::watchJob(const QString &path) {
     readProperties(path);
 }
 
-void ServiceConnection::finishMissingJob(const QString &path) {
-    const auto result = jobResult(path);
+void ServiceConnection::onInterfacesRemoved(const QDBusObjectPath &path,
+                                            const QStringList &interfaces,
+                                            const QDBusMessage &message) {
+    if (fromOwner(message) && isJobPath(path.path()) &&
+        interfaces.contains(IPutJOBProxy::staticInterfaceName()))
+        removeJob(path.path());
+}
+
+void ServiceConnection::removeJob(const QString &path, const QVariantMap &observed) {
+    // Every GetAll captures its per-path read serial. Dropping it invalidates
+    // even a successful reply already queued for this job.
+    const auto read = m_reads.take(path);
+    auto &job = m_jobs[path];
+    if (!job.onRemoved(read.serial ? read.changed : observed))
+        return;
+    const auto result = job.result();
+    const bool tracked = m_followedJobs.contains(path) || m_retainedJobs.contains(path);
     m_snapshot.jobs.remove(path);
     m_readErrors.remove(path);
     rememberTerminal(path);
-    if (!result.state.isEmpty()) {
-        m_results.insert(path, result);
+    scheduleRemovedJobExpiry(path);
+    // A retained job may have finished before this client connected. Cache a
+    // tombstone for later watches, but don't announce an unobserved job.
+    if (tracked) {
         reportJobOutcome(path, result, m_owner);
-        return;
+        if (result.state == unknownJobResult().state)
+            emit jobFinished(path, result.state, result.errorCode, result.message);
+        refreshDeviceState();
     }
-    const auto unknown = unknownJobResult();
-    m_results.insert(path, unknown);
-    reportJobOutcome(path, unknown, m_owner);
-    emit jobFinished(path, unknown.state, unknown.errorCode, unknown.message);
+    emit changed();
 }
 
 void ServiceConnection::rememberTerminal(const QString &path) {
     m_followedJobs.remove(path);
-    if (m_retainedJobs.contains(path))
-        return;
     m_retainedJobs.insert(path);
+}
+
+void ServiceConnection::scheduleRemovedJobExpiry(const QString &path) {
+    // The daemon owns the lifetime of exported jobs. Start the cache timer only
+    // once the export has ended, not when the result first becomes terminal.
     const auto epoch = m_generation;
-    QTimer::singleShot(RetentionMs, this, [this, epoch, path] {
+    QTimer::singleShot(m_retiredJobRetentionMs, this, [this, epoch, path] {
         if (epoch != m_generation)
             return;
         m_retainedJobs.remove(path);
-        m_results.remove(path);
+        m_jobs.remove(path);
         m_reportedJobs.remove(path);
-        reconcileInventory();
+        // Expiry only evicts a cached result. A stale root Jobs list is not a
+        // reason to read the removed object again and report a second outcome.
         emit changed();
     });
 }
@@ -542,7 +564,7 @@ void ServiceConnection::reportJobOutcome(const QString &path, const JobResult &r
 void ServiceConnection::onJobFinished(const QString &state, const QString &errorCode,
                                       const QString &text, const QDBusMessage &message) {
     const auto path = message.path();
-    if (!fromOwner(message) || !isJobPath(path))
+    if (!fromOwner(message) || !isJobPath(path) || m_jobs.value(path).removed())
         return;
     const auto details = m_snapshot.jobs.value(path);
     const auto pending = m_reads.constFind(path);
@@ -552,7 +574,8 @@ void ServiceConnection::onJobFinished(const QString &state, const QString &error
     };
     const auto skipped = observed("SkippedCount");
     const auto undo = observed("UndoToken");
-    m_results.insert(path, JobResult{state, errorCode, text, skipped.toUInt(), undo.toString()});
+    const JobResult result{state, errorCode, text, skipped.toUInt(), undo.toString()};
+    m_jobs[path].observeResult(result);
     rememberTerminal(path);
     if (auto job = m_snapshot.jobs.find(path); job != m_snapshot.jobs.end()) {
         job->insert("State", state);
@@ -564,7 +587,7 @@ void ServiceConnection::onJobFinished(const QString &state, const QString &error
     if (!skipped.isValid() || !undo.isValid())
         readProperties(path);
     else
-        reportJobOutcome(path, m_results.value(path), m_owner);
+        reportJobOutcome(path, result, m_owner);
     emit jobFinished(path, state, errorCode, text);
     emit changed();
 }
