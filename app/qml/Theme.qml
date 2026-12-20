@@ -45,8 +45,8 @@ QtObject {
     readonly property color linkActive: dark ? sky : accentRing // Sync + Eject link: linked
     readonly property color linkHover: field // Sync + Eject link: toggle hover fill
     readonly property real linkIdleOpacity: 0.76 // unlinked icon at rest
-    readonly property real linkArmsIdleOpacity: 0.55 // bracket, unlinked
-    readonly property real linkArmsActiveOpacity: 0.85 // bracket, linked
+    readonly property real linkArmsIdleOpacity: 0.34 // bracket, unlinked
+    readonly property real linkArmsActiveOpacity: 0.58 // bracket, linked
     readonly property color podEdge: "#4C8DB1" // --ipod-edge
     readonly property color podDarkEdge: "#6A6E77" // .test --ipod-edge
     readonly property color podGlyph: "#9AA3AC" // --ipod-glyph
