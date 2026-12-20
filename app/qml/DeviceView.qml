@@ -207,29 +207,93 @@ ColumnLayout {
                     Layout.fillHeight: true
                     Layout.maximumHeight: Number.POSITIVE_INFINITY
                     spacing: Theme.mediumGap
-                    RowLayout {
+                    Item {
+                        id: headerActions
                         visible: screen.device !== null
                         Layout.alignment: Qt.AlignVCenter
-                        spacing: Theme.gap
-                        ActionButton {
-                            display: AbstractButton.IconOnly
-                            large: true
-                            text: "Sync"
-                            glyph: Theme.assets + "h-sync.svg"
-                            surface: screen.accent
-                            foreground: screen.accent === Theme.sky ? Theme.skyInk
-                                : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
-                            edge: Theme.accentLine
-                            enabled: screen.device?.canSync ?? false
-                            onClicked: screen.device?.sync()
+                        implicitWidth: 2 * Theme.largeButton + Theme.gap
+                        implicitHeight: Theme.largeButton
+                        readonly property bool linked: screen.device?.syncEjectLinked ?? false
+                        readonly property color syncInk: screen.accent === Theme.sky ? Theme.skyInk
+                            : screen.device?.lightAccentText ? Theme.accentLightInk : Theme.accentDarkInk
+                        component Crossfade: NumberAnimation {
+                            duration: Theme.linkMotion
+                            easing.type: Easing.Bezier
+                            easing.bezierCurve: Theme.linkEasing
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            spacing: Theme.gap
+                            opacity: headerActions.linked ? Theme.zero : 1
+                            visible: opacity > Theme.zero
+                            Behavior on opacity { Crossfade {} }
+                            ActionButton {
+                                display: AbstractButton.IconOnly
+                                large: true
+                                text: "Sync"
+                                glyph: Theme.assets + "h-sync.svg"
+                                surface: screen.accent
+                                foreground: headerActions.syncInk
+                                edge: Theme.accentLine
+                                enabled: screen.device?.canSync ?? false
+                                onClicked: screen.device?.sync()
+                            }
+                            ActionButton {
+                                display: AbstractButton.IconOnly
+                                large: true
+                                text: "Eject"
+                                glyph: Theme.assets + "h-eject.svg"
+                                enabled: screen.device !== null && screen.device.canEject
+                                onClicked: screen.device?.eject()
+                            }
                         }
                         ActionButton {
+                            id: syncAndEject
+                            anchors.fill: parent
+                            opacity: headerActions.linked ? 1 : Theme.zero
+                            visible: opacity > Theme.zero
+                            Behavior on opacity { Crossfade {} }
                             display: AbstractButton.IconOnly
                             large: true
-                            text: "Eject"
-                            glyph: Theme.assets + "h-eject.svg"
-                            enabled: screen.device !== null && screen.device.canEject
-                            onClicked: screen.device?.eject()
+                            text: "Sync and eject"
+                            surface: screen.accent
+                            foreground: headerActions.syncInk
+                            edge: Theme.accentLine
+                            enabled: screen.device?.canSyncAndEject ?? false
+                            onClicked: screen.device?.syncAndEject()
+                            contentItem: Item {
+                                RowLayout {
+                                    anchors.centerIn: parent
+                                    spacing: Theme.smallGap
+                                    Impl.IconImage {
+                                        source: Theme.assets + "h-sync.svg"
+                                        color: syncAndEject.displayInk
+                                        Layout.preferredWidth: Theme.icon
+                                        Layout.preferredHeight: Theme.icon
+                                    }
+                                    Text {
+                                        text: "+"
+                                        textFormat: Text.PlainText
+                                        color: syncAndEject.displayInk
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.bodySize
+                                        Accessible.ignored: true
+                                    }
+                                    Impl.IconImage {
+                                        source: Theme.assets + "h-eject.svg"
+                                        color: syncAndEject.displayInk
+                                        Layout.preferredWidth: Theme.icon
+                                        Layout.preferredHeight: Theme.icon
+                                    }
+                                }
+                            }
+                        }
+                        SyncEjectLink {
+                            anchors.top: parent.bottom
+                            anchors.topMargin: Theme.tinyGap
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            linked: headerActions.linked
+                            onActivated: screen.device?.setSyncEjectLinked(!headerActions.linked)
                         }
                     }
                 }
