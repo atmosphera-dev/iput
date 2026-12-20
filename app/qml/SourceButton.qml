@@ -41,11 +41,10 @@ T.Button {
     }
     contentItem: ColumnLayout {
         spacing: Theme.tinyGap
-        IpodDrawing {
+        DeviceMiniature {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: Theme.railIcon
             Layout.preferredHeight: Theme.railMiniHeight
-            mini: true
             visible: control.device !== null
             bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.defaultBody
             wheelColor: control.device && control.device.wheelColor ? control.device.wheelColor : Theme.wheel

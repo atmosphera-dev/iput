@@ -31,8 +31,7 @@ ColumnLayout {
         font.bold: true
         contentItem: RowLayout {
             spacing: Theme.gap
-            IpodDrawing {
-                mini: true
+            DeviceMiniature {
                 Layout.preferredWidth: Theme.pickerMiniWidth
                 Layout.preferredHeight: Theme.pickerMiniHeight
                 bodyColor: picker.selectedDevice?.bodyColor || Theme.defaultBody
