@@ -103,13 +103,17 @@ FocusScope {
                 visible: row.showNeedsInfo || subtitle.text !== "" || row.fileMissing || row.noArtwork
                          || (row.reveal && pathText.text !== "")
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                // Sized to its content so the markers stay beside the subtitle; a revealed path takes the rest.
+                Layout.maximumWidth: pathText.visible ? Number.POSITIVE_INFINITY : Math.ceil(implicitWidth)
                 Layout.minimumHeight: Theme.rowSubtitleHeight
                 spacing: Theme.gap
                 PlainText {
                     id: subtitle
+                    objectName: "rowSubtitle"
                     Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
+                    // Layouts snap widths to whole pixels; a fractional width would elide text that fits.
+                    Layout.preferredWidth: Math.ceil(implicitWidth)
+                    Layout.maximumWidth: Layout.preferredWidth
                     text: row.entry.subtitle ?? ""
                     visible: text !== ""
                     elide: Text.ElideRight
@@ -127,8 +131,10 @@ FocusScope {
                 PlainText {
                     id: pathText
                     objectName: "libraryRowPath"
+                    // The subtitle comes first; the path keeps its minimum and takes what is left.
                     Layout.fillWidth: true
                     Layout.minimumWidth: Theme.libraryRowPathMinimum
+                    Layout.preferredWidth: Theme.libraryRowPathMinimum
                     text: row.library ? row.entry.path : ""
                     visible: row.reveal && text !== ""
                     elide: Text.ElideRight

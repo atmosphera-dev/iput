@@ -28,6 +28,8 @@
 #include <QScopeGuard>
 #include <QStyleHints>
 #include <QtTest>
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -420,6 +422,109 @@ private slots:
             edge = bounds.right();
         }
         QVERIFY(edge < sceneBounds(size).left());
+    }
+
+    void rowSubtitleUsesTheWholeTextColumn_data() {
+        QTest::addColumn<QString>("surface");
+        QTest::addColumn<int>("windowWidth");
+        QTest::addColumn<QString>("subtitle");
+        // 1 elides, 0 fits, -1 depends on the font: compared with the measured space.
+        QTest::addColumn<int>("truncated");
+        const auto artist = u"Машина времени"_s;
+        const auto band = u"Андрей Макаревич и группа «Машина времени»"_s;
+        const auto credits = u"Андрей Макаревич, Евгений Маргулис, Александр Кутиков, Валерий "
+                             u"Ефремов, Пётр Подгородецкий и группа «Машина времени»"_s;
+        for (const auto &surface :
+             {u"device"_s, u"staging"_s, u"library"_s, u"library-revealed"_s}) {
+            for (const int width : {1280, 1100}) {
+                const auto label = u"%1-%2-"_s.arg(surface).arg(width);
+                QTest::addRow("%s", qPrintable(label + u"artist"_s))
+                    << surface << width << artist << 0;
+                QTest::addRow("%s", qPrintable(label + u"band"_s))
+                    << surface << width << band << -1;
+                QTest::addRow("%s", qPrintable(label + u"credits"_s))
+                    << surface << width << credits << 1;
+            }
+        }
+    }
+
+    void rowSubtitleUsesTheWholeTextColumn() {
+        QFETCH(QString, surface);
+        QFETCH(int, windowWidth);
+        QFETCH(QString, subtitle);
+        QFETCH(int, truncated);
+        DeviceViewFixture test;
+        test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+        const bool library = surface.startsWith(u"library"_s);
+        IPut::Client::Item row{.id = u"song:povorot"_s,
+                               .title = u"Поворот"_s,
+                               .state = surface == u"staging"_s ? u"will-be-added"_s
+                                        : library               ? u"on-device"_s
+                                                                : u"none"_s,
+                               .sizeText = u"9.4 MB"_s,
+                               .subtitle = subtitle,
+                               .durationText = u"4:05"_s,
+                               .path = u"/home/user/Music/Машина времени/Поворот.mp3"_s};
+        row.showSize = surface != u"staging"_s;
+        const IPut::Client::RowMarker marker =
+            surface == u"staging"_s ? IPut::Client::RowMarker{u"Will be added"_s, u"plus"_s}
+            : library               ? IPut::Client::RowMarker{u"On iPod"_s, u"check"_s}
+                                    : IPut::Client::RowMarker{};
+        test.show(u"ItemRow"_s, {{u"entry"_s, QVariant::fromValue(BrowserRow(row, marker))},
+                                 {u"actions"_s, QVariant::fromValue(BrowserActions{})},
+                                 {u"highlighted"_s, surface == u"library-revealed"_s},
+                                 {u"library"_s, library}});
+        QVERIFY(test.page);
+        const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        const auto rowWidth = windowWidth - theme->property("railWidth").toInt() -
+                              2 * theme->property("listInset").toInt();
+        test.page->setSize(QSizeF(rowWidth, test.page->implicitHeight()));
+        QQuickItem neutral(test.window.contentItem());
+        if (surface != u"library-revealed"_s) {
+            neutral.forceActiveFocus(Qt::TabFocusReason);
+            // Two distinct moves: QTest drops a move to the position it already reports.
+            QTest::mouseMove(&test.window, {1, test.window.height() - 1});
+            QTest::mouseMove(&test.window, {rowWidth / 2, test.window.height() - 10});
+        }
+        auto *text = test.view->findChild<QQuickItem *>(u"rowSubtitle"_s);
+        auto *path = test.view->findChild<QQuickItem *>(u"libraryRowPath"_s);
+        QVERIFY(text && path);
+        QCOMPARE(text->property("text").toString(), subtitle);
+        QTRY_COMPARE(path->isVisible(), surface == u"library-revealed"_s);
+        const auto bounds = [](QQuickItem *item) {
+            return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        };
+        auto *column = text->parentItem()->parentItem();
+        auto *lane = column->parentItem();
+        const auto siblings = lane->childItems();
+        const auto trailing =
+            std::find_if(siblings.begin() + siblings.indexOf(column) + 1, siblings.end(),
+                         [](QQuickItem *item) { return item->isVisible() && item->width() > 0; });
+        QVERIFY(trailing != siblings.end());
+        const auto trailingLeft = bounds(*trailing).left();
+        const auto space =
+            bounds(column).width() - (path->isVisible()
+                                          ? theme->property("gap").toReal() +
+                                                theme->property("libraryRowPathMinimum").toReal()
+                                          : 0);
+        const bool elides = std::ceil(text->implicitWidth()) > space;
+        if (truncated >= 0)
+            QCOMPARE(elides, truncated == 1);
+        QTRY_COMPARE(text->property("truncated").toBool(), elides);
+        QVERIFY(bounds(column).right() <= trailingLeft);
+        QVERIFY(bounds(text).right() <= trailingLeft);
+        if (path->isVisible()) {
+            QVERIFY(path->width() >= theme->property("libraryRowPathMinimum").toReal());
+            QVERIFY(bounds(text).right() <= bounds(path).left());
+            QVERIFY(bounds(path).right() <= trailingLeft);
+        } else if (elides) {
+            // Elided text runs up to the trailing columns, with only the row's gap between.
+            QCOMPARE(bounds(text).right(), bounds(column).right());
+            QCOMPARE(trailingLeft - bounds(column).right(), theme->property("rowGap").toReal());
+        } else {
+            QVERIFY(text->width() >= text->implicitWidth());
+        }
     }
 
     void libraryLongSubtitleLeavesRoomForPathAtMinimumWidth() {
