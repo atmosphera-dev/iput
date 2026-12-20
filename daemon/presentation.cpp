@@ -492,6 +492,8 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
         auto row = presentRow(raw, surface);
         row.remove(u"unindexed"_s);
         row.remove(u"covered"_s);
+        if (surface == RowSurface::Library && raw.contains(u"path"_s))
+            row.insert(u"displayPath"_s, folderDisplayPath(raw.value(u"path"_s).toString()));
         if (raw.value(u"kind"_s) == u"folder"_s) {
             const auto id = raw.value(u"id"_s).toString();
             row.insert(u"path"_s, id);

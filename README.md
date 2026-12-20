@@ -14,7 +14,7 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | # | Command | Result |
 |---:|---|---|
 | 1 | `iput library list` | Library folders: absolute folder ID, kind, state and detail. |
-| 2 | `iput browse library <view> [--folder <id>] [--in <id> \| --group <kind:id>]` | Library rows, optionally scoped to an exact folder ID. |
+| 2 | `iput browse library <view> [--folder <id>] [--in <id> \| --group <kind:id>] [--paths]` | Library rows, optionally scoped to an exact folder ID. `--paths` adds a `PATH` column. |
 | 3 | `iput browse <device> <view> [--in <id> \| --group <kind:id>]` | Staging rows, including for disconnected devices. |
 | 4 | `iput stage <device> <handle-or-absolute-file-path>...` | Add Library media, album/artist groups or whole playlists. Absolute paths select indexed media files. |
 | 5 | `iput remove <device> <staging-handle>...` | Remove staging rows and print `undo-token` with the token for that job. |

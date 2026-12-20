@@ -96,6 +96,12 @@ reject_escape() {
 run 0 --help
 expect 'TSV fields escape backslash as \\, tab as \t, line feed as \n, and carriage return as \r.'
 start_fake --state idle --cli-fixture
+run 0 browse library songs --paths
+expect $'HANDLE\tTITLE\tARTIST\tALBUM\tSTATE\tPATH'
+expect $'\t'"$escaped_collision"
+run 0 browse library songs
+expect $'HANDLE\tTITLE\tARTIST\tALBUM\tSTATE'
+absent $'STATE\tPATH'
 run 0 library list
 expect $'ID\tKIND\tSTATE\tDETAIL'
 expect "$music"$'\tall\tavailable\t'
@@ -126,6 +132,13 @@ absent 'Scoped remote'
 cp "$work/out" "$work/scoped-group"
 run 0 browse library albums --folder "$music" --in "${shared#*:}"
 cmp "$work/out" "$work/scoped-group"
+run 0 browse library albums --paths --group "$shared" --folder "$music"
+expect $'STATE\tPATH'
+expect $'\t'"$music/Scoped local.mp3"
+absent 'Scoped remote'
+cp "$work/out" "$work/scoped-paths"
+run 0 browse library albums --folder "$music" --in "${shared#*:}" --paths
+cmp "$work/out" "$work/scoped-paths"
 run 0 browse library albums --in "${shared#*:}"
 expect 'Scoped local'
 expect 'Scoped remote'

@@ -300,10 +300,13 @@ void LibraryUpgradeTest::browseRefreshesLivenessWithoutPruning() {
         assertUnavailable(row, missing ? u"missing"_s : u"unreadable"_s);
         if (missing)
             QCOMPARE(row.value(u"marker"_s).toString(), u"Missing"_s);
+        QCOMPARE(row.value(u"path"_s).toString(), missing ? gone : track);
+        QVERIFY(!row.value(u"displayPath"_s).toString().isEmpty());
     }
     const auto playlists = service.ListLibrary(u"playlists"_s, {});
     QCOMPARE(playlists.size(), 1);
     assertUnavailable(playlists.first(), u"missing"_s);
+    QCOMPARE(playlists.first().value(u"path"_s).toString(), list);
     QVERIFY(QFile::setPermissions(track, perms));
     QVERIFY(service.RescanLibrary() != noObject());
     QTRY_COMPARE(publications.count(), 4);

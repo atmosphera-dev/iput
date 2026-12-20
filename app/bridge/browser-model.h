@@ -33,6 +33,7 @@ class BrowserRow {
     IPUT_ROW_ROLE(QString, undoLabel)
     IPUT_ROW_ROLE(QString, cleanUpLabel)
     IPUT_ROW_ROLE(QString, editLabel)
+    IPUT_ROW_ROLE(QString, path)
     IPUT_ROW_ROLE(QString, displayPath)
     IPUT_ROW_ROLE(QString, openLabel)
     IPUT_ROW_ROLE(QString, folderKind)

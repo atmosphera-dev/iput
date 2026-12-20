@@ -141,6 +141,7 @@ Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVari
             if (list.available)
                 row.insert(u"stageMembers"_s, stageMembers);
             row.insert(u"folder"_s, list.folder);
+            row.insert(u"path"_s, list.path);
             setLibrarySource(row, list.sourceStatus, list.unverified);
         } else {
             row.insert(u"skippedCount"_s, skipped);
@@ -356,6 +357,7 @@ QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork,
     row.insert(u"available"_s, item.available);
     setLibrarySource(row, item.sourceStatus, item.unverified);
     row.insert(u"folder"_s, item.folder);
+    row.insert(u"path"_s, item.path);
     if (item.available && item.kind != LibraryKind::Movie)
         setPreviewMedia(row, item.path, {}, process);
     return row;

@@ -55,6 +55,7 @@ struct Arguments {
     std::optional<Client::SetupDraft::Action> setupAction = {};
     int setupStep = -1;
     Client::BrowseRequest browse = {};
+    bool paths = false;
 };
 
 enum class DeviceMatch { Found, NotFound, Ambiguous };
@@ -83,6 +84,6 @@ struct IntentReply {
 IntentReply retryBrowse(const std::function<IntentReply()> &read,
                         const std::function<bool()> &waitForChange);
 int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream &out,
-                     QTextStream &err);
+                     QTextStream &err, bool paths = false);
 
 } // namespace IPut::Cli
