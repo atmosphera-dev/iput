@@ -20,6 +20,7 @@ add_library(iput-test-daemon-launch STATIC ../support/daemon-launch.cpp ../suppo
 set_target_properties(iput-test-daemon-launch PROPERTIES AUTOMOC ON)
 target_include_directories(iput-test-daemon-launch PUBLIC ../support)
 target_link_libraries(iput-test-daemon-launch PUBLIC Qt6::DBus PRIVATE Qt6::Test iput-dbus-contract)
+target_link_libraries(tst_daemon_logic PRIVATE iput-test-daemon-launch)
 
 add_executable(tst_daemon_profile_upgrade tst_profile_upgrade.cpp)
 set_target_properties(tst_daemon_profile_upgrade PROPERTIES AUTOMOC ON)

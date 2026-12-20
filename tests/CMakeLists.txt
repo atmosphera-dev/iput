@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 
 function(iput_add_isolated_test)
     cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME;SESSION_CONFIG" "COMMAND")
@@ -48,6 +49,14 @@ iput_add_isolated_test(NAME iput-accent-colors COMMAND $<TARGET_FILE:tst_accent_
 add_test(NAME test-bus-isolation COMMAND "${CMAKE_COMMAND}"
     "-DTESTS_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DBUILD_DIR=${PROJECT_BINARY_DIR}"
     "-DCTEST=${CMAKE_CTEST_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-isolation.cmake")
+foreach(check IN ITEMS test-daemon-readiness test-daemon-readiness-self-test)
+    set(args)
+    if(check STREQUAL "test-daemon-readiness-self-test")
+        list(APPEND args --self-test)
+    endif()
+    iput_add_isolated_test(NAME "${check}" COMMAND $<TARGET_FILE:Python3::Interpreter>
+        "${CMAKE_CURRENT_SOURCE_DIR}/check-daemon-readiness.py" "${CMAKE_CURRENT_SOURCE_DIR}" ${args})
+endforeach()
 iput_add_isolated_test(NAME test-bus-activation COMMAND
     "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-activation.cmake")
 add_test(NAME test-bus-long-paths COMMAND "${CMAKE_COMMAND}"

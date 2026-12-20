@@ -17,7 +17,7 @@ optdepends=(
     'xdg-desktop-portal-gtk: file chooser for GTK-based desktops'
     'xdg-desktop-portal-kde: file chooser for KDE Plasma'
 )
-makedepends=('cmake>=3.28' 'ninja' 'qt6-tools')
+makedepends=('cmake>=3.28' 'ninja' 'python' 'qt6-tools')
 source=()
 # Locate the worktree relative to the recipe, not to makepkg's invocation dir.
 _srcdir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"

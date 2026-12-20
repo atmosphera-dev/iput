@@ -37,5 +37,7 @@ LaunchedDaemon launchDaemon(const QStringList &args, const QProcessEnvironment &
 // The client connection can be separate from the exporting connection for in-process tests.
 QDBusMessage waitForLibrary(const QDBusConnection &client, const QString &owner,
                             const QString &view = QStringLiteral("folders"));
+QDBusMessage waitForStaging(const QDBusConnection &client, const QString &owner,
+                            const QString &path);
 
 } // namespace iput::test
