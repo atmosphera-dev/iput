@@ -50,6 +50,9 @@ void AvOwnersTest::freesNativeObjects() {
 void AvOwnersTest::sdlDeviceHandle() {
     QCOMPARE(sdlDeviceId(SdlDevice{}), Uint32(0));
     QVERIFY(!makeSdlDevice(0));
+    auto valid = makeSdlDevice(7);
+    QVERIFY(valid);
+    QCOMPARE(sdlDeviceId(valid), Uint32(7));
 }
 
 QTEST_MAIN(AvOwnersTest)

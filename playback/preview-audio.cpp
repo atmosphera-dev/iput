@@ -5,8 +5,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <utility>
 
 namespace iput::preview {
+
+PreviewAudio::PreviewAudio(OpenDevice openDevice) : m_openDevice(std::move(openDevice)) {}
 
 PreviewAudio::~PreviewAudio() {
     close();
@@ -71,7 +74,10 @@ PreviewAudio::OpenResult PreviewAudio::open() {
     wanted.callback = callback;
     wanted.userdata = this;
     SDL_AudioSpec obtained{};
-    m_device = makeSdlDevice(SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0));
+    const Uint32 device =
+        m_openDevice ? m_openDevice(nullptr, 0, &wanted, &obtained, 0)
+                     : SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
+    m_device = makeSdlDevice(device);
     m_period = size_t(obtained.samples);
     if (!m_device)
         return {false, QString::fromUtf8(SDL_GetError())};
