@@ -134,7 +134,11 @@ if(IPUT_BUILD_APP)
     endforeach()
     set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 
-    add_executable(tst_sync_eject_focus tst_sync_eject_focus.cpp ../app/preview/video-surface.cpp)
+    add_executable(tst_sync_eject_focus tst_sync_eject_focus.cpp ../app/preview/video-surface.cpp
+        ../app/bridge/device-artwork.cpp ../app/bridge/device-artwork.h)
+    file(GLOB header_art CONFIGURE_DEPENDS "${app_dir}/assets/ipod_*.svg")
+    qt_add_resources(tst_sync_eject_focus device-art PREFIX /iput BASE "${app_dir}"
+        FILES ${header_art})
     set_target_properties(tst_sync_eject_focus PROPERTIES AUTOMOC ON)
     target_include_directories(tst_sync_eject_focus PRIVATE "${app_dir}/preview")
     target_compile_definitions(tst_sync_eject_focus PRIVATE

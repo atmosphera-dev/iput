@@ -3,6 +3,7 @@
 #include "accent-bridge.h"
 #include "browser-model.h"
 #include "chooser-bridge.h"
+#include "device-artwork.h"
 #include "device-handle.h"
 #include "preview-player.h"
 #include "settings-bridge.h"
@@ -54,11 +55,10 @@ class SyncEjectFocusTest : public QObject {
     Q_OBJECT
 private slots:
     void switchesInteractionAndHandsOffFocus() {
-        qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
-                                     BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
-                                     ColorSelection, DeviceHandle, EditDraft, SaveDraft,
-                                     PreviewPlayer, SetupWizard, iput::preview::VideoSurface>(
-            "IPut.App", 1);
+        qmlRegisterTypesAndRevisions<
+            AccentBridge, AppSession, BrowserModel, BrowserActions, BrowserRow, ChooserBridge,
+            ChooserControl, ChoiceCatalog, ColorSelection, DeviceArtwork, DeviceHandle, EditDraft,
+            SaveDraft, PreviewPlayer, SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
         IPut::Client::ServiceConnection connection(QDBusConnection::sessionBus());
         AppSession session(connection);

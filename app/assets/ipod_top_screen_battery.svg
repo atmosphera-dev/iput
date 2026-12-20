@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" width="2048" height="2048">
+  <style>
+    /* Programmatic theming: override any :root CSS variable.
+       Update #battery-fill width (0..442 for 0..100%) and #screen-percent text
+       to drive live battery percentage programmatically. */
+    :root {
+      --bg:            transparent;
+      --bezel:         #EEEFF1;
+      --faceplate:     #EEEFF1;
+      --screen:        #BAC9B6;
+      --screen-bevel:  #9FAD9B;
+      --screen-stroke: #C9CCD1;
+      --screen-icon:   #202B3D;
+      --wheel:         #F9FAFA;
+      --center-button: #F9FAFA;
+      --stroke:        #C9CCD1;
+    }
+    #background        { fill: var(--bg, transparent); }
+    #ipod-bezel        { fill: var(--bezel, #EEEFF1); stroke: var(--stroke, #C9CCD1); }
+    #ipod-bevel-seam   { stroke: var(--stroke, #C9CCD1); }
+    #ipod-faceplate    { fill: var(--faceplate, #EEEFF1); stroke: var(--stroke, #C9CCD1); }
+    #ipod-outer-rail   { stroke: var(--stroke, #C9CCD1); }
+    #ipod-screen-bevel { fill: var(--screen-bevel, #9FAD9B); }
+    #ipod-screen       { fill: var(--screen, #BAC9B6); }
+    #ipod-screen-frame { stroke: var(--screen-stroke, #C9CCD1); }
+    #battery-body      { stroke: var(--screen-icon, #202B3D); }
+    #battery-cap       { fill: var(--screen-icon, #202B3D); }
+    #battery-fill      { fill: var(--screen-icon, #202B3D); }
+    #screen-percent    { fill: var(--screen-icon, #202B3D); }
+    #click-wheel       { fill: var(--wheel, #F9FAFA); stroke: var(--stroke, #C9CCD1); }
+    #center-button     { fill: var(--center-button, #F9FAFA); stroke: var(--stroke, #C9CCD1); }
+  </style>
+
+  <!-- 1. Background (set bg variable to transparent or fill="none" for transparent export) -->
+  <rect id="background" x="0" y="0" width="2048" height="2048" fill="none" />
+
+  <!-- 2. Upper half of iPod (exact 0.00px join with ipod_bottom_unplugged.svg at y=2048) -->
+  <g id="ipod">
+    <path id="ipod-bezel"
+          d="M 204.5 2068 L 204.5 274 A 190 190 0 0 1 394.5 84 L 1653.5 84 A 190 190 0 0 1 1843.5 274 L 1843.5 2068 Z"
+          fill="#EEEFF1" stroke="#C9CCD1" stroke-width="13" stroke-linejoin="round" />
+    <path id="ipod-bevel-seam"
+          d="M 204.5 256 A 148 148 0 0 1 352.5 108 L 1695.5 108 A 148 148 0 0 1 1843.5 256"
+          fill="none" stroke="#C9CCD1" stroke-width="6" />
+    <path id="ipod-faceplate"
+          d="M 204.5 2068 L 204.5 274 A 148 148 0 0 1 352.5 126 L 1695.5 126 A 148 148 0 0 1 1843.5 274 L 1843.5 2068 Z"
+          fill="#EEEFF1" stroke="#C9CCD1" stroke-width="7" stroke-linejoin="round" />
+    <path id="ipod-outer-rail"
+          d="M 204.5 2068 L 204.5 274 A 190 190 0 0 1 394.5 84 L 1653.5 84 A 190 190 0 0 1 1843.5 274 L 1843.5 2068"
+          fill="none" stroke="#C9CCD1" stroke-width="13" stroke-linejoin="round" />
+
+    <!-- Retro monochrome sage LCD screen: Battery icon (58%) + "58%" -->
+    <g id="screen-group">
+      <rect id="ipod-screen-bevel"
+            x="377" y="287" width="1294" height="1020" rx="76" ry="76"
+            fill="#9FAD9B" />
+      <rect id="ipod-screen"
+            x="401" y="311" width="1270" height="996" rx="76" ry="76"
+            fill="#BAC9B6" />
+      <rect id="ipod-screen-frame"
+            x="377" y="287" width="1294" height="1020" rx="76" ry="76"
+            fill="none" stroke="#C9CCD1" stroke-width="8" />
+
+      <!-- Battery icon (centered at x=1024, y-nudged +24u for optical screen centering) -->
+      <g id="screen-battery">
+        <!-- Outer battery shell (w=516, h=256, stroke=30) -->
+        <rect id="battery-body"
+              x="736" y="510" width="516" height="256" rx="40" ry="40"
+              fill="none" stroke="#202B3D" stroke-width="30" />
+        <!-- Taller Apple-proportioned positive terminal cap (h=126 ~44% of shell height) -->
+        <path id="battery-cap"
+              d="M 1272 575 L 1298 575 Q 1318 575 1318 595 L 1318 681 Q 1318 701 1298 701 L 1272 701 Z"
+              fill="#202B3D" />
+        <!-- Charge fill bar: max inner width=442 (x=773..1215), 58% = 264 -->
+        <rect id="battery-fill"
+              x="773" y="547" width="264" height="182" rx="18" ry="18"
+              fill="#202B3D" />
+      </g>
+
+      <!-- Editable percentage label -->
+      <text id="screen-percent"
+            x="1024" y="1089"
+            text-anchor="middle"
+            font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Rounded', 'Inter', 'Helvetica Neue', Arial, sans-serif"
+            font-size="260" font-weight="700" letter-spacing="-4"
+            fill="#202B3D">58%</text>
+    </g>
+
+    <circle id="click-wheel"
+            cx="1024" cy="2048" r="512"
+            fill="#F9FAFA" stroke="#C9CCD1" stroke-width="8" />
+    <circle id="center-button"
+            cx="1024" cy="2048" r="178.5"
+            fill="#F9FAFA" stroke="#C9CCD1" stroke-width="8" />
+  </g>
+</svg>
