@@ -25,6 +25,7 @@ struct DeviceCallbacks {
     std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
         checkDeviceSession;
     std::function<bool(const Disk &, const Attachment &)> attachmentIsPresent = attachmentPresent;
+    std::function<void(const QString &, QObject *)> activate = activateApp;
     std::function<WorkResult(const DeviceRequest &, const std::atomic_bool &, const Report &)>
         runWork;
 };
@@ -106,6 +107,7 @@ private:
     void setBusy(bool busy);
     void syncAndEjectAfterPrepare(const WorkResult &out);
     void sessionChecked(const Attachment &live, const WorkResult &out);
+    void openAppIfReady(const WorkResult &session);
     bool startPrepareIfReady();
     void refreshStaging();
     void checkSession();

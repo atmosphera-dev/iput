@@ -3352,6 +3352,8 @@ WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool che
     WorkResult out;
     out.active = attachmentPresent(disk, live) && activeSeat(disk);
     out.graphical = checkGui && out.active && graphicalSessionActive();
+    if (out.active && !attachmentPresent(disk, live))
+        return {};
     return out;
 }
 

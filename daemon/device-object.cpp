@@ -269,10 +269,6 @@ void DeviceObject::updateDisk(const Disk &disk) {
     }
     const auto hadMount = !m_disk.mounts.value(m_disk.filesystem).isEmpty();
     m_disk = disk;
-    if (attached) {
-        m_batteryTimer.start();
-        refreshBattery();
-    }
     if (hadMount && disk.mounts.value(disk.filesystem).isEmpty() && m_readiness.mountedIdentity &&
         m_state != DeviceState::Ejecting && !m_ejected) {
         m_readiness = {};
@@ -281,6 +277,10 @@ void DeviceObject::updateDisk(const Disk &disk) {
         changeState(DeviceEvent::Attach);
     }
     reconsider();
+    if (attached) {
+        m_batteryTimer.start();
+        refreshBattery();
+    }
 }
 
 void DeviceObject::detach(const QString &objectPath) {
@@ -470,18 +470,20 @@ void DeviceObject::sessionChecked(const Attachment &live, const WorkResult &out)
         reconsider();
         return;
     }
-    if (m_waitForGui && m_disk.sequence != 0 &&
-        shouldOpenAppImmediately(core::PlugAction::OpenIPut,
-                                 out.graphical && property("PlugAction").toString() == u"open"_s,
-                                 false) &&
-        m_callbacks.attachmentIsPresent(m_disk, live)) {
-        m_waitForGui = false;
-        if (claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::OpenIPut))
-            activateApp(m_guid, this);
-    }
+    openAppIfReady(out);
     m_seatReady = out.active;
     if (!startPrepareIfReady() && std::exchange(m_loadStaging, false))
         refreshStaging();
+}
+
+void DeviceObject::openAppIfReady(const WorkResult &session) {
+    if (!m_waitForGui || !m_disk.sequence || property("PlugAction").toString() != u"open"_s ||
+        !shouldOpenAppImmediately(core::PlugAction::OpenIPut, session.graphical, false) ||
+        !m_callbacks.attachmentIsPresent(m_disk, m_live))
+        return;
+    m_waitForGui = false;
+    if (claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::OpenIPut))
+        m_callbacks.activate(m_guid, this);
 }
 
 bool DeviceObject::startPrepareIfReady() {
@@ -498,7 +500,8 @@ void DeviceObject::reconsider() {
     if (!m_discoveryAvailable || !m_live || m_ejected || ejectInProgress() || m_checkingSession ||
         (!m_waitForSeat && !m_waitForGui))
         return;
-    if (!startPrepareIfReady())
+    // A pending activation uses the probe worker, never the Prepare/staging queue.
+    if (m_waitForGui || !startPrepareIfReady())
         checkSession();
 }
 
