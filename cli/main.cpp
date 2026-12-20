@@ -39,7 +39,8 @@ void printUsage(FILE *stream) {
         << "       iput library add <folder> [--kind music|music-videos|all]\n"
         << "       iput library remove <folder>\n"
         << "       iput library list\n"
-        << "       iput browse library|<dev> <view> [--in <id>]\n"
+        << "       iput browse library <view> [--in <id>] [--paths]\n"
+        << "       iput browse <dev> <view> [--in <id>]\n"
         << "       iput stage <dev> <kind:id|absolute-file-path>...\n"
         << "       iput remove <dev> <kind:id>... | undo <dev> <undo-token>\n"
         << "       iput save <dev> <library-folder> <kind:id>...\n"
@@ -282,10 +283,10 @@ IntentReply browse(ServiceConnection &service, const QString &device, const QStr
 }
 
 int printBrowse(ServiceConnection &service, const QString &device, const QString &view,
-                const QString &parent = {}) {
+                const QString &parent = {}, bool paths = false) {
     const auto reply = browse(service, device, view, parent);
     QTextStream out(stdout), err(stderr);
-    return writeBrowseReply(reply, view, out, err);
+    return writeBrowseReply(reply, view, out, err, paths);
 }
 
 int unsupportedOperand(const QString &operand) {
@@ -584,7 +585,7 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::ListLibrary:
         return printBrowse(service, {}, u"folders"_s);
     case Command::Browse:
-        return printBrowse(service, path, args.values.first(), args.values.value(1));
+        return printBrowse(service, path, args.values.first(), args.values.value(1), args.paths);
     case Command::Stage:
     case Command::Remove:
     case Command::Save:

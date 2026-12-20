@@ -114,6 +114,11 @@ void CliArgumentsTest::parseAllCommands() {
     QCOMPARE(parseArguments({"stage", "AABB", "song:first", "/music/second.mp3"}).values,
              (QStringList{"song:first", "/music/second.mp3"}));
     QVERIFY(parseArguments({"browse", "library", "playlists"}).device.isEmpty());
+    QVERIFY(!parseArguments({"browse", "library", "songs"}).paths);
+    QVERIFY(parseArguments({"browse", "library", "songs", "--paths"}).paths);
+    const auto paths = parseArguments({"browse", "library", "songs", "--in", "id", "--paths"});
+    QVERIFY(paths.paths);
+    QCOMPARE(paths.values, (QStringList{"songs", "id"}));
     QCOMPARE(parseArguments({"browse", "AABB", "albums", "--in", "--artist"}).values,
              (QStringList{"albums", "--artist"}));
     // Malformed operands are reported by the command with exit 1, not usage.
@@ -139,6 +144,7 @@ void CliArgumentsTest::rejectMalformedCommands() {
                                    {"stage", "AABB"},
                                    {"library", "list", "extra"},
                                    {"browse", "AABB", "folders"},
+                                   {"browse", "AABB", "songs", "--paths"},
                                    {"browse", "library", "albums", "--in"},
                                    {"browse", "library", "albums", "--parent", "abc"},
                                    {"browse", "library", "songs", "--in", ""},

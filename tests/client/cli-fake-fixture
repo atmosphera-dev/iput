@@ -98,6 +98,12 @@ reject_escape() {
 run 0 --help
 expect 'TSV fields escape backslash as \\, tab as \t, line feed as \n, and carriage return as \r.'
 start_fake --state idle --cli-fixture
+run 0 browse library songs --paths
+expect $'HANDLE\tTITLE\tARTIST\tALBUM\tSTATE\tPATH'
+expect $'\t'"$escaped_collision"
+run 0 browse library songs
+expect $'HANDLE\tTITLE\tARTIST\tALBUM\tSTATE'
+absent $'STATE\tPATH'
 run 0 library list
 expect $'ID\tKIND\tSTATE\tDETAIL'
 expect "$music"$'\tall\tavailable\t'

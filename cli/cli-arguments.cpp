@@ -22,7 +22,7 @@ IntentReply retryBrowse(const std::function<IntentReply()> &read,
 }
 
 int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream &out,
-                     QTextStream &err) {
+                     QTextStream &err, bool paths) {
     if (!reply.error.isEmpty()) {
         err << "iput: " << reply.error;
         if (!reply.message.isEmpty())
@@ -49,10 +49,18 @@ int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream 
             write({row.id, row.folderKind, state, row.detail});
         }
     } else {
-        write({u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE"});
-        for (const auto &row : result.rows)
-            write({Client::ItemHandle{row.kind, row.id}.text(), row.title,
-                   row.artist.isEmpty() ? row.albumArtist : row.artist, row.album, row.state});
+        if (paths)
+            write({u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE", u"PATH"});
+        else
+            write({u"HANDLE", u"TITLE", u"ARTIST", u"ALBUM", u"STATE"});
+        for (const auto &row : result.rows) {
+            const auto handle = Client::ItemHandle{row.kind, row.id}.text();
+            const auto &artist = row.artist.isEmpty() ? row.albumArtist : row.artist;
+            if (paths)
+                write({handle, row.title, artist, row.album, row.state, row.path});
+            else
+                write({handle, row.title, artist, row.album, row.state});
+        }
     }
     return 0;
 }
@@ -203,12 +211,18 @@ Arguments parseArguments(const QStringList &args) {
         return {};
     }
     if (verb == "browse") {
-        if ((values.size() != 2 && values.size() != 4) || values.first().startsWith("--") ||
+        const bool library = values.first() == "library";
+        const bool paths =
+            library && (values.size() == 3 || values.size() == 5) && values.last() == "--paths";
+        const auto count = values.size() - (paths ? 1 : 0);
+        if ((count != 2 && count != 4) || values.first().startsWith("--") ||
             !canonicalChoice(Client::ChoiceKind::MediaView, values[1]) ||
-            (values.size() == 4 && values[2] != "--in"))
+            (count == 4 && values[2] != "--in"))
             return {};
-        return {Command::Browse, values.first() == "library" ? QString() : values.first(),
-                values.size() == 2 ? QStringList{values[1]} : QStringList{values[1], values[3]}};
+        Arguments result{Command::Browse, library ? QString() : values.first(),
+                         count == 2 ? QStringList{values[1]} : QStringList{values[1], values[3]}};
+        result.paths = paths;
+        return result;
     }
     const auto &device = values.first();
     const auto operands = values.mid(1);
