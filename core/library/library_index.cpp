@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPair>
@@ -114,9 +115,9 @@ std::optional<qint64> generation(const SqliteStore &db, bool advance = false) {
 
 QByteArray encodeTags(const TrackTags &tags) {
     const QJsonObject object{{u"title"_s, tags.title},
-                             {u"artist"_s, tags.artist},
+                             {u"artists"_s, QJsonArray::fromStringList(tags.artists)},
                              {u"album"_s, tags.album},
-                             {u"albumArtist"_s, tags.albumArtist},
+                             {u"albumArtists"_s, QJsonArray::fromStringList(tags.albumArtists)},
                              {u"genre"_s, tags.genre},
                              {u"fromYouTube"_s, tags.fromYouTube},
                              {u"track"_s, tags.trackNumber},
@@ -129,13 +130,24 @@ QByteArray encodeTags(const TrackTags &tags) {
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
+QStringList decodeCredits(const QJsonObject &object, const QString &key, const QString &legacy) {
+    if (!object.value(key).isArray())
+        return singleCredit(object.value(legacy).toString());
+    QStringList result;
+    for (const auto &value : object.value(key).toArray()) {
+        if (value.isString())
+            result.append(value.toString());
+    }
+    return result;
+}
+
 TrackTags decodeTags(const QByteArray &bytes, LibraryKind kind) {
     const auto object = QJsonDocument::fromJson(bytes).object();
     TrackTags tags;
     tags.title = object.value(u"title"_s).toString();
-    tags.artist = object.value(u"artist"_s).toString();
+    tags.artists = decodeCredits(object, u"artists"_s, u"artist"_s);
     tags.album = object.value(u"album"_s).toString();
-    tags.albumArtist = object.value(u"albumArtist"_s).toString();
+    tags.albumArtists = decodeCredits(object, u"albumArtists"_s, u"albumArtist"_s);
     tags.genre = object.value(u"genre"_s).toString();
     tags.fromYouTube = object.value(u"fromYouTube"_s).toBool();
     tags.trackNumber = object.value(u"track"_s).toInt();

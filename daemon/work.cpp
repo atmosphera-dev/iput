@@ -337,9 +337,9 @@ QVariantMap trackRow(const QString &id, const TrackTags &tags, quint64 bytes, qu
     return {{u"id"_s, id},
             {u"kind"_s, tags.kind == MediaKind::MusicVideo ? u"music-video"_s : u"song"_s},
             {u"title"_s, tags.title},
-            {u"artist"_s, tags.artist},
+            {u"artist"_s, tags.artist()},
             {u"album"_s, tags.album},
-            {u"albumArtist"_s, tags.albumArtist},
+            {u"albumArtist"_s, tags.albumArtist()},
             {u"trackNumber"_s, uint(std::max(0, tags.trackNumber))},
             {u"discNumber"_s, uint(std::max(0, tags.discNumber))},
             {u"durationMs"_s, duration},
@@ -632,7 +632,7 @@ std::optional<StageSelection> resolveStageSelection(const LibrarySnapshot &snaps
                                              [&](const auto &item) { return item.id == id; });
             if (former != snapshot.items.cend())
                 outcomes->skip(id, former->path, former->tags.title,
-                               u"Library item is unavailable"_s, former->tags.artist);
+                               u"Library item is unavailable"_s, former->tags.artist());
             else
                 outcomes->skip(id, QDir::isAbsolutePath(id) ? id : QString{}, id,
                                u"Item is no longer in the library index"_s);
@@ -1322,7 +1322,7 @@ Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
         const auto skip = [&](quint64 id, const DatabaseTrack &track, const QString &title,
                               const QString &reason) {
             out.imports.skip(QString::number(id), track.mediaPath, title, reason,
-                             track.tags.artist);
+                             track.tags.artist());
             if (!preparing)
                 return Result{};
             importSkips.insert(id, out.imports.skipped.last());
@@ -1735,7 +1735,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         if (!relative) {
             if (cancel.load())
                 return cancelled();
-            out.stageSkips.skip(item.id, item.path, title, error, item.tags.artist);
+            out.stageSkips.skip(item.id, item.path, title, error, item.tags.artist());
             report({title, ++done, total});
             continue;
         }

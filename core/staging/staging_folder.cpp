@@ -176,7 +176,7 @@ std::optional<PendingTarget> targetFor(StagingNameAllocator &names, const QStrin
                                        const LastSyncRecord &previous = {}) {
     TrackTags naming = tags;
     if (library)
-        naming.albumArtist = naming.artist;
+        naming.albumArtists = naming.artists;
     const auto audioFormat = musicAudioFormat(probe).format.value_or(MusicAudioFormat::Mp3);
     const auto typed = stagingPathFor(naming, tags.kind, {}, audioFormat);
     if (typed.isEmpty()) {
@@ -593,11 +593,11 @@ void applyStagedItemEdits(TrackTags &tags, const StagedItemEdits &edits) {
     if (edits.title)
         tags.title = stripTransportChars(*edits.title);
     if (edits.artist)
-        tags.artist = stripTransportChars(*edits.artist);
+        tags.artists = singleCredit(stripTransportChars(*edits.artist));
     if (edits.album)
         tags.album = stripTransportChars(*edits.album);
     if (edits.albumArtist)
-        tags.albumArtist = stripTransportChars(*edits.albumArtist);
+        tags.albumArtists = singleCredit(stripTransportChars(*edits.albumArtist));
     if (edits.trackNumber)
         tags.trackNumber = *edits.trackNumber;
     if (edits.discNumber)
@@ -1268,7 +1268,7 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
             relative->finish(true);
             if (relative->relative != relativePath)
                 names.release(relativePath);
-            return StagedItemChange{relative->relative, read->tags.artist, tags.artist};
+            return StagedItemChange{relative->relative, read->tags.artist(), tags.artist()};
         }
         relative->finish(false);
         if (!refreshPublishConflict(names, relative->relative, failure))

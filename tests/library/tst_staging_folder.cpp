@@ -33,8 +33,8 @@ bool writeFile(const QString &path, const QByteArray &bytes) {
 TrackTags songTags() {
     TrackTags tags;
     tags.title = u"Song"_s;
-    tags.artist = u"Artist"_s;
-    tags.albumArtist = u"Album Artist"_s;
+    tags.artists = {u"Artist"_s};
+    tags.albumArtists = {u"Album Artist"_s};
     tags.album = u"Album"_s;
     tags.trackNumber = 3;
     return tags;
@@ -269,7 +269,7 @@ private slots:
         StagingFolder staging(root, {{fakeProbe, fakeTags}, {}});
         QVERIFY(staging.initialize(device));
         auto tags = songTags();
-        tags.albumArtist = u"Artist"_s;
+        tags.albumArtists = {u"Artist"_s};
         tags.title = u"Caf\u00e9"_s;
         const auto folded = u"Music/artist/Album/03 Cafe\u0301.mp3"_s;
         QVERIFY(QDir(root).mkpath(u"Music/artist/Album"_s));
@@ -653,7 +653,7 @@ private slots:
         file.close();
         TrackTags raw;
         raw.title = u"Old Artist - SHOUTING TITLE!!!"_s;
-        raw.artist = u"Old Artist"_s;
+        raw.artists = {u"Old Artist"_s};
         raw.genre = u"People & Blogs"_s;
         raw.sortArtist = u"obsolete"_s;
         QVERIFY(writeTags(source, raw, png));
@@ -787,7 +787,7 @@ private slots:
         item.contentHash = sha256File(source);
         item.kind = LibraryKind::MusicVideo;
         item.tags.title = u"First title"_s;
-        item.tags.artist = u"Performer"_s;
+        item.tags.artists = {u"Performer"_s};
         item.tags.album = u"Source album"_s;
         StageOptions options;
         options.cacheDirectory = dir.filePath(u"cache"_s);
@@ -826,7 +826,7 @@ private slots:
         const auto read = readTags(path);
         QVERIFY(read && !read->cover.isEmpty());
         QCOMPARE(read->tags.title, item.tags.title);
-        QCOMPARE(read->tags.albumArtist, item.tags.artist);
+        QCOMPARE(read->tags.albumArtists, item.tags.artists);
         QVERIFY(read->tags.album.isEmpty());
         QCOMPARE(read->mp4MediaType, 6);
         const auto files = stage.scan(&error);

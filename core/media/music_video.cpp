@@ -7,7 +7,7 @@ TrackTags applyMusicVideoRules(TrackTags tags) {
     tags.kind = MediaKind::MusicVideo;
     tags.compilation = false;
     tags.album.clear();
-    tags.albumArtist = tags.artist;
+    tags.albumArtists = tags.artists;
     tags.sortArtist.clear();
     tags.sortTitle.clear();
     tags.sortAlbum.clear();

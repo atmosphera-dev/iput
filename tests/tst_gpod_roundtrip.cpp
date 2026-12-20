@@ -84,9 +84,9 @@ TrackInput trackInput(const QDir &dir, const QString &title, const QString &file
     TrackInput input;
     input.tags.kind = kind;
     input.tags.title = title;
-    input.tags.artist = u"Test Performer"_s;
+    input.tags.artists = {u"Test Performer"_s};
     input.tags.album = kind == MediaKind::MusicVideo ? u"Music Videos"_s : u"Test Album"_s;
-    input.tags.albumArtist = u"Various Artists"_s;
+    input.tags.albumArtists = {u"Various Artists"_s};
     input.tags.compilation = kind == MediaKind::MusicVideo;
     input.tags.trackNumber = 2;
     input.tags.discNumber = 3;
@@ -103,8 +103,8 @@ TrackInput trackInput(const QDir &dir, const QString &title, const QString &file
 void checkVideo(const DatabaseTrack &track) {
     QCOMPARE(track.mediaType, quint32(32));
     QCOMPARE(track.tags.kind, MediaKind::MusicVideo);
-    QCOMPARE(track.tags.artist, u"Test Performer"_s);
-    QCOMPARE(track.tags.albumArtist, track.tags.artist);
+    QCOMPARE(track.tags.artist(), u"Test Performer"_s);
+    QCOMPARE(track.tags.albumArtists, track.tags.artists);
     QVERIFY(track.tags.album.isEmpty());
     QVERIFY(!track.tags.compilation);
     QVERIFY(track.tags.sortArtist.isEmpty());
