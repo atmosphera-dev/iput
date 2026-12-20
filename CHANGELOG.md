@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.5] - 2026-12-19
+
+### Feature
+
+- Build the CLI and daemon without the desktop app with `-DIPUT_BUILD_APP=OFF`, or install one of the new `iput-cli` packages on Arch (`c07d236`).
+
 ## [0.1.4] - 2026-12-19
 
 iPut adds AAC-LC M4A support, a linked Sync + Eject button, broader CLI controls, and Retry for iPod preparation. Sync explains why tracks were skipped, protects tracks in unreadable parts of a scan, rolls back interrupted writes, and refuses unsafe restores. Browsing and previews stay responsive, the Library honors folder kinds, and Save shows only available, compatible destinations. Arch installs no longer need `qt6-dbusqml`.
