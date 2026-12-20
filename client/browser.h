@@ -2,6 +2,7 @@
 #pragma once
 
 #include "client-types.h"
+#include "content-types.h"
 
 #include <QObject>
 #include <QTimer>
@@ -19,8 +20,13 @@ struct BrowserDevice {
 };
 
 struct BrowseLocation {
-    QString kind, id, title;
+    QString kind, id, title, folderKind;
     bool operator==(const BrowseLocation &) const = default;
+};
+
+struct BrowseFolderChoice {
+    QString id, title, icon, reason;
+    bool available;
 };
 
 QString libraryTarget(const QString &picked, const QStringList &paths, const QString &fallback);
@@ -42,6 +48,9 @@ public:
                     BrowserDevice device);
     void selectView(const QString &view); // Default view for dedicated list models.
     void selectTab(const QString &view);
+    void selectContentType(const QString &type, const Browser *folders = nullptr);
+    void selectViewChoice(const QString &view);
+    void selectFolder(const QString &id, const Browser *folders = nullptr);
     void invalidateLists(const QString &device);
     void invalidateFolders();
     void reload();
@@ -61,6 +70,9 @@ public:
     const QString &view() const { return m_view; }
     const QList<BrowseLocation> &path() const { return m_path; }
     QString folderScope() const;
+    QString contentType() const;
+    QList<Choice> viewChoices() const;
+    QList<BrowseFolderChoice> folderChoices(const Browser *folders) const;
     bool canBack() const { return m_path.size() > 1; }
     bool inGroup() const;
     QString groupTitle() const { return inGroup() ? m_path.last().title : QString(); }
@@ -79,8 +91,11 @@ signals:
 
 private:
     BrowseLocation rootLocation() const;
+    const BrowseLocation *folderLocation() const;
     qsizetype scopeSize() const;
     QString effectiveView() const;
+    QString viewLocationKind() const;
+    void changeFolder(const Item *row);
     void changePath(QList<BrowseLocation> path);
     void resetRead();
     void startRead();
