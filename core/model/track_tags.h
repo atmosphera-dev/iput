@@ -31,6 +31,8 @@ struct TrackTags {
     QString genre;
     bool fromYouTube = false;
 
+    bool operator==(const TrackTags &) const = default;
+
     QString artist() const { return joinCredits(artists); }
     QString albumArtist() const { return joinCredits(albumArtists); }
 };

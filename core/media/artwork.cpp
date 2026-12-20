@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/artwork.h"
+#include "files/media_generation.h"
 #include "media/cleanup.h"
 #include "media/tag_writer.h"
 
@@ -15,6 +16,18 @@ namespace iput::core {
 using namespace Qt::StringLiterals;
 
 namespace {
+QStringList sidecarCandidates(const QString &trackPath) {
+    const auto folder = QFileInfo(trackPath).absoluteDir();
+    const QDir parent(QDir::cleanPath(folder.filePath(u".."_s)));
+    return {folder.filePath(u"cover.jpg"_s), folder.filePath(u"folder.jpg"_s),
+            folder.filePath(u"front.jpg"_s), parent.filePath(u"cover.jpg"_s)};
+}
+
+QString sidecarIdentity(const QString &path) {
+    const auto identity = FileGeneration::read(path);
+    return identity ? identity->key() : QString{};
+}
+
 QByteArray readSidecar(const QString &path) {
     constexpr int maxBytes = 16 * 1024 * 1024;
     const QFileInfo info(path);
@@ -43,6 +56,13 @@ QByteArray renderArtworkThumbnail(const QByteArray &cover, CoverFormat format,
     return result.ok() ? result.out : QByteArray{};
 }
 } // namespace
+
+QString artworkSidecarGeneration(const QString &trackPath) {
+    QStringList identities;
+    for (const auto &sidecar : sidecarCandidates(trackPath))
+        identities.append(sidecarIdentity(sidecar));
+    return identities.join(u'|');
+}
 
 ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, bool hasEmbeddedArt,
                                    const QSet<QString> &sidecars) {
@@ -79,12 +99,9 @@ QByteArray readArtworkCover(const QString &trackPath, MediaKind kind, const QByt
         return embedded;
     if (!QDir::isAbsolutePath(trackPath) || !QFileInfo(trackPath).isFile())
         return {};
-    const auto folder = QFileInfo(trackPath).absoluteDir();
-    const QDir parent(QDir::cleanPath(folder.filePath(u".."_s)));
     QSet<QString> valid;
     QMap<QString, QByteArray> candidates;
-    for (const auto &path : {folder.filePath(u"cover.jpg"_s), folder.filePath(u"folder.jpg"_s),
-                             folder.filePath(u"front.jpg"_s), parent.filePath(u"cover.jpg"_s)}) {
+    for (const auto &path : sidecarCandidates(trackPath)) {
         const auto cover = readSidecar(path);
         if (!cover.isEmpty()) {
             valid.insert(path);

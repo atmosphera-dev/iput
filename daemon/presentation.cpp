@@ -229,7 +229,7 @@ QVariantMap appearanceLabels() {
 
 QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     using enum BackgroundPhase;
-    const auto items = [&progress](const QString &label) {
+    const auto items = [&progress](const QString &label, bool appendCurrent = true) {
         auto text = label;
         if (progress.total)
             text += u" (%1 of %2)"_s.arg(progress.done).arg(progress.total);
@@ -240,9 +240,15 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
                 u" (%1 of %2)"_s.arg(formatSize(progress.bytes), formatSize(progress.totalBytes));
         else if (progress.bytes)
             text += u" (%1)"_s.arg(formatSize(progress.bytes));
-        if (!progress.current.isEmpty())
+        if (appendCurrent && !progress.current.isEmpty())
             text += u": "_s + progress.current;
         return text;
+    };
+    const auto checking = [&](const QString &label) {
+        auto text = label;
+        if (!progress.current.isEmpty())
+            text += u": "_s + progress.current;
+        return items(text, false) + (shortForm ? QString() : u"..."_s);
     };
     switch (progress.phase) {
     case Mount:
@@ -256,9 +262,9 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     case VerifyBackup:
         return items(u"Verifying backup"_s) + (shortForm ? QString() : u"..."_s);
     case ScanStaging:
-        return items(u"Checking staging files"_s) + (shortForm ? QString() : u"..."_s);
+        return checking(u"Checking staging files"_s);
     case CheckDevice:
-        return items(u"Checking iPod tracks"_s) + (shortForm ? QString() : u"..."_s);
+        return checking(u"Checking iPod tracks"_s);
     case PreparePlan:
         return items(u"Preparing sync plan"_s) + (shortForm ? QString() : u"..."_s);
     case ImportDevice:

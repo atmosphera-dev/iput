@@ -9,6 +9,7 @@
 #include "daemon-launch.h"
 #include "backup/backup.h"
 #include "device/gpod_database.h"
+#include "media/conversion_cache.h"
 #include "../media/ffmpeg_fixture.h"
 
 #include <QDir>
@@ -77,6 +78,7 @@ private slots:
     void immediateOpenDecision();
     void ejectAfterSyncDecision();
     void backgroundProgressProperties();
+    void devicePlanReusesFingerprints();
     void jobTransitions();
     void jobResultProperties();
     void deviceTransitions();
@@ -292,9 +294,155 @@ void LogicTest::backgroundProgressProperties() {
     QCOMPARE(job.property("ItemsTotal").toUInt(), 5);
     QCOMPARE(job.property("BytesTotal").toULongLong(), 0);
     QCOMPARE(job.property("ProgressText").toString(),
-             u"Checking staging files (2 of 5): clip.m4v..."_s);
+             u"Checking staging files: clip.m4v (2 of 5)..."_s);
     job.finish({});
     QVERIFY(job.property("ProgressText").toString().startsWith(u"done"_s));
+}
+
+void LogicTest::devicePlanReusesFingerprints() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"mount"_s));
+    QVERIFY(mount.mkpath(u"iPod_Control/Device"_s));
+    QVERIFY(mount.mkpath(u"iPod_Control/Music/F00"_s));
+    QVERIFY(mount.mkpath(u"iPod_Control/iTunes"_s));
+    QFile raw(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+    QVERIFY(raw.open(QIODevice::ReadOnly));
+    const auto rawIdentity = raw.readAll();
+    const auto guid = parseIdentity(rawIdentity).guid;
+    QVERIFY(!guid.isEmpty());
+    QCOMPARE(writeIdentityFiles(mount.path(), rawIdentity, parseIdentity(rawIdentity, guid)),
+             QString{});
+    QFile source(temp.filePath(u"fixture.mp3"_s));
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write("placeholder media"), 17);
+    source.close();
+    GpodDatabase db;
+    QCOMPARE(db.open(mount.path(), DatabaseMode::CreateNew, guid), QString{});
+    TrackInput input;
+    input.mediaFile = source.fileName();
+    input.durationMs = 1000;
+    input.tags.title = u"Fixture track"_s;
+    input.tags.kind = MediaKind::Music;
+    const auto added = db.addTrack(input);
+    QCOMPARE(added.error, QString{});
+    QCOMPARE(db.write(), QString{});
+    const auto media = db.tracks().first();
+    db.close();
+
+    const Paths paths{temp.filePath(u"config"_s), temp.filePath(u"data"_s),
+                      temp.filePath(u"cache"_s), temp.filePath(u"staging"_s)};
+    const QDir staging(paths.staging);
+    QVERIFY(staging.mkpath(u"Music"_s));
+    const auto stagedPath = staging.filePath(u"Music/staged.mp3"_s);
+    QVERIFY(QFile::copy(source.fileName(), stagedPath));
+    QStringList hashed;
+    qint64 bytesRead = 0;
+    int inspected = 0;
+    QVariantMap observed;
+    bool factsBeforeRead = true;
+    const StagingMedia readers{
+        .readers = {[&](const QString &path) {
+                        ++inspected;
+                        QFile file(path);
+                        if (!file.open(QIODevice::ReadOnly) || file.read(1).isEmpty())
+                            return ProbeResult{};
+                        ++bytesRead;
+                        ProbeResult probe{path, Container::Mp3, file.size(), 1000};
+                        probe.streams.append(
+                            ProbeStream{.type = StreamType::Audio, .codec = u"mp3"_s});
+                        return probe;
+                    },
+                    [&](const QString &path, Container) -> std::optional<ReadTagsResult> {
+                        QFile file(path);
+                        if (!file.open(QIODevice::ReadOnly) || file.read(1).isEmpty())
+                            return std::nullopt;
+                        ++bytesRead;
+                        return ReadTagsResult{.tags = {.title = u"Staged fixture"_s}};
+                    }},
+        .fingerprint = [&](int fd, qint64 size, const FingerprintProgress &report) {
+            factsBeforeRead &= observed.contains(u"FreeBytes"_s) &&
+                               observed.value(u"MusicBytes"_s).toULongLong() == 17 &&
+                               observed.value(u"VideoBytes"_s).toULongLong() == 0 &&
+                               observed.value(u"TrackCount"_s).toUInt() == 1;
+            hashed.append(QFile::symLinkTarget(u"/proc/self/fd/%1"_s.arg(fd)));
+            qint64 last = 0;
+            return scanFingerprint(fd, size, [&](qint64 total) {
+                bytesRead += total - last;
+                last = total;
+                return report(total);
+            });
+        }};
+    const QByteArray original = sha256File(media.mediaPath);
+    std::atomic_bool cancel{false};
+    for (int run = 0; run < 4; ++run) {
+        if (run == 2) {
+            QFile edited(media.mediaPath);
+            QVERIFY(edited.open(QIODevice::WriteOnly | QIODevice::Append));
+            QCOMPARE(edited.write("!"), 1);
+        }
+        if (run == 3) {
+            QFile database(classicDatabasePath(mount.path()));
+            QVERIFY(database.open(QIODevice::ReadWrite));
+            QVERIFY(database.setFileTime(QDateTime::currentDateTime().addSecs(5),
+                                         QFileDevice::FileModificationTime));
+        }
+        DeviceWork work(paths, guid);
+        work.m_mount = mount.path();
+        QVERIFY(work.m_state.save({{u"StagingPath"_s, staging.path()}}).ok());
+        work.m_staging = std::make_unique<StagingFolder>(staging.path(), readers);
+        QVERIFY(work.m_staging->initialize({guid, {}, {}}));
+        const auto cached = work.m_staging->readDeviceCatalog(mount.path());
+        QCOMPARE(cached.has_value(), run == 1 || run == 2);
+        if (cached)
+            QCOMPARE(cached->dirty, run == 2);
+        WorkResult out;
+        const QDBusConnection bus(u"device-check-progress"_s);
+        JobObject job(bus, 1, u"refresh"_s, noObject(), [] {}, nullptr);
+        job.start();
+        QStringList texts;
+        qsizetype stagingDone = -1, checking = -1;
+        bool finishedBytes = false;
+        const auto result = work.planMountedDevice(
+            {Operation::Refresh}, out, cancel, false, {}, [&](const Progress &p) {
+                job.update(p);
+                observed.insert(p.observedProperties);
+                if (p.phase == BackgroundPhase::ScanStaging && p.done == p.total &&
+                    p.current.isEmpty()) {
+                    stagingDone = texts.size();
+                    QCOMPARE(p.bytesRead, run == 0 ? 17u : 0u);
+                }
+                if (p.phase == BackgroundPhase::CheckDevice && checking < 0)
+                    checking = texts.size();
+                texts.append(job.property("ProgressText").toString());
+                if (p.phase == BackgroundPhase::CheckDevice && p.done == p.total) {
+                    QCOMPARE(job.property("Progress").toDouble(), 1.0);
+                    QCOMPARE(job.property("BytesDone").toULongLong(), quint64(run >= 2 ? 18 : 17));
+                    finishedBytes = true;
+                }
+            });
+        QVERIFY2(result.ok(), qPrintable(result.message));
+        QVERIFY(stagingDone >= 0 && checking > stagingDone);
+        QVERIFY(texts.value(stagingDone).startsWith(u"Checking staging files (1 of 1)"_s));
+        QCOMPARE(texts.value(checking), u"Checking iPod tracks (0 of 1)..."_s);
+        QCOMPARE(texts.value(stagingDone + 1), u"Preparing sync plan..."_s);
+        QVERIFY(texts.indexOf(u"Preparing sync plan..."_s, checking) > checking);
+        QVERIFY(finishedBytes);
+        QVERIFY(factsBeforeRead);
+        QCOMPARE(work.m_tracks.value(media.dbid).fingerprint,
+                 run >= 2 ? sha256File(media.mediaPath) : original);
+        if (run == 0)
+            QCOMPARE(hashed, (QStringList{stagedPath, media.mediaPath}));
+        else if (run == 1 || run == 3)
+            QVERIFY(hashed.isEmpty());
+        else
+            QCOMPARE(hashed, QStringList{media.mediaPath});
+        hashed.clear();
+        QCOMPARE(bytesRead, run == 0 ? 36 : run == 2 ? 18 : 0);
+        QCOMPARE(inspected, 1);
+        bytesRead = 0;
+        observed.clear();
+    }
 }
 
 void LogicTest::offlineRemovalSummary() {

@@ -18,6 +18,7 @@ struct DatabaseTrack : DeviceTrack {
     qint64 durationMs = 0;
     qint64 sizeBytes = 0;
     bool hasArtwork = false;
+    QString generation; // Current generation on the mounted device (planning only).
 };
 
 struct DatabasePlaylist {

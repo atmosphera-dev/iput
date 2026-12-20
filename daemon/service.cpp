@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "service.h"
 #include "media-work-gate.h"
+#include "memory-report.h"
 #include "root_adaptor.h"
 #include "presentation.h"
 
@@ -444,6 +445,11 @@ void Service::inventorySettled() {
         return;
     }
     decideIdle();
+}
+
+QVariantMap Service::GetMemoryReport() {
+    activity();
+    return readMemoryReport();
 }
 
 QString Service::GetSettings(QString &revision) {

@@ -228,8 +228,11 @@ private:
     Result rewrite(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
-                bool import, const QString &backup = {}, const core::ReportScan &report = {},
-                const Report &reportImport = {});
+                bool import, const QString &backup = {}, const Report &report = {},
+                std::optional<core::DeviceCatalog> catalog = {});
+    Result planMountedDevice(const DeviceRequest &request, WorkResult &out,
+                             const std::atomic_bool &cancel, bool import, const QString &backup,
+                             const Report &report, std::optional<core::DeviceCatalog> catalog = {});
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
@@ -258,9 +261,10 @@ private:
         QSet<QString> uncertainPlaylists;
     };
     std::optional<StagingScan> scanStaging(WorkResult &out, QString &error,
-                                           const core::ReportScan &report = {},
+                                           const Report &report = {},
                                            bool requireReadablePlaylists = false,
-                                           const core::MediaProcess &process = {});
+                                           const core::MediaProcess &process = {},
+                                           const QSet<qint64> &dedupSizes = {});
     Result readStaging(WorkResult &out, const StagingScan &scan,
                        const core::MediaProcess &process = {});
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;

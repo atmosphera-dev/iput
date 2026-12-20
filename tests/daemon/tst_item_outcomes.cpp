@@ -144,7 +144,8 @@ private slots:
         QList<uint> ticks;
         const auto refresh = worker.run({Operation::Refresh}, cancel, [&](const Progress &p) {
             if (p.phase == BackgroundPhase::ScanStaging) {
-                ticks.append(p.done);
+                if (ticks.isEmpty() || ticks.last() != p.done)
+                    ticks.append(p.done);
                 if (p.done == 1)
                     cancel.store(true);
             }

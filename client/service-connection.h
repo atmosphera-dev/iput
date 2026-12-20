@@ -39,6 +39,7 @@ public:
     void watchJob(const QString &path);
 
     quint64 getSettings();
+    quint64 getMemoryReport();
     quint64 updateSettings(const QString &revision, const QString &mergePatchJson);
     quint64 addLibraryFolder(const QString &path, const QString &videoKind);
     quint64 removeLibraryFolder(const QString &path);

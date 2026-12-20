@@ -16,6 +16,7 @@ enum class Command {
     Status,
     Devices,
     Log,
+    DebugMemory,
     Sync,
     SyncAndEject,
     Stop,
@@ -72,6 +73,7 @@ struct ResolvedDevice {
 };
 
 Arguments parseArguments(const QStringList &args);
+void writeMemoryReport(QTextStream &out, const QVariantMap &report);
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector);
 QString plugActionPatch(const QString &action);
 QString syncEjectLinkLine(const QVariantMap &device);
