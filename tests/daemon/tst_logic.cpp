@@ -106,6 +106,7 @@ private slots:
     void paths();
     void mixedMembers();
     void typedScope();
+    void contentTypeScope();
     void stagingStampTracksExternalEdits();
     void staleLibraryAvailability();
     void cleanupRequestsAndGroups();
@@ -1845,6 +1846,72 @@ void LogicTest::typedScope() {
     const auto offline = browse(albums, folder).first();
     QCOMPARE(offline.value(u"state"_s).toString(), u"offline"_s);
     QVERIFY(!offline.contains(u"stageIds"_s));
+}
+
+void LogicTest::contentTypeScope() {
+    const auto folder = u"/Mixed"_s;
+    const auto song = u"song"_s, video = u"clip"_s, outside = u"outside"_s;
+    const auto band = u"Band"_s, mixed = u"Mixed playlist"_s;
+    const auto key = u"contentType"_s, artists = u"artists"_s, members = u"members"_s;
+    const auto track = [&](const QString &id, const QString &root, MediaKind kind) {
+        TrackTags tags;
+        tags.artists = tags.albumArtists = {band};
+        tags.album = u"Shared"_s;
+        tags.kind = kind;
+        auto row = trackRow(id, tags, 12, 1000);
+        row.insert(u"folder"_s, root);
+        return row;
+    };
+    const Rows tracks{track(song, folder, MediaKind::Music),
+                      track(video, folder, MediaKind::MusicVideo),
+                      track(outside, u"/Other"_s, MediaKind::Music)};
+    const auto playlist = [&](const QString &id, const QStringList &ids) {
+        return QVariantMap{{u"id"_s, id},           {u"kind"_s, u"playlist"_s},
+                           {u"state"_s, u"none"_s}, {u"folder"_s, folder},
+                           {u"itemIds"_s, ids},     {u"stageMembers"_s, ids}};
+    };
+    const Rows playlists{playlist(mixed, {video, song, outside, video}),
+                         playlist(u"Songs only"_s, {song})};
+    const Rows folders{{{u"id"_s, folder}}};
+    const auto browse = [&](const QString &view, const QVariantMap &query) {
+        return itemView(tracks, playlists, folders, view, query, true);
+    };
+    for (const auto &type : {u"music"_s, u"music-videos"_s}) {
+        const auto expected = type == u"music"_s ? song : video;
+        QVariantMap query{{u"folder"_s, folder}, {key, type}};
+        QVERIFY(validItemRequest(artists, query, true, true));
+        QVERIFY(!validItemRequest(artists, query, true, false));
+        QVERIFY(!validItemRequest(u"folders"_s, {{key, type}}, true, true));
+        QVERIFY(!validItemRequest(artists, {{key, type}}, false, true));
+        const auto rows = browse(artists, query);
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().value(u"stageIds"_s).toStringList(), QStringList{expected});
+        QCOMPARE(browse(members, query).size(), 1);
+        query.insert(u"groupKind"_s, u"artist"_s);
+        query.insert(u"groupId"_s, band);
+        const auto groupRows = browse(members, query);
+        QCOMPARE(groupRows.size(), 1);
+        QCOMPARE(groupRows.first().value(u"id"_s).toString(), expected);
+    }
+    for (const QVariant &invalid :
+         {QVariant{}, QVariant(1u), QVariant(u""_s), QVariant(u"movies"_s)})
+        QVERIFY(!validItemRequest(artists, {{key, invalid}}, true, true));
+
+    const QVariantMap videoQuery{{key, u"music-videos"_s}};
+    const auto lists = browse(u"playlists"_s, videoQuery);
+    QCOMPARE(lists.size(), 1);
+    const auto partial = presentRow(lists.first(), RowSurface::Library);
+    QCOMPARE(partial.value(u"id"_s).toString(), mixed);
+    QCOMPARE(partial.value(u"count"_s).toUInt(), 2u);
+    QVERIFY(!partial.value(u"add"_s).toBool());
+    auto groupQuery = videoQuery;
+    groupQuery.insert(u"groupKind"_s, u"playlist"_s);
+    groupQuery.insert(u"groupId"_s, mixed);
+    const auto clips = browse(members, groupQuery);
+    QCOMPARE(clips.size(), 2);
+    QCOMPARE(clips.first().value(u"id"_s).toString(), video);
+    QCOMPARE(clips.last(), clips.first());
+    QCOMPARE(browse(members, {{u"parent"_s, mixed}}).size(), 4);
 }
 
 void LogicTest::stagingStampTracksExternalEdits() {
