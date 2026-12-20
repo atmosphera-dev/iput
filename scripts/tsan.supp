@@ -13,6 +13,7 @@ race:*libQt6Test*
 # Uninstrumented libraries with their own internal threads or atomics.
 # libQt6Core is intentionally not listed with called_from_lib: TSan's libignore
 # stalls QProcess's failed-exec error pipe (tst_process_runner diagnostics).
+# Preview playback links SDL2 through sdl2-compat, which dlopens SDL3 underneath.
 called_from_lib:libQt6DBus.so
 called_from_lib:libQt6Qml.so
 called_from_lib:libQt6Gui.so
@@ -23,6 +24,7 @@ called_from_lib:libgobject-2.0.so
 called_from_lib:libglycin-2.so
 called_from_lib:libgio-2.0.so
 called_from_lib:libgdk_pixbuf-2.0.so
+called_from_lib:libSDL2-2.0.so
 called_from_lib:libSDL3.so
 called_from_lib:libavcodec.so
 called_from_lib:libavformat.so
