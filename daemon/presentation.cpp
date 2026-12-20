@@ -277,9 +277,9 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     return {};
 }
 
-QString unplugWarning(const QString &runningJobKind, const Progress &progress) {
+QString unplugWarning(const QString &runningJobKind, const Progress &progress, bool onMountedIpod) {
     using enum BackgroundPhase;
-    if (progress.phase == ReadBackupSource || progress.phase == CopyBackup)
+    if (!onMountedIpod || progress.phase == ReadBackupSource || progress.phase == CopyBackup)
         return {};
     if (runningJobKind == u"backup"_s || runningJobKind == u"prepare"_s ||
         runningJobKind == u"sync"_s || runningJobKind == u"restore"_s)

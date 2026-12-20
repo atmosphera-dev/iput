@@ -57,6 +57,7 @@ class LogicTest : public QObject {
     Q_OBJECT
 private slots:
     void patchObject();
+    void stagingTrackTargets();
     void patchOtherTypes();
     void revisions();
     void settingsRoundTrip();
@@ -124,6 +125,20 @@ private slots:
     void localMediaPreview();
     void offlineRemovalSummary();
 };
+
+void LogicTest::stagingTrackTargets() {
+    const StagingTrackTarget add{.add = true}, update{.update = true}, same{.unchanged = true};
+    QCOMPARE(stagingTrackState(true, false, add, false), u"added"_s);
+    QCOMPARE(stagingTrackState(false, false, add, false), u"needs-conversion"_s);
+    QCOMPARE(stagingTrackState(false, true, add, true), u"will-be-added"_s);
+    QCOMPARE(stagingTrackState(false, true, update, true), u"will-be-updated"_s);
+    QCOMPARE(stagingTrackState(false, true, same, true), u"not-in-library"_s);
+    QCOMPARE(stagingTrackState(false, true, same, false), u"none"_s);
+    QVERIFY(stagingTrackSynced(true, false, add));
+    QVERIFY(stagingTrackSynced(false, true, same));
+    QVERIFY(!stagingTrackSynced(false, false, same));
+    QVERIFY(!stagingTrackSynced(false, true, update));
+}
 
 void LogicTest::restoreJournalRemovalOutcomes() {
     const auto path = u"/device-state.json"_s;

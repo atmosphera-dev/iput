@@ -48,6 +48,8 @@ private slots:
     void sessionProbeHold();
     void connectPlugActionOrder_data();
     void connectPlugActionOrder();
+    void presenceNeverRescansStaging();
+    void staleScanUsesOfflineStaging();
     void problemsSurviveUnrelatedJobs();
     void successfulRestoreSupersedesJobFailures();
     void recoveryMatchesProblemCategories();
@@ -1115,6 +1117,142 @@ void DeviceQueueTest::connectPlugActionOrder() {
         QCOMPARE(events.count(u"open"_s), action == u"open"_s ? 1 : 0);
         QCOMPARE(log.kinds(), QStringList{u"backup"_s});
     }
+}
+
+void DeviceQueueTest::presenceNeverRescansStaging() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    const QDir root(dir.filePath(u"stage"_s));
+    QVERIFY(root.mkpath(u"Music"_s));
+    const auto addFile = [&](const QString &name) {
+        QFile file(root.filePath(u"Music/"_s + name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("audio"), 5);
+    };
+    addFile(u"a.mp3"_s);
+    QVERIFY(Settings(paths.deviceState(guid)).save({{u"StagingPath"_s, root.path()}}).ok());
+    const auto rows = [](const QString &state) {
+        return Rows{{{u"id"_s, u"Music/a.mp3"_s}, {u"kind"_s, u"track"_s}, {u"state"_s, state}}};
+    };
+    std::atomic_int scans = 0;
+    QSemaphore refreshEntered, releaseRefresh;
+    std::atomic_bool holdRefresh = false;
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    callbacks.beginSessionProbe = [](DeviceObject *) {};
+    callbacks.releaseSessionProbe = [](DeviceObject *) { return true; };
+    callbacks.attachmentIsPresent = [](const Disk &, const Attachment &) { return true; };
+    callbacks.activate = [](const QString &, QObject *) {};
+    callbacks.probeSession = [](const Disk &, const Attachment &, bool) {
+        return WorkResult{.active = true};
+    };
+    callbacks.runWork = [&](const DeviceRequest &request, const std::atomic_bool &,
+                            const Report &) {
+        WorkResult out;
+        if (request.operation == Operation::Eject) {
+            out.ejectOutcome = EjectOutcome::PoweredOff;
+        } else if (request.operation == Operation::Prepare) {
+            out.active = out.mountedIdentity = out.importComplete = true;
+            out.databaseReadable = true;
+            out.properties.insert(u"HasInitialBackup"_s, true);
+        } else if (request.operation == Operation::Refresh) {
+            ++scans;
+            if (holdRefresh) {
+                refreshEntered.release();
+                releaseRefresh.acquire();
+            }
+            out.stagingChanged = true;
+            out.stagingStamp = stagingStamp(root.path());
+            out.tracks = rows(u"will-be-added"_s);
+        }
+        return out;
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] { releaseRefresh.release(); });
+    JobObject ready(bus, 100, u"backup"_s, device.path(), [] {}, nullptr);
+    makeReady(device, ready);
+    device.m_stagingLoadEnabled = true;
+    // The connected scan carries the last-sync view alongside the plan view.
+    WorkResult connected;
+    connected.stagingChanged = true;
+    connected.stagingStamp = stagingStamp(root.path());
+    connected.tracks = rows(u"none"_s);
+    connected.problems.plan = Rows{};
+    connected.offlineStaging = OfflineStaging{.tracks = rows(u"will-be-added"_s), .adds = 1};
+    device.jobFinished(Operation::Refresh, connected, &ready, true, false);
+    QCOMPARE(device.m_tracks, rows(u"none"_s));
+    const auto stampChecked = [&] {
+        device.refreshStaging();
+        return QTest::qWaitFor([&] { return !device.m_checkingStaging; }, 5000);
+    };
+
+    // Eject, then detach, then idle: the view moves offline without a scan.
+    QVERIFY(device.job(Operation::Eject) != noObject());
+    QTRY_COMPARE(device.property("State").toString(), u"safe-to-unplug"_s);
+    QCOMPARE(device.m_tracks, rows(u"will-be-added"_s));
+    QCOMPARE(device.property("PendingAdds").toUInt(), 1u);
+    device.detach();
+    QCOMPARE(device.property("State").toString(), u"disconnected"_s);
+    QVERIFY(device.property("StatusText").toString().startsWith(u"Not connected"_s));
+    QVERIFY(stampChecked());
+    QCoreApplication::processEvents();
+    QCOMPARE(scans.load(), 0);
+
+    // Attach with an unchanged folder: Prepare runs, staging is not rescanned.
+    Disk disk;
+    disk.guid = guid;
+    disk.sequence = 2;
+    disk.filesystem = u"/fake/partition"_s;
+    device.updateDisk(disk);
+    QTRY_COMPARE(device.property("State").toString(), u"ready"_s);
+    QVERIFY(stampChecked());
+    QCoreApplication::processEvents();
+    QCOMPARE(scans.load(), 0);
+
+    // A real change in the folder starts exactly one Refresh.
+    addFile(u"b.mp3"_s);
+    QVERIFY(stampChecked());
+    QTRY_COMPARE(log.finished.count(u"scan"_s), 1);
+    QVERIFY(stampChecked());
+    QCoreApplication::processEvents();
+    QCOMPARE(scans.load(), 1);
+
+    // A Refresh on a disconnected iPod never asks the user not to unplug it.
+    device.detach();
+    holdRefresh = true;
+    addFile(u"c.mp3"_s);
+    device.refreshStaging();
+    QTRY_COMPARE(refreshEntered.available(), 1); // The stamp check completes on this thread.
+    QTRY_VERIFY(device.property("StatusText").toString().startsWith(u"Checking staging files"_s));
+    QCOMPARE(device.property("UnplugWarning").toString(), QString());
+    releaseRefresh.release();
+    QTRY_COMPARE(log.finished.count(u"scan"_s), 2);
+    QCOMPARE(scans.load(), 2);
+}
+
+void DeviceQueueTest::staleScanUsesOfflineStaging() {
+    const Rows plan{{{u"id"_s, u"a"_s}, {u"state"_s, u"none"_s}}};
+    const Rows offline{{{u"id"_s, u"a"_s}, {u"state"_s, u"will-be-added"_s}}};
+    WorkResult out;
+    out.tracks = plan;
+    out.problems.plan = Rows{};
+    out.properties.insert(u"PendingAdds"_s, 0u);
+    useOfflineStaging(out);
+    QCOMPARE(out.tracks, plan); // Already offline: nothing to swap.
+    out.offlineStaging = OfflineStaging{
+        .tracks = offline, .adds = 1, .updates = 2, .removes = 3, .summaryRemovals = 4};
+    useOfflineStaging(out);
+    QCOMPARE(out.tracks, offline);
+    QVERIFY(!out.hasPlan());
+    QVERIFY(!out.offlineStaging);
+    QCOMPARE(out.summaryRemovals, 4u);
+    QCOMPARE(out.properties.value(u"PendingAdds"_s).toUInt(), 1u);
+    QCOMPARE(out.properties.value(u"PendingUpdates"_s).toUInt(), 2u);
+    QCOMPARE(out.properties.value(u"PendingRemoves"_s).toUInt(), 3u);
 }
 
 void DeviceQueueTest::syncAndEjectSharesSyncAdmission() {

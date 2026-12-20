@@ -216,11 +216,13 @@ void DeviceObject::publishDisplay() {
     const auto runningKind = m_job && m_job->property("State").toString() == u"running"_s
                                  ? m_job->property("Kind").toString()
                                  : QString();
+    const bool onMountedIpod =
+        m_job && m_jobAttachment == m_live && m_live && m_live->load() && !m_ejected;
     publish({{u"StatusText"_s,
               deviceStatus(state, done, total, false, formatBackgroundProgress(background))},
              {u"ShortStatusText"_s,
               deviceStatus(state, done, total, true, formatBackgroundProgress(background, true))},
-             {u"UnplugWarning"_s, unplugWarning(runningKind, background)},
+             {u"UnplugWarning"_s, unplugWarning(runningKind, background, onMountedIpod)},
              {u"PlanSummary"_s,
               m_state == DeviceState::Syncing
                   ? deviceStatus(state, done, total, true)
@@ -291,12 +293,27 @@ void DeviceObject::detach(const QString &objectPath) {
     m_live.reset();
     m_disk = {};
     clearBattery();
-    m_stagingStamp
-        .clear(); // Offline target state comes from the last-sync record, not the connected plan.
     m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
     m_readiness = {};
     publish({{u"HasInitialBackup"_s, false}});
     changeState(DeviceEvent::Detach);
+    showOfflineStaging();
+}
+
+void DeviceObject::showOfflineStaging() {
+    // Presence changes never rescan staging: the last scan already holds the last-sync view.
+    auto offline = std::exchange(m_offlineStaging, std::nullopt);
+    if (!offline)
+        return;
+    m_tracks = std::move(offline->tracks);
+    m_playlists = std::move(offline->playlists);
+    m_summaryRemovals = offline->summaryRemovals;
+    publish({{u"PendingAdds"_s, offline->adds},
+             {u"PendingUpdates"_s, offline->updates},
+             {u"PendingRemoves"_s, offline->removes}});
+    publishDisplay();
+    emit StagingChanged();
+    emit LibraryTargetChanged();
 }
 
 void DeviceObject::retire() {
@@ -430,8 +447,11 @@ void DeviceObject::apply(WorkResult &out) {
         m_stagingStamp = std::move(out.stagingStamp);
         m_tracks = std::move(out.tracks);
         m_playlists = std::move(out.playlists);
+        m_offlineStaging = std::move(out.offlineStaging);
         emit StagingChanged();
         emit LibraryTargetChanged();
+        if (!m_live || m_ejected)
+            showOfflineStaging();
     }
     if (out.libraryChanged)
         m_callbacks.libraryChanged();
@@ -538,7 +558,7 @@ void DeviceObject::refreshStaging() {
             out.stagingStamp = stagingStamp(root, &cancel);
             return out;
         },
-        [this, live = m_live, version = m_stagingVersion](WorkResult out) {
+        [this, version = m_stagingVersion](WorkResult out) {
             m_checkingStaging = false;
             m_stagingCancel.reset();
             m_callbacks.pendingCalls(-1);
@@ -546,10 +566,6 @@ void DeviceObject::refreshStaging() {
                 return;
             if (m_busy || m_checkingSession)
                 return;
-            if (live != m_live) {
-                scheduleStagingRefresh();
-                return;
-            }
             if (version == m_stagingVersion && (!version || out.stagingStamp != m_stagingStamp))
                 job(Operation::Refresh);
         },
@@ -811,8 +827,10 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
                 m_readiness.importComplete = out.importComplete;
         }
     }
-    if (current || (!mountedOperation(op) && op != Operation::Prepare && op != Operation::Eject &&
-                    op != Operation::Refresh))
+    // Staging contents still apply; the plan was made for another attachment.
+    if (!current && op == Operation::Refresh)
+        useOfflineStaging(out);
+    if (current || (!mountedOperation(op) && op != Operation::Prepare && op != Operation::Eject))
         apply(out);
     else // A committed import result belongs to this GUID, not just to this attachment.
         applyProblems(
@@ -833,8 +851,10 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         } else {
             m_readiness = {};
             m_ejected = out.ejectOutcome == EjectOutcome::PoweredOff;
-            if (m_ejected)
+            if (m_ejected) {
                 clearBattery();
+                showOfflineStaging();
+            }
             publish({{u"HasInitialBackup"_s, false}});
             changeState(m_ejected ? DeviceEvent::Safe : DeviceEvent::Fail);
         }
@@ -861,8 +881,6 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         startQueuedJob();
     if (!current)
         reconsider();
-    if (!current && op == Operation::Refresh)
-        scheduleStagingRefresh();
 }
 
 void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {

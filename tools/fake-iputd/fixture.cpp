@@ -348,7 +348,7 @@ void FakeDevice::updateDisplay() {
               deviceStatus(state, done, total, false, formatBackgroundProgress(m_background))},
              {u"ShortStatusText"_s,
               deviceStatus(state, done, total, true, formatBackgroundProgress(m_background, true))},
-             {u"UnplugWarning"_s, unplugWarning(runningKind, m_background)},
+             {u"UnplugWarning"_s, unplugWarning(runningKind, m_background, attached)},
              {u"PendingAdds"_s, uint(adds)},
              {u"PendingUpdates"_s, uint(updates)},
              {u"PendingRemoves"_s, uint(removes)},

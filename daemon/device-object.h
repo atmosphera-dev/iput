@@ -108,6 +108,7 @@ private:
     void syncAndEjectAfterPrepare(const WorkResult &out);
     void sessionChecked(const Attachment &live, const WorkResult &out);
     void openAppIfReady(const WorkResult &session);
+    void showOfflineStaging();
     bool startPrepareIfReady();
     void refreshStaging();
     void checkSession();
@@ -134,6 +135,7 @@ private:
     DeviceState m_state = DeviceState::Disconnected;
     Rows m_tracks, m_playlists;
     uint m_summaryRemovals = 0;
+    std::optional<OfflineStaging> m_offlineStaging;
     QByteArray m_stagingStamp;
     quint64 m_stagingVersion = 0;
     bool m_checkingStaging = false;

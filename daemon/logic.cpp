@@ -539,6 +539,23 @@ bool playableStagingTrack(const core::StagingItem &track) {
            track.durationMs > 0;
 }
 
+QString stagingTrackState(bool protectedTrack, bool eligible, const StagingTrackTarget &target,
+                          bool imported) {
+    if (protectedTrack)
+        return u"added"_s;
+    if (!eligible)
+        return u"needs-conversion"_s;
+    if (target.add)
+        return u"will-be-added"_s;
+    if (target.update)
+        return u"will-be-updated"_s;
+    return imported ? u"not-in-library"_s : u"none"_s;
+}
+
+bool stagingTrackSynced(bool protectedTrack, bool eligible, const StagingTrackTarget &target) {
+    return protectedTrack || (eligible && target.unchanged);
+}
+
 QString stagingGroupState(const Rows &members, const QString &fallback) {
     const auto has = [&members](const QString &state) {
         return std::any_of(members.cbegin(), members.cend(),
