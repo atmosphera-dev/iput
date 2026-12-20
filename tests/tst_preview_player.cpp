@@ -196,6 +196,7 @@ private slots:
     void replayWithoutDuration();
     void decodeVideo();
     void publishedFrameStaysImmutableDuringDecode();
+    void publishedFrameRetainedAtEof();
     void downscaledAndUnscaledVideo();
     void paddedFrameRows();
     void midStreamReconfigure();
@@ -1191,13 +1192,37 @@ void PreviewPlayerTest::publishedFrameStaysImmutableDuringDecode() {
     const AlignedBytes rendererRetained = first.pixels;
     const QByteArray bytes(first.pixels.constData(), int(first.pixels.size()));
     QVERIFY(first.pixels.data() == nullptr);
-    QTRY_VERIFY_WITH_TIMEOUT(player.frame().pixels.constData() != first.pixels.constData(), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(!player.frame().isNull() &&
+                                 player.frame().pixels.constData() != first.pixels.constData(),
+                             15000);
     QCOMPARE(QByteArray(first.pixels.constData(), int(first.pixels.size())), bytes);
     QCOMPARE(rendererRetained.constData(), first.pixels.constData());
     QCOMPARE(rendererRetained.size(), first.pixels.size());
     QVERIFY(first.pixels.data() == nullptr);
     QVERIFY(player.errorText().isEmpty());
     player.stop();
+}
+
+void PreviewPlayerTest::publishedFrameRetainedAtEof() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"short-frames.mkv"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"testsrc2=s=160x120:r=10:d=0.2"_s,
+                                 u"-c:v"_s, u"ffv1"_s, path},
+                                error),
+             error.constData());
+    PreviewSession player;
+    auto video = entry(path);
+    video.video = true;
+    QSignalSpy ended(&player, &PreviewSession::playbackEnded);
+    player.playFrom(context, {video}, 0);
+    QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 15000);
+    QVERIFY(!player.playing());
+    QVERIFY2(player.errorText().isEmpty(), qPrintable(player.errorText()));
+    QVERIFY(!player.frame().isNull());
+    QCOMPARE(player.frame().size, QSize(160, 120));
+    QVERIFY(!player.frame().pixels.isEmpty());
 }
 
 void PreviewPlayerTest::downscaledAndUnscaledVideo() {
