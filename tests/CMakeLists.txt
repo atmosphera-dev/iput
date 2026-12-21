@@ -272,6 +272,24 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-choice-menus PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
 
+    find_package(Qt6 REQUIRED COMPONENTS QmlPrivate)
+    add_executable(tst_no_truncation tst_no_truncation.cpp ../app/app-icon.cpp
+        ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
+    qt_add_resources(tst_no_truncation no-truncation-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_no_truncation no-truncation-icons PREFIX /iput/icons
+        BASE "${PROJECT_SOURCE_DIR}/app/icons" FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_no_truncation PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_no_truncation PRIVATE "${app_dir}/preview"
+        "${PROJECT_BINARY_DIR}/app")
+    target_compile_definitions(tst_no_truncation PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
+    target_link_libraries(tst_no_truncation PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-dbus-contract Qt6::QmlPrivate Qt6::Test)
+    add_dependencies(tst_no_truncation iput-app)
+    iput_add_isolated_test(NAME iput-no-truncation COMMAND $<TARGET_FILE:tst_no_truncation>)
+    set_tests_properties(iput-no-truncation PROPERTIES TIMEOUT 300
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
+
     add_executable(tst_app_switch tst_app_switch.cpp)
     set_target_properties(tst_app_switch PROPERTIES AUTOMOC ON)
     target_compile_definitions(tst_app_switch PRIVATE
@@ -346,7 +364,7 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-preview-autoplay-soak PROPERTIES TIMEOUT 300
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
-    foreach(unit IN ITEMS accent_bridge app_switch app_tooltip av_buffers av_owners preview_570_autoplay
+    foreach(unit IN ITEMS accent_bridge app_switch app_tooltip av_buffers av_owners no_truncation preview_570_autoplay
             choice_menus preview_autoplay_soak preview_player scaled_frame_bounds sync_eject_focus
             video_card_geometry video_surface_handoff volume_popup worker_supervisor)
         target_link_libraries(tst_${unit} PRIVATE iput-qml-warning-test)

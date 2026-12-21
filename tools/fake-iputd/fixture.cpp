@@ -808,6 +808,8 @@ void FakeDevice::syncTick(JobObject *job, const QStringList &paths, uint done, b
                  double(done) / paths.size()});
     updateDisplay();
     emit StagingChanged();
+    if (m_service->holdsSync() && !job->cancel->load())
+        return; // Layout sweeps keep the sync on its first item.
     QTimer::singleShot(650, this, [this, job, paths, done, ejectAfter] {
         syncTick(job, paths, done + 1, ejectAfter);
     });
@@ -1164,23 +1166,7 @@ void FakeService::seedLibrary() {
     const auto add = [this](const QString &title, const QString &artist, const QString &album,
                             const QString &image, uint seconds, quint64 bytes,
                             const QString &folder, MediaKind kind) {
-        TrackTags tags;
-        tags.title = title;
-        tags.artists = tags.albumArtists = singleCredit(artist);
-        tags.album = album;
-        tags.kind = kind;
-        tags.trackNumber = title == u"Renaissance Faire"_s ? 0 : 1;
-        const auto video = kind == MediaKind::MusicVideo;
-        const auto path = QDir(folder).filePath(title + (video ? u".m4v"_s : u".mp3"_s));
-        const auto bytesKey = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256);
-        const auto id = libraryItemId(bytesKey, path);
-        m_library.items.append({id, path, bytesKey,
-                                video ? LibraryKind::MusicVideo : LibraryKind::Music, tags,
-                                qint64(seconds) * 1000, qint64(bytes), folder != nas, folder, false,
-                                folder == nas ? SourceStatus::Offline : SourceStatus::Available});
-        if (!image.isEmpty())
-            m_artwork.insert(id, QDir(IPUT_MOCK_ART).filePath(image + u".svg"_s));
-        return path;
+        return addLibraryItem(title, artist, album, image, seconds, bytes, folder, kind).path;
     };
     const auto blackmores = u"Blackmore's Night"_s;
     const auto helene = u"Helene Fischer"_s;
@@ -1217,6 +1203,66 @@ void FakeService::seedLibrary() {
     for (const auto &path : {second, first, second, playlistVideo})
         list.content.entries.append({{}, path, {}});
     m_library.playlists.append(list);
+}
+
+LibraryItem FakeService::addLibraryItem(const QString &title, const QString &artist,
+                                        const QString &album, const QString &image, uint seconds,
+                                        quint64 bytes, const QString &folder, MediaKind kind) {
+    TrackTags tags;
+    tags.title = title;
+    tags.artists = tags.albumArtists = singleCredit(artist);
+    tags.album = album;
+    tags.kind = kind;
+    tags.trackNumber = title == u"Renaissance Faire"_s ? 0 : 1;
+    const auto video = kind == MediaKind::MusicVideo;
+    const auto path = QDir(folder).filePath(title + (video ? u".m4v"_s : u".mp3"_s));
+    const auto bytesKey = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256);
+    const auto id = libraryItemId(bytesKey, path);
+    m_library.items.append({id, path, bytesKey,
+                            video ? LibraryKind::MusicVideo : LibraryKind::Music, tags,
+                            qint64(seconds) * 1000, qint64(bytes), folder != nas, folder, false,
+                            folder == nas ? SourceStatus::Offline : SourceStatus::Available});
+    if (!image.isEmpty())
+        m_artwork.insert(id, QDir(IPUT_MOCK_ART).filePath(image + u".svg"_s));
+    return m_library.items.constLast();
+}
+
+QStringList FakeService::addLongTextContent() {
+    const auto folder = QDir::home().filePath(
+        u"Музыка/Оцифровка винила и кассет из домашней коллекции/東京の夜 シティポップ選集"_s);
+    auto folders = m_settings.value(u"libraryFolders"_s).toArray();
+    folders.append(QJsonObject{{u"path"_s, folder}, {u"kind"_s, u"all"_s}});
+    m_settings.insert(u"libraryFolders"_s, folders);
+    applyFolderSettings();
+    const struct {
+        QString title, artist, album, art;
+        uint seconds;
+        MediaKind kind;
+    } samples[] = {
+        {u"Поворот (концертная запись, СК «Олимпийский», 1999)"_s,
+         u"Машина времени и Андрей Макаревич"_s, u"Пятьдесят лет на сцене: юбилейный концерт"_s,
+         u"c6"_s, 412, MediaKind::Music},
+        {u"真夜中のドア〜Stay With Me (2021 Remaster)"_s, u"松原みき"_s,
+         u"Pocket Park (Deluxe Edition, 40th Anniversary)"_s, u"c4"_s, 327, MediaKind::Music},
+        {u"Plastic Love (Extended Club Mix, Remastered 2023)"_s, u"竹内まりや"_s,
+         u"Variety (30th Anniversary Edition)"_s, u"c5"_s, 474, MediaKind::Music},
+        {u"Ночь короче дня (Live at Luzhniki Stadium, Moscow 1996)"_s,
+         u"Агата Кристи и симфонический оркестр Мариинского театра"_s,
+         u"Ураган: лучшие песни 1988-2008 (ремастеринг)"_s, u"c7"_s, 301, MediaKind::Music},
+        {u"Группа крови (Official Music Video, 4K Remaster)"_s, u"Кино и Виктор Цой"_s,
+         u"Группа крови (40th Anniversary Edition)"_s, u"t6"_s, 287, MediaKind::MusicVideo},
+        {u"Lemon (Official Music Video, Live at Saitama Super Arena)"_s, u"米津玄師"_s,
+         u"STRAY SHEEP (アートブック盤)"_s, u"t7"_s, 255, MediaKind::MusicVideo},
+    };
+    QStringList ids;
+    for (const auto &sample : samples)
+        ids.append(addLibraryItem(sample.title, sample.artist, sample.album, sample.art,
+                                  sample.seconds, 9800000, folder, sample.kind)
+                       .id);
+    ++m_revision;
+    emit SettingsChanged(QString::number(m_revision));
+    emit LibraryChanged();
+    return ids;
 }
 
 bool FakeService::start(const QString &state) {

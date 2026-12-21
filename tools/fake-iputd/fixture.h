@@ -127,6 +127,12 @@ public:
     const iput::core::LibrarySnapshot &library() const { return m_library; }
     QString artwork(const QString &id) const { return m_artwork.value(id); }
     QString saveTrack(const QVariantMap &row, const QString &folder);
+    // Long multilingual titles, credits and folder names for layout sweeps. Returns the new
+    // library item ids. Only tst_no_truncation uses this content.
+    QStringList addLongTextContent();
+    // Keep a started sync running on its first item. Only tst_no_truncation sets this.
+    void holdSync(bool hold) { m_holdSync = hold; }
+    bool holdsSync() const { return m_holdSync; }
     iput::core::ArtistAliases aliases() const;
     void rememberAlias(const QString &oldArtist, const QString &artist);
 
@@ -160,6 +166,10 @@ private:
     void updateRoot();
     void removeJob(JobObject *job);
     void seedLibrary();
+    iput::core::LibraryItem addLibraryItem(const QString &title, const QString &artist,
+                                           const QString &album, const QString &image, uint seconds,
+                                           quint64 bytes, const QString &folder,
+                                           iput::core::MediaKind kind);
     void applyFolderSettings();
     iput::daemon::Result applySettingsPatch(const QString &expected, const QString &patch);
     // Library work queues like the daemon's: one task at a time, in request order.
@@ -189,6 +199,7 @@ private:
     QList<LibraryTask> m_libraryQueue;
     std::optional<iput::daemon::LibraryTaskKey> m_runningLibraryTask;
     JobObject *m_runningScan = nullptr;
+    bool m_holdSync = false;
     int m_retentionMs;
     CliFixture m_cli;
     iput::core::BatteryReading m_battery{82, iput::core::BatteryState::Charging};
