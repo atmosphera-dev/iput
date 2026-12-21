@@ -286,8 +286,9 @@ if(IPUT_BUILD_APP)
     set_target_properties(tst_library_folders PROPERTIES AUTOMOC ON)
     target_include_directories(tst_library_folders PRIVATE "${PROJECT_BINARY_DIR}/app")
     target_compile_definitions(tst_library_folders PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
+    find_package(Qt6 6.8 REQUIRED COMPONENTS QuickTest)
     target_link_libraries(tst_library_folders PRIVATE iput-app-test-bridge iput-fake-fixture
-        iput-dbus-contract Qt6::DBus Qt6::Test)
+        iput-dbus-contract Qt6::DBus Qt6::Test Qt6::QuickTest)
     add_dependencies(tst_library_folders iput-app)
     iput_add_isolated_test(NAME iput-library-folders COMMAND $<TARGET_FILE:tst_library_folders>)
     set_tests_properties(iput-library-folders PROPERTIES
