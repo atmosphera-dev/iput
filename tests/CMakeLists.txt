@@ -349,7 +349,7 @@ if(IPUT_BUILD_APP)
         "${PROJECT_BINARY_DIR}/app")
     target_compile_definitions(tst_no_truncation PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
     target_link_libraries(tst_no_truncation PRIVATE iput-app-test-bridge iput-fake-fixture
-        iput-dbus-contract Qt6::QmlPrivate Qt6::Test)
+        iput-dbus-contract Qt6::QmlPrivate Qt6::QuickTest Qt6::Test)
     add_dependencies(tst_no_truncation iput-app)
     iput_add_isolated_test(NAME iput-no-truncation COMMAND $<TARGET_FILE:tst_no_truncation>)
     set_tests_properties(iput-no-truncation PROPERTIES TIMEOUT 300

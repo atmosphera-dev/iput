@@ -21,6 +21,9 @@ class FakeDevice : public BusObject {
     Q_OBJECT
 public:
     FakeDevice(FakeService *service, const QDBusConnection &bus, bool blue, const QString &state);
+    void setNoticeState(const QString &state, const QString &text) {
+        publish({{"State", state}, {"StatusText", text}});
+    }
     Rows ListStaging(const QString &view, const QVariantMap &query);
     Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);
     QDBusObjectPath Stage(const QStringList &ids);
@@ -133,6 +136,9 @@ public:
     QStringList addLongTextContent();
     // Deterministic files-view replies for GUI layout/action tests; no disk mutation.
     void setFilesFixture(QMap<QString, Rows> views) { m_filesFixture = std::move(views); }
+    void setLibraryProblems(const Rows &rows) {
+        publish({{"LibraryProblems", QVariant::fromValue(rows)}});
+    }
     // Keep a started sync running on its first item. Only tst_no_truncation sets this.
     void holdSync(bool hold) { m_holdSync = hold; }
     bool holdsSync() const { return m_holdSync; }

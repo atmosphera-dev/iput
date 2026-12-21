@@ -356,6 +356,7 @@ private slots:
         QCOMPARE(notices.observeDeviceStates(devices).size(), 1);
         QCOMPARE(notices.notices().size(), 1);
         QVERIFY(!notices.notices().first().persistent); // Info, never an error notice.
+        QCOMPARE(notices.notices().first().severity, Notice::Info);
         QCOMPARE(notices.notices().first().message, u"New iPod: finish setup to prepare it"_s);
         QCOMPARE(deviceLcd(devices.first(), {}).icon, u"sparkles"_s);
         QVERIFY(notices.observeDeviceStates(devices).isEmpty());

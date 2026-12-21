@@ -85,6 +85,10 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
     }
     Notice next{++m_nextId, source.label, message, source.subject};
     next.persistent = !success;
+    next.skippedCount = outcome.skippedCount;
+    next.severity = success                                           ? Notice::Success
+                    : outcome.state == "done" && outcome.skippedCount ? Notice::Partial
+                                                                      : Notice::Error;
     next.jobPath = outcome.jobPath;
     if (outcome.state == "failed" && source.failureHasDeviceProblem)
         next.action = QStringLiteral("show-device");
@@ -95,7 +99,8 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
     quint64 id = next.id;
     if (entry == m_notices.end()) {
         m_notices.append(next);
-    } else if (entry->message == message && entry->persistent == next.persistent) {
+    } else if (entry->message == message && entry->persistent == next.persistent &&
+               entry->severity == next.severity) {
         ++entry->count;
         entry->jobPath = next.jobPath;
         id = entry->id;
@@ -149,6 +154,7 @@ QList<quint64> NoticeCenter::observeDeviceStates(const QMap<QString, QVariantMap
         notice.persistent = error;
         if (error)
             notice.action = QStringLiteral("show-device");
+        notice.severity = info ? Notice::Info : Notice::Error;
         m_deviceNoticeIds.insert(it.key(), notice.id);
         added.append(notice.id);
         m_notices.append(std::move(notice));

@@ -7,6 +7,7 @@
 #include "service-connection.h"
 
 #include <QAbstractListModel>
+#include <QElapsedTimer>
 #include <functional>
 #include <QPointer>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -14,12 +15,23 @@
 class QQmlEngine;
 class QJSEngine;
 class ChooserBridge;
+class BrowserModel;
 
 class NoticeModel final : public QAbstractListModel {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Use AppSession.notices")
     Q_PROPERTY(int count READ count NOTIFY changed)
+    Q_PROPERTY(QVariantMap current READ current NOTIFY changed)
+    Q_PROPERTY(bool expanded READ expanded WRITE setExpanded NOTIFY changed)
+    Q_PROPERTY(bool windowActive READ windowActive WRITE setWindowActive NOTIFY changed)
+    Q_PROPERTY(bool interacting READ interacting WRITE setInteracting NOTIFY changed)
+    Q_PROPERTY(BrowserModel *undoSource READ undoSource WRITE setUndoSource NOTIFY changed)
+    Q_MOC_INCLUDE("browser-model.h")
+    Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY changed)
+    Q_PROPERTY(bool undoEnabled READ undoEnabled NOTIFY changed)
+    Q_PROPERTY(QVariantList files READ files NOTIFY filesChanged)
+    Q_PROPERTY(bool filesOpen READ filesOpen NOTIFY filesChanged)
 public:
     explicit NoticeModel(QObject *parent = nullptr);
     int count() const;
@@ -34,21 +46,64 @@ public:
                        bool visible, bool attached);
     void clearDevice(const QString &path);
     void observeDeviceStates(const QMap<QString, QVariantMap> &devices);
+    QVariantMap current() const;
+    bool expanded() const { return m_expanded; }
+    void setExpanded(bool value);
+    bool windowActive() const { return m_windowActive; }
+    void setWindowActive(bool value);
+    bool interacting() const { return m_interacting; }
+    void setInteracting(bool value);
+    BrowserModel *undoSource() const;
+    void setUndoSource(BrowserModel *source);
+    QString undoMessage() const;
+    bool undoEnabled() const;
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void requestFiles(quint64 id);
+    Q_INVOKABLE void requestAction(quint64 id);
+    void openFiles(quint64 id, const QVariantList &rows);
+    Q_INVOKABLE void filesShown();
+    Q_INVOKABLE void closeFiles();
+    QVariantList files() const { return m_files; }
+    bool filesOpen() const { return m_filesId != 0; }
     Q_INVOKABLE void dismiss(quint64 id);
     const IPut::Client::Notice *notice(quint64 id) const;
     // Runs `done` after `ms`; tests replace it to control time.
     using Schedule = std::function<void(int ms, std::function<void()> done)>;
     void setSchedule(Schedule schedule) { m_schedule = std::move(schedule); }
+    using Clock = std::function<qint64()>;
+    void setClock(Clock clock) { m_clock = std::move(clock); }
 signals:
     void changed();
+    void filesChanged();
+    void filesRequested(quint64 id);
+    void deviceRequested(quint64 id);
+    void announced(const QString &text);
 
 private:
     void scheduleDismiss(quint64 id);
+    void syncRows();
+    void updateTimers();
+    QVariantMap describe(const IPut::Client::Notice &notice) const;
     IPut::Client::NoticeCenter m_center;
+    QList<quint64> m_rows;
+    QHash<quint64, quint64> m_recency;
+    quint64 m_sequence = 0;
+    struct Countdown {
+        qint64 remaining, started = 0;
+        bool running = false;
+    };
+    QHash<quint64, Countdown> m_countdowns;
     QHash<quint64, quint64> m_dismissals;
     QHash<QString, QSet<QString>> m_visibleDeviceJobs;
     quint64 m_nextDismissal = 0;
     Schedule m_schedule;
+    QElapsedTimer m_elapsed;
+    Clock m_clock;
+    bool m_expanded = false, m_windowActive = true, m_interacting = false;
+    QVariantMap m_heldCurrent;
+    QPointer<BrowserModel> m_undoSource;
+    QVariantList m_files;
+    quint64 m_filesId = 0;
 };
 
 class DeviceListModel final : public QAbstractListModel {

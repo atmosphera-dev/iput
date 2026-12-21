@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app-session.h"
 #include "chooser-bridge.h"
+#include "browser-model.h"
 
 #include <QQmlEngine>
 #include <QTimer>
@@ -21,7 +22,8 @@ enum NoticeRole {
     NoticePersistent,
     NoticeAction,
     NoticeJob,
-    NoticeProblemCode
+    NoticeProblemCode,
+    NoticeEntry
 };
 enum DeviceRole { Handle = Qt::UserRole + 1, Name, Status, ObjectPath };
 
@@ -46,7 +48,10 @@ QString operationLabel(const QString &kind) {
 NoticeModel::NoticeModel(QObject *parent)
     : QAbstractListModel(parent), m_schedule([this](int ms, std::function<void()> done) {
           QTimer::singleShot(ms, this, std::move(done));
-      }) {}
+      }) {
+    m_elapsed.start();
+    m_clock = [this] { return m_elapsed.elapsed(); };
+}
 
 const Notice *NoticeModel::notice(quint64 id) const {
     for (const auto &entry : m_center.notices()) {
@@ -57,33 +62,218 @@ const Notice *NoticeModel::notice(quint64 id) const {
 }
 
 void NoticeModel::scheduleDismiss(quint64 id) {
-    const auto &notices = m_center.notices();
-    const auto notice = std::find_if(notices.cbegin(), notices.cend(),
-                                     [id](const auto &entry) { return entry.id == id; });
-    if (notice == notices.cend() || notice->persistent) {
-        m_dismissals.remove(id);
-        return;
+    m_dismissals.remove(id);
+    m_countdowns.remove(id);
+    if (const auto *entry = notice(id); entry && !entry->persistent)
+        m_countdowns.insert(id, {IPut::Client::successNoticeMs});
+    updateTimers();
+}
+
+void NoticeModel::updateTimers() {
+    const bool paused = !m_windowActive || m_interacting || m_expanded || !undoMessage().isEmpty();
+    const auto now = m_clock();
+    for (auto it = m_countdowns.begin(); it != m_countdowns.end(); ++it) {
+        auto &timer = it.value();
+        const auto id = it.key();
+        if (paused && timer.running) {
+            timer.remaining = qMax<qint64>(0, timer.remaining - (now - timer.started));
+            timer.running = false;
+            m_dismissals.remove(id);
+        } else if (!paused && !timer.running) {
+            timer.started = now;
+            timer.running = true;
+            const auto token = ++m_nextDismissal;
+            m_dismissals.insert(id, token);
+            m_schedule(int(timer.remaining), [this, id, token] {
+                if (m_dismissals.value(id) == token)
+                    dismiss(id);
+            });
+        }
     }
-    // A repeat restarts the countdown; only the latest one dismisses.
-    const auto token = ++m_nextDismissal;
-    m_dismissals.insert(id, token);
-    m_schedule(IPut::Client::successNoticeMs, [this, id, token] {
-        if (m_dismissals.value(id) == token)
-            dismiss(id);
-    });
+}
+
+QVariantMap NoticeModel::describe(const Notice &entry) const {
+    const QString icon = entry.severity == Notice::Error     ? u"alert-circle"_s
+                         : entry.severity == Notice::Partial ? u"notice-alert-triangle"_s
+                         : entry.severity == Notice::Info    ? u"info-circle"_s
+                                                             : u"notice-circle-check"_s;
+    return {{"noticeId", QVariant::fromValue(entry.id)},
+            {"text", entry.message},
+            {"detail", entry.label},
+            {"occurrences", entry.count},
+            {"severity", int(entry.severity)},
+            {"icon", icon},
+            {"action", entry.action},
+            {"actionText", entry.action == u"show-device" ? u"Show iPod"_s
+                           : entry.skippedCount == 1
+                               ? u"Show 1 skipped file"_s
+                               : u"Show %1 skipped files"_s.arg(entry.skippedCount)},
+            {"dismissText", u"Dismiss: "_s + entry.message}};
+}
+
+QVariantMap NoticeModel::current() const {
+    if (m_interacting && !m_heldCurrent.isEmpty() &&
+        notice(m_heldCurrent.value("noticeId").toULongLong()))
+        return m_heldCurrent;
+    const auto *entry = m_rows.isEmpty() ? nullptr : notice(m_rows.first());
+    return entry ? describe(*entry) : QVariantMap{};
+}
+
+void NoticeModel::syncRows() {
+    for (int row = int(m_rows.size()) - 1; row >= 0; --row) {
+        if (notice(m_rows.at(row)))
+            continue;
+        beginRemoveRows({}, row, row);
+        m_countdowns.remove(m_rows.at(row));
+        m_dismissals.remove(m_rows.at(row));
+        m_recency.remove(m_rows.at(row));
+        m_rows.removeAt(row);
+        endRemoveRows();
+    }
+    const bool holdArrivals = (m_interacting || m_expanded) && !m_rows.isEmpty();
+    for (const auto &entry : m_center.notices()) {
+        // Arrivals wait until inspection ends, so existing targets do not move.
+        if (m_rows.contains(entry.id) || holdArrivals)
+            continue;
+        if (!m_recency.contains(entry.id))
+            m_recency[entry.id] = ++m_sequence;
+        const int row = int(m_rows.size());
+        beginInsertRows({}, row, row);
+        m_rows.append(entry.id);
+        endInsertRows();
+    }
+    if (!m_interacting && !m_expanded) {
+        auto ordered = m_rows;
+        std::sort(ordered.begin(), ordered.end(), [this](quint64 a, quint64 b) {
+            const auto *one = notice(a), *two = notice(b);
+            return one->severity != two->severity ? one->severity > two->severity
+                                                  : m_recency.value(a) > m_recency.value(b);
+        });
+        for (int to = 0; to < ordered.size(); ++to) {
+            const int from = int(m_rows.indexOf(ordered.at(to)));
+            if (from == to)
+                continue;
+            beginMoveRows({}, from, from, {}, to);
+            m_rows.move(from, to);
+            endMoveRows();
+        }
+    }
+    if (m_rows.isEmpty()) {
+        m_expanded = false;
+        if (m_undoSource)
+            m_undoSource->setUndoPaused(false);
+    }
+    if (!m_rows.isEmpty())
+        emit dataChanged(index(0), index(count() - 1));
+    updateTimers();
+    emit changed();
+}
+
+void NoticeModel::setExpanded(bool value) {
+    if (m_expanded == value || (value && !count()))
+        return;
+    m_expanded = value;
+    if (m_undoSource)
+        m_undoSource->setUndoPaused(value);
+    syncRows();
+}
+
+void NoticeModel::setWindowActive(bool value) {
+    if (m_windowActive == value)
+        return;
+    m_windowActive = value;
+    updateTimers();
+    emit changed();
+}
+
+void NoticeModel::setInteracting(bool value) {
+    if (m_interacting == value)
+        return;
+    m_heldCurrent = value ? current() : QVariantMap{};
+    m_interacting = value;
+    syncRows();
+}
+
+BrowserModel *NoticeModel::undoSource() const {
+    return m_undoSource;
+}
+QString NoticeModel::undoMessage() const {
+    return m_undoSource ? m_undoSource->undoMessage() : QString();
+}
+bool NoticeModel::undoEnabled() const {
+    return m_undoSource && m_undoSource->ready();
+}
+void NoticeModel::undo() {
+    if (m_undoSource)
+        m_undoSource->undo();
+}
+
+void NoticeModel::setUndoSource(BrowserModel *source) {
+    if (m_undoSource == source)
+        return;
+    if (m_undoSource) {
+        m_undoSource->setUndoPaused(false);
+        disconnect(m_undoSource, nullptr, this, nullptr);
+    }
+    m_undoSource = source;
+    if (source) {
+        source->setUndoPaused(m_expanded);
+        connect(source, &BrowserModel::undoMessageChanged, this, [this] {
+            updateTimers();
+            emit changed();
+        });
+        connect(source, &BrowserModel::changed, this, &NoticeModel::changed);
+    }
+    updateTimers();
+    emit changed();
+}
+
+void NoticeModel::requestFiles(quint64 id) {
+    if (const auto *entry = notice(id); entry && entry->action == QLatin1String(showFilesAction))
+        emit filesRequested(id);
+}
+
+void NoticeModel::requestAction(quint64 id) {
+    const auto *entry = notice(id);
+    if (!entry)
+        return;
+    if (entry->action == u"show-device")
+        emit deviceRequested(id);
+    else
+        requestFiles(id);
+}
+
+void NoticeModel::openFiles(quint64 id, const QVariantList &rows) {
+    if (!notice(id) || rows.isEmpty())
+        return;
+    m_filesId = id;
+    m_files = rows;
+    setExpanded(false);
+    emit filesChanged();
+}
+
+void NoticeModel::filesShown() {
+    if (m_filesId)
+        dismiss(m_filesId);
+}
+
+void NoticeModel::closeFiles() {
+    m_filesId = 0;
+    m_files.clear();
+    emit filesChanged();
 }
 
 int NoticeModel::count() const {
     return rowCount();
 }
 int NoticeModel::rowCount(const QModelIndex &parent) const {
-    return parent.isValid() ? 0 : int(m_center.notices().size());
+    return parent.isValid() ? 0 : int(m_rows.size());
 }
 
 QVariant NoticeModel::data(const QModelIndex &index, int role) const {
-    if (!index.isValid() || index.row() >= count())
+    if (!index.isValid() || index.row() < 0 || index.row() >= count())
         return {};
-    const auto &notice = m_center.notices().at(index.row());
+    const auto &notice = *this->notice(m_rows.at(index.row()));
     if (role == NoticeId)
         return QVariant::fromValue(notice.id);
     switch (role) {
@@ -103,6 +293,8 @@ QVariant NoticeModel::data(const QModelIndex &index, int role) const {
         return notice.jobPath;
     case NoticeProblemCode:
         return notice.problemCode;
+    case NoticeEntry:
+        return describe(notice);
     default:
         return {};
     }
@@ -112,19 +304,26 @@ QHash<int, QByteArray> NoticeModel::roleNames() const {
     return {
         {NoticeId, "noticeId"},   {NoticeMessage, "message"}, {NoticeLabel, "label"},
         {NoticeText, "text"},     {NoticeCount, "count"},     {NoticePersistent, "persistent"},
-        {NoticeAction, "action"}, {NoticeJob, "jobPath"},     {NoticeProblemCode, "problemCode"}};
+        {NoticeAction, "action"}, {NoticeJob, "jobPath"},     {NoticeProblemCode, "problemCode"},
+        {NoticeEntry, "entry"}};
 }
 
 void NoticeModel::collect(const OperationOutcome &outcome, const NoticeSource &source,
                           const QString &owner) {
-    const auto before = count();
-    beginResetModel();
-    const auto touched = m_center.collect(outcome, source, owner);
-    endResetModel();
+    auto presentation = source;
+    // Undo already presents a successful deletion; do not count the same result twice.
+    if (!outcome.undoToken.isEmpty())
+        presentation.announceSuccess = false;
+    const auto touched = m_center.collect(outcome, presentation, owner);
+    if (touched)
+        m_recency[*touched] = ++m_sequence;
+    syncRows();
     if (touched)
         scheduleDismiss(*touched);
-    if (before != count())
-        emit changed();
+    if (touched) {
+        if (const auto *entry = notice(*touched))
+            emit announced(entry->message);
+    }
 }
 
 void NoticeModel::collectDevice(const OperationOutcome &outcome, NoticeSource source,
@@ -166,50 +365,32 @@ void NoticeModel::clearDevice(const QString &path) {
     if (path.isEmpty() || std::none_of(m_center.notices().cbegin(), m_center.notices().cend(),
                                        [&](const auto &notice) { return notice.subject == path; }))
         return;
-    const auto before = count();
-    beginResetModel();
-    for (const auto &notice : m_center.notices()) {
-        if (notice.subject == path)
-            m_dismissals.remove(notice.id);
-    }
     m_center.clearSubject(path);
-    endResetModel();
-    if (before != count())
-        emit changed();
+    syncRows();
 }
 
 void NoticeModel::dismiss(quint64 id) {
-    const auto &notices = m_center.notices();
-    for (int row = 0; row < count(); ++row) {
-        if (notices.at(row).id != id)
-            continue;
-        beginRemoveRows({}, row, row);
-        m_dismissals.remove(id);
-        m_center.dismiss(id);
-        endRemoveRows();
-        emit changed();
-        return;
-    }
+    m_center.dismiss(id);
+    syncRows();
 }
 
 void NoticeModel::collectSettingsProblem(const QString &text) {
     if (text.isEmpty())
         return;
-    const auto before = count();
-    beginResetModel();
     m_center.collectSettingsProblem(text);
-    endResetModel();
-    if (before != count())
-        emit changed();
+    syncRows();
 }
 
 void NoticeModel::observeDeviceStates(const QMap<QString, QVariantMap> &devices) {
-    beginResetModel();
     const auto added = m_center.observeDeviceStates(devices);
-    endResetModel();
     for (auto id : added)
+        m_recency[id] = ++m_sequence;
+    syncRows();
+    for (auto id : added) {
         scheduleDismiss(id);
-    emit changed();
+        if (const auto *entry = notice(id))
+            emit announced(entry->message);
+    }
 }
 
 DeviceListModel::DeviceListModel(AppSession &session) : m_session(session) {}
@@ -394,6 +575,9 @@ AppSession::AppSession(ServiceConnection &service, QDBusConnection portalBus)
     connect(&m_rootSettings, &SettingsWriter::notice, this,
             [this](const QString &message) { notify(u"App icon"_s, message); });
     connect(this, &AppSession::startupInputsChanged, this, &AppSession::loadedChanged);
+    connect(&m_notices, &NoticeModel::filesRequested, this,
+            [this](quint64 id) { m_notices.openFiles(id, noticeFiles(id)); });
+    connect(&m_notices, &NoticeModel::deviceRequested, this, &AppSession::showNoticeDevice);
     update();
 }
 

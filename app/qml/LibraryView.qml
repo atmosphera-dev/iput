@@ -10,6 +10,9 @@ ColumnLayout {
     required property DeviceHandle defaultDevice
     required property BrowserModel folders
     readonly property DeviceHandle targetDevice: libraryItems.device
+    readonly property BrowserModel noticeBrowser: libraryItems
+    readonly property real noticeFooterHeight: libraryList.visible ? libraryList.footerHeight : 0
+    property real noticeClearance: 0
     spacing: Theme.zero
 
     BrowserModel {
@@ -111,6 +114,7 @@ ColumnLayout {
     }
     ItemList {
         id: libraryList
+        noticeClearance: screen.noticeClearance
         visible: libraryItems.canBack || screen.folders.showLibraryBrowser
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -135,28 +139,6 @@ ColumnLayout {
                 onRequested: libraryItems.cleanUpAll()
             }
         ]
-        notices: Item {
-            visible: libraryItems.undoMessage !== ""
-            Layout.fillWidth: true
-            implicitHeight: undoNotice.implicitHeight
-            Layout.bottomMargin: Theme.gap
-            NoticeStrip {
-                id: undoNotice
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(Math.ceil(implicitWidth), parent.width)
-                radius: Theme.undoRadius
-                color: Theme.rail
-                foreground: Theme.railInk
-                actionForeground: AccentColors.mark(palette.highlight, Theme.rail)
-                actionEdge: Theme.clear
-                actionGap: Theme.libraryUndoGap
-                message: libraryItems.undoMessage
-                actionText: "Undo deletion"
-                dismissText: ""
-                actionEnabled: libraryItems.ready
-                onActed: libraryItems.undo()
-            }
-        }
     }
     Item { visible: !libraryList.visible; Layout.fillHeight: true }
     EditItemDialog { draft: libraryItems.editDraft }

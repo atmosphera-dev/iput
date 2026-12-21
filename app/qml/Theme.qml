@@ -258,4 +258,28 @@ QtObject {
     readonly property int filesTrashWidth: 566
     readonly property int filesInlinePathWidth: 1100
 
+    // Floating results, shared with Undo (astra-notices).
+    readonly property color noticeSurface: dark ? "#303642" : rail
+    readonly property color noticeEdge: "#48505D"
+    readonly property color noticeMuted: "#C3CBD6"
+    readonly property color noticeSuccess: "#87D9BC"
+    readonly property color noticePartial: "#FFD087"
+    readonly property color noticeError: "#FF978F"
+    readonly property color noticeCountSurface: "#12FFFFFF"
+    readonly property int noticeMaximumWidth: 520
+    readonly property int noticeExpandedWidth: 390
+    readonly property int noticeTarget: 36
+    readonly property int noticeListRow: 48
+    readonly property int noticeIcon: 21
+    readonly property int noticeActionIcon: 19
+    readonly property int noticeInspectIcon: 22
+    readonly property int noticeDetailSize: 13
+    readonly property int noticeInset: 10
+    readonly property int noticeIconGap: 9
+    readonly property int noticeCopyGap: 18
+    readonly property int noticeUndoGap: 24
+    readonly property int noticeNarrow: 300
+    readonly property int noticeProblemsWidth: 640
+    readonly property int noticeProblemsHeight: 400
+
 }
