@@ -481,7 +481,8 @@ void DeviceObject::apply(WorkResult &out) {
 
 void DeviceObject::applyProblems(const ProblemUpdate &update, QVariantMap values) {
     mergeDeviceProblems(m_problems, update);
-    values.insert(u"Problems"_s, QVariant::fromValue(m_problems.rows()));
+    values.insert(u"Problems"_s,
+                  QVariant::fromValue(withProblemJobs(m_problems.rows(), m_problemJobs)));
     publishActions(std::move(values));
 }
 
@@ -795,6 +796,8 @@ bool DeviceObject::startPendingEject() {
 void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, bool current,
                                bool automatic, bool combined) {
     const bool cancelRequested = object->cancel->load();
+    for (const auto &skipped : skippedDevicePaths(out))
+        m_problemJobs.insert(skipped, object->path().path());
     if (m_pendingEject && cancelRequested && out.result.ok())
         out.result = cancelled();
     const bool combinedSync = combined && (op == Operation::Sync || op == Operation::Backup);

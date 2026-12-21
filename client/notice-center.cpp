@@ -24,8 +24,17 @@ bool sameSource(const Notice &notice, const NoticeSource &source) {
 } // namespace
 
 QString skippedProblemCode(const QString &jobKind) {
-    // Only Library problem rows record the job that skipped them.
-    return jobKind == u"scan" ? QStringLiteral("LibraryScanSkipped") : QString();
+    if (jobKind == u"scan")
+        return QStringLiteral("LibraryScanSkipped");
+    if (jobKind == u"backup") // Prepare imports the iPod's tracks.
+        return QStringLiteral("ImportSkipped");
+    if (jobKind == u"stage")
+        return QStringLiteral("StageSkipped");
+    if (jobKind == u"save-to-library")
+        return QStringLiteral("SaveSkipped");
+    if (jobKind == u"sync")
+        return QStringLiteral("DeviceAdmissionSkipped");
+    return {};
 }
 
 QVariantList noticeProblemRows(const Notice &notice, const QVariantList &problems) {

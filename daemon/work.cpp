@@ -3329,9 +3329,11 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
             {u"PendingAdds"_s, 0u}, {u"PendingUpdates"_s, 0u}, {u"PendingRemoves"_s, 0u}};
         qWarning().noquote() << refreshed.message;
     }
-    if (result.ok() && refreshed.ok() && !prepared.skips.isEmpty())
+    if (result.ok() && refreshed.ok() && !prepared.skips.isEmpty()) {
+        out.syncSkips = prepared.skips;
         return outcomeResult(prepared.skips, u"DeviceAdmissionSkipped"_s, 1,
                              OutcomeDetailDestination::Message);
+    }
     return result.ok() ? refreshed : result;
 }
 
@@ -3579,6 +3581,32 @@ WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool che
     return out;
 }
 
+std::optional<JobSkipUpdate> jobSkipUpdate(Operation operation, const WorkResult &out) {
+    const auto update = [](const core::ItemOutcomes &skips, const QString &code) {
+        return JobSkipUpdate{code, outcomeRows(skips, code)};
+    };
+    switch (operation) {
+    case Operation::Stage:
+    case Operation::StagePaths:
+        return update(out.stageSkips, u"StageSkipped"_s);
+    case Operation::Save:
+        return update(out.saveSkips, u"SaveSkipped"_s);
+    case Operation::Sync:
+        return update(out.syncSkips, u"DeviceAdmissionSkipped"_s);
+    default:
+        return std::nullopt;
+    }
+}
+
+QStringList skippedDevicePaths(const WorkResult &out) {
+    QStringList paths;
+    for (const auto *skips : {&out.imports, &out.stageSkips, &out.saveSkips, &out.syncSkips}) {
+        for (const auto &item : skips->skipped)
+            paths.append(item.path);
+    }
+    return paths;
+}
+
 static void appendStageSaveOutcomes(WorkResult &out, const ItemOutcomes &skips,
                                     const QString &code) {
     if (skips.isEmpty())
@@ -3593,9 +3621,6 @@ static void appendStageSaveOutcomes(WorkResult &out, const ItemOutcomes &skips,
         out.result.message += u'\n';
     out.result.message += details.message;
     out.result.skippedCount += details.skippedCount;
-    if (!out.problems.staging)
-        out.problems.staging.emplace();
-    out.problems.staging->append(outcomeRows(skips, code));
 }
 
 WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool &cancel,
@@ -3709,6 +3734,8 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         appendStageSaveOutcomes(out, out.stageSkips, u"StageSkipped"_s);
     else if (!out.saveSkips.isEmpty())
         appendStageSaveOutcomes(out, out.saveSkips, u"SaveSkipped"_s);
+    // Problems rows let the job's notice show exactly the files it skipped.
+    out.problems.jobSkips = jobSkipUpdate(op, out);
     out.requiresRestore = trustedRestoreRequired(m_state.value);
     out.recoveredStateCheckFailed = stateRecovered(m_state.value) && recoveryCheckFailed();
     if (!stateRecovered(m_state.value))

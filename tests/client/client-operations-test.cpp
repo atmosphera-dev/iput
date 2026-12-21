@@ -336,7 +336,10 @@ private slots:
         QCOMPARE(entry.action, QString::fromLatin1(showFilesAction));
         QCOMPARE(entry.jobPath, job);
         QCOMPARE(entry.problemCode, u"LibraryScanSkipped"_s);
-        QVERIFY(skippedProblemCode(u"prepare"_s).isEmpty());
+        QCOMPARE(skippedProblemCode(u"backup"_s), u"ImportSkipped"_s);
+        QCOMPARE(skippedProblemCode(u"stage"_s), u"StageSkipped"_s);
+        QCOMPARE(skippedProblemCode(u"save-to-library"_s), u"SaveSkipped"_s);
+        QCOMPARE(skippedProblemCode(u"sync"_s), u"DeviceAdmissionSkipped"_s);
         QVERIFY(skippedProblemCode(u"edit-library-item"_s).isEmpty());
         // Files skipped by an item job are listed in its message, not in Problems.
         partial.collect(jobOutcome(u"/other"_s, {u"done"_s, {}, u"Skipped 1: x"_s, 1}),
