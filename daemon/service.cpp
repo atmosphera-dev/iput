@@ -513,6 +513,9 @@ void Service::applyLibrary(WorkResult &out) {
         ++m_libraryVersion;
         m_tracks = std::move(out.tracks);
         m_playlists = std::move(out.playlists);
+        for (const auto &folder : out.folders)
+            if (!folder.value(u"available"_s).toBool())
+                m_verifiedDirectoryRoots.remove(folder.value(u"id"_s).toString());
         m_folders = std::move(out.folders);
     }
     const bool reconciled = reconcileConfiguredFolders();
@@ -642,14 +645,17 @@ void Service::checkLibraryAvailability(const QStringList &roots) {
             m_checkingLibraryAvailability = false;
             bool verified = false;
             if (out.result.ok() && !m_libraryBusy && m_libraryVersion == version) {
-                observeLibraryPaths(out.libraryObservedPaths);
+                const auto addedWatches = observeLibraryPaths(out.libraryObservedPaths);
                 for (const auto &root : checking)
-                    if (!out.pendingLibraryScans.contains(root) &&
-                        !m_pendingDirectoryChecks.contains(root) &&
+                    if (directoryObservationCurrent(out.libraryObservedPaths.contains(root),
+                                                    addedWatches.contains(root),
+                                                    m_pendingDirectoryChecks.contains(root),
+                                                    out.pendingLibraryScans.contains(root)) &&
                         !m_verifiedDirectoryRoots.contains(root)) {
                         m_verifiedDirectoryRoots.insert(root);
                         verified = true;
                     }
+                m_pendingDirectoryChecks.unite(addedWatches);
             } else if (out.result.ok())
                 for (const auto &root : checking)
                     m_pendingDirectoryChecks.insert(root);
@@ -677,15 +683,15 @@ void Service::finishLibraryRefresh() {
 
 QStringList Service::directoryRoots(const QString &path) const {
     QStringList roots;
-    for (const auto &folder : m_folders) {
-        const auto root = folder.value(u"id"_s).toString();
-        if (path.isEmpty() || !core::libraryDirectorySpelling(root, path).isEmpty())
-            roots.append(root);
-    }
-    return roots;
+    for (const auto &folder : m_folders)
+        roots.append(folder.value(u"id"_s).toString());
+    if (path.isEmpty())
+        return roots;
+    const auto selected = core::libraryDirectorySelection(roots, path).first;
+    return selected.isEmpty() ? QStringList{} : QStringList{selected};
 }
 
-void Service::observeLibraryPaths(const QMap<QString, QStringList> &paths) {
+QSet<QString> Service::observeLibraryPaths(const QMap<QString, QStringList> &paths) {
     const auto before = m_libraryPathWatcher.files() + m_libraryPathWatcher.directories();
     for (auto it = paths.cbegin(); it != paths.cend(); ++it)
         m_observedLibraryPaths.insert(it.key(), it.value());
@@ -705,6 +711,17 @@ void Service::observeLibraryPaths(const QMap<QString, QStringList> &paths) {
         if (!failed.isEmpty())
             qInfo() << "Library paths not watchable:" << failed.size();
     }
+    const auto after = m_libraryPathWatcher.files() + m_libraryPathWatcher.directories();
+    const QSet<QString> previous(before.begin(), before.end());
+    const QSet<QString> current(after.begin(), after.end());
+    QSet<QString> changed;
+    for (auto it = paths.cbegin(); it != paths.cend(); ++it)
+        for (const auto &path : it.value())
+            if (!previous.contains(path) && current.contains(path)) {
+                changed.insert(it.key());
+                break;
+            }
+    return changed;
 }
 
 void Service::libraryPathChanged(const QString &path) {
@@ -813,6 +830,21 @@ void Service::prepareLibrarySelection(const DeviceRequest &request,
     QSet<QString> explicitIds;
     for (const auto &row : m_tracks + m_playlists)
         explicitIds.insert(row.value(u"id"_s).toString());
+    if (request.operation == Operation::Stage) {
+        QStringList configured, roots;
+        for (const auto &value : request.appSettings.value(u"libraryFolders"_s).toArray())
+            configured.append(value.toObject().value(u"path"_s).toString());
+        for (const auto &id : request.ids) {
+            if (!QDir::isAbsolutePath(id) || explicitIds.contains(id))
+                continue;
+            const auto root = core::libraryDirectorySelection(configured, id).first;
+            if (!root.isEmpty())
+                roots.append(root);
+        }
+        roots.removeDuplicates();
+        scanSelectionRoots(std::move(roots), std::move(done));
+        return;
+    }
     if (request.operation == Operation::StagePaths) {
         QSet<QString> known;
         for (const auto &row : m_tracks + m_playlists)
@@ -844,11 +876,7 @@ void Service::prepareLibrarySelection(const DeviceRequest &request,
             std::any_of(request.ids.cbegin(), request.ids.cend(), [&](const auto &id) {
                 if (!QDir::isAbsolutePath(id))
                     return false;
-                if (request.operation == Operation::Stage && explicitIds.contains(id))
-                    return false;
-                if (request.operation == Operation::StagePaths)
-                    return insideDirectory(root, id) || insideDirectory(canonical, id);
-                return !core::libraryDirectorySpelling(root, id).isEmpty();
+                return insideDirectory(root, id) || insideDirectory(canonical, id);
             });
         if (selected)
             roots.append(root);

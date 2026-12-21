@@ -161,9 +161,10 @@ private slots:
         LibraryReaders readers;
         readers.beforeDiscovery = [&](const QString &root) {
             observedRoot = root;
-            ++observations;
-            entered.release();
-            release.acquire();
+            if (++observations == 1) {
+                entered.release();
+                release.acquire();
+            }
         };
         auto server =
             QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"folder-browse"_s);
@@ -192,7 +193,7 @@ private slots:
                                      u"confirmed empty published"_s}));
         QDBusPendingReply<Rows> refreshed = QDBusConnection::sessionBus().asyncCall(call);
         QTRY_VERIFY(refreshed.isFinished());
-        QCOMPARE(observations.load(), 1);
+        QCOMPARE(observations.load(), 2);
         server.unregisterService(QString::fromLatin1(iput::dbus::Service));
     }
 
@@ -204,6 +205,71 @@ private slots:
         QVERIFY(!insideDirectory(u"/lib"_s, u"/lib"_s));
         QVERIFY(!insideDirectory(u"/lib"_s, u"/library/a"_s));
         QVERIFY(insideDirectory(u"/"_s, u"/a"_s));
+    }
+
+    void aliasFixMatchesTheBrowsedRoot() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto real = dir.filePath(u"real"_s);
+        const auto alias = dir.filePath(u"long-library-alias"_s);
+        QVERIFY(QDir().mkpath(real + u"/Album"_s));
+        QVERIFY(QFile::link(real, alias));
+        const Rows tracks{track(alias + u"/Album/song.mp3"_s, u"song"_s, true),
+                          track(real + u"/Album/clip.mp4"_s, u"music-video"_s, true)};
+        const Rows roots{{{u"id"_s, alias}, {u"available"_s, true}},
+                         {{u"id"_s, real}, {u"available"_s, true}}};
+        const auto rows = directoryView(tracks, {}, roots, alias);
+        QCOMPARE(rows.first().value(u"musicCount"_s).toUInt(), 1u);
+        QCOMPARE(rows.first().value(u"videoCount"_s).toUInt(), 0u);
+        const auto fixes =
+            libraryFixSelection(tracks, {}, roots, u"view"_s, {},
+                                {{u"view"_s, u"files"_s}, {u"path"_s, alias + u"/Album"_s}});
+        QVERIFY(fixes);
+        QCOMPARE(*fixes, QStringList{tracks.first().value(u"id"_s).toString()});
+        const auto realFixes =
+            libraryFixSelection(tracks, {}, roots, u"view"_s, {},
+                                {{u"view"_s, u"files"_s}, {u"path"_s, real + u"/Album"_s}});
+        QVERIFY(realFixes);
+        QCOMPARE(*realFixes, QStringList{tracks.last().value(u"id"_s).toString()});
+    }
+
+    void trashProtectsConfiguredRootThroughParentAlias() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const auto real = dir.filePath(u"real"_s);
+        const auto nested = real + u"/Sub"_s;
+        const auto alias = dir.filePath(u"long-library-alias"_s);
+        QVERIFY(song(nested + u"/one.mp3"_s, u"One"_s));
+        QVERIFY(QFile::link(real, alias));
+        const LibraryIndex index(paths.library());
+        QVERIFY(index.scanFolder(alias, FolderKind::All));
+        QVERIFY(index.scanFolder(nested, FolderKind::All));
+        const auto snapshot = index.snapshot();
+        QVERIFY(snapshot);
+        QCOMPARE(registeredLibraryDirectory(*snapshot, nested), nested);
+        const std::atomic_bool cancel{false};
+        const auto out = runLibraryFileAction(paths, librarySettings({alias, nested}), {}, {},
+                                              LibraryFileAction::Trash, {nested}, cancel,
+                                              [](const Progress &) {});
+        QVERIFY(!out.result.ok());
+        QVERIFY(out.undo.isEmpty());
+        QVERIFY(QFileInfo::exists(nested + u"/one.mp3"_s));
+    }
+
+    void offlineUnverifiedDirectoryIsNotScanning() {
+        const Rows roots{
+            {{u"id"_s, u"/offline"_s}, {u"available"_s, false}, {u"covered"_s, false}}};
+        const auto rows = presentRows(directoryView({}, {}, roots, {}), RowSurface::Library);
+        QCOMPARE(rows.first().value(u"subtitle"_s).toString(), u"Offline"_s);
+    }
+
+    void onlyStableObservedDirectoriesAreCurrent() {
+        QVERIFY(directoryObservationCurrent(true, false, false, false));
+        QVERIFY(!directoryObservationCurrent(false, false, false, false));
+        QVERIFY(!directoryObservationCurrent(true, true, false, false));
+        QVERIFY(!directoryObservationCurrent(true, false, true, false));
+        QVERIFY(!directoryObservationCurrent(true, false, false, true));
     }
 
     void foldersFirstWithAggregates() {

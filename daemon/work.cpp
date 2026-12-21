@@ -767,8 +767,11 @@ std::optional<MediaError> trashLibraryDirectory(const QString &path,
                                                 uint &files) {
     const auto *root = holdingLibraryFolder(snapshot, path);
     const QFileInfo info(path);
-    const bool libraryRoot = std::any_of(snapshot.folders.cbegin(), snapshot.folders.cend(),
-                                         [&](const auto &folder) { return folder.path == path; });
+    const auto canonical = libraryCanonicalPath(path);
+    const bool libraryRoot =
+        std::any_of(snapshot.folders.cbegin(), snapshot.folders.cend(), [&](const auto &folder) {
+            return libraryCanonicalPath(folder.path) == canonical;
+        });
     if (libraryRoot || !root || !root->available || info.isSymLink() || !info.isDir())
         return MediaError{MediaFailure::Unreadable, {}};
     LibraryTrashEntry entry{path, libraryCanonicalPath(path), root->path, {}, {}};
@@ -1267,16 +1270,10 @@ bool validStagePaths(const QStringList &paths) {
 QString registeredLibraryDirectory(const LibrarySnapshot &snapshot, const QString &requested) {
     if (!QDir::isAbsolutePath(requested) || QDir::cleanPath(requested) != requested)
         return {};
-    QString result;
-    qsizetype rootLength = -1;
-    for (const auto &root : snapshot.folders) {
-        const auto spelling = libraryDirectorySpelling(root.path, requested);
-        if (!spelling.isEmpty() && root.path.size() > rootLength) {
-            result = spelling;
-            rootLength = root.path.size();
-        }
-    }
-    return result;
+    QStringList roots;
+    for (const auto &root : snapshot.folders)
+        roots.append(root.path);
+    return libraryDirectorySelection(roots, requested).second;
 }
 
 bool isLibraryDirectoryId(const LibrarySnapshot &snapshot, const QString &requested) {

@@ -776,25 +776,47 @@ void DeviceObject::startJob(QueuedJob queued) {
     };
     if ((op == Operation::Stage || op == Operation::StagePaths) &&
         m_callbacks.prepareLibrarySelection) {
-        m_callbacks.prepareLibrarySelection(
-            req,
-            [guard = QPointer<DeviceObject>(this), req, object, finishJob = m_callbacks.finishJob,
-             finished = std::move(finished)](Result result) mutable {
-                if (!guard) {
-                    finishJob(object, {u"NotConnected"_s, u"The iPod connection changed"_s});
-                    return;
-                }
-                if (object->cancel->load())
-                    result = cancelled();
-                if (!result.ok()) {
-                    WorkResult out;
-                    out.result = std::move(result);
-                    finished(std::move(out));
-                } else
-                    guard->submit(req, object, std::move(finished));
-            });
+        submitPreparedStage(req, object, std::move(finished));
     } else
         submit(req, object, std::move(finished));
+}
+
+void DeviceObject::submitPreparedStage(DeviceRequest request, JobObject *job, Done done) {
+    auto waiting = std::make_shared<std::optional<Done>>(std::move(done));
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    *connection = connect(
+        job, &JobObject::cancelRequested, this,
+        [waiting] {
+            if (!*waiting)
+                return;
+            auto finish = std::move(waiting->value());
+            waiting->reset();
+            WorkResult out;
+            out.result = cancelled();
+            finish(std::move(out));
+        },
+        Qt::QueuedConnection);
+    m_callbacks.prepareLibrarySelection(
+        request, [guard = QPointer<DeviceObject>(this), request, job, waiting, connection,
+                  finishJob = m_callbacks.finishJob](Result result) mutable {
+            QObject::disconnect(*connection);
+            if (!*waiting)
+                return;
+            auto finish = std::move(waiting->value());
+            waiting->reset();
+            if (!guard) {
+                finishJob(job, {u"NotConnected"_s, u"The iPod connection changed"_s});
+                return;
+            }
+            if (job->cancel->load())
+                result = cancelled();
+            if (!result.ok()) {
+                WorkResult out;
+                out.result = std::move(result);
+                finish(std::move(out));
+            } else
+                guard->submit(request, job, std::move(finish));
+        });
 }
 
 void DeviceObject::startQueuedJob() {

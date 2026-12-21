@@ -3,6 +3,7 @@
 
 #include <QByteArray>
 #include <QMap>
+#include <QPair>
 #include <QSet>
 #include <QStringList>
 #include <optional>
@@ -18,6 +19,8 @@ QString libraryCanonicalPath(const QString &path);
 // Recursive identity shared by directory browsing and folder actions. Empty means not below.
 QString libraryDirectoryRelativePath(const QString &directory, const QString &path);
 QString libraryDirectorySpelling(const QString &root, const QString &directory);
+QPair<QString, QString> libraryDirectorySelection(const QStringList &roots,
+                                                  const QString &directory);
 
 inline constexpr int kLibraryScanPolicy = 3;
 

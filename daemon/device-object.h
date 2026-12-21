@@ -96,6 +96,7 @@ private:
     bool ejectInProgress() const;
     void localCall(Operation operation, const QStringList &ids = {}, const QString &argument = {});
     void submit(DeviceRequest request, JobObject *job, Done done);
+    void submitPreparedStage(DeviceRequest request, JobObject *job, Done done);
     void jobFinished(Operation operation, WorkResult result, JobObject *job, bool current,
                      bool automatic, bool combined = false);
     void apply(WorkResult &out);

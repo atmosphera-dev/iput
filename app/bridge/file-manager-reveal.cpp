@@ -15,6 +15,7 @@
 #include <QTimer>
 #include <QUuid>
 #include <fcntl.h>
+#include <memory>
 #include <unistd.h>
 
 namespace iput::app {
@@ -23,17 +24,30 @@ using namespace Qt::StringLiterals;
 namespace {
 constexpr int callTimeoutMs = 5000;
 
+void closePortalRequest(const QDBusConnection &bus, const QString &path) {
+    auto close = QDBusMessage::createMethodCall(u"org.freedesktop.portal.Desktop"_s, path,
+                                                u"org.freedesktop.portal.Request"_s, u"Close"_s);
+    close.setAutoStartService(false);
+    qInfo().noquote() << "File manager: closing portal request" << path;
+    bus.asyncCall(close, callTimeoutMs);
+}
+
 class PortalResponse : public QObject {
     Q_OBJECT
 public:
-    PortalResponse(std::function<void(bool)> callback, QObject *parent)
-        : QObject(parent), m_callback(std::move(callback)) {
+    PortalResponse(QDBusConnection bus, QString path, std::shared_ptr<bool> abandoned,
+                   std::function<void(bool)> callback, QObject *parent)
+        : QObject(parent), m_bus(std::move(bus)), m_path(std::move(path)),
+          m_abandoned(std::move(abandoned)), m_callback(std::move(callback)) {
         QTimer::singleShot(callTimeoutMs, this, [this] { complete(false); });
     }
     void complete(bool success) {
         if (m_done)
             return;
         m_done = true;
+        *m_abandoned = !success;
+        if (!success)
+            closePortalRequest(m_bus, m_path);
         m_callback(success);
         deleteLater();
     }
@@ -41,6 +55,9 @@ public slots:
     void response(uint code, const QVariantMap &) { complete(code == 0); }
 
 private:
+    QDBusConnection m_bus;
+    QString m_path;
+    std::shared_ptr<bool> m_abandoned;
     std::function<void(bool)> m_callback;
     bool m_done = false;
 };
@@ -122,7 +139,9 @@ void FileManagerReveal::tryPortal(const QString &path, bool item) {
     auto sender = m_bus.baseService().mid(1);
     sender.replace(u'.', u'_');
     const auto requestPath = u"/org/freedesktop/portal/desktop/request/%1/%2"_s.arg(sender, token);
+    auto abandoned = std::make_shared<bool>(false);
     auto *response = new PortalResponse(
+        m_bus, requestPath, abandoned,
         [this, path, item](bool success) {
             qInfo() << "File manager: portal response success:" << success;
             if (success)
@@ -138,17 +157,23 @@ void FileManagerReveal::tryPortal(const QString &path, bool item) {
         return;
     }
     call << QString() << QVariant::fromValue(descriptor) << QVariantMap{{u"handle_token"_s, token}};
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, callTimeoutMs), this);
+    // Keep the method reply alive after the response deadline so a late handle can be closed.
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [response = QPointer<PortalResponse>(response),
+            [response = QPointer<PortalResponse>(response), bus = m_bus, abandoned,
              requestPath](QDBusPendingCallWatcher *reply) {
                 reply->deleteLater();
-                if (!response)
-                    return;
                 const QDBusPendingReply<QDBusObjectPath> result = *reply;
+                if (!response) {
+                    if (*abandoned && !result.isError())
+                        closePortalRequest(bus, result.value().path());
+                    return;
+                }
                 if (result.isError() || result.value().path() != requestPath) {
                     qInfo().noquote()
                         << "File manager: portal OpenDirectory failed:" << result.error().name();
+                    if (!result.isError())
+                        closePortalRequest(bus, result.value().path());
                     response->complete(false);
                 } else
                     qInfo() << "File manager: portal request accepted; awaiting Response";

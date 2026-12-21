@@ -78,7 +78,7 @@ private:
     void artworkReady(bool pending, bool changed);
     void checkLibraryAvailability(const QStringList &roots = {});
     QStringList directoryRoots(const QString &path) const;
-    void observeLibraryPaths(const QMap<QString, QStringList> &paths);
+    QSet<QString> observeLibraryPaths(const QMap<QString, QStringList> &paths);
     void libraryPathChanged(const QString &path);
     void finishLibraryRefresh();
     Rows browseLibrary(const QString &view, const QVariantMap &query, QString *summary);

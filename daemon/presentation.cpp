@@ -786,7 +786,9 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
             row.insert(u"countText"_s, u"%1 %2"_s.arg(QLocale(QLocale::English).toString(n),
                                                       n == 1 ? u"item"_s : u"items"_s));
             row.insert(u"subtitle"_s,
-                       !raw.value(u"covered"_s, true).toBool() && n == 0
+                       !raw.value(u"available"_s, true).toBool()
+                           ? raw.value(u"reason"_s, u"Offline"_s).toString()
+                       : !raw.value(u"covered"_s, true).toBool() && n == 0
                            ? u"Scanning folder"_s
                            : directoryCountText(raw.value(u"musicCount"_s).toUInt(),
                                                 raw.value(u"videoCount"_s).toUInt(),

@@ -40,6 +40,15 @@ public slots:
     }
 };
 
+class FakePortalRequest : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.Request")
+public:
+    int closes = 0;
+public slots:
+    void Close() { ++closes; }
+};
+
 class FakeOpenUri : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.OpenURI")
@@ -47,6 +56,8 @@ class FakeOpenUri : public QObject, protected QDBusContext {
 public:
     QStringList targets;
     uint responseCode = 0;
+    bool respond = true, lateHandle = false;
+    FakePortalRequest request;
 
 public slots:
     QDBusObjectPath OpenDirectory(const QString &, const QDBusUnixFileDescriptor &fd,
@@ -57,7 +68,21 @@ public slots:
         sender.replace(u'.', u'_');
         const auto path = u"/org/freedesktop/portal/desktop/request/%1/%2"_s.arg(
             sender, options.value(u"handle_token"_s).toString());
-        const auto bus = connection();
+        auto bus = connection();
+        if (lateHandle) {
+            setDelayedReply(true);
+            const auto call = message();
+            const auto late = path + u"_late"_s;
+            QTimer::singleShot(6000, this, [this, bus, call, late]() mutable {
+                bus.registerObject(late, &request, QDBusConnection::ExportAllSlots);
+                bus.send(
+                    call.createReply(QVariantList{QVariant::fromValue(QDBusObjectPath(late))}));
+            });
+            return QDBusObjectPath(late);
+        }
+        bus.registerObject(path, &request, QDBusConnection::ExportAllSlots);
+        if (!respond)
+            return QDBusObjectPath(path);
         QTimer::singleShot(0, this, [this, bus, path] {
             auto signal = QDBusMessage::createSignal(path, u"org.freedesktop.portal.Request"_s,
                                                      u"Response"_s);
@@ -91,8 +116,10 @@ class FileManagerRevealTest : public QObject {
     static RevealRoute routeOf(FileManagerReveal &reveal, const std::function<void()> &show) {
         QSignalSpy finished(&reveal, &FileManagerReveal::finished);
         show();
-        if (!finished.wait(5000))
+        if (finished.isEmpty() && !finished.wait(10000)) {
+            QTest::qFail("File-manager reveal did not emit completion", __FILE__, __LINE__);
             return RevealRoute::Failed;
+        }
         return finished.first().at(1).value<RevealRoute>();
     }
 
@@ -190,6 +217,28 @@ private slots:
         QVERIFY(server.registerService(portal));
         auto owned = reveal();
         QCOMPARE(routeOf(*owned, [&] { owned->showFolder(folder); }), RevealRoute::Opener);
+        QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(folder)});
+    }
+
+    void pendingPortalIsClosedBeforeAbandonment_data() {
+        QTest::addColumn<bool>("lateHandle");
+        QTest::newRow("accepted") << false;
+        QTest::newRow("late-handle") << true;
+    }
+
+    void pendingPortalIsClosedBeforeAbandonment() {
+        QFETCH(bool, lateHandle);
+        FakeOpenUri openUri;
+        openUri.respond = false;
+        openUri.lateHandle = lateHandle;
+        QVERIFY(server.registerObject(u"/org/freedesktop/portal/desktop"_s, &openUri,
+                                      QDBusConnection::ExportAllSlots));
+        QVERIFY(server.registerService(portal));
+        auto owned = reveal();
+        QSignalSpy finished(owned.get(), &FileManagerReveal::finished);
+        QCOMPARE(routeOf(*owned, [&] { owned->showFolder(folder); }), RevealRoute::Opener);
+        QTRY_COMPARE(openUri.request.closes, 1);
+        QCOMPARE(finished.size(), 1);
         QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(folder)});
     }
 

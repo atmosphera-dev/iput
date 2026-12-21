@@ -1025,6 +1025,10 @@ bool insideDirectory(const QString &dir, const QString &path) {
     return !core::libraryDirectoryRelativePath(dir, path).isEmpty();
 }
 
+bool directoryObservationCurrent(bool observed, bool newWatches, bool dirty, bool needsScan) {
+    return observed && !newWatches && !dirty && !needsScan;
+}
+
 bool naturalLess(const QString &a, const QString &b) {
     static thread_local const auto collator = [] {
         QCollator result(QLocale(QLocale::English));
@@ -1156,15 +1160,7 @@ Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folder
         return rows;
     }
     // The innermost library folder holding the path decides its availability.
-    QString root;
-    QString path;
-    for (auto it = roots.cbegin(); it != roots.cend(); ++it) {
-        const auto spelling = core::libraryDirectorySpelling(it.key(), requestedPath);
-        if (!spelling.isEmpty() && it.key().size() > root.size()) {
-            root = it.key();
-            path = spelling;
-        }
-    }
+    const auto [root, path] = core::libraryDirectorySelection(roots.keys(), requestedPath);
     if (root.isEmpty() || !visibleDirectoryPath(root, path))
         return {};
     const auto prefix = path.endsWith(u'/') ? path : path + u'/';
@@ -1224,13 +1220,10 @@ std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &p
             // Directory rows are aggregates, not track IDs. Select the recursive tracks directly
             // so counts and jobs share the same selection, independently of paging or playlists.
             const auto requested = context.value(u"path"_s).toString();
-            QString path;
-            for (const auto &folder : folders) {
-                const auto spelling =
-                    core::libraryDirectorySpelling(folder.value(u"id"_s).toString(), requested);
-                if (!spelling.isEmpty())
-                    path = spelling;
-            }
+            QStringList roots;
+            for (const auto &folder : folders)
+                roots.append(folder.value(u"id"_s).toString());
+            const auto path = core::libraryDirectorySelection(roots, requested).second;
             if (!requested.isEmpty() && path.isEmpty())
                 return result;
             for (const auto &track : tracks) {

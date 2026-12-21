@@ -62,6 +62,8 @@ private slots:
     void ejectRejectedDuringSync();
     void ejectCancelsPrepare_data();
     void ejectCancelsPrepare();
+    void cancelsWaitingFolderSelection_data();
+    void cancelsWaitingFolderSelection();
     void syncAndEjectSharesSyncAdmission();
     void ejectCancelsBackup_data();
     void ejectCancelsBackup();
@@ -1224,6 +1226,57 @@ void DeviceQueueTest::makeReady(DeviceObject &device, JobObject &prepareJob) {
     prepare.databaseReadable = true;
     prepare.explicitPrepare = true;
     device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+}
+
+void DeviceQueueTest::cancelsWaitingFolderSelection_data() {
+    QTest::addColumn<bool>("eject");
+    QTest::newRow("cancel") << false;
+    QTest::newRow("eject") << true;
+}
+
+void DeviceQueueTest::cancelsWaitingFolderSelection() {
+    QFETCH(bool, eject);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const auto bus = QDBusConnection::sessionBus();
+    const auto guid = u"000A27000000F00D"_s;
+    saveCompletedSetup(paths, guid);
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    std::function<void(Result)> late;
+    callbacks.prepareLibrarySelection = [&](const DeviceRequest &, auto done) {
+        late = std::move(done);
+    };
+    std::atomic_int stages{0}, ejects{0};
+    callbacks.runWork = [&](const DeviceRequest &request, const auto &, const auto &) {
+        if (request.operation == Operation::Stage)
+            ++stages;
+        if (request.operation == Operation::Eject)
+            ++ejects;
+        return WorkResult{};
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    JobObject ready(bus, 100, u"backup"_s, device.path(), [] {}, nullptr);
+    makeReady(device, ready);
+    device.m_disk.filesystem = u"/fake/partition"_s;
+    device.m_disk.mounts.insert(device.m_disk.filesystem, {dir.path()});
+    QVERIFY(device.Stage({dir.filePath(u"Folder"_s)}) != noObject());
+    QVERIFY(late);
+    auto *stage = log.jobs.first();
+    QSignalSpy finished(stage, &JobObject::Finished);
+    if (eject)
+        QVERIFY(device.Eject() != noObject());
+    else
+        stage->Cancel();
+    QTRY_COMPARE(stage->property("State").toString(), u"cancelled"_s);
+    QCOMPARE(finished.size(), 1);
+    if (eject)
+        QTRY_COMPARE(ejects.load(), 1);
+    late({});
+    late({});
+    QCOMPARE(stages.load(), 0);
+    QCOMPARE(finished.size(), 1);
 }
 
 void DeviceQueueTest::ejectCancelsPrepare_data() {

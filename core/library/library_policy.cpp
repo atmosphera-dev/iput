@@ -79,6 +79,29 @@ QString libraryDirectorySpelling(const QString &root, const QString &directory) 
     return {};
 }
 
+QPair<QString, QString> libraryDirectorySelection(const QStringList &roots,
+                                                  const QString &directory) {
+    QPair<QString, QString> selected;
+    qsizetype specificity = -1;
+    bool registered = false;
+    for (const auto &root : roots) {
+        const auto spelling = libraryDirectorySpelling(root, directory);
+        const auto depth = libraryCanonicalPath(root).size();
+        const bool exact =
+            directory == root || !libraryDirectoryRelativePath(root, directory).isEmpty();
+        if (!spelling.isEmpty() &&
+            (depth > specificity ||
+             (depth == specificity &&
+              ((exact && !registered) ||
+               (exact == registered && root.size() > selected.first.size()))))) {
+            selected = {root, spelling};
+            specificity = depth;
+            registered = exact;
+        }
+    }
+    return selected;
+}
+
 LibraryPolicy::LibraryPolicy(const QStringList &exclusions) {
     for (const auto &path : exclusions) {
         if (QDir::isAbsolutePath(path) && !path.contains(u'\0'))

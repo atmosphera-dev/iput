@@ -304,6 +304,9 @@ def test_folder_contracts(executable, cli):
         roots = unpack(daemon.call(ROOT, SERVICE, "BrowseLibrary", "sa{sv}", "files", "0")[0])
         root = next(row for row in roots if row["path"] == str(folder))
         assert root["root"] and root["canRemove"] and not root["canTrash"], root
+        wait_for(lambda: call(daemon, "ListLibrary", "sa{sv}", "files", "1", "path", "s", str(folder)),
+                 lambda rows: any(row["path"] == str(empty) and row["subtitle"] == "Empty folder"
+                                  for row in rows))
         output = run_cli(cli, "library", "browse", "--view", "files", "--path", str(folder))
         for path in (empty, no_media, nested.parent):
             assert f"directory:{path}\t" in output, output
