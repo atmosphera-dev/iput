@@ -14,6 +14,7 @@ set(qml_files
     qml/OperationNotices.qml qml/DeviceProblems.qml
     qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml qml/NoticeStrip.qml
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
+    qml/FolderAction.qml qml/FolderKindMenu.qml qml/LibraryFolderList.qml
     qml/BackgroundProgressStrip.qml qml/NullStateView.qml qml/DeviceWizard.qml
     qml/ChoiceRadio.qml qml/VideoFramingCards.qml qml/PlugActionPicker.qml qml/BackupPolicyPicker.qml qml/AccentPicker.qml
     qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/VolumePopup.qml qml/MetadataBadge.qml

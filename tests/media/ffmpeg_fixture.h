@@ -42,4 +42,35 @@ inline bool videoFixture(const QString &path, QByteArray &error,
                   error);
 }
 
+// A 10 fps H.264/AAC fixture from a filter graph ending in [v], with silent audio.
+inline bool lavfiVideo(const QString &path, const QString &graph, int seconds, QByteArray &error) {
+    using namespace Qt::StringLiterals;
+    return ffmpeg({u"-f"_s,
+                   u"lavfi"_s,
+                   u"-i"_s,
+                   u"anullsrc=r=44100:cl=stereo"_s,
+                   u"-filter_complex"_s,
+                   graph,
+                   u"-map"_s,
+                   u"[v]"_s,
+                   u"-map"_s,
+                   u"0:a"_s,
+                   u"-t"_s,
+                   QString::number(seconds),
+                   u"-c:v"_s,
+                   u"libx264"_s,
+                   u"-preset"_s,
+                   u"ultrafast"_s,
+                   u"-g"_s,
+                   u"10"_s,
+                   u"-pix_fmt"_s,
+                   u"yuv420p"_s,
+                   u"-c:a"_s,
+                   u"aac"_s,
+                   u"-f"_s,
+                   u"mp4"_s,
+                   path},
+                  error);
+}
+
 } // namespace iput::test

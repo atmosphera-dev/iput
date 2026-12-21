@@ -22,12 +22,14 @@ QStringList buildEncodeArgs(const ProbeResult &probe, Framing framing,
         return {};
 
     const bool vaapi = encoder.backend == VideoEncoder::Vaapi;
-    QString filter = framing == Framing::Crop ? u"scale=640:480:force_original_aspect_ratio="
-                                                u"increase:force_divisible_by=2:reset_sar=1,"
-                                                u"crop=640:480:(iw-ow)/2:(ih-oh)/2"_s
-                                              : u"scale=640:480:force_original_aspect_ratio="
-                                                u"decrease:force_divisible_by=2:reset_sar=1,"
-                                                u"pad=640:480:(ow-iw)/2:(oh-ih)/2:color=black"_s;
+    // Without a picture area the filter, and so the recipe id, is unchanged.
+    QString filter = encoder.picture ? pictureCropFilter(*encoder.picture) + u',' : QString();
+    filter += framing == Framing::Crop ? u"scale=640:480:force_original_aspect_ratio="
+                                         u"increase:force_divisible_by=2:reset_sar=1,"
+                                         u"crop=640:480:(iw-ow)/2:(ih-oh)/2"_s
+                                       : u"scale=640:480:force_original_aspect_ratio="
+                                         u"decrease:force_divisible_by=2:reset_sar=1,"
+                                         u"pad=640:480:(ow-iw)/2:(oh-ih)/2:color=black"_s;
     filter += vaapi ? u",format=nv12,hwupload"_s : u",format=yuv420p"_s;
 
     QStringList args{u"-hide_banner"_s, u"-nostdin"_s,  u"-nostats"_s, u"-stats_period"_s,

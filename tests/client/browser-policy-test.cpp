@@ -585,6 +585,10 @@ private slots:
         QCOMPARE(browser.folderToOpen(videoFolder.id, &folders.browser), videoFolder.id);
         QVERIFY(browser.folderToOpen(offline.id, &folders.browser).isEmpty());
         QVERIFY(browser.folderToOpen(u"/unknown"_s, &folders.browser).isEmpty());
+        QCOMPARE(folders.browser.libraryFolderToOpen(videoFolder.id), videoFolder.id);
+        QVERIFY(folders.browser.libraryFolderToOpen(offline.id).isEmpty());
+        QVERIFY(folders.browser.libraryFolderToOpen(u"/unknown"_s).isEmpty());
+        QVERIFY(browser.libraryFolderToOpen(videoFolder.id).isEmpty());
         browser.selectFolder(musicFolder.id, &folders.browser);
         QCOMPARE(browser.folderScopeTitle(), musicFolder.title);
         QCOMPARE(browser.folderToOpen({}, &folders.browser), musicFolder.id);

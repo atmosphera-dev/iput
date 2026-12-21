@@ -248,6 +248,12 @@ private:
                  const Report &report);
     Result stage(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
+    // Converts staged videos again whose recipe (framing, cropped picture) has changed.
+    Result refreshStaleConversions(const DeviceRequest &request, const std::atomic_bool &cancel,
+                                   const Report &report);
+    QVariantMap libraryConversionRow(const core::LibraryItem &item, const QString &title,
+                                     const QString &relative, const std::atomic_bool &cancel,
+                                     const QString &operation) const;
     Result rewrite(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
@@ -367,6 +373,11 @@ std::optional<StageSelection> resolveStageSelection(const core::LibrarySnapshot 
                                                     const QStringList &ids, bool paths,
                                                     core::ItemOutcomes *outcomes = nullptr);
 QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint);
+
+// Whether a staged derived copy still matches what its source converts to now.
+// Record: made before recipes were kept, and the same as it would be now.
+enum class StagedRecipeState { Current, Record, Stale };
+StagedRecipeState stagedRecipeState(const QString &recorded, const core::DerivedRecipes &now);
 bool validBackupId(const QString &id);
 Result restoreJournalRemovalResult(const DurableSaveResult &saved, const QString &stateFile);
 bool hasVerifiedInitialBackup(const QString &id, const QString &verifiedId);

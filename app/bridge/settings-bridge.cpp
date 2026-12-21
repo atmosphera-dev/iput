@@ -158,11 +158,13 @@ void ColorRowModel::setEntries(const QList<ColorEntry> &entries) {
     }
 }
 
-QStringList ChoiceCatalog::folderLabels(const QString &committedKind) const {
-    QStringList labels;
+QVariantList ChoiceCatalog::folderChoices(const QString &committedKind) const {
+    QVariantList rows;
     for (const auto &choice : committedFolderChoices(committedKind))
-        labels.append(choice.label);
-    return labels;
+        rows.append(QVariantMap{{u"key"_s, choice.key},
+                                {u"label"_s, choice.label},
+                                {u"icon"_s, folderKindIcon(choice.key)}});
+    return rows;
 }
 int ChoiceCatalog::folderIndex(const QString &key) const {
     const auto options = committedFolderChoices(key);
@@ -170,9 +172,6 @@ int ChoiceCatalog::folderIndex(const QString &key) const {
         if (options.at(i).key == key)
             return i;
     return -1;
-}
-QString ChoiceCatalog::folderKey(const QString &committedKind, int index) const {
-    return committedFolderChoices(committedKind).value(index).key;
 }
 QVariantList ChoiceCatalog::accents() const {
     return choiceRows(ChoiceKind::Accent);

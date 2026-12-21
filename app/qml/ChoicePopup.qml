@@ -11,6 +11,15 @@ Popup {
     property int currentIndex: -1
     property bool detailed: false
     property bool softSelection: false
+    property real itemHeight: Theme.buttonHeight
+    property real glyphColumn: 0 // 0: the glyph's own width
+    property real glyphGap: Theme.gap
+    property bool boldCommitted: false
+    property real minimumWidth: 0
+    property real cornerRadius: Theme.buttonRadius
+    property color edgeColor: Theme.ruleStrong
+    property bool shadow: false
+    property bool anchorRight: false // hang from the trigger's right edge by design
     signal activated(int index)
     property int keyboardIndex: -1
     readonly property Item overlay: Overlay.overlay
@@ -25,7 +34,7 @@ Popup {
         return widest
     }
     readonly property bool scrolls: implicitHeight > height
-    readonly property real naturalWidth: Math.max(trigger.width,
+    readonly property real naturalWidth: Math.max(trigger.width, minimumWidth,
         widestRow + leftPadding + rightPadding + (scrolls ? Theme.gap : 0))
     readonly property real overlayWidth: overlay?.width ?? 0
     // Past the window's right edge, the menu hangs from the trigger's right edge.
@@ -42,16 +51,26 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     padding: Theme.smallGap
     margins: Theme.smallGap
-    implicitHeight: options.length * Theme.buttonHeight + topPadding + bottomPadding
+    implicitHeight: options.length * itemHeight + topPadding + bottomPadding
     width: Math.max(0, Math.min(naturalWidth, overlayWidth - 2 * margins))
     height: Math.max(0, Math.min(implicitHeight, below ? spaceBelow : spaceAbove))
-    x: alignRight ? trigger.width - width : 0
+    x: alignRight || anchorRight ? trigger.width - width : 0
     y: below ? trigger.height : -height
     background: Rectangle {
         color: Theme.field
-        radius: Theme.buttonRadius
+        radius: popup.cornerRadius
         border.width: Theme.ruleWidth
-        border.color: Theme.ruleStrong
+        border.color: popup.edgeColor
+        Rectangle {
+            visible: popup.shadow
+            z: -1
+            anchors.fill: parent
+            anchors.topMargin: Theme.hairGap
+            anchors.bottomMargin: -Theme.tinyGap
+            radius: popup.cornerRadius
+            color: Theme.ink
+            opacity: Theme.dark ? 0.32 : 0.08
+        }
         // Hidden copies of every row, so rows the list has not created yet
         // still count toward the width.
         Item {
@@ -122,11 +141,16 @@ Popup {
             required property int index
             required property var modelData
             width: list.width - (popup.scrolls ? Theme.gap : 0)
+            implicitHeight: popup.itemHeight
             text: modelData.label
             enabled: modelData.enabled !== false
             detailed: popup.detailed
             softSelection: popup.softSelection
             glyph: modelData.icon ? Theme.assets + "i-" + modelData.icon + ".svg" : ""
+            glyphSize: modelData.glyphSize ?? Qt.size(Theme.markerIcon, Theme.markerIcon)
+            glyphColumn: popup.glyphColumn
+            glyphGap: popup.glyphGap
+            boldCommitted: popup.boldCommitted
             device: modelData.device ?? null
             reason: modelData.reason ?? ""
             committed: index === popup.currentIndex

@@ -12,7 +12,8 @@
 namespace iput::core {
 
 QString effectiveEncodeRecipe(const ProbeResult &probe, Framing framing, VideoEncoder encoder,
-                              const QString &renderNode, const QString &toolVersion);
+                              const QString &renderNode, const QString &toolVersion,
+                              const std::optional<PictureArea> &picture = {});
 
 struct EncodeProgress {
     std::optional<qint64> outTimeUs;
@@ -33,6 +34,7 @@ struct ConvertOptions {
     const std::atomic_bool *cancel = nullptr;
     std::function<void(const EncodeProgress &)> progress;
     const ProcessRunner *runner = nullptr;
+    std::optional<PictureArea> picture; // From detectPictureArea on this source.
 };
 
 struct ConvertResult {

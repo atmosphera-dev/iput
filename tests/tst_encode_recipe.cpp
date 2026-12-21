@@ -104,6 +104,27 @@ private slots:
         QCOMPARE(buildEncodeArgs(probe, Framing::Crop, encoder), expected);
     }
 
+    void cropsBakedBarsBeforeEitherFramingAndOnlyThenChangesTheRecipe() {
+        const ProbeResult probe = sourceProbe();
+        const EncodeOptions plain{VideoEncoder::Libx264, u"/job/stage.m4v"_s};
+        auto barred = plain;
+        barred.picture = PictureArea{0, 60, 640, 360};
+        const auto filter = [](const QStringList &args) {
+            return args.value(args.indexOf(u"-vf"_s) + 1);
+        };
+        for (const auto framing : {Framing::Crop, Framing::Pad}) {
+            const auto without = buildEncodeArgs(probe, framing, plain);
+            const auto with = buildEncodeArgs(probe, framing, barred);
+            QVERIFY(filter(without).startsWith(u"scale=640:480:"_s));
+            QCOMPARE(filter(with), u"crop=640:360:0:60,"_s + filter(without));
+            QCOMPARE(with.size(), without.size());
+            for (qsizetype i = 0; i < with.size(); ++i) {
+                if (with[i] != filter(with))
+                    QCOMPARE(with[i], without[i]);
+            }
+        }
+    }
+
     void buildsSoftwareRecipeWithoutChangingSupportedRates() {
         ProbeResult probe = sourceProbe();
         const EncodeOptions encoder{VideoEncoder::Libx264, u"/job/stage.m4v"_s};
