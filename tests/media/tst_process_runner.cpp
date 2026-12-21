@@ -283,7 +283,9 @@ private slots:
         const QTemporaryDir temp;
         QVERIFY(temp.isValid());
         const auto path = temp.filePath(u"cadence.mp4"_s);
-        QStringList args{u"-nostdin"_s, u"-v"_s, u"error"_s, u"-f"_s, u"lavfi"_s};
+        // Report work while generating the fixture, so slow encoding is not mistaken for idling.
+        QStringList args{u"-nostdin"_s, u"-v"_s, u"error"_s, u"-progress"_s,
+                         u"pipe:1"_s,   u"-f"_s, u"lavfi"_s};
         if (large)
             args += {u"-i"_s, u"color=s=16x16:r=1000"_s, u"-frames:v"_s, u"420000"_s};
         else
