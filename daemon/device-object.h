@@ -104,6 +104,7 @@ private:
                      bool automatic, bool combined = false);
     void apply(WorkResult &out);
     void invalidateStaging();
+    void resumeStagingRepair();
     void applyProblems(const ProblemUpdate &update, QVariantMap values = {});
     void updateProgress(const Progress &progress);
     QString removalTitle(const QStringList &ids) const;
@@ -147,7 +148,8 @@ private:
     std::optional<OfflineStaging> m_offlineStaging;
     QByteArray m_stagingStamp;
     quint64 m_stagingVersion = 0;
-    bool m_stagingInvalidated = false;
+    bool m_stagingInvalidated = false; // Pending repair until fresh rows or retirement.
+    bool m_retiring = false;
     bool m_checkingStaging = false;
     bool m_refreshing = false, m_discoveryAvailable = true;
     bool m_stagingLoadEnabled = false, m_loadStaging = false, m_refreshScheduled = false;

@@ -224,6 +224,8 @@ void DeviceObject::publishActions(QVariantMap values) {
 void DeviceObject::setBusy(bool busy) {
     m_busy = busy;
     publishActions();
+    if (!busy)
+        resumeStagingRepair();
 }
 
 void DeviceObject::publishDisplay() {
@@ -375,6 +377,9 @@ void DeviceObject::showOfflineStaging() {
 }
 
 void DeviceObject::retire() {
+    m_retiring = true;
+    m_stagingInvalidated = false;
+    m_refreshScheduled = false;
     if (m_live)
         m_live->store(false);
     m_live.reset();
@@ -512,6 +517,8 @@ void DeviceObject::updateProgress(const Progress &progress) {
 }
 
 void DeviceObject::invalidateStaging() {
+    if (m_retiring)
+        return;
     m_stagingInvalidated = true;
     ++m_stagingVersion;
     m_stagingStamp.clear();
@@ -522,6 +529,11 @@ void DeviceObject::invalidateStaging() {
     emit StagingChanged();
     emit LibraryTargetChanged();
     scheduleStagingRefresh();
+}
+
+void DeviceObject::resumeStagingRepair() {
+    if (m_stagingInvalidated && !m_retiring)
+        scheduleStagingRefresh();
 }
 
 void DeviceObject::apply(WorkResult &out) {
@@ -584,6 +596,7 @@ void DeviceObject::checkSession() {
 void DeviceObject::sessionChecked(const Attachment &live, const WorkResult &out) {
     m_checkingSession = false;
     m_probeCancel.reset();
+    resumeStagingRepair();
     if (!m_callbacks.releaseSessionProbe(this))
         return;
     if (startPendingEject())
@@ -665,18 +678,23 @@ void DeviceObject::refreshStaging() {
             m_checkingStaging = false;
             m_stagingCancel.reset();
             m_callbacks.pendingCalls(-1);
+            if (m_retiring)
+                return;
             if (startPendingEject())
                 return;
             if (m_busy || m_checkingSession)
                 return;
-            if (version == m_stagingVersion && (!version || out.stagingStamp != m_stagingStamp))
+            if (version == m_stagingVersion &&
+                (m_stagingInvalidated || !version || out.stagingStamp != m_stagingStamp))
                 job(Operation::Refresh);
+            else
+                resumeStagingRepair();
         },
         m_stagingCancel);
 }
 
 void DeviceObject::scheduleStagingRefresh() {
-    if (!m_stagingLoadEnabled || m_busy || ejectInProgress() || m_refreshScheduled ||
+    if (m_retiring || !m_stagingLoadEnabled || m_busy || ejectInProgress() || m_refreshScheduled ||
         m_checkingSession || m_checkingStaging)
         return;
     m_refreshScheduled = true;
@@ -1052,6 +1070,10 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         job(Operation::Eject);
     if (!startPrepareIfReady())
         startQueuedJob();
+    // A completed repair must not retry itself on failure. Other work releasing
+    // the device wakes a retained request that its earlier timer could not run.
+    if (op != Operation::Refresh)
+        resumeStagingRepair();
     if (!current)
         reconsider();
 }

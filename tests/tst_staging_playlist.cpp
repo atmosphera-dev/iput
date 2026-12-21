@@ -22,6 +22,36 @@ class StagingPlaylistTest : public QObject {
         return input.open(QIODevice::ReadOnly) ? input.readAll() : QByteArray{};
     }
 private slots:
+    void restoredTrackDoesNotConsumeReservedOccurrence_data() {
+        QTest::addColumn<bool>("newFirst");
+        QTest::newRow("new-before-preserved") << true;
+        QTest::newRow("preserved-before-new") << false;
+    }
+    void restoredTrackDoesNotConsumeReservedOccurrence() {
+        QFETCH(bool, newFirst);
+        QTemporaryDir root;
+        StagingFolder folder(root.path());
+        QVERIFY(folder.initialize({u"a"_s, {}, {}}));
+        const auto id = u"Playlists/Test.m3u8"_s;
+        const auto member = u"Music/one.mp3"_s;
+        const QByteArray header("#EXTM3U\r\n"),
+            occurrence("#EXTINF:9,Original\r\n../Music/one.mp3\r\n"), added("../Music/one.mp3\r\n"),
+            tail("#tail\r\n");
+        QVERIFY(put(root.path(), id, header + occurrence + tail));
+        const auto doc = folder.getPlaylist(id);
+        QVERIFY(doc);
+        QCOMPARE(doc->entries, QStringList{u"missing:0"_s});
+        QVERIFY(put(root.path(), member, "restored"));
+        const auto entries =
+            newFirst ? QStringList{member, u"missing:0"_s} : QStringList{u"missing:0"_s, member};
+        QString error;
+        QVERIFY2(folder.savePlaylist(id, doc->revision, doc->name, entries, &error),
+                 qPrintable(error));
+        QCOMPARE(read(root.path(), id),
+                 header + (newFirst ? added + occurrence : occurrence + added) + tail);
+        QCOMPARE(folder.getPlaylist(id)->entries, (QStringList{member, member}));
+    }
+
     void availabilityDoesNotChangeOccurrenceReferences_data() {
         QTest::addColumn<bool>("initiallyAvailable");
         QTest::newRow("returns") << false;

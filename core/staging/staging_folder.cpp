@@ -1681,6 +1681,25 @@ bool playlistTargetAvailable(const QString &root, const QString &target, const Q
            fail(error, u"A file with this playlist name already exists. Choose another name."_s);
 }
 
+std::optional<QHash<QString, qsizetype>>
+reservePlaylistOccurrences(const QStringList &entries, qsizetype count, QString *error) {
+    QHash<QString, qsizetype> reserved;
+    for (const auto &id : entries) {
+        if (!id.startsWith(u"missing:"_s))
+            continue;
+        bool valid = false;
+        const auto index = id.mid(8).toLongLong(&valid);
+        if (!valid || index < 0 || index >= count || id != u"missing:%1"_s.arg(index) ||
+            reserved.contains(id)) {
+            fail(error,
+                 u"A preserved playlist occurrence is invalid or repeated. Reload the playlist."_s);
+            return std::nullopt;
+        }
+        reserved.insert(id, qsizetype(index));
+    }
+    return reserved;
+}
+
 std::optional<QByteArray> editedPlaylistBytes(const QString &root, const QString &target,
                                               const PlaylistDocumentBytes &doc,
                                               const QStringList &entries, QString *error) {
@@ -1688,22 +1707,29 @@ std::optional<QByteArray> editedPlaylistBytes(const QString &root, const QString
     const auto ending = doc.ending.isEmpty() ? QByteArray("\n") : doc.ending;
     if (doc.original.isEmpty())
         result = "#EXTM3U" + ending;
+    const auto references = reservePlaylistOccurrences(entries, doc.occurrences.size(), error);
+    if (!references)
+        return std::nullopt;
+    QList<bool> reserved(doc.occurrences.size(), false);
+    for (const auto index : *references)
+        reserved[index] = true;
     QList<bool> used(doc.occurrences.size(), false);
     QHash<QString, QList<qsizetype>> byId;
     QHash<QString, qsizetype> next;
     for (qsizetype i = 0; i < doc.occurrences.size(); ++i) {
-        byId[u"missing:%1"_s.arg(i)].append(i);
         if (!doc.occurrences[i].sourceId.isEmpty())
             byId[doc.occurrences[i].sourceId].append(i);
     }
     const QDir parent(QFileInfo(QDir(root).filePath(target)).absolutePath());
     for (const auto &id : entries) {
         const auto originals = byId.constFind(id);
+        const auto reference = references->constFind(id);
         auto &occurrence = next[id];
         while (originals != byId.cend() && occurrence < originals->size() &&
-               used[originals->at(occurrence)])
+               (used[originals->at(occurrence)] || reserved[originals->at(occurrence)]))
             ++occurrence;
-        const auto match = originals != byId.cend() && occurrence < originals->size()
+        const auto match = reference != references->cend() ? reference.value()
+                           : originals != byId.cend() && occurrence < originals->size()
                                ? originals->at(occurrence++)
                                : -1;
         QByteArray bytes;
