@@ -69,6 +69,21 @@ private slots:
         QCOMPARE(plan.problems.first().dbid, quint64(1));
     }
 
+    void reconvertedVideoUpdatesItsTrackInsteadOfAddingOne() {
+        // A new conversion of the same source replaces the staged file at the same path.
+        const QString video = u"Music Videos/Artist/Song.m4v"_s;
+        const LastSyncRecord lastSync{{video, {7, "padded conversion"}}};
+        const StagingSnapshot staging{{video, readyItem("cropped conversion")}};
+        const DeviceSnapshot device{
+            {{7, {u"/iPod_Control/Music/F01/ABCD.m4v"_s, "padded conversion"}}}, 100};
+        const SyncPlan plan = planSync(lastSync, staging, device);
+        QVERIFY(plan.adds.isEmpty());
+        QVERIFY(plan.removes.isEmpty());
+        QVERIFY(plan.imports.isEmpty());
+        QCOMPARE(plan.updates.size(), 1);
+        QCOMPARE(plan.updates.value(video), quint64(7));
+    }
+
     void matchesUnrecordedCopiesWithoutDroppingDuplicates() {
         const QString a = u"Music/A.mp3"_s;
         const QString b = u"Music/B.mp3"_s;

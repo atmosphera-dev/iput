@@ -199,6 +199,86 @@ ProbeResult cachedProbeForGeneration(const QString &dbPath, const QString &fileP
 
 } // namespace
 
+namespace {
+
+constexpr qint64 PictureSchemaVersion = 1;
+
+QString defaultCacheDatabase() {
+    const auto base = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+    return base.isEmpty() ? QString() : QDir(base).filePath(u"iput/probe-cache.db"_s);
+}
+
+QByteArray encodePictureArea(const std::optional<PictureArea> &area) {
+    const QJsonValue value =
+        area ? QJsonValue(QJsonArray{area->x, area->y, area->width, area->height})
+             : QJsonValue(QJsonValue::Null);
+    return QJsonDocument(QJsonObject{{u"area"_s, value}}).toJson(QJsonDocument::Compact);
+}
+
+std::optional<std::optional<PictureArea>> decodePictureArea(const QByteArray &payload) {
+    const auto object = QJsonDocument::fromJson(payload).object();
+    const auto value = object.value(u"area"_s);
+    if (value.isNull())
+        return std::optional<PictureArea>{};
+    const auto box = value.toArray();
+    if (box.size() != 4)
+        return std::nullopt;
+    const PictureArea area{box[0].toInt(), box[1].toInt(), box[2].toInt(), box[3].toInt()};
+    if (area.x < 0 || area.y < 0 || area.width < 2 || area.height < 2 ||
+        encodePictureArea(area) != payload)
+        return std::nullopt;
+    return std::optional(area);
+}
+
+bool bindPictureKey(sqlite3_stmt *statement, const QString &source, const QString &toolVersion) {
+    return SqliteStore::bind(statement, 1, source) &&
+           SqliteStore::bind(statement, 2, toolVersion) &&
+           SqliteStore::bind(statement, 3, PictureSchemaVersion);
+}
+
+} // namespace
+
+std::optional<PictureArea> cachedPictureArea(const QString &dbPath, const QByteArray &sourceSha256,
+                                             const QString &toolVersion,
+                                             const std::function<PictureDetection()> &detect) {
+    const auto source = QString::fromLatin1(sourceSha256.toHex());
+    if (dbPath.isEmpty() || sourceSha256.size() != 32 || toolVersion.isEmpty() ||
+        !QDir().mkpath(QFileInfo(dbPath).absolutePath()))
+        return detect().area;
+    const SqliteStore db(dbPath);
+    if (!db.isOpen() ||
+        !db.exec("CREATE TABLE IF NOT EXISTS picture_areas(source TEXT PRIMARY KEY, "
+                 "tool_version TEXT NOT NULL, version INTEGER NOT NULL, payload BLOB NOT NULL)"))
+        return detect().area;
+    {
+        const auto stmt = db.prepare("SELECT payload FROM picture_areas WHERE source=?1 AND "
+                                     "tool_version=?2 AND version=?3");
+        if (stmt && bindPictureKey(stmt.get(), source, toolVersion) &&
+            sqlite3_step(stmt.get()) == SQLITE_ROW)
+            if (const auto hit = decodePictureArea(SqliteStore::blob(stmt.get(), 0)))
+                return *hit;
+    }
+    const auto result = detect();
+    if (result.complete) {
+        const auto stmt = db.prepare("INSERT OR REPLACE INTO picture_areas VALUES(?1,?2,?3,?4)");
+        if (stmt && bindPictureKey(stmt.get(), source, toolVersion) &&
+            SqliteStore::bind(stmt.get(), 4, encodePictureArea(result.area)))
+            sqlite3_step(stmt.get());
+    }
+    return result.area;
+}
+
+std::optional<PictureArea> pictureAreaWithDefaultCache(const QByteArray &sourceSha256,
+                                                       const ProbeResult &probe,
+                                                       const MediaProcess &media) {
+    return cachedPictureArea(defaultCacheDatabase(), sourceSha256,
+                             mediaToolVersion(u"ffmpeg"_s, media.cancel), [&] {
+                                 std::optional<MediaError> error;
+                                 auto area = detectPictureArea(probe, media, &error);
+                                 return PictureDetection{!error && !media.cancelled(), area};
+                             });
+}
+
 ProbeResult cachedProbe(const QString &dbPath, const QString &filePath,
                         const std::function<ProbeResult(const QString &)> &probeFn) {
     return cachedProbeForGeneration(dbPath, filePath, filePath, probeFn, u"injected reader"_s);
@@ -215,10 +295,8 @@ ProbeResult probeWithDefaultCache(const QString &filePath, const QString &descri
                                   std::optional<MediaError> *error, const MediaProcess &media) {
     if (error)
         error->reset();
-    const auto base = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
-    const auto dbPath = base.isEmpty() ? QString() : QDir(base).filePath(u"iput/probe-cache.db"_s);
     return cachedProbeForGeneration(
-        dbPath, filePath, descriptorPath,
+        defaultCacheDatabase(), filePath, descriptorPath,
         [&](const QString &path) {
             std::optional<MediaError> failure;
             auto result = probeMedia(path, failure, media);

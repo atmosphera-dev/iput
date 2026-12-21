@@ -394,7 +394,6 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
     const auto video = selectPrimaryStream(probe, StreamType::Video);
     if (!video)
         return fail(error, u"No primary video stream"_s);
-    const auto framing = chooseFraming(*video, options.framing);
     const auto cacheBase = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
     if (options.cacheDirectory.isEmpty() && cacheBase.isEmpty())
         return fail(error, u"No writable cache directory configured"_s);
@@ -406,16 +405,22 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
     QString diagnosis;
     const MediaProcess process{options.conversion.cancel, options.conversion.runner,
                                options.reportDiagnostic};
+    // Bars baked into the source; iPut's own pad is added later and never measured.
+    auto conversion = options.conversion;
+    conversion.picture = pictureAreaWithDefaultCache(hash, probe, process);
+    if (isCancelled(options))
+        return fail(error, u"Conversion cancelled"_s);
+    const auto framing = chooseFraming(*video, options.framing, conversion.picture);
     const auto candidates = encoderCandidates(probeVaapi(options.conversion.renderNode, process));
     const auto version = mediaToolVersion(u"ffmpeg"_s, process.cancel);
     for (const auto encoder : candidates) {
         if (isCancelled(options))
             return fail(error, u"Conversion cancelled"_s);
-        const auto effective =
-            effectiveEncodeRecipe(probe, framing, encoder, options.conversion.renderNode, version);
+        const auto effective = effectiveEncodeRecipe(probe, framing, encoder, conversion.renderNode,
+                                                     version, conversion.picture);
         const auto build = [&](const QString &output, QString *problem) {
             const auto result =
-                runConversionWithEncoder(probe, framing, output, encoder, options.conversion);
+                runConversionWithEncoder(probe, framing, output, encoder, conversion);
             if (!result.ok) {
                 process.logFailure(probe.inputPath, *result.error);
                 return fail(problem, userReason(result.error->kind, MediaOperation::Convert));
