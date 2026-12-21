@@ -3,6 +3,7 @@
 
 #include "device-handle.h"
 #include "draft-bridge.h"
+#include "file-manager-reveal.h"
 #include "preview-player.h"
 #include "row-actions.h"
 
@@ -263,7 +264,10 @@ public:
     Q_INVOKABLE void reload();
     Q_INVOKABLE void back();
     Q_INVOKABLE void navigateTo(int index);
-    Q_INVOKABLE void openInFileManager(const QString &id);
+    // Show a folder (a folder row, a library folder, or the current folder for "") or a file row
+    // selected in its folder, in the desktop's file manager.
+    Q_INVOKABLE void showFolder(const QString &id);
+    Q_INVOKABLE void showItem(int index, const QString &id);
     Q_INVOKABLE void setCurrentRow(int index);
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
     Q_INVOKABLE void act(Action action, int index, const QString &id);
@@ -334,4 +338,5 @@ private:
     bool m_previewVisible = false;
     QString m_pickedTarget;
     bool m_library = false;
+    iput::app::FileManagerReveal m_reveal;
 };

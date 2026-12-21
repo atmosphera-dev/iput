@@ -175,6 +175,45 @@ private slots:
                  (QVariantMap{{u"path"_s, rock.id}}));
     }
 
+    void showsFoldersAndFilesInTheFileManager() {
+        BrowseFixture library, catalogue;
+        auto &browser = library.browser;
+        browser.setContext(Surface::Library, 1, true, {});
+        catalogue.browser.selectView(u"folders"_s);
+        catalogue.browser.setContext(Surface::Library, 1, true, {});
+        QTRY_COMPARE(catalogue.calls.size(), 1);
+        auto root = item(u"/Music"_s, u"folder"_s);
+        root.folderKind = u"all"_s;
+        catalogue.reply({root, item(u"/Offline"_s, u"folder"_s, false)});
+        // Outside Folders & Files, library folders resolve as before.
+        QCOMPARE(browser.folderToShow(root.id, &catalogue.browser), root.id);
+        QVERIFY(browser.folderToShow(u"/Offline"_s, &catalogue.browser).isEmpty());
+        QCOMPARE(catalogue.browser.folderToShow(root.id, nullptr), root.id);
+        QVERIFY(browser.folderToShow(u"/elsewhere"_s, &catalogue.browser).isEmpty());
+
+        browser.selectViewChoice(u"files"_s);
+        QTRY_VERIFY(!library.calls.isEmpty() && library.calls.last().view == u"files"_s);
+        auto rock = item(u"/Music/Rock"_s, u"directory"_s);
+        rock.path = rock.id;
+        auto gone = item(u"/Offline/Gone"_s, u"directory"_s, false);
+        gone.path = gone.id;
+        auto song = item(u"song-id"_s);
+        song.path = u"/Music/top.mp3"_s;
+        auto missing = item(u"missing-id"_s, u"song"_s, false);
+        missing.path = u"/Offline/x.mp3"_s;
+        library.reply({rock, gone, song, missing});
+        QCOMPARE(browser.folderToShow(rock.id, &catalogue.browser), rock.id);
+        QVERIFY(browser.folderToShow(gone.id, &catalogue.browser).isEmpty());
+        QCOMPARE(browser.itemToShow(2, song.id), song.path);
+        QVERIFY(browser.itemToShow(3, missing.id).isEmpty());
+        QVERIFY(browser.itemToShow(0, rock.id).isEmpty());
+        QVERIFY(browser.itemToShow(2, rock.id).isEmpty());
+        browser.openDirectory(0, rock.id);
+        QTRY_COMPARE(library.calls.last().query.path, rock.id);
+        // The header's folder is the one being listed.
+        QCOMPARE(browser.folderToShow({}, &catalogue.browser), rock.id);
+    }
+
     void folderRowActionsNameTheFolder() {
         Item folder{.id = u"/Music/Rock"_s,
                     .kind = u"directory"_s,

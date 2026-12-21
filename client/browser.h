@@ -93,6 +93,12 @@ public:
     QString folderToOpen(const QString &id, const Browser *folders) const;
     // An available folder row of this Library folders catalogue.
     QString libraryFolderToOpen(const QString &id) const;
+    // The folder to show in the file manager: an available Folders & Files folder row, the folder
+    // being listed (for an empty id), or else a library folder as folderToOpen (with a catalogue)
+    // or libraryFolderToOpen (without one) resolves it.
+    QString folderToShow(const QString &id, const Browser *folders) const;
+    // An available Library file row's path, to show selected in its folder.
+    QString itemToShow(qsizetype index, const QString &id) const;
     bool canBack() const { return m_path.size() > 1; }
     bool inGroup() const;
     QString groupTitle() const { return inGroup() ? m_path.last().title : QString(); }

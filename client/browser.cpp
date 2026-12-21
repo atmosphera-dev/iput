@@ -165,6 +165,28 @@ QString Browser::libraryFolderToOpen(const QString &id) const {
     return row && row->available ? row->id : QString();
 }
 
+QString Browser::folderToShow(const QString &id, const Browser *folders) const {
+    if (library() && filesView()) {
+        if (id.isEmpty() && !directoryScope().isEmpty())
+            return directoryScope();
+        const auto &list = rows();
+        const auto row = std::find_if(list.cbegin(), list.cend(), [&](const Item &entry) {
+            return entry.kind == u"directory"_s && !id.isEmpty() && entry.id == id;
+        });
+        if (row != list.cend())
+            return row->available ? row->path : QString();
+    }
+    return folders ? folderToOpen(id, folders) : libraryFolderToOpen(id);
+}
+
+QString Browser::itemToShow(qsizetype index, const QString &id) const {
+    const auto *row = indexedRow(rows(), index, id);
+    const bool file = row && (row->kind == u"song"_s || row->kind == u"music-video"_s ||
+                              row->kind == u"playlist"_s);
+    return library() && file && row->available && row->path.startsWith(u'/') ? row->path
+                                                                             : QString();
+}
+
 qsizetype Browser::scopeSize() const {
     return folderScope().isEmpty() ? 1 : 2;
 }
