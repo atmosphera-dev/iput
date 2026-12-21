@@ -21,7 +21,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Property | `DiscoveryState` | `s` | - | `ok`, `udisks-unavailable` |
 | Property | `DiscoveryText` | `s` | - | Daemon display text; empty when discovery is available |
 | Property | `LibrarySummary` | `s` | - | Configured folder count as display text |
-| Property | `LibraryProblems` | `aa{sv}` | - | Latest per-item library scan problems |
+| Property | `LibraryProblems` | `aa{sv}` | - | Latest per-item library scan problems; `job` (`s`) is the scan job that skipped the row, when this daemon process ran it |
 | Property | `SettingsProblem` | `s` | - | App settings recovery diagnostic; empty when there is none |
 | Property | `SettingsRevision` | `s` | - | Opaque app settings revision |
 | Property | `AppIconStyle` | `s` | - | Effective app icon set (`plastic`, `neon`, `drawing`) |
@@ -48,6 +48,18 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Signal | `DeviceAdded` | `o` | - | device path |
 | Signal | `DeviceRemoved` | `o` | - | device path |
 | Signal | `JobAdded` | `o` | - | job path |
+
+Library work (scan, rescan, adding, removing or changing a folder, an
+`UpdateSettings` patch that changes `libraryFolders`, and the library item
+jobs) runs one task at a time in request order and is never refused as busy.
+Each method returns its job at once, in state `queued` until its turn;
+`RemoveLibraryFolder` and a folder-changing `UpdateSettings` reply when they
+have run. `UpdateSettings` checks the expected revision when it is called. A rescan
+requested while one is queued returns that queued job. Repeated
+`AddLibraryFolder` calls for the same folder while one is queued return that
+job and apply the last kind. Changing a folder's kind while that folder's own
+scan runs cancels the scan (its job ends `cancelled`) and scans again with
+the new kind.
 
 `GetMemoryReport` returns `memory.current`, `memory.peak`, `file`, `anon`, and
 `shmem` from the daemon's cgroup v2 directory, and `RssAnon` from the daemon's

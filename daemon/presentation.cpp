@@ -55,6 +55,10 @@ Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code) {
     return rows;
 }
 
+QString skippedFilesText(qsizetype count) {
+    return count == 1 ? u"1 file skipped"_s : u"%1 files skipped"_s.arg(count);
+}
+
 static QString outcomeDetailWithPath(const QVariantMap &row) {
     const auto path = row.value(u"path"_s).toString();
     return row.value(u"detail"_s).toString() + (path.isEmpty() ? QString{} : u" (%1)"_s.arg(path));
@@ -73,8 +77,7 @@ Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qs
         for (const auto &row : rows)
             message += u'\n' + outcomeDetailWithPath(row);
     } else {
-        message +=
-            u"Skipped %1 items; see Problems for individual paths and reasons"_s.arg(rows.size());
+        message += skippedFilesText(rows.size());
     }
     return {successful > 0 ? QString{} : code, message, uint(rows.size())};
 }

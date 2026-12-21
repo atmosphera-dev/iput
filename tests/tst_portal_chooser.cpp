@@ -145,6 +145,14 @@ void waitForPortalResponseCheckpoint(AppFixture &test) {
                                 localResult(u"/home/tester/iput/checkpoint"_s)));
     QTRY_COMPARE(chosen.size(), 1);
 }
+// Notices that stay until dismissed: errors and partial results, not briefly shown successes.
+int persistentNotices(const NoticeModel &notices) {
+    const auto role = notices.roleNames().key("persistent");
+    int count = 0;
+    for (int row = 0; row < notices.rowCount(); ++row)
+        count += notices.data(notices.index(row), role).toBool() ? 1 : 0;
+    return count;
+}
 } // namespace
 
 class PortalChooserTest : public QObject {
@@ -642,7 +650,7 @@ void PortalChooserTest::syncAndEjectIntents() {
     QVERIFY(device->syncEjectLinked());
     device->setSyncEjectLinked(false);
     QTRY_VERIFY(!device->syncEjectLinked());
-    QCOMPARE(test.app.notices()->count(), 0);
+    QCOMPARE(persistentNotices(*test.app.notices()), 0);
 }
 
 void PortalChooserTest::stopSyncIntent() {
@@ -661,7 +669,7 @@ void PortalChooserTest::stopSyncIntent() {
     QVERIFY(!device->syncing());
     QVERIFY(!device->canStopSync());
     QVERIFY(device->canEject());
-    QCOMPARE(test.app.notices()->count(), 0);
+    QCOMPARE(persistentNotices(*test.app.notices()), 0);
 }
 
 QTEST_GUILESS_MAIN(PortalChooserTest)

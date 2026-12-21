@@ -396,22 +396,37 @@ private slots:
         }
     }
 
-    void libraryScanPublishesPendingFolderAndRejectsSecondAdd() {
+    void libraryScanPublishesPendingFolderAndQueuesSecondAdd() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"scanning-library"_s));
         const auto pending = service.ListLibrary(u"folders"_s, {});
         QCOMPARE(pending.size(), 1);
         QCOMPARE(pending.first().value(u"reason"_s).toString(), u"Scanning..."_s);
         QCOMPARE(service.AddLibraryFolder(u"relative"_s, u"music"_s), noObject());
-        QCOMPARE(service.AddLibraryFolder(u"/mock/second"_s, u"music"_s), noObject());
-        const auto jobs = service.property("Jobs").value<QList<QDBusObjectPath>>();
-        QCOMPARE(jobs.size(), 1);
-        QCOMPARE(jobProperties(service, jobs.first()).value(u"State"_s).toString(), u"running"_s);
-        QVERIFY(jobProperties(service, jobs.first()).value(u"Progress"_s).toDouble() > 0);
-        QTRY_COMPARE(jobProperties(service, jobs.first()).value(u"State"_s).toString(), u"done"_s);
+        const auto first = service.property("Jobs").value<QList<QDBusObjectPath>>();
+        QCOMPARE(first.size(), 1);
+        // Like the daemon, Library work waits its turn instead of failing as busy.
+        const auto second = service.AddLibraryFolder(u"/mock/second"_s, u"music"_s);
+        QVERIFY(second != noObject() && second != first.first());
+        QCOMPARE(service.AddLibraryFolder(u"/mock/second"_s, u"all"_s), second);
+        const auto rescan = service.RescanLibrary();
+        QVERIFY(rescan != noObject() && rescan != second);
+        QCOMPARE(service.RescanLibrary(), rescan);
+        QCOMPARE(jobProperties(service, first.first()).value(u"State"_s).toString(), u"running"_s);
+        QVERIFY(jobProperties(service, first.first()).value(u"Progress"_s).toDouble() > 0);
+        QCOMPARE(jobProperties(service, second).value(u"State"_s).toString(), u"queued"_s);
+        QCOMPARE(service.ListLibrary(u"folders"_s, {}).size(), 1);
+        QTRY_COMPARE(jobProperties(service, first.first()).value(u"State"_s).toString(), u"done"_s);
+        QCOMPARE(jobProperties(service, second).value(u"State"_s).toString(), u"running"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(jobProperties(service, rescan).value(u"State"_s).toString(),
+                                  u"done"_s, 10000);
+        QCOMPARE(jobProperties(service, second).value(u"State"_s).toString(), u"done"_s);
         const auto folders = service.ListLibrary(u"folders"_s, {});
-        QCOMPARE(folders.size(), 1);
-        QVERIFY(folders.first().value(u"available"_s).toBool());
+        QCOMPARE(folders.size(), 2);
+        QCOMPARE(folders.last().value(u"id"_s).toString(), u"/mock/second"_s);
+        QString revision;
+        const auto settings = QJsonDocument::fromJson(service.GetSettings(revision).toUtf8());
+        QCOMPARE(settings[u"libraryFolders"_s][1][u"kind"_s].toString(), u"all"_s);
     }
 
     void disconnectedPlaylistRemovalIsVisibleAndUndoable() {

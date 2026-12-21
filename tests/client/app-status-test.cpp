@@ -75,7 +75,7 @@ private slots:
 
     void noticeDismissUsesStableId() {
         NoticeModel notices;
-        notices.collect({{}, u"failed"_s, {}, u"Reason"_s}, u"Operation"_s, {});
+        notices.collect({{}, u"failed"_s, {}, u"Reason"_s}, {u"Operation"_s}, {});
         QCOMPARE(notices.count(), 1);
         const auto row = notices.index(0);
         const auto roles = notices.roleNames();
@@ -83,6 +83,67 @@ private slots:
         const auto id = notices.data(row, roles.key("noticeId")).toULongLong();
         QVERIFY(id != 0);
         notices.dismiss(id);
+        QCOMPARE(notices.count(), 0);
+    }
+
+    void successNoticeDismissesItself() {
+        NoticeModel notices;
+        QList<std::pair<int, std::function<void()>>> scheduled;
+        notices.setSchedule(
+            [&](int ms, std::function<void()> done) { scheduled.append({ms, std::move(done)}); });
+        const IPut::Client::NoticeSource kind{u"Change folder kind"_s, u"/music"_s, u"scan"_s,
+                                              true};
+        notices.collect({u"/job/1"_s, u"failed"_s, {}, u"No room"_s}, kind, {});
+        QVERIFY(scheduled.isEmpty()); // Errors stay until dismissed.
+        notices.collect({u"/job/2"_s, u"done"_s, {}, {}, 0}, kind, {});
+        QCOMPARE(notices.count(), 1);
+        const auto row = notices.index(0);
+        const auto roles = notices.roleNames();
+        QCOMPARE(notices.data(row, roles.key("message")).toString(),
+                 u"Change folder kind: Done."_s);
+        QVERIFY(!notices.data(row, roles.key("persistent")).toBool());
+        QCOMPARE(scheduled.size(), 1);
+        QCOMPARE(scheduled.first().first, IPut::Client::successNoticeMs);
+        QCOMPARE(IPut::Client::successNoticeMs, 5000);
+        // A repeat restarts the countdown: the earlier timer no longer dismisses.
+        notices.collect({u"/job/3"_s, u"done"_s, {}, {}, 0}, kind, {});
+        QCOMPARE(scheduled.size(), 2);
+        scheduled.first().second();
+        QCOMPARE(notices.count(), 1);
+        scheduled.last().second();
+        QCOMPARE(notices.count(), 0);
+
+        // Partial results stay: no dismissal is scheduled for them.
+        notices.collect({u"/job/4"_s, u"done"_s, {}, u"7 files skipped"_s, 7}, kind, {});
+        QCOMPARE(scheduled.size(), 2);
+        QCOMPARE(notices.count(), 1);
+        // A success that later turns into an error for the subject is not dismissed by its timer.
+        const IPut::Client::NoticeSource other{u"Add library folder"_s, u"/b"_s, u"scan"_s, true};
+        notices.collect({u"/job/5"_s, u"done"_s, {}, {}, 0}, other, {});
+        QCOMPARE(scheduled.size(), 3);
+        notices.collect({u"/job/6"_s, u"failed"_s, {}, u"Gone"_s}, other, {});
+        scheduled.last().second();
+        QCOMPARE(notices.count(), 2);
+    }
+
+    void noticeRolesCountRepeats() {
+        NoticeModel notices;
+        const IPut::Client::NoticeSource source{u"Scan"_s, {}, u"scan"_s};
+        for (int i = 0; i < 3; ++i)
+            notices.collect({{}, u"failed"_s, {}, u"Reason"_s}, source, {});
+        QCOMPARE(notices.count(), 1);
+        const auto row = notices.index(0);
+        const auto roles = notices.roleNames();
+        QCOMPARE(notices.data(row, roles.key("count")).toUInt(), 3u);
+        QCOMPARE(notices.data(row, roles.key("text")).toString(), u"Reason"_s);
+        QCOMPARE(notices.data(row, roles.key("message")).toString(), u"Scan: Reason (3 times)"_s);
+        notices.collect({u"/job/1"_s, u"done"_s, {}, u"7 files skipped"_s, 7}, source, {});
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.data(row, roles.key("text")).toString(), u"7 files skipped"_s);
+        QVERIFY(notices.data(row, roles.key("persistent")).toBool());
+        QCOMPARE(notices.data(row, roles.key("action")).toString(), u"show-files"_s);
+        QCOMPARE(notices.data(row, roles.key("jobPath")).toString(), u"/job/1"_s);
+        notices.collect({u"/job/2"_s, u"done"_s, {}, {}, 0}, source, {});
         QCOMPARE(notices.count(), 0);
     }
 };

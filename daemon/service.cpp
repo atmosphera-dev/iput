@@ -463,24 +463,41 @@ QString Service::GetSettings(QString &revision) {
 
 QString Service::UpdateSettings(const QString &expected, const QString &patch) {
     activity();
-    const auto previous = m_settings.value;
+    if (const auto loaded = m_settings.load();
+        loaded.ok() && patchChangesLibraryFolders(m_settings.value, patch)) {
+        // Folder changes wait for earlier Library work; other settings apply at once.
+        if (!revisionMatches(expected, m_settings.revision)) {
+            sendError(
+                {u"Conflict"_s, u"Settings changed; read the current revision before editing"_s});
+            return {};
+        }
+        if (const auto next = patchedSettings(m_settings.value, patch);
+            !next || !validAppSettings(*next)) {
+            sendError({u"InvalidArgument"_s, u"Invalid settings values"_s});
+            return {};
+        }
+        const auto before = m_settings.revision;
+        const auto call = deferReply();
+        pendingCalls(1);
+        queueLibraryTask(
+            {.key = {LibraryTaskKind::FolderSettings, {}}, .call = call, .patch = patch}, {});
+        return m_settings.revision == before ? QString() : m_settings.revision;
+    }
     const auto revision = m_settings.revision;
-    const auto result = m_settings.update(expected, patch, [this, &previous](const auto &next) {
-        return validAppSettings(next) && (!m_libraryBusy || previous.value(u"libraryFolders"_s) ==
-                                                                next.value(u"libraryFolders"_s));
-    });
+    const auto result = m_settings.update(expected, patch, validAppSettings);
     sendError(result);
     publishSummary();
     if (!result.ok())
         return {};
     if (revision != m_settings.revision)
         emit SettingsChanged(m_settings.revision);
-    if (previous.value(u"libraryFolders"_s) != m_settings.value.value(u"libraryFolders"_s))
-        scanLibrary();
     return m_settings.revision;
 }
 
 void Service::applyLibrary(WorkResult &out) {
+    if (const auto problems = out.properties.find(u"LibraryProblems"_s);
+        problems != out.properties.end())
+        *problems = QVariant::fromValue(withProblemJobs(problems->value<Rows>(), m_problemJobs));
     publish(out.properties);
     if (out.libraryChanged) {
         ++m_libraryVersion;
@@ -602,26 +619,112 @@ void Service::checkLibraryAvailability() {
 }
 
 void Service::finishLibraryRefresh() {
-    if (!m_startupScans.isEmpty()) {
-        scanLibrary(m_startupScans.takeFirst());
-    } else if (std::exchange(m_libraryDirty, false)) {
+    queueStartupScans();
+    advanceLibraryQueue();
+    if (!m_libraryBusy && std::exchange(m_libraryDirty, false))
         refreshLibraryViews();
+}
+
+void Service::queueStartupScans() {
+    for (const auto &folder : std::exchange(m_startupScans, {}))
+        queueLibraryTask({.key = {LibraryTaskKind::Scan, folder}}, u"scan"_s);
+}
+
+JobObject *Service::queueLibraryTask(LibraryTask task, const QString &jobKind) {
+    QList<LibraryTaskKey> queued;
+    for (const auto &entry : std::as_const(m_libraryQueue))
+        queued.append(entry.key);
+    const auto decision = libraryQueueDecision(queued, m_runningLibraryTask, task.key);
+    if (decision.cancelRunning && m_runningLibraryCancel)
+        m_runningLibraryCancel->store(true);
+    if (decision.join) {
+        auto &joined = m_libraryQueue[*decision.join];
+        if (task.key.kind == LibraryTaskKind::SetFolder)
+            joined.folderKind = task.folderKind;
+        return joined.job;
+    }
+    if (!jobKind.isEmpty()) {
+        task.job = addJob(jobKind, noObject());
+        if (!task.job)
+            return nullptr;
+    }
+    auto *job = task.job;
+    m_libraryQueue.append(std::move(task));
+    advanceLibraryQueue();
+    return job;
+}
+
+void Service::advanceLibraryQueue() {
+    while (!m_libraryBusy && !m_libraryQueue.isEmpty()) {
+        auto next = m_libraryQueue.takeFirst();
+        if (next.job && next.job->cancel->load()) {
+            finishJob(next.job, cancelled());
+            continue;
+        }
+        runLibraryTask(std::move(next));
     }
 }
 
-QDBusObjectPath Service::scanLibrary(const QString &path) {
-    if (m_libraryBusy) {
-        sendError({u"Busy"_s, u"The library already has work in progress"_s});
-        return noObject();
+void Service::libraryTaskDone() {
+    m_libraryBusy = false;
+    m_runningLibraryTask.reset();
+    m_runningLibraryCancel.reset();
+}
+
+void Service::runLibraryTask(LibraryTask task) {
+    switch (task.key.kind) {
+    case LibraryTaskKind::Scan:
+        startScan(task.key.folder, task.job);
+        return;
+    case LibraryTaskKind::SetFolder:
+        setLibraryFolder(task.key.folder, task.folderKind, task.job);
+        return;
+    case LibraryTaskKind::RemoveFolder:
+        removeLibraryFolder(task.key.folder, task.call);
+        return;
+    case LibraryTaskKind::FolderSettings:
+        applyFolderSettings(task.patch, task.call);
+        return;
+    case LibraryTaskKind::Job:
+        break;
     }
-    auto *job = addJob(u"scan"_s, noObject());
+    auto *job = task.job;
+    m_libraryBusy = true;
+    m_runningLibraryTask = task.key;
+    m_runningLibraryCancel = job->cancel;
+    job->start();
+    m_library->submit(
+        this, task.work(),
+        [this, job](WorkResult out) {
+            libraryTaskDone();
+            applyLibrary(out);
+            if (out.libraryLinksChanged) {
+                for (auto *device : std::as_const(m_devices))
+                    device->scheduleStagingRefresh();
+            }
+            if (!out.undo.isEmpty())
+                job->setUndoToken(out.undo);
+            finishJob(job, out.result);
+            finishLibraryRefresh();
+        },
+        job->cancel, [job](const Progress &progress) { job->update(progress); });
+}
+
+QDBusObjectPath Service::scanLibrary(const QString &path) {
+    auto *job = queueLibraryTask({.key = {LibraryTaskKind::Scan, path}}, u"scan"_s);
     if (!job) {
         sendError({u"Failed"_s, u"Cannot export scan job"_s});
         return noObject();
     }
+    return job->path();
+}
+
+void Service::startScan(const QString &path, JobObject *job) {
     if (!m_libraryScanner)
         m_libraryScanner = std::make_unique<Worker>(m_mediaGate);
     m_libraryBusy = true;
+    m_runningLibraryTask = LibraryTaskKey{LibraryTaskKind::Scan, path};
+    m_runningLibraryCancel = job->cancel;
     job->start();
     m_libraryScanner->submit(
         this,
@@ -632,13 +735,14 @@ QDBusObjectPath Service::scanLibrary(const QString &path) {
                                   [writer](const auto &write) { return writer->invoke(write); });
         },
         [this, job](WorkResult out) {
-            m_libraryBusy = false;
+            libraryTaskDone();
+            for (const auto &item : std::as_const(out.librarySkips.skipped))
+                m_problemJobs.insert(item.path, job->path().path());
             applyLibrary(out);
             finishJob(job, out.result);
             finishLibraryRefresh();
         },
         job->cancel, [job](const Progress &p) { job->update(p); });
-    return job->path();
 }
 
 QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &kindKey) {
@@ -648,14 +752,14 @@ QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &ki
         sendError({u"InvalidArgument"_s, u"Expected an absolute path and a library folder kind"_s});
         return noObject();
     }
-    if (m_libraryBusy) {
-        sendError({u"Busy"_s, u"The library already has work in progress"_s});
-        return noObject();
-    }
     const auto clean = QDir::cleanPath(path);
+    const auto queue = [this, clean, kindKey] {
+        auto *job = queueLibraryTask(
+            {.key = {LibraryTaskKind::SetFolder, clean}, .folderKind = kindKey}, u"scan"_s);
+        return job ? job->path() : noObject();
+    };
     if (calledFromDBus()) {
         const auto call = deferReply();
-        m_libraryBusy = true;
         pendingCalls(1);
         m_library->submit(
             this,
@@ -664,15 +768,12 @@ QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &ki
                 out.result = allowLibraryFolder(clean, staging);
                 return out;
             },
-            [this, call, clean, kindKey](WorkResult out) {
-                m_libraryBusy = false;
-                const auto job = out.result.ok() ? addLibraryFolder(clean, kindKey) : noObject();
+            [this, call, queue](WorkResult out) {
+                const auto job = out.result.ok() ? queue() : noObject();
                 if (out.result.ok() && job == noObject())
                     out.result = {u"Failed"_s, u"Cannot add library folder"_s};
                 sendReply(call, out.result, {QVariant::fromValue(job)});
                 pendingCalls(-1);
-                if (job == noObject())
-                    finishLibraryRefresh();
             },
             std::make_shared<std::atomic_bool>(false));
         return noObject();
@@ -682,21 +783,29 @@ QDBusObjectPath Service::AddLibraryFolder(const QString &path, const QString &ki
         sendError(allowed);
         return noObject();
     }
-    return addLibraryFolder(clean, kindKey);
+    const auto job = queue();
+    if (job == noObject())
+        sendError({u"Failed"_s, u"Cannot add library folder"_s});
+    return job;
 }
 
-QDBusObjectPath Service::addLibraryFolder(const QString &clean, const QString &kindKey) {
+void Service::setLibraryFolder(const QString &clean, const QString &kindKey, JobObject *job) {
+    const auto fail = [this, job](const Result &result) {
+        finishJob(job, result);
+        if (reconcileConfiguredFolders())
+            emit LibraryChanged();
+    };
     if (const auto loaded = m_settings.load(); !loaded.ok()) {
-        sendError(loaded);
-        return noObject();
+        fail(loaded);
+        return;
     }
     auto next = m_settings.value;
     auto folders = withoutFolder(next.value(u"libraryFolders"_s).toArray(), clean);
     folders.append(QJsonObject{{u"path"_s, clean}, {u"kind"_s, kindKey}});
     next.insert(u"libraryFolders"_s, folders);
     if (const auto saved = m_settings.save(next); !saved.ok()) {
-        sendError(saved);
-        return noObject();
+        fail(saved);
+        return;
     }
     publishSummary();
     auto pending = libraryFolderRow({clean, *core::parseFolderKind(kindKey), false});
@@ -710,10 +819,8 @@ QDBusObjectPath Service::addLibraryFolder(const QString &clean, const QString &k
         *current = pending;
     emit SettingsChanged(m_settings.revision);
     emit LibraryChanged();
-    const auto job = scanLibrary(clean);
-    if (job == noObject() && reconcileConfiguredFolders())
-        emit LibraryChanged();
-    return job;
+    startScan(clean, job);
+    m_runningLibraryTask = LibraryTaskKey{LibraryTaskKind::SetFolder, clean};
 }
 
 void Service::RemoveLibraryFolder(const QString &path) {
@@ -722,18 +829,40 @@ void Service::RemoveLibraryFolder(const QString &path) {
         sendError({u"InvalidArgument"_s, u"Expected an absolute library folder path"_s});
         return;
     }
-    if (m_libraryBusy) {
-        sendError({u"Busy"_s, u"The library already has work in progress"_s});
+    const auto call = deferReply();
+    pendingCalls(1);
+    queueLibraryTask({.key = {LibraryTaskKind::RemoveFolder, QDir::cleanPath(path)}, .call = call},
+                     {});
+}
+
+void Service::applyFolderSettings(const QString &patch, const QDBusMessage &call) {
+    const auto previous = m_settings.value.value(u"libraryFolders"_s);
+    const auto revision = m_settings.revision;
+    // The revision was checked when the change was requested.
+    const auto result = m_settings.update(m_settings.revision, patch, validAppSettings);
+    sendReply(call, result, {m_settings.revision});
+    pendingCalls(-1);
+    publishSummary();
+    if (!result.ok())
         return;
-    }
+    if (revision != m_settings.revision)
+        emit SettingsChanged(m_settings.revision);
+    if (previous != m_settings.value.value(u"libraryFolders"_s))
+        scanLibrary();
+}
+
+void Service::removeLibraryFolder(const QString &clean, const QDBusMessage &call) {
+    const auto reply = [this, call](const Result &result) {
+        sendReply(call, result);
+        pendingCalls(-1);
+    };
     if (const auto result = m_settings.load(); !result.ok()) {
-        sendError(result);
+        reply(result);
         return;
     }
-    const auto clean = QDir::cleanPath(path);
     const auto revision = m_settings.revision;
     if (const auto result = removeLibraryFolderSetting(m_settings, clean); !result.ok()) {
-        sendError(result);
+        reply(result);
         return;
     }
     if (revision != m_settings.revision)
@@ -744,19 +873,17 @@ void Service::RemoveLibraryFolder(const QString &path) {
     if (!m_library)
         m_library = std::make_unique<Worker>(m_mediaGate);
     m_libraryBusy = true;
-    const auto call = deferReply();
-    pendingCalls(1);
+    m_runningLibraryTask = LibraryTaskKey{LibraryTaskKind::RemoveFolder, clean};
     m_library->submit(
         this,
         [paths = m_paths, clean, settings = m_settings.value,
          staging = stagingLocations().keys()](const auto &cancel, const auto &report) {
             return reconcileLibraryFolderRemoval(paths, clean, cancel, report, settings, staging);
         },
-        [this, call](WorkResult out) {
-            m_libraryBusy = false;
+        [this, reply](WorkResult out) {
+            libraryTaskDone();
             applyLibrary(out);
-            sendReply(call, out.result);
-            pendingCalls(-1);
+            reply(out.result);
             finishLibraryRefresh();
         },
         std::make_shared<std::atomic_bool>(false));
@@ -852,12 +979,13 @@ QDBusObjectPath Service::libraryFileJob(const QString &kind, const QStringList &
         sendError({u"InvalidArgument"_s, u"At least one library item is required"_s});
         return noObject();
     }
-    return startLibraryJob(kind, [paths = m_paths, settings = m_settings.value,
-                                  readers = m_libraryReaders, staging = stagingLocations().keys(),
-                                  action, items,
-                                  expectedPath](const auto &cancel, const auto &report) {
-        return runLibraryFileAction(paths, settings, readers, staging, action, items, cancel,
-                                    report, {}, expectedPath);
+    return startLibraryJob(kind, [this, action, items, expectedPath]() -> Work {
+        return [paths = m_paths, settings = m_settings.value, readers = m_libraryReaders,
+                staging = stagingLocations().keys(), action, items,
+                expectedPath](const auto &cancel, const auto &report) {
+            return runLibraryFileAction(paths, settings, readers, staging, action, items, cancel,
+                                        report, {}, expectedPath);
+        };
     });
 }
 
@@ -890,40 +1018,24 @@ QVariantMap Service::GetLibraryFixCounts(const QVariantMap &context) {
 
 QDBusObjectPath Service::libraryMetadataJob(const QString &kind, LibraryMetadataRequest request) {
     activity();
-    return startLibraryJob(kind, [paths = m_paths, settings = m_settings.value,
-                                  readers = m_libraryReaders, staging = stagingLocations().keys(),
-                                  request](const auto &cancel, const auto &report) {
-        return runLibraryMetadataAction(paths, settings, readers, staging, request, cancel, report);
+    return startLibraryJob(kind, [this, request]() -> Work {
+        return
+            [paths = m_paths, settings = m_settings.value, readers = m_libraryReaders,
+             staging = stagingLocations().keys(), request](const auto &cancel, const auto &report) {
+                return runLibraryMetadataAction(paths, settings, readers, staging, request, cancel,
+                                                report);
+            };
     });
 }
 
-QDBusObjectPath Service::startLibraryJob(const QString &kind, Work work) {
-    if (m_libraryBusy) {
-        sendError({u"Busy"_s, u"The library already has work in progress"_s});
-        return noObject();
-    }
-    auto *job = addJob(kind, noObject());
+QDBusObjectPath Service::startLibraryJob(const QString &kind, std::function<Work()> work) {
+    // The work reads settings and staging roots when it starts, not when it was queued.
+    auto *job =
+        queueLibraryTask({.key = {LibraryTaskKind::Job, {}}, .work = std::move(work)}, kind);
     if (!job) {
         sendError({u"Failed"_s, u"Cannot export library job"_s});
         return noObject();
     }
-    m_libraryBusy = true;
-    job->start();
-    m_library->submit(
-        this, std::move(work),
-        [this, job](WorkResult out) {
-            m_libraryBusy = false;
-            applyLibrary(out);
-            if (out.libraryLinksChanged) {
-                for (auto *device : std::as_const(m_devices))
-                    device->scheduleStagingRefresh();
-            }
-            if (!out.undo.isEmpty())
-                job->setUndoToken(out.undo);
-            finishJob(job, out.result);
-            finishLibraryRefresh();
-        },
-        job->cancel, [job](const Progress &progress) { job->update(progress); });
     return job->path();
 }
 

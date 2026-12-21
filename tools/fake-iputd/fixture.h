@@ -156,6 +156,19 @@ private:
     void removeJob(JobObject *job);
     void seedLibrary();
     void applyFolderSettings();
+    iput::daemon::Result applySettingsPatch(const QString &expected, const QString &patch);
+    // Library work queues like the daemon's: one task at a time, in request order.
+    struct LibraryTask {
+        iput::daemon::LibraryTaskKey key;
+        QString folderKind;
+        JobObject *job = nullptr;
+        QDBusMessage call;
+        QString patch;
+    };
+    JobObject *queueLibraryTask(LibraryTask task, bool withJob);
+    void advanceLibraryQueue();
+    void runLibraryTask(LibraryTask task);
+    void startScan(JobObject *job, const QString &pendingFolder);
     QDBusObjectPath scanLibrary(const QString &pendingFolder);
     Rows libraryView(const QString &view, const QVariantMap &query, bool browse);
 
@@ -168,6 +181,9 @@ private:
     uint m_revision = 1, m_nextJob = 0;
     QString m_pendingFolder;
     bool m_libraryBusy = false;
+    QList<LibraryTask> m_libraryQueue;
+    std::optional<iput::daemon::LibraryTaskKey> m_runningLibraryTask;
+    JobObject *m_runningScan = nullptr;
     int m_retentionMs;
     CliFixture m_cli;
     iput::core::BatteryReading m_battery{82, iput::core::BatteryState::Charging};
