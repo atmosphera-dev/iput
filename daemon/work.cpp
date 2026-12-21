@@ -951,10 +951,25 @@ Result cancelled() {
     return {u"Cancelled"_s, u"Cancelled"_s};
 }
 
-QByteArray stagingStamp(const QString &root) {
+void useOfflineStaging(WorkResult &out) {
+    auto offline = std::exchange(out.offlineStaging, std::nullopt);
+    if (!offline)
+        return;
+    out.tracks = std::move(offline->tracks);
+    out.playlists = std::move(offline->playlists);
+    out.summaryRemovals = offline->summaryRemovals;
+    out.problems.plan.reset();
+    out.properties.insert(u"PendingAdds"_s, offline->adds);
+    out.properties.insert(u"PendingUpdates"_s, offline->updates);
+    out.properties.insert(u"PendingRemoves"_s, offline->removes);
+}
+
+QByteArray stagingStamp(const QString &root, const std::atomic_bool *cancel) {
     QMap<QString, QPair<qint64, qint64>> entries;
     const QDir dir(root);
     for (const auto &type : {u"Music"_s, u"Music Videos"_s, u"Playlists"_s}) {
+        if (cancel && cancel->load())
+            return {};
         const QFileInfo parent(dir.filePath(type));
         if (!parent.isDir() || parent.isSymLink())
             continue;
@@ -963,6 +978,8 @@ QByteArray stagingStamp(const QString &root) {
                            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
                            QDirIterator::Subdirectories);
         while (files.hasNext()) {
+            if (cancel && cancel->load())
+                return {};
             files.next();
             const auto info = files.fileInfo();
             entries.insert(
@@ -2236,9 +2253,13 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
     const auto libraryIds = reverseStagingLinks(m_state.value);
     QMap<QString, QVariantMap> byPath;
     const auto tracks = m_snapshot;
-    const auto removals =
-        out.hasPlan() ? QSet<quint64>(m_plan.removes.cbegin(), m_plan.removes.cend())
-                      : confirmedStagingRemovals(m_previous, tracks, scan.coverage.uncertain);
+    const auto offlineRemovals =
+        confirmedStagingRemovals(m_previous, tracks, scan.coverage.uncertain);
+    const auto removals = out.hasPlan()
+                              ? QSet<quint64>(m_plan.removes.cbegin(), m_plan.removes.cend())
+                              : offlineRemovals;
+    // With a plan, also build the last-sync view so detach and eject can show it without a scan.
+    Rows offlineRows, offlinePlaylists;
     for (auto it = tracks.begin(); it != tracks.end(); ++it) {
         if (process.cancelled())
             return cancelled();
@@ -2260,30 +2281,30 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         row.insert(u"needsInfoLabel"_s, needsInfoLabel(assessment.infoIssues));
         row.insert(u"canCleanUp"_s, true);
         row.insert(u"canEdit"_s, true);
-        if (protectedTrack) {
-            row[u"state"_s] = u"added"_s;
-        } else if (!eligible) {
-            row[u"state"_s] = u"needs-conversion"_s;
+        if (!protectedTrack && !eligible)
             row[u"reason"_s] = it->conversionReason;
-        } else if (out.hasPlan() ? m_plan.adds.contains(it.key())
-                                 : !m_previous.contains(it.key())) {
-            row[u"state"_s] = u"will-be-added"_s;
-        } else if (out.hasPlan() ? m_plan.updates.contains(it.key())
-                                 : m_previous.value(it.key()).fingerprint != it->fingerprint) {
-            row[u"state"_s] = u"will-be-updated"_s;
-        } else if (imported.contains(it.key())) {
-            row[u"state"_s] = u"not-in-library"_s;
-        }
         row.insert(u"libraryIds"_s,
                    verifiedLinks(libraryIds.value(it.key()), links, it->fingerprint));
-        row.insert(u"canSave"_s, eligible && row.value(u"state"_s) != u"will-be-removed"_s);
+        row.insert(u"canSave"_s, eligible);
         row.insert(u"stageEligible"_s, eligible);
-        row.insert(u"synced"_s,
-                   protectedTrack ||
-                       (eligible && (out.hasPlan() ? m_plan.unchanged.contains(it.key())
-                                                   : m_previous.contains(it.key()) &&
-                                                         m_previous.value(it.key()).fingerprint ==
-                                                             it->fingerprint)));
+        const bool inRecord = m_previous.contains(it.key());
+        const bool sameAsRecord =
+            inRecord && m_previous.value(it.key()).fingerprint == it->fingerprint;
+        const StagingTrackTarget offline{!inRecord, inRecord && !sameAsRecord, sameAsRecord};
+        const auto target = out.hasPlan() ? StagingTrackTarget{m_plan.adds.contains(it.key()),
+                                                               m_plan.updates.contains(it.key()),
+                                                               m_plan.unchanged.contains(it.key())}
+                                          : offline;
+        const bool wasImported = imported.contains(it.key());
+        const auto withTarget = [&](QVariantMap targetRow, const StagingTrackTarget &t) {
+            targetRow.insert(u"state"_s,
+                             stagingTrackState(protectedTrack, eligible, t, wasImported));
+            targetRow.insert(u"synced"_s, stagingTrackSynced(protectedTrack, eligible, t));
+            return targetRow;
+        };
+        if (out.hasPlan())
+            offlineRows.append(withTarget(row, offline));
+        row = withTarget(std::move(row), target);
         byPath.insert(absolute, row);
         stagingRows.append(row);
     }
@@ -2291,7 +2312,10 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         if (process.cancelled())
             return cancelled();
         const bool protectedTrack = isUncertainStagingPath(it.key(), scan.coverage.uncertain);
-        if (tracks.contains(it.key()) || (!protectedTrack && !removals.contains(it->dbid)))
+        const bool shown = protectedTrack || removals.contains(it->dbid);
+        const bool shownOffline =
+            out.hasPlan() && (protectedTrack || offlineRemovals.contains(it->dbid));
+        if (tracks.contains(it.key()) || (!shown && !shownOffline))
             continue;
         const auto kind = mediaKindForStagingPath(it.key());
         if (!kind)
@@ -2309,7 +2333,10 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
             row.insert(u"synced"_s, true);
         else
             row.insert(u"undoToken"_s, undo->tokensByPath.value(it.key()));
-        stagingRows.append(row);
+        if (shownOffline)
+            offlineRows.append(row);
+        if (shown)
+            stagingRows.append(row);
     }
     if (process.cancelled())
         return cancelled();
@@ -2326,49 +2353,61 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         const auto members = row.value(u"itemIds"_s).toStringList();
         const auto name = row.value(u"title"_s).toString();
         stagedPlaylists.insert(path, {name, members});
-        LastSyncRecord confirmed = m_previous;
-        if (out.hasPlan()) {
-            confirmed.clear();
-            for (auto it = m_plan.unchanged.cbegin(); it != m_plan.unchanged.cend(); ++it)
-                confirmed.insert(it.key(), {it.value(), m_snapshot.value(it.key()).fingerprint});
-        }
-        const auto ordered = playlistTrackIds(members, confirmed, m_snapshot);
         const auto playable =
             std::count_if(members.cbegin(), members.cend(), [&](const auto &member) {
                 return playableStagingTrack(m_snapshot.value(member));
             });
-        const auto device = m_devicePlaylists.value(ids.value(path));
-        const bool synced =
-            ordered.size() == playable &&
-            (out.hasPlan() ? device.id && !device.master && !device.special &&
-                                 device.name == name && device.trackIds == ordered
-                           : savedLists.contains(path) &&
-                                 savedLists.value(path).toArray() == orderedTrackIds(ordered));
-        row.insert(u"synced"_s, synced);
-        row.insert(u"state"_s, synced               ? u"none"_s
-                               : ids.contains(path) ? u"will-be-updated"_s
-                                                    : u"will-be-added"_s);
-        if (scan.uncertainPlaylists.contains(path))
-            row.insert(u"state"_s, u"none"_s);
+        const auto offlineOrdered = playlistTrackIds(members, m_previous, m_snapshot);
+        const bool offlineSynced =
+            offlineOrdered.size() == playable && savedLists.contains(path) &&
+            savedLists.value(path).toArray() == orderedTrackIds(offlineOrdered);
+        bool synced = offlineSynced;
+        if (out.hasPlan()) {
+            LastSyncRecord confirmed;
+            for (auto it = m_plan.unchanged.cbegin(); it != m_plan.unchanged.cend(); ++it)
+                confirmed.insert(it.key(), {it.value(), m_snapshot.value(it.key()).fingerprint});
+            const auto ordered = playlistTrackIds(members, confirmed, m_snapshot);
+            const auto device = m_devicePlaylists.value(ids.value(path));
+            synced = ordered.size() == playable && device.id && !device.master && !device.special &&
+                     device.name == name && device.trackIds == ordered;
+        }
+        const auto withSynced = [&](QVariantMap targetRow, bool isSynced) {
+            targetRow.insert(u"synced"_s, isSynced);
+            targetRow.insert(u"state"_s, isSynced || scan.uncertainPlaylists.contains(path)
+                                             ? u"none"_s
+                                         : ids.contains(path) ? u"will-be-updated"_s
+                                                              : u"will-be-added"_s);
+            return targetRow;
+        };
         row.insert(u"libraryIds"_s,
                    verifiedLinks(libraryIds.value(path), links, playlistFingerprints.value(path)));
+        if (out.hasPlan())
+            offlinePlaylists.append(withSynced(row, offlineSynced));
+        row = withSynced(std::move(row), synced);
     }
     for (auto it = ids.cbegin(); it != ids.cend(); ++it) {
         if (process.cancelled())
             return cancelled();
         const auto list = m_devicePlaylists.value(it.value());
-        if (stagedPlaylists.contains(it.key()) || scan.uncertainPlaylists.contains(it.key()) ||
-            (out.hasPlan() && (!list.id || list.master || list.special)))
+        if (stagedPlaylists.contains(it.key()) || scan.uncertainPlaylists.contains(it.key()))
             continue;
-        const auto count =
-            out.hasPlan() ? list.trackIds.size() : savedLists.value(it.key()).toArray().size();
-        playlistResults.append({{u"id"_s, it.key()},
-                                {u"kind"_s, u"playlist"_s},
-                                {u"title"_s, stagingTitle(list.name, it.key())},
-                                {u"count"_s, uint(count)},
-                                {u"state"_s, u"will-be-removed"_s},
-                                {u"memberIds"_s, QStringList{}},
-                                {u"undoToken"_s, undo->tokensByPath.value(it.key())}});
+        const auto removed = [&](qsizetype count) {
+            return QVariantMap{{u"id"_s, it.key()},
+                               {u"kind"_s, u"playlist"_s},
+                               {u"title"_s, stagingTitle(list.name, it.key())},
+                               {u"count"_s, uint(count)},
+                               {u"state"_s, u"will-be-removed"_s},
+                               {u"memberIds"_s, QStringList{}},
+                               {u"undoToken"_s, undo->tokensByPath.value(it.key())}};
+        };
+        const auto offlineCount = savedLists.value(it.key()).toArray().size();
+        if (!out.hasPlan()) {
+            playlistResults.append(removed(offlineCount));
+            continue;
+        }
+        offlinePlaylists.append(removed(offlineCount));
+        if (list.id && !list.master && !list.special)
+            playlistResults.append(removed(list.trackIds.size()));
     }
     if (process.cancelled())
         return cancelled();
@@ -2391,6 +2430,17 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
     out.properties.insert(u"PendingRemoves"_s, uint(removals.size()));
     out.summaryRemovals = summaryRemovals(uint(removals.size()), ids, m_playlists,
                                           m_uncertainPlaylists, out.hasPlan(), m_devicePlaylists);
+    if (out.hasPlan()) {
+        OfflineStaging offline{std::move(offlineRows), std::move(offlinePlaylists)};
+        for (const auto &row : std::as_const(offline.tracks)) {
+            offline.adds += row.value(u"state"_s) == u"will-be-added"_s;
+            offline.updates += row.value(u"state"_s) == u"will-be-updated"_s;
+        }
+        offline.removes = uint(offlineRemovals.size());
+        offline.summaryRemovals = summaryRemovals(offline.removes, ids, m_playlists,
+                                                  m_uncertainPlaylists, false, m_devicePlaylists);
+        out.offlineStaging = std::move(offline);
+    }
     out.stagingChanged = true;
     return {};
 }
@@ -3293,7 +3343,8 @@ Result DeviceWork::beginRestore(const DeviceRequest &request, const std::atomic_
         return cancelled();
     if (const auto result = checkMount(request, true); !result.ok())
         return result;
-    if (cancel.load())
+    // Once a restore starts replacing device files, let it publish and flush its journal.
+    if (cancel.load() || (request.beginRestorePublication && !request.beginRestorePublication()))
         return cancelled();
     auto state = m_state.value;
     if (stateRecovered(state))
@@ -3525,6 +3576,8 @@ WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool che
     WorkResult out;
     out.active = attachmentPresent(disk, live) && activeSeat(disk);
     out.graphical = checkGui && out.active && graphicalSessionActive();
+    if (out.active && !attachmentPresent(disk, live))
+        return {};
     return out;
 }
 
@@ -3599,6 +3652,10 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
             out.ejectOutcome = ejected.outcome;
         }
         out.sameMountAfterEject = !out.result.ok() && checkMount(request).ok();
+        return out;
+    }
+    if (cancel.load()) {
+        out.result = cancelled();
         return out;
     }
     if (const auto result = m_state.load(); !result.ok()) {

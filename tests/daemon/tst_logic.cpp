@@ -59,6 +59,7 @@ class LogicTest : public QObject {
     Q_OBJECT
 private slots:
     void patchObject();
+    void stagingTrackTargets();
     void patchOtherTypes();
     void revisions();
     void settingsRoundTrip();
@@ -132,6 +133,20 @@ private slots:
     void localMediaPreview();
     void offlineRemovalSummary();
 };
+
+void LogicTest::stagingTrackTargets() {
+    const StagingTrackTarget add{.add = true}, update{.update = true}, same{.unchanged = true};
+    QCOMPARE(stagingTrackState(true, false, add, false), u"added"_s);
+    QCOMPARE(stagingTrackState(false, false, add, false), u"needs-conversion"_s);
+    QCOMPARE(stagingTrackState(false, true, add, true), u"will-be-added"_s);
+    QCOMPARE(stagingTrackState(false, true, update, true), u"will-be-updated"_s);
+    QCOMPARE(stagingTrackState(false, true, same, true), u"not-in-library"_s);
+    QCOMPARE(stagingTrackState(false, true, same, false), u"none"_s);
+    QVERIFY(stagingTrackSynced(true, false, add));
+    QVERIFY(stagingTrackSynced(false, true, same));
+    QVERIFY(!stagingTrackSynced(false, false, same));
+    QVERIFY(!stagingTrackSynced(false, true, update));
+}
 
 void LogicTest::restoreJournalRemovalOutcomes() {
     const auto path = u"/device-state.json"_s;
@@ -821,9 +836,9 @@ void LogicTest::deviceActionFlags_data() {
     QTest::newRow("no-backup") << int(S::Ready) << true << true << false << false << false << false
                                << true;
     QTest::newRow("first-backup") << int(S::FirstConnect) << true << true << false << true << false
-                                  << false << false;
+                                  << false << true;
     QTest::newRow("busy") << int(S::Ready) << true << true << true << true << false << false
-                          << false;
+                          << true;
     QTest::newRow("syncing") << int(S::Syncing) << true << true << true << true << true << false
                              << false;
     QTest::newRow("sync-publishing")
@@ -847,7 +862,7 @@ void LogicTest::deviceActionFlags() {
     QFETCH(bool, eject);
     const auto actions =
         deviceActions(DeviceState(state), attached, {mounted, verified, mounted, mounted, false},
-                      busy, cancellableSync);
+                      busy, cancellableSync, {}, DeviceState(state) == DeviceState::Syncing);
     QCOMPARE(actions.canSync, sync);
     QCOMPARE(actions.canEject, eject);
     QCOMPARE(actions.canStopSync,

@@ -19,6 +19,11 @@ if(IPUT_BUILD_APP)
     set_target_properties(iput-app-status-test PROPERTIES AUTOMOC ON)
     target_link_libraries(iput-app-status-test PRIVATE iput-app-test-bridge Qt6::Test)
     iput_add_isolated_test(NAME iput-app-status COMMAND $<TARGET_FILE:iput-app-status-test>)
+
+    add_executable(iput-color-row-test color-row-test.cpp)
+    set_target_properties(iput-color-row-test PROPERTIES AUTOMOC ON)
+    target_link_libraries(iput-color-row-test PRIVATE iput-app-test-bridge Qt6::Test)
+    iput_add_isolated_test(NAME iput-color-row COMMAND $<TARGET_FILE:iput-color-row-test>)
 endif()
 
 add_executable(iput-client-jobs-test client-jobs-test.cpp)

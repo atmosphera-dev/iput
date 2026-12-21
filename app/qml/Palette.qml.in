@@ -4,6 +4,4 @@ import QtQml
 
 QtObject {
     readonly property var colors: (@iput_palette_json@)
-    readonly property var bodyFeatured: [colors.body[0], colors.body[1], colors.body[4], colors.body[21], colors.body[29]]
-    readonly property var wheelFeatured: [colors.wheel[1], colors.wheel[0], colors.wheel[2], colors.wheel[12], colors.wheel[15]]
 }

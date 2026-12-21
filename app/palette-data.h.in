@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+namespace iput::app {
+inline constexpr char paletteJson[] = R"IPUT_PALETTE(@iput_palette_json@)IPUT_PALETTE";
+}

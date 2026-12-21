@@ -116,7 +116,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `BackupPolicy` | `s` | - | `off`, `connect` (default) or `sync` |
 | Property | `StatusText` | `s` | - | Display status including active sync, preparation, backup or staging scan progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
-| Property | `UnplugWarning` | `s` | - | Separate unplug warning, empty if not needed or already included in `StatusText` |
+| Property | `UnplugWarning` | `s` | - | Separate unplug warning, empty if not needed or already included in `StatusText`; only work on a mounted iPod shows it |
 | Property | `BatteryPercent` | `i` | - | Charge from 0 to 100, or -1 when unknown or disconnected |
 | Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging`; reported even when the charge is unknown |
 | Property | `BatteryText` | `s` | - | Compact display text, e.g. `82%`; empty if charge is unknown |
@@ -174,7 +174,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Method | `StopSync` | `-` | `-` | requests cancellation of the running sync before publication; `Busy` with `No sync can be stopped now` otherwise |
 | Method | `ChooseFirstSync` | `s` | `o` | `backup-first` or `sync-now` -> queued sync job |
 | Method | `SetBackupPolicy` | `s` | `-` | Updates `backupPolicy`; unsupported values return `InvalidArgument` |
-| Method | `Eject` | `-` | `o` | returns an eject job; rejected with `Busy` while Sync or SyncAndEject is running |
+| Method | `Eject` | `-` | `o` | returns an eject job; cancels other device work, including backups and queued syncs, and clears a pending first-sync choice, then ejects once that work settles; `Busy` during a sync or another eject |
 | Method | `Backup` | `-` | `o` | Starts a full backup now, independently of automatic policy |
 | Method | `Prepare` | `-` | `o` | Retry preparation without starting Sync; resume on a mounted, identity-verified iPod, or run full preparation on an attached iPod in `problem` without verified mounted identity |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |

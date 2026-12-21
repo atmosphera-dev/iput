@@ -237,28 +237,6 @@ bool DeviceObject::startConnectBackup() {
     return m_connectBackupStarted = job(Operation::Backup, {}, {}, true) != noObject();
 }
 
-QDBusObjectPath DeviceObject::ejectAfterBackup() {
-    if (!actions().canEject || m_queue.size() >= pendingJobsPerDevice ||
-        std::any_of(m_queue.cbegin(), m_queue.cend(),
-                    [](const auto &queued) { return queued.operation == Operation::Eject; })) {
-        sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
-        return noObject();
-    }
-    auto *object = m_callbacks.addJob(u"eject"_s, path());
-    if (!object) {
-        sendError({u"Failed"_s, u"Cannot export eject job"_s});
-        return noObject();
-    }
-    for (const auto &queued : std::as_const(m_queue)) {
-        if (queued.operation == Operation::Sync)
-            queued.object->requestCancel();
-    }
-    m_queue.prepend({Operation::Eject, {}, {}, object, false, {}});
-    m_job->requestCancel();
-    clearFirstSyncChoice();
-    return object->path();
-}
-
 void DeviceObject::resetBackupAttachment() {
     m_firstSyncEstimate.reset();
     m_rememberedFirstSync = FirstSyncDecision::None;

@@ -23,6 +23,7 @@ set(qml_files
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/eoe-colors.json)
 file(READ data/eoe-colors.json iput_palette_json)
 configure_file(qml/Palette.qml.in Palette.qml @ONLY)
+configure_file(palette-data.h.in palette-data.h @ONLY)
 list(APPEND qml_files "${CMAKE_CURRENT_BINARY_DIR}/Palette.qml")
 foreach(file IN LISTS qml_files)
     get_filename_component(name "${file}" NAME)

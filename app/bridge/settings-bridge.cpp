@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings-bridge.h"
 #include "chooser-bridge.h"
+#include "palette-data.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
 
 using namespace IPut::Client;
 using namespace Qt::StringLiterals;
@@ -28,7 +32,131 @@ QList<Choice> committedFolderChoices(const QString &committedKind) {
 SettingsContext settingsContext(const DeviceHandle *device) {
     return device ? device->settingsContext() : SettingsContext{};
 }
+
+QStringList featuredColorNames(AppearancePart part) {
+    if (part == AppearancePart::Body)
+        return {u"Silver (Metal)"_s, u"Black (Metal)"_s, u"White Matte (Metal)"_s,
+                u"Blue Sky (Metal)"_s, u"Pink Light (Metal)"_s};
+    return {u"White"_s, u"Grey"_s, u"Black"_s, u"Blue Light"_s, u"Pink Light"_s};
+}
+
+ColorEntry featuredEntry(const PaletteColor &color) {
+    return {color.hex, color.label, color.material};
+}
+
+const QJsonObject &shippedPalette() {
+    static const QJsonObject palette =
+        QJsonDocument::fromJson(QByteArray(iput::app::paletteJson)).object();
+    return palette;
+}
+
+enum ColorRole { HexRole = Qt::UserRole + 1, LabelRole, MaterialRole, SelectedRole };
 } // namespace
+
+QList<PaletteColor> paletteColors(const QJsonObject &palette, AppearancePart part) {
+    QList<PaletteColor> colors;
+    const auto key = part == AppearancePart::Body ? u"body"_s : u"wheel"_s;
+    for (const auto &value : palette.value(key).toArray()) {
+        const auto color = value.toObject();
+        colors.append({color.value(u"name"_s).toString(), color.value(u"label"_s).toString(),
+                       color.value(u"material"_s).toString(), color.value(u"hex"_s).toString()});
+    }
+    return colors;
+}
+
+QString normalizedColor(const QString &color) {
+    const auto parsed = QColor::fromString(color);
+    return parsed.isValid() ? parsed.name(QColor::HexRgb).toUpper() : QString();
+}
+
+bool sameColor(const QString &first, const QString &second) {
+    const auto key = normalizedColor(first);
+    return !key.isEmpty() && key == normalizedColor(second);
+}
+
+QList<ColorEntry> colorRow(AppearancePart part, const QString &current,
+                           const ColorEntry &defaultColor, const QList<PaletteColor> &palette) {
+    const auto find = [&](const auto &matches) {
+        return std::find_if(palette.cbegin(), palette.cend(), matches);
+    };
+    QList<ColorEntry> row{defaultColor};
+    for (const auto &name : featuredColorNames(part))
+        if (const auto found = find([&](const auto &color) { return color.name == name; });
+            found != palette.cend())
+            row.append(featuredEntry(*found));
+    ColorEntry more{{}, u"More colors..."_s, {}};
+    const auto selected = std::find_if(
+        row.begin(), row.end(), [&](const auto &entry) { return sameColor(entry.hex, current); });
+    const auto key = normalizedColor(current);
+    if (selected != row.end()) {
+        selected->selected = true;
+    } else if (key.isEmpty()) {
+        row.first().selected = true;
+    } else {
+        // A color picked from the full palette selects the palette button itself.
+        const auto named = find([&](const auto &color) { return sameColor(color.hex, key); });
+        more = {
+            key, (named == palette.cend() ? key : named->name) + u" (from palette)"_s, {}, true};
+    }
+    row.append(more);
+    return row;
+}
+
+int ColorRowModel::rowCount(const QModelIndex &parent) const {
+    return parent.isValid() ? 0 : int(m_entries.size());
+}
+
+QVariant ColorRowModel::data(const QModelIndex &index, int role) const {
+    if (!checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid))
+        return {};
+    const auto &entry = m_entries.at(index.row());
+    switch (role) {
+    case HexRole:
+        return entry.hex;
+    case LabelRole:
+        return entry.label;
+    case MaterialRole:
+        return entry.material;
+    case SelectedRole:
+        return entry.selected;
+    default:
+        return {};
+    }
+}
+
+QHash<int, QByteArray> ColorRowModel::roleNames() const {
+    return {{HexRole, "hex"},
+            {LabelRole, "label"},
+            {MaterialRole, "material"},
+            {SelectedRole, "selected"}};
+}
+
+void ColorRowModel::setEntries(const QList<ColorEntry> &entries) {
+    const auto sameSwatch = [](const ColorEntry &first, const ColorEntry &second) {
+        return first.hex == second.hex && first.label == second.label &&
+               first.material == second.material;
+    };
+    qsizetype kept = 0;
+    while (kept < m_entries.size() && kept < entries.size() &&
+           sameSwatch(m_entries.at(kept), entries.at(kept)))
+        ++kept;
+    for (qsizetype row = 0; row < kept; ++row) {
+        if (m_entries.at(row).selected == entries.at(row).selected)
+            continue;
+        m_entries[row].selected = entries.at(row).selected;
+        emit dataChanged(index(int(row)), index(int(row)), {SelectedRole});
+    }
+    if (kept < m_entries.size()) {
+        beginRemoveRows({}, int(kept), int(m_entries.size() - 1));
+        m_entries.resize(kept);
+        endRemoveRows();
+    }
+    if (kept < entries.size()) {
+        beginInsertRows({}, int(kept), int(entries.size() - 1));
+        m_entries.append(entries.mid(kept));
+        endInsertRows();
+    }
+}
 
 QStringList ChoiceCatalog::folderLabels(const QString &committedKind) const {
     QStringList labels;
@@ -117,6 +245,7 @@ void SettingsPanel::discardName() {
 ColorSelection::ColorSelection(QObject *parent) : QObject(parent) {
     connect(&AppSession::current(), &AppSession::generationChanged, this,
             &ColorSelection::revalidate);
+    syncRow();
 }
 
 SettingsContext ColorSelection::context() const {
@@ -142,6 +271,7 @@ void ColorSelection::setPart(const QString &part) {
     if (m_part == part)
         return;
     m_part = part;
+    syncRow();
     revalidate();
 }
 
@@ -175,6 +305,58 @@ void ColorSelection::discard() {
         m_draft.discard();
         emit changed();
     }
+}
+
+void ColorSelection::setCurrent(const QColor &color) {
+    if (m_current == color)
+        return;
+    m_current = color;
+    syncRow();
+}
+
+void ColorSelection::setDefaultColor(const QColor &color) {
+    if (m_defaultColor == color)
+        return;
+    m_defaultColor = color;
+    syncRow();
+}
+
+void ColorSelection::setDefaultName(const QString &name) {
+    if (m_defaultName == name)
+        return;
+    m_defaultName = name;
+    syncRow();
+}
+
+namespace {
+QVariantMap entryMap(const ColorEntry &entry) {
+    return {{u"hex"_s, entry.hex},
+            {u"label"_s, entry.label},
+            {u"material"_s, entry.material},
+            {u"selected"_s, entry.selected}};
+}
+} // namespace
+
+QVariantMap ColorSelection::defaultEntry() const {
+    return entryMap(m_row.value(0));
+}
+
+QVariantMap ColorSelection::paletteEntry() const {
+    return entryMap(m_row.value(m_row.size() - 1));
+}
+
+bool ColorSelection::isCurrent(const QString &hex, const QColor &current) const {
+    return current.isValid() && sameColor(hex, current.name());
+}
+
+void ColorSelection::syncRow() {
+    const auto part = appearancePart(m_part).value_or(AppearancePart::Body);
+    const ColorEntry defaultEntry{normalizedColor(m_defaultColor.name()), m_defaultName,
+                                  u"Default"_s};
+    m_row = colorRow(part, m_current.isValid() ? m_current.name() : QString(), defaultEntry,
+                     paletteColors(shippedPalette(), part));
+    m_choices.setEntries(m_row.mid(1, m_row.size() - 2));
+    emit changed();
 }
 
 void ColorSelection::revalidate() {
