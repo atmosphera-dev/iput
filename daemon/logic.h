@@ -66,7 +66,7 @@ bool isBlockingProblem(const QString &code);
 QString problemCode(core::SyncProblemKind kind);
 Rows problemRows(const core::SyncPlan &plan, bool hasIdentity);
 
-enum class ProblemJob { Prepare, Sync, Restore };
+enum class ProblemJob { Prepare, Sync, Restore, Backup };
 struct JobProblemUpdate {
     ProblemJob job;
     Rows rows;

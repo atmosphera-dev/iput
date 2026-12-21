@@ -4,6 +4,7 @@
 
 #include <QQmlEngine>
 #include <QTimer>
+#include <algorithm>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -25,7 +26,9 @@ enum NoticeRole {
 enum DeviceRole { Handle = Qt::UserRole + 1, Name, Status, ObjectPath };
 
 QString noticeText(const Notice &notice) {
-    auto text = notice.label.isEmpty() ? notice.message : notice.label + u": "_s + notice.message;
+    auto text = notice.label.isEmpty() || !notice.persistent
+                    ? notice.message
+                    : notice.label + u": "_s + notice.message;
     return notice.count > 1 ? text + u" (%1 times)"_s.arg(notice.count) : text;
 }
 
@@ -120,6 +123,57 @@ void NoticeModel::collect(const OperationOutcome &outcome, const NoticeSource &s
     endResetModel();
     if (touched)
         scheduleDismiss(*touched);
+    if (before != count())
+        emit changed();
+}
+
+void NoticeModel::collectDevice(const OperationOutcome &outcome, NoticeSource source,
+                                const QString &owner, const QString &name, bool visible,
+                                bool attached) {
+    const bool headerOutcome = source.jobKind == u"eject" || source.jobKind == u"prepare" ||
+                               source.jobKind == u"backup" || source.jobKind == u"sync";
+    if (!attached && (headerOutcome || source.jobKind == u"restore")) {
+        // A visible successful eject is already shown by the header. A completion
+        // elsewhere is still useful, but no error outlives its attachment.
+        if (outcome.state != u"done" || outcome.skippedCount)
+            return;
+        if (source.jobKind == u"eject")
+            clearDevice(source.subject);
+    }
+    auto presented = outcome;
+    if (headerOutcome) {
+        source.label = source.jobKind == u"eject"  ? u"Eject"_s
+                       : source.jobKind == u"sync" ? u"Sync"_s
+                                                   : u"Prepare iPod"_s;
+        source.announceSuccess = !visible;
+        if (outcome.state == u"done" && !outcome.skippedCount) {
+            if (!outcome.jobPath.isEmpty()) {
+                auto &seen = m_visibleDeviceJobs[owner];
+                if (!visible && seen.contains(outcome.jobPath))
+                    return;
+                if (visible)
+                    seen.insert(outcome.jobPath);
+            }
+            presented.message = source.jobKind == u"eject"  ? name + u" is safe to unplug."_s
+                                : source.jobKind == u"sync" ? name + u" synced."_s
+                                                            : name + u" is ready."_s;
+        }
+    }
+    collect(presented, source, owner);
+}
+
+void NoticeModel::clearDevice(const QString &path) {
+    if (path.isEmpty() || std::none_of(m_center.notices().cbegin(), m_center.notices().cend(),
+                                       [&](const auto &notice) { return notice.subject == path; }))
+        return;
+    const auto before = count();
+    beginResetModel();
+    for (const auto &notice : m_center.notices()) {
+        if (notice.subject == path)
+            m_dismissals.remove(notice.id);
+    }
+    m_center.clearSubject(path);
+    endResetModel();
     if (before != count())
         emit changed();
 }
@@ -407,6 +461,14 @@ QVariantList AppSession::noticeFiles(quint64 noticeId) const {
     return noticeProblemRows(*notice, problems);
 }
 
+void AppSession::showNoticeDevice(quint64 noticeId) {
+    if (const auto *notice = m_notices.notice(noticeId);
+        notice && notice->action == u"show-device") {
+        if (const auto *device = deviceAt(notice->subject))
+            m_chooser->requestDevice(device->guid());
+    }
+}
+
 DeviceHandle *AppSession::selectedDevice(const QString &guid) const {
     return m_devices.selected(guid);
 }
@@ -451,20 +513,35 @@ void AppSession::watchIntent(quint64 id, const QString &label, const QString &ta
 
 void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
                                    const QString &owner) {
-    const auto kind = m_service.snapshot().jobs.value(outcome.jobPath).value("Kind").toString();
-    if (id == 0) {
-        m_notices.collect(outcome, {operationLabel(kind), {}, kind}, owner);
+    const auto job = m_service.snapshot().jobs.value(outcome.jobPath);
+    const auto kind = job.value("Kind").toString();
+    if (id != 0 && !m_intents.contains(id))
         return;
-    }
-    if (!m_intents.contains(id))
-        return;
-    const auto intent = m_intents.take(id);
+    const auto intent =
+        id == 0 ? Intent{operationLabel(kind), job.value("Device").toString()} : m_intents.take(id);
     if (IPut::Client::offersFirstSyncChoice(outcome)) {
         if (auto *device = deviceAt(intent.target))
             device->offerFirstSync();
         return;
     }
-    m_notices.collect(outcome, {intent.label, intent.target, kind, true}, owner);
+    NoticeSource source{intent.label, intent.target, kind, id != 0};
+    if (auto *device = deviceAt(intent.target)) {
+        source.failureHasDeviceProblem =
+            outcome.state == u"failed" && outcome.skippedCount == 0 &&
+            outcome.errorCode != u"Cancelled" &&
+            (kind == u"prepare" || kind == u"backup" || kind == u"sync" || kind == u"restore");
+        const auto values = m_service.snapshot().devices.value(intent.target);
+        for (const auto &problem : values.value("Problems").toList()) {
+            if (problem.toMap().value("code").toString() == outcome.errorCode)
+                source.failureHasDeviceProblem = true;
+        }
+        const auto state = values.value("State").toString();
+        m_notices.collectDevice(outcome, source, owner, device->name(),
+                                m_devicePageVisible && m_status.pageDevice() == device,
+                                state != u"disconnected" && state != u"safe-to-unplug");
+    } else {
+        m_notices.collect(outcome, source, owner);
+    }
     if (!m_service.owner().isEmpty()) {
         m_service.refresh();
         emit listsInvalidated(QString());
@@ -480,6 +557,15 @@ void AppSession::update() {
         advanceGeneration();
     }
     m_devices.update(ready() ? m_service.snapshot() : Snapshot{}, switched);
+    QSet<QString> attached;
+    for (const auto &path : m_devices.paths()) {
+        const auto state = m_service.snapshot().devices.value(path).value("State").toString();
+        if (state != u"disconnected" && state != u"safe-to-unplug")
+            attached.insert(path);
+    }
+    for (const auto &path : m_noticeDevices - attached)
+        m_notices.clearDevice(path);
+    m_noticeDevices = attached;
     if (ready())
         m_notices.collectSettingsProblem(
             m_service.snapshot().root.value("SettingsProblem").toString());

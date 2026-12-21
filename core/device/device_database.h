@@ -62,7 +62,8 @@ public:
     virtual ~DeviceDatabase() = default;
     void setCopyJournal(MediaCopyJournal journal) { m_copyJournal = std::move(journal); }
 
-    // Empty error strings mean success. Writable open requires the probed GUID.
+    // Empty errors mean success; failures carry deviceFailureKey(), never diagnostics.
+    // Writable open requires the probed GUID.
     virtual QString open(const QString &mountPoint, DatabaseMode mode = DatabaseMode::ReadOnly,
                          const QString &expectedGuid = {}) = 0;
     virtual QList<DatabaseTrack> tracks() const = 0;

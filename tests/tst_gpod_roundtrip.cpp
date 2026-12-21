@@ -2,6 +2,7 @@
 #include "device/device_identity.h"
 #include "backup/backup.h"
 #include "device/gpod_database.h"
+#include "device/device_failure.h"
 #include "device/verify_device.h"
 #include "media/conversion_cache.h"
 
@@ -158,8 +159,7 @@ void GpodRoundtripTest::databaseBackupRequiresItsMedia() {
     QCOMPARE(databaseBackupMediaError(backup, mount.path()), QString());
     QVERIFY(putFile(media, "short"));
     const auto wrongSize = databaseBackupMediaError(backup, mount.path());
-    QVERIFY(wrongSize.contains(u"Song / Test Performer"_s));
-    QVERIFY(wrongSize.contains(QFileInfo(media).fileName()));
+    QCOMPARE(wrongSize, deviceFailureKey(DeviceFailure::BackupMediaMissing));
     QVERIFY(QFile::remove(media));
     QCOMPARE(databaseBackupMediaError(backup, mount.path()), wrongSize);
 }
@@ -207,14 +207,12 @@ void GpodRoundtripTest::journalsCopiesBeforeAnyMediaWrite() {
              return failure;
          }});
 
-    QCOMPARE(db.addTrack(input).error,
-             u"This filesystem cannot publish files without risking an overwrite: %1"_s.arg(
-                 mount.path()));
+    QCOMPARE(db.addTrack(input).error, deviceFailureKey(DeviceFailure::UnsafePath));
     QVERIFY(!QFileInfo::exists(final));
     QVERIFY(!QFileInfo::exists(partial));
     mode = 1;
     const auto conflict = db.addTrack(input);
-    QCOMPARE(conflict.error, u"Unsafe or already used device media path: %1"_s.arg(partial));
+    QCOMPARE(conflict.error, deviceFailureKey(DeviceFailure::UnsafePath));
     QCOMPARE(readFile(partial), QByteArray("preexisting"));
     QVERIFY(!QFileInfo::exists(final));
     QVERIFY(db.tracks().isEmpty());

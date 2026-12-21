@@ -121,17 +121,22 @@ static SettingsRead readSettings(const QString &path, SettingsFile type) {
     if (info.isSymLink() || !info.isFile())
         return {.error = u"Not a regular settings file"_s};
     auto input = core::readBounded(path, settingsBudget(type));
-    if (!input)
-        return {.error = input.message,
+    if (!input) {
+        qWarning().noquote() << path << input.message;
+        return {.error = input.error == core::BoundedReadError::TooLarge
+                             ? input.message
+                             : deviceReason(core::DeviceFailure::RecordsUnreadable),
                 .tooLarge = input.error == core::BoundedReadError::TooLarge};
+    }
     auto &bytes = input.bytes;
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(bytes, &error);
     auto object = document.object();
     QString problem;
-    if (error.error != QJsonParseError::NoError)
-        problem = error.errorString();
-    else if (!document.isObject())
+    if (error.error != QJsonParseError::NoError) {
+        qWarning().noquote() << path << error.errorString();
+        problem = deviceReason(core::DeviceFailure::RecordsUnreadable);
+    } else if (!document.isObject())
         problem = u"Expected a settings JSON object"_s;
     else if (type == SettingsFile::AppSettings && !validAppSettings(object))
         problem = u"Invalid app settings values"_s;
@@ -146,7 +151,8 @@ static Result writeSettingsBytes(const QString &path, const QByteArray &bytes) {
         return {u"Failed"_s, u"Cannot create settings file"_s};
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-        return {u"Failed"_s, file.errorString()};
+        return deviceFailureResult(file.errorString(), core::DeviceFailure::RecordsWriteFailed,
+                                   path);
     return {};
 }
 

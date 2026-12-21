@@ -56,6 +56,7 @@ ApplicationWindow {
     Binding { target: AppSession; property: "selectedPageLoaded"; value: window.selectedDevice !== null && deviceScreen.loaded }
     Binding { target: AppSession; property: "nullPageVisible"; value: emptyDevice.visible }
     Binding { target: AppSession.status; property: "pageDevice"; value: window.pageDevice }
+    Binding { target: AppSession; property: "devicePageVisible"; value: window.page === 0 && window.active }
     onClosing: mediaPreview.stop()
 
     PreviewPlayer { id: mediaPreview }

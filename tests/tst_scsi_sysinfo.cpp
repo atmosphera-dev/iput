@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/scsi_sysinfo.h"
+#include "device/device_failure.h"
 
 #include <QTemporaryFile>
 #include <QtTest>
@@ -53,7 +54,8 @@ void ScsiSysInfoTest::rejectsNonBlockPaths() {
     QVERIFY(file.open());
     const auto result = readSysInfoExtended(file.fileName());
     QVERIFY(result.bytes.isEmpty());
-    QVERIFY(result.error.contains(QStringLiteral("Not a block device")));
+    QCOMPARE(result.error,
+             iput::core::deviceFailureKey(iput::core::DeviceFailure::IdentityUnavailable));
     QVERIFY(!readSysInfoExtended(QStringLiteral("relative")).error.isEmpty());
 }
 

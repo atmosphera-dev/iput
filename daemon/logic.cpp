@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "logic.h"
+#include "device/device_failure.h"
+#include "presentation.h"
 #include "iput-dbus-contract.h"
 #include "io/bounded-read.h"
 
@@ -214,7 +216,8 @@ bool isBlockingProblem(core::SyncProblemKind kind) {
 
 bool isBlockingProblem(const QString &code) {
     using enum core::SyncProblemKind;
-    if (code == u"DeviceIdentityMissing"_s)
+    if (code == u"DeviceIdentityMissing"_s ||
+        code == core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable))
         return true;
     for (const auto kind : {MissingStagingFile, MissingDeviceTrack, MissingDeviceFile,
                             NeedsConversion, NotEnoughDeviceSpace, FileTooLarge}) {
@@ -259,14 +262,14 @@ Rows problemRows(const core::SyncPlan &plan, bool hasIdentity) {
             items.append(problem.path);
         row[u"items"_s] = items;
         if (!row.contains(u"detail"_s) || !problem.detail.isEmpty())
-            row[u"detail"_s] = problem.detail;
+            row[u"detail"_s] = deviceReasonText(problem.detail);
     }
     if (!hasIdentity) {
         const auto code = u"DeviceIdentityMissing"_s;
         grouped[code] = {{u"code"_s, code},
                          {u"count"_s, 1u},
                          {u"items"_s, QStringList{}},
-                         {u"detail"_s, u"Missing or mismatched SCSI FireWire GUID"_s}};
+                         {u"detail"_s, deviceReason(core::DeviceFailure::IdentityUnavailable)}};
     }
     return grouped.values();
 }

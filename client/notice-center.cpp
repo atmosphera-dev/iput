@@ -57,7 +57,10 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
     const bool success = outcome.state == "done" && outcome.skippedCount == 0;
     auto message = noticeMessage(outcome);
     if (success && source.announceSuccess)
-        message = outcome.message.isEmpty() ? QStringLiteral("Done.") : outcome.message;
+        message = outcome.message.isEmpty() ? source.label + QStringLiteral(" finished.")
+                                            : outcome.message;
+    if (outcome.state == "failed" && source.failureHasDeviceProblem)
+        message = QStringLiteral("This iPod needs attention. See its device page.");
     if (message.isEmpty()) {
         // A later success of the same operation clears what an earlier attempt left.
         if (success && entry != m_notices.end()) {
@@ -75,6 +78,8 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
     Notice next{++m_nextId, source.label, message, source.subject};
     next.persistent = !success;
     next.jobPath = outcome.jobPath;
+    if (outcome.state == "failed" && source.failureHasDeviceProblem)
+        next.action = QStringLiteral("show-device");
     if (outcome.state == "done" && outcome.skippedCount != 0)
         next.problemCode = skippedProblemCode(source.jobKind);
     if (!next.problemCode.isEmpty())
@@ -96,6 +101,12 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
 
 void NoticeCenter::dismiss(quint64 id) {
     if (m_notices.removeIf([id](const auto &entry) { return entry.id == id; }) != 0)
+        emit changed();
+}
+
+void NoticeCenter::clearSubject(const QString &subject) {
+    if (!subject.isEmpty() &&
+        m_notices.removeIf([&](const auto &entry) { return entry.subject == subject; }))
         emit changed();
 }
 

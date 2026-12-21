@@ -7,6 +7,7 @@
 #include "staging/staging_folder.h"
 #include "presentation.h"
 #include "service.h"
+#include "notice-center.h"
 #include "../media/ffmpeg_fixture.h"
 
 #include <QDBusPendingCallWatcher>
@@ -24,6 +25,26 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
+#include <gpod/itdb.h>
+#include <utility>
+
+namespace {
+QString libraryErrorMarker;
+GFileError libraryErrorCode = G_FILE_ERROR_NOENT;
+QStringList libraryDiagnostics;
+void collectLibraryDiagnostic(QtMsgType, const QMessageLogContext &, const QString &message) {
+    libraryDiagnostics.append(message);
+}
+} // namespace
+
+extern "C" Itdb_iTunesDB *__real_itdb_parse(const gchar *, GError **);
+extern "C" Itdb_iTunesDB *__wrap_itdb_parse(const gchar *mount, GError **error) {
+    if (libraryErrorMarker.isEmpty())
+        return __real_itdb_parse(mount, error);
+    g_set_error_literal(error, G_FILE_ERROR, libraryErrorCode,
+                        libraryErrorMarker.toUtf8().constData());
+    return nullptr;
+}
 
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
@@ -62,6 +83,10 @@ private slots:
     void presenceNeverRescansStaging();
     void staleScanUsesOfflineStaging();
     void problemsSurviveUnrelatedJobs();
+    void libraryErrorMarkerGuard_data();
+    void libraryErrorMarkerGuard();
+    void attachmentProblemsClear_data();
+    void attachmentProblemsClear();
     void importSkipRowsRecordTheirJob();
     void successfulRestoreSupersedesJobFailures();
     void recoveryMatchesProblemCategories();
@@ -74,6 +99,126 @@ private slots:
 private:
     static void makeReady(DeviceObject &device, JobObject &prepareJob);
 };
+
+void DeviceQueueTest::libraryErrorMarkerGuard_data() {
+    QTest::addColumn<QString>("file");
+    QTest::addColumn<int>("code");
+    QTest::addColumn<int>("reason");
+    QTest::newRow("missing") << QString{} << int(G_FILE_ERROR_NOENT)
+                             << int(core::DeviceFailure::DatabaseMissing);
+    QTest::newRow("unreadable") << u"iTunesDB"_s << int(G_FILE_ERROR_IO)
+                                << int(core::DeviceFailure::DatabaseUnreadable);
+    QTest::newRow("permission") << u"iTunesDB"_s << int(G_FILE_ERROR_ACCES)
+                                << int(core::DeviceFailure::PermissionDenied);
+    QTest::newRow("permission-operation")
+        << u"iTunesDB"_s << int(G_FILE_ERROR_PERM) << int(core::DeviceFailure::PermissionDenied);
+    QTest::newRow("read-only") << u"iTunesDB"_s << int(G_FILE_ERROR_ROFS)
+                               << int(core::DeviceFailure::PermissionDenied);
+    QTest::newRow("unsupported") << u"iTunesCDB"_s << int(G_FILE_ERROR_INVAL)
+                                 << int(core::DeviceFailure::UnsupportedLayout);
+}
+
+void DeviceQueueTest::libraryErrorMarkerGuard() {
+    QFETCH(QString, file);
+    QFETCH(int, code);
+    QFETCH(int, reason);
+    const QTemporaryDir root;
+    const auto mount = root.filePath(u"private-mount"_s);
+    QVERIFY(QDir().mkpath(mount + u"/iPod_Control/iTunes"_s));
+    if (!file.isEmpty()) {
+        QFile input(mount + u"/iPod_Control/iTunes/"_s + file);
+        QVERIFY(input.open(QIODevice::WriteOnly));
+        input.write("corrupt database");
+    }
+    libraryErrorMarker = u"IPUT-LIBRARY-MARKER-secret-diagnostic"_s;
+    libraryErrorCode = GFileError(code);
+    libraryDiagnostics.clear();
+    const auto previous = qInstallMessageHandler(collectLibraryDiagnostic);
+    core::GpodDatabase database;
+    const auto key = database.open(mount);
+    qInstallMessageHandler(previous);
+    const auto marker = std::exchange(libraryErrorMarker, {});
+    QCOMPARE(key, core::deviceFailureKey(core::DeviceFailure(reason)));
+    QVERIFY(libraryDiagnostics.join(u'\n').contains(marker));
+    QVERIFY(libraryDiagnostics.join(u'\n').contains(mount));
+    const auto result = deviceFailureResult(key, core::DeviceFailure::DatabaseUnreadable);
+    QVERIFY(!result.message.contains(marker));
+    QVERIFY(!result.message.contains(mount));
+
+    auto bus = QDBusConnection::sessionBus();
+    const Paths paths{root.filePath(u"config"_s), root.filePath(u"data"_s), root.path(),
+                      root.path()};
+    Service service(paths, bus);
+    QVERIFY(service.start());
+    const auto unregister =
+        qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(dbus::Service)); });
+    auto *device = service.addDevice(u"000A27000000F00D"_s);
+    auto *job = service.addJob(u"backup"_s, device->path());
+    WorkResult out;
+    out.result = result;
+    out.active = true;
+    device->jobFinished(Operation::Prepare, out, job, true, false);
+    QCOMPARE(job->property("Message").toString(), result.message);
+    const auto problems = device->property("Problems").value<Rows>();
+    QCOMPARE(problems.size(), 1);
+    QCOMPARE(problems.first().value(u"detail"_s).toString(), result.message);
+    IPut::Client::NoticeCenter notices;
+    notices.collect({job->path().path(), u"failed"_s, result.code, result.message},
+                    {u"Prepare"_s, device->path().path(), u"backup"_s, false, true},
+                    bus.baseService());
+    QCOMPARE(notices.notices().size(), 1);
+    const auto notice = notices.notices().first();
+    QVERIFY(!notice.message.contains(marker));
+    QVERIFY(!notice.message.contains(mount));
+    QVERIFY(!notice.message.contains(result.message));
+    QCOMPARE(notice.action, u"show-device"_s);
+    QProcess cli;
+    cli.setProcessChannelMode(QProcess::MergedChannels);
+    cli.start(QStringLiteral(IPUT_TEST_CLI), {u"status"_s, u"--verbose"_s});
+    QSignalSpy exited(&cli, &QProcess::finished);
+    QVERIFY(exited.wait());
+    const auto output = QString::fromUtf8(cli.readAll());
+    QCOMPARE(cli.exitCode(), 0);
+    QVERIFY2(output.contains(result.message), qPrintable(output));
+    QVERIFY(!output.contains(marker));
+    QVERIFY(!output.contains(mount));
+}
+
+void DeviceQueueTest::attachmentProblemsClear_data() {
+    QTest::addColumn<bool>("eject");
+    QTest::newRow("unplug") << false;
+    QTest::newRow("eject") << true;
+}
+
+void DeviceQueueTest::attachmentProblemsClear() {
+    QFETCH(bool, eject);
+    const QTemporaryDir dir;
+    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const QDBusConnection bus(u"attachment-problems"_s);
+    DeviceCallbacks callbacks;
+    callbacks.finishJob = [](JobObject *, const Result &) {};
+    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.changeState(DeviceEvent::Attach);
+    JobObject job(bus, 1, u"backup"_s, device.path(), [] {}, nullptr);
+    WorkResult prepare;
+    prepare.result =
+        deviceFailureResult(core::deviceFailureKey(core::DeviceFailure::DatabaseMissing),
+                            core::DeviceFailure::DatabaseMissing);
+    device.jobFinished(Operation::Prepare, prepare, &job, true, false);
+    QVERIFY(!device.property("Problems").value<Rows>().isEmpty());
+    if (eject) {
+        device.changeState(DeviceEvent::Eject);
+        WorkResult ejected;
+        ejected.ejectOutcome = EjectOutcome::PoweredOff;
+        device.jobFinished(Operation::Eject, ejected, &job, true, false);
+        QCOMPARE(device.property("State").toString(), u"safe-to-unplug"_s);
+        QCOMPARE(device.property("StatusText").toString(), u"Safe to unplug"_s);
+    } else {
+        device.detach();
+    }
+    QVERIFY(device.property("Problems").value<Rows>().isEmpty());
+}
 
 void DeviceQueueTest::problemsSurviveUnrelatedJobs() {
     const QTemporaryDir dir;
@@ -155,7 +300,7 @@ void DeviceQueueTest::recoveryMatchesProblemCategories() {
         {u"detail"_s, u"Broken / Artist: Could not read this track during preparation"_s}};
     const QVariantMap unreadable{{u"code"_s, u"UnreadableStagingItem"_s}};
     const QVariantMap playlist{{u"code"_s, u"PlaylistEntrySkipped"_s}};
-    QCOMPARE(device.property("Problems").value<Rows>(), Rows{import});
+    QVERIFY(device.property("Problems").value<Rows>().isEmpty());
     device.m_live = std::make_shared<std::atomic_bool>(true);
     device.changeState(DeviceEvent::Attach);
     WorkResult prepare;
@@ -504,10 +649,11 @@ void DeviceQueueTest::prepareRecoveryOnMockDevice() {
         QVERIFY(!results.first().ok());
         QCOMPARE(device.property("State").toString(), u"problem"_s);
         if (fault == u"identity"_s) {
-            QCOMPARE(results.first().code, u"DeviceIdentityMissing"_s);
+            QCOMPARE(results.first().code,
+                     core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable));
             QVERIFY(QFile::rename(heldIdentity, identity));
         } else {
-            QVERIFY(results.first().message.contains(u"active seat"_s));
+            QCOMPARE(results.first().message, deviceReason(core::DeviceFailure::MountNotReady));
         }
         device.m_disk = disk;
     } else {

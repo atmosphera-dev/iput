@@ -156,6 +156,7 @@ private:
     bool m_busy = false, m_waitForSeat = false, m_waitForGui = false;
     DeviceReadiness m_readiness;
     DeviceProblems m_problems;
+    void clearAttachmentProblems();
     QHash<QString, QString> m_problemJobs; // Skipped item path -> the job that skipped it.
     DeviceState m_beforeEject = DeviceState::Disconnected;
     bool m_autoSyncOnAttachment = false;

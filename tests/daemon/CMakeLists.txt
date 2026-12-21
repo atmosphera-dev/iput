@@ -4,6 +4,8 @@ foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outco
     set_target_properties(tst_daemon_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_daemon_${unit} PRIVATE iput-daemon Qt6::Test)
     if(unit STREQUAL "device_queue")
+        target_link_libraries(tst_daemon_device_queue PRIVATE PkgConfig::GPOD iput-client)
+        target_link_options(tst_daemon_device_queue PRIVATE "-Wl,--wrap=itdb_parse")
         target_compile_definitions(tst_daemon_device_queue PRIVATE IPUT_TEST_CLI="$<TARGET_FILE:iput>")
         add_dependencies(tst_daemon_device_queue iput)
         # Eject unmounts the mock iPod, so it must run after prepare recovery.

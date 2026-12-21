@@ -323,7 +323,7 @@ private slots:
                             {kind.label, u"/videos"_s, kind.jobKind, true}, u":1.2"_s);
         QCOMPARE(notices.notices().size(), 1);
         QCOMPARE(announced, std::optional(notices.notices().first().id));
-        QCOMPARE(notices.notices().first().message, u"Done."_s);
+        QCOMPARE(notices.notices().first().message, kind.label + u" finished."_s);
         QVERIFY(!notices.notices().first().persistent);
 
         NoticeCenter partial;

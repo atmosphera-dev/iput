@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "files/rename.h"
+#include "device/device_failure.h"
 
 #include <QFile>
 
@@ -26,8 +27,10 @@ bool renameWithFlags(const QString &src, const QString &dst, unsigned flags, QSt
     if (errorNumber)
         *errorNumber = failure;
     if (error)
-        *error = invalid ? QStringLiteral("Invalid file path")
-                         : QString::fromLocal8Bit(std::strerror(failure));
+        *error = deviceFailure(deviceErrnoFailure(failure, DeviceFailure::FileUnavailable),
+                               invalid ? QStringLiteral("Invalid file path")
+                                       : QString::fromLocal8Bit(std::strerror(failure)),
+                               src + QStringLiteral(" -> ") + dst);
     return false;
 }
 

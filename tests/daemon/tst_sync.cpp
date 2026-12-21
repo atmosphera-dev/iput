@@ -588,7 +588,11 @@ void SyncTest::writeFailure() {
         publishing = true;
         return true;
     };
-    QVERIFY(!f.run().ok());
+    const auto result = f.run();
+    QVERIFY(!result.ok());
+    QCOMPARE(result.code, deviceFailureKey(DeviceFailure::WriteFailed));
+    QCOMPARE(result.message, deviceReason(DeviceFailure::WriteFailed));
+    QVERIFY(!result.message.contains(u"write failed"));
     QCOMPARE(f.calls.last(), u"write"_s);
     QVERIFY(publishing);
     QVERIFY(f.deleted.isEmpty());

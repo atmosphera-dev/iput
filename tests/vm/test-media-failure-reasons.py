@@ -144,9 +144,9 @@ exec {quote(media_tool)} "$@"
             before = wait_for(library_problems, lambda rows: len(rows) == 2)
             assert_clean(before)
             assert {r["reason"] for r in before} == {"Could not read this file", "Unsupported audio format"}, before
-            legacy = wait_for(device_props, lambda p: bool(p["Problems"]))["Problems"]
+            legacy = wait_for(device_props, lambda p: p["State"] == "disconnected")
             assert_clean(legacy)
-            assert legacy[0]["reason"] == "Could not read this track during preparation", legacy
+            assert not legacy["Problems"], legacy  # Device state is rechecked on its next attachment.
         finally:
             (root / "release-scan").touch()
 

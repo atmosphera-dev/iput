@@ -4,6 +4,7 @@
 #include "device/scsi_sysinfo.h"
 #include "iput-dbus-contract.h"
 #include "work.h"
+#include "presentation.h"
 
 #include <QDBusArgument>
 #include <QDBusMetaType>
@@ -342,8 +343,10 @@ QString mountDevice(const Disk &disk, const Attachment &live, QString *error) {
     if (path.isEmpty())
         path = currentMount(); // Includes a concurrent desktop automount.
     if (path.isEmpty())
-        *error =
-            reply.errorMessage().isEmpty() ? u"No accessible iPod mount"_s : reply.errorMessage();
+        *error = core::deviceFailure(reply.errorName().contains(u"NotAuthorized")
+                                         ? core::DeviceFailure::PermissionDenied
+                                         : core::DeviceFailure::MountNotReady,
+                                     reply.errorMessage(), disk.node);
     return path;
 }
 
@@ -366,7 +369,8 @@ EjectResult ejectDevice(const Disk &disk, const Attachment &live, const ReportEj
             get(bus, disk.owner, fs.key(), filesystemInterface, u"MountPoints"_s);
         const auto result = reply.type() == QDBusMessage::ReplyMessage
                                 ? Result{}
-                                : Result{u"Failed"_s, reply.errorMessage()};
+                                : deviceFailureResult(reply.errorMessage(),
+                                                      core::DeviceFailure::EjectFailed, disk.node);
         if (!remaining.isValid())
             return {result.ok()
                         ? Result{u"Failed"_s, u"Cannot confirm the filesystem is unmounted"_s}
@@ -391,9 +395,9 @@ EjectResult ejectDevice(const Disk &disk, const Attachment &live, const ReportEj
         call(bus, disk.owner, disk.drive, driveInterface, u"PowerOff"_s, {noPrompt}, 30000);
     return reply.type() == QDBusMessage::ReplyMessage
                ? EjectResult{{}, EjectOutcome::PoweredOff}
-               : EjectResult{
-                     {u"Failed"_s, u"Unmounted, but power off failed: "_s + reply.errorMessage()},
-                     EjectOutcome::Unmounted};
+               : EjectResult{deviceFailureResult(reply.errorMessage(),
+                                                 core::DeviceFailure::EjectFailed, disk.node),
+                             EjectOutcome::Unmounted};
 }
 
 QString activationFailure(const QString &guid, const QDBusMessage &reply) {

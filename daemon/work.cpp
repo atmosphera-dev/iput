@@ -50,6 +50,8 @@ MediaProcess deviceMedia(const std::atomic_bool &cancel, const QString &operatio
     return {&cancel, nullptr, mediaDiagnostics(operation, id)};
 }
 Result failed(QString text) {
+    if (const auto failure = deviceFailureFromKey(text.section(u';', 0, 0)))
+        return deviceFailureResult(text, *failure);
     return {u"Failed"_s, std::move(text)};
 }
 
@@ -1171,7 +1173,9 @@ Result initialBackupGate(const QString &root, const QString &id, QString &verifi
         return cancelled();
     if (!error.isEmpty()) {
         verifiedId.clear();
-        return {u"NeedsInitialBackup"_s, error};
+        auto result = deviceFailureResult(error, DeviceFailure::BackupFailed, path);
+        result.code = u"NeedsInitialBackup"_s;
+        return result;
     }
     verifiedId = id;
     return {};
@@ -1886,7 +1890,7 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
-        return failed(error);
+        return deviceFailureResult(error, DeviceFailure::BackupFailed, path);
     if (dest)
         *dest = path;
     return {};
@@ -2003,7 +2007,7 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     QString error;
     m_mount = resume ? previousMount : mountDevice(request.disk, request.live, &error);
     if (m_mount.isEmpty())
-        return failed(error);
+        return deviceFailureResult(error, DeviceFailure::MountNotReady, request.disk.node);
     m_mount = QFileInfo(m_mount).canonicalFilePath();
     m_mountId = mountId(m_mount);
     if (const auto result = checkMount(request); !result.ok())
@@ -2017,7 +2021,7 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
             return {u"NotConnected"_s, u"Cannot bind identity to the iPod mount"_s};
         const auto capture = readDeviceFileIdentity(mount.path(), m_guid);
         if (!capture.error.isEmpty())
-            return {u"DeviceIdentityMissing"_s, capture.error};
+            return deviceFailureResult(capture.error, DeviceFailure::IdentityUnavailable, m_mount);
         m_raw = capture.extended;
         m_identity = capture.identity;
     }
@@ -2089,7 +2093,8 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         return cancelled();
     out.firstConnect = initial.isEmpty() || !state.value(u"InitialImport"_s).toBool();
     if (!out.mountedIdentity && !identityError.isEmpty())
-        return {u"DeviceIdentityMissing"_s, identityError};
+        return deviceFailureResult(identityError, DeviceFailure::IdentityUnavailable,
+                                   request.disk.node);
     const auto source = out.firstConnect && hasVerifiedInitialBackup(initial, m_verifiedInitial)
                             ? QDir(m_paths.backups(m_guid)).filePath(initial)
                             : QString();
@@ -3262,7 +3267,7 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &not
     const auto id =
         m_state.value.value(u"PendingPublication"_s).toObject().value(u"snapshot"_s).toString();
     const auto failure = [&](const QString &detail) {
-        return failed(u"Cannot roll back iPod publication from %1: %2"_s.arg(id, detail));
+        return deviceFailureResult(detail, DeviceFailure::RestoreFailed, id);
     };
     if (!validBackupId(id) || id.endsWith(u"-initial"_s))
         return failure(u"Invalid publication snapshot"_s);
@@ -3325,7 +3330,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         return failed(u"Cannot create working directory"_s);
     QTemporaryDir work(QDir(m_paths.cache).filePath(u"sync-XXXXXX"_s));
     if (!work.isValid())
-        return failed(work.errorString());
+        return deviceFailureResult(work.errorString(), DeviceFailure::WriteFailed, work.path());
     auto snapshot = m_snapshot;
     auto planToExecute = m_plan;
     auto needed = planToExecute.adds;
@@ -3409,7 +3414,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         if (!checked.ok())
             return checked;
         if (!error.isEmpty())
-            return failed(error);
+            return deviceFailureResult(error, DeviceFailure::BackupFailed, QDir(root).filePath(id));
         if (const auto saved = m_state.saveDurable(beginPublicationJournal(m_state.value, id));
             !saved.ok())
             return saved;
@@ -3449,10 +3454,14 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         report({.phase = BackgroundPhase::PrepareSync});
         if (request.disk.identitySource == IdentitySource::DeviceFiles) {
             const auto error = prepareDeviceFileIdentity(bound, m_guid);
-            return error.isEmpty() ? Result{} : Result{u"DeviceIdentityMissing"_s, error};
+            return error.isEmpty()
+                       ? Result{}
+                       : deviceFailureResult(error, DeviceFailure::IdentityUnavailable, m_mount);
         }
         const auto error = writeIdentityFiles(bound, m_raw, m_identity);
-        return error.isEmpty() ? Result{} : failed(error);
+        return error.isEmpty()
+                   ? Result{}
+                   : deviceFailureResult(error, DeviceFailure::IdentityUnavailable, m_mount);
     };
     ops.journalRetired = [&](const QString &path) -> Result {
         if (path.isEmpty())
@@ -3714,7 +3723,7 @@ Result DeviceWork::resumeRestore(const DeviceRequest &request, WorkResult &out,
     const auto marker = m_state.value.value(u"PendingRestore"_s).toObject();
     const auto id = marker.value(u"backup"_s).toString();
     const auto cannotResume = [&](const QString &error) {
-        return failed(u"Cannot complete restored records from backup %1: %2"_s.arg(id, error));
+        return deviceFailureResult(error, DeviceFailure::RestoreFailed, id);
     };
     if (!validBackupId(id))
         return cannotResume(u"Invalid backup ID"_s);
@@ -3760,7 +3769,9 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
     BackupScope scope;
     if (const auto verified = verifyBackup(path, checkCancellation, &scope, nullptr, reportBackup);
         !verified.isEmpty())
-        return cancel.load() ? cancelled() : Result{u"VerifyFailed"_s, verified};
+        return cancel.load()
+                   ? cancelled()
+                   : deviceFailureResult(verified, DeviceFailure::VerificationFailed, path);
     const auto pending = trustedPendingRestore(m_state.value);
     if (pending && scope == BackupScope::Database &&
         pending->value(u"scope"_s).toString() != u"database"_s)
@@ -3782,7 +3793,7 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
     if (fromFiles) {
         const auto capture = readDeviceFileIdentity(mount.path(), m_guid);
         if (!capture.error.isEmpty())
-            return {u"DeviceIdentityMissing"_s, capture.error};
+            return deviceFailureResult(capture.error, DeviceFailure::IdentityUnavailable, m_mount);
     }
     Result checked;
     const auto guard = [&] {
@@ -3804,7 +3815,7 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
-        return failed(error);
+        return deviceFailureResult(error, DeviceFailure::RestoreFailed, path);
     if (const auto result = checkMount(request); !result.ok())
         return result;
     if (!mount.flush())

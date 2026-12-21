@@ -27,6 +27,7 @@ struct NoticeSource {
     QString label, subject, jobKind;
     // Show a success briefly; otherwise a success only clears the entry it supersedes.
     bool announceSuccess = false;
+    bool failureHasDeviceProblem = false;
 };
 
 // Problems category whose rows record the job of this kind that skipped them, or empty.
@@ -46,6 +47,7 @@ public:
                                    const QString &owner);
     void collectSettingsProblem(const QString &text);
     void dismiss(quint64 id);
+    void clearSubject(const QString &subject);
 
 signals:
     void changed();

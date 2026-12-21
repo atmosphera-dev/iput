@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "staging/staging_folder.h"
+#include "device/device_failure.h"
 #include "device/gpod_database.h"
 #include "files/media_generation.h"
 #include "files/trash.h"
@@ -545,7 +546,7 @@ bool saveBytes(const QString &path, const QByteArray &bytes, QString *error) {
     QSaveFile file(path);
     return (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() &&
             file.commit()) ||
-           fail(error, file.errorString());
+           fail(error, deviceFailure(DeviceFailure::FileUnavailable, file.errorString(), path));
 }
 
 bool applyPlaylistChange(const QString &root, const PlaylistChange &change, QString *error) {
@@ -758,11 +759,13 @@ bool StagingFolder::initialize(const StagingDevice &device, QString *error) cons
             {u"guid"_s, device.guid}, {u"model"_s, device.model}, {u"serial"_s, device.serial}};
         QTemporaryDir work(QDir(m_root).filePath(u".iput/device-XXXXXX"_s));
         if (!work.isValid())
-            return fail(error, work.errorString());
+            return fail(error,
+                        deviceFailure(DeviceFailure::FileUnavailable, work.errorString(), m_root));
         QSaveFile file(work.filePath(u"device.json"_s));
         const auto bytes = QJsonDocument(json).toJson();
         if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-            return fail(error, file.errorString());
+            return fail(error, deviceFailure(DeviceFailure::FileUnavailable, file.errorString(),
+                                             file.fileName()));
         if (!renameNewFile(file.fileName(), devicePath(m_root), error))
             return false;
     }
@@ -1529,18 +1532,20 @@ std::optional<QString> StagingFolder::stagePlaylist(const QString &name, const Q
         if (file.open(QIODevice::WriteOnly) && file.write(*content) == content->size() &&
             file.commit())
             return relative;
-        fail(error, file.errorString());
+        fail(error,
+             deviceFailure(DeviceFailure::FileUnavailable, file.errorString(), file.fileName()));
         return std::nullopt;
     }
     QTemporaryDir work(lists.filePath(u".iput-playlist-XXXXXX"_s));
     if (!work.isValid()) {
-        fail(error, work.errorString());
+        fail(error, deviceFailure(DeviceFailure::FileUnavailable, work.errorString(), m_root));
         return std::nullopt;
     }
     QFile file(work.filePath(u"playlist.m3u8"_s));
     if (!file.open(QIODevice::WriteOnly) || file.write(*content) != content->size() ||
         !file.flush()) {
-        fail(error, file.errorString());
+        fail(error,
+             deviceFailure(DeviceFailure::FileUnavailable, file.errorString(), file.fileName()));
         return std::nullopt;
     }
     file.close();
@@ -1595,7 +1600,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
     }
     QTemporaryDir artWork(QDir(m_root).filePath(u".iput/art-XXXXXX"_s));
     if (!artWork.isValid()) {
-        fail(error, artWork.errorString());
+        fail(error, deviceFailure(DeviceFailure::FileUnavailable, artWork.errorString(), m_root));
         return std::nullopt;
     }
     auto originals = item.tags;
@@ -1628,7 +1633,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
     const auto destination = QDir(m_root).filePath(relative->relative);
     QTemporaryDir work(QFileInfo(destination).absoluteDir().filePath(u".iput-stage-XXXXXX"_s));
     if (!work.isValid()) {
-        fail(error, work.errorString());
+        fail(error, deviceFailure(DeviceFailure::FileUnavailable, work.errorString(), m_root));
         return std::nullopt;
     }
     const auto path = work.filePath(u"media."_s + QFileInfo(destination).suffix());
@@ -1754,7 +1759,7 @@ std::optional<QByteArray> StagingFolder::reconvertStagedItem(const LibraryItem &
     tags.kind = MediaKind::MusicVideo;
     QTemporaryDir work(QFileInfo(staged).absoluteDir().filePath(u".iput-stage-XXXXXX"_s));
     if (!work.isValid()) {
-        fail(error, work.errorString());
+        fail(error, deviceFailure(DeviceFailure::FileUnavailable, work.errorString(), m_root));
         return std::nullopt;
     }
     const auto path = work.filePath(u"media."_s + QFileInfo(staged).suffix());
@@ -1827,7 +1832,7 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
         return std::nullopt;
     QTemporaryDir work(QFileInfo(source).absoluteDir().filePath(u".iput-edit-XXXXXX"_s));
     if (!work.isValid()) {
-        fail(error, work.errorString());
+        fail(error, deviceFailure(DeviceFailure::FileUnavailable, work.errorString(), m_root));
         return std::nullopt;
     }
     ArtworkIntent artwork;

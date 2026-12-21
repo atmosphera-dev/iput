@@ -6,6 +6,7 @@ add_library(iput-core STATIC
     device/battery.cpp
     device/device_identity.cpp
     device/device_look.cpp
+    device/device_failure.cpp
     device/gpod_database.cpp
     device/plug_action.cpp
     device/scsi_sysinfo.cpp
