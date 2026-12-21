@@ -1,16 +1,39 @@
 # Changelog
 
-## [0.1.11] - 2026-12-20
+## [0.1.12] - 2026-12-20
 
-- The Library list returns to the top when you switch views, folders, or groups, and keeps your row on refresh (`432e9ae`).
-- The daemon drops cached pages after one-pass file reads, runs one video conversion at a time, and bounds job progress, tool output, and reads of settings and playlists (`2260cd7`).
-- Tests now fail on any QML warning (`7d1ad35`).
+Versions 0.1.10 and 0.1.11 were tags only; this release includes their changes.
 
-## [0.1.10] - 2026-12-20
+### D-Bus upgrade
 
-The daemon's D-Bus API is now `io.github.alexindigo.IPut.Service`, replacing `org.iput.IPut1`. Device and job interfaces are now `io.github.alexindigo.IPut.Device` and `io.github.alexindigo.IPut.Job`, with object paths under `/io/github/alexindigo/IPut/Service`. Scripts that use the old names or paths must update (`f4d3129`).
+- The daemon now uses `io.github.alexindigo.IPut.Service`, with `io.github.alexindigo.IPut.Device` and `io.github.alexindigo.IPut.Job` interfaces and paths under `/io/github/alexindigo/IPut/Service`. Update scripts that use `org.iput.IPut1` or its old paths. Uninstall the old package first, or restart `iputd.service` after upgrading (`f62cf91`).
 
-Uninstall the old package before installing this release, or restart `iputd.service` after upgrading (`systemctl --user restart iputd.service`) so the old daemon does not keep running under the old name.
+### Library
+
+- The list returns to the top when you switch views, folders, or groups, and keeps your row on refresh (`432e9ae`).
+- Library actions and folder changes queue instead of being refused while busy. Notices show skipped files for that operation, and success notices dismiss themselves. Change a folder's type with `iput folders kind` (`eb56a8d`).
+- Manage Library folders in a dedicated screen under Settings, alongside the App and iPod tabs. Add, remove, and change folder types without leaving the screen (`653c9e0`).
+
+### iPod and desktop
+
+- iPut reuses unchanged scan results and watches Staging for changes between scans, reducing repeat work on reconnect (`679e521`, `f6422ea`).
+- The first-sync dialog lets you choose whether to back up first. Set an automatic backup policy for each iPod or start a backup from the device screen. Full backups reuse verified, unchanged media when possible (`095aee6`, `930c275`, `65a1814`).
+- iPut crops black bars baked into music videos before applying the chosen framing. Staged videos are automatically converted again when the conversion recipe changes (`234edca`).
+- Eject cancels read-only work. Device notices show only files skipped by that job (`a91e3cc`, `5169efe`).
+- iPut renders SVGs at their displayed size, uses one iPod drawing throughout, and gives buttons even padding (`266fd11`).
+- The color row shows and selects the current color, menus fit their widest item, and row subtitles use the full text column (`5811da5`, `4b113ad`, `f254192`).
+- An unknown battery level shows a plug instead of an empty battery. Tooltips wait until the pointer rests (`9ea2f8a`, `fad0071`).
+
+### Daemon and CLI
+
+- The daemon drops cached pages after one-pass file reads, runs one video conversion at a time, and limits job progress updates, tool output, and reads of settings and playlists (`2260cd7`).
+- File copies batch disk writeback instead of waiting after each chunk (`31062fb`, `85f4ddf`).
+- The daemon exits safely when idle without interrupting accepted work. Staging Undo survives a daemon restart, and automatic plug actions do not repeat just because it restarted (`df2f37e`).
+- Run `iput debug memory` to inspect the daemon's and its child processes' memory use (`165d2c1`).
+
+### Tests
+
+- Tests fail on any QML warning, cover the media-work limit under the new D-Bus names, and more reliably exercise preview code under sanitizers (`bcc6bbc`, `22e57f2`, `46a940f`).
 
 ## [0.1.9] - 2026-12-20
 
