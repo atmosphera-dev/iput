@@ -40,6 +40,8 @@ The default gate excludes `real-device`. In the project VM with its mounted
 mock iPod and the verified `IPUT_MOCK_CONTROL_SNAPSHOT` set, run
 `ctest --test-dir build-dev --output-on-failure -L real-device` explicitly.
 The eject test unmounts the mock iPod; remount it before repeating the lane.
+`scripts/vm/install-test-device` also installs a polkit rule that lets the test
+user mount only `MOCKIPOD0001` over SSH, which the remount test needs.
 Before running the standalone Python VM harnesses, source
 `build-dev/dbus/iput-test-dbus.env` from the CMake build.
 

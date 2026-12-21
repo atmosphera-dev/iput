@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device-object.h"
 #include "device/battery.h"
+#include "device/gpod_database.h"
+#include "files/media_generation.h"
 #include "iput-dbus-contract.h"
+#include "staging/staging_folder.h"
 #include "presentation.h"
 #include "service.h"
 #include "../media/ffmpeg_fixture.h"
@@ -63,6 +66,7 @@ private slots:
     void successfulRestoreSupersedesJobFailures();
     void recoveryMatchesProblemCategories();
     void recoveredStateSurvivesStagingRefresh();
+    void remountKeepsDeviceCachesOnMockDevice();
     void ejectReachesUdisksWithDamagedState();
     void prepareRecoveryOnMockDevice_data();
     void prepareRecoveryOnMockDevice();
@@ -280,6 +284,115 @@ void DeviceQueueTest::prepareRecoveryOnMockDevice_data() {
     QTest::newRow("mount") << u"mount"_s;
     QTest::newRow("identity") << u"identity"_s;
     QTest::newRow("unreadable staging item") << u"staging"_s;
+}
+
+namespace {
+QString commandOutput(const QString &program, const QStringList &args) {
+    QProcess process;
+    process.start(program, args);
+    if (!process.waitForFinished(30000) || process.exitStatus() != QProcess::NormalExit ||
+        process.exitCode() != 0)
+        return {};
+    return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+}
+
+QString mockPartitionMount() {
+    return commandOutput(u"findmnt"_s, {u"-n"_s, u"-o"_s, u"TARGET"_s, u"/dev/sda1"_s});
+}
+
+bool udisks(const QString &verb) {
+    QProcess process;
+    process.start(u"udisksctl"_s, {verb, u"-b"_s, u"/dev/sda1"_s, u"--no-user-interaction"_s});
+    return process.waitForFinished(30000) && process.exitStatus() == QProcess::NormalExit &&
+           process.exitCode() == 0;
+}
+} // namespace
+
+// A reconnect remounts the iPod's FAT filesystem: every file gets a new inode. Unchanged
+// tracks and the iTunesDB catalog must stay cached; only a changed track is read again.
+// Writes one test track into the emulator and removes it on every exit.
+void DeviceQueueTest::remountKeepsDeviceCachesOnMockDevice() {
+    const auto host = QSysInfo::machineHostName();
+    if (host != u"arch-iput"_s && host != u"arch-iput-2"_s)
+        QSKIP("Requires the project VM's MOCKIPOD0001 emulator");
+    QCOMPARE(commandOutput(u"lsblk"_s, {u"-dn"_s, u"-o"_s, u"SERIAL"_s, u"/dev/sda"_s}),
+             u"MOCKIPOD0001"_s);
+    if (mockPartitionMount().isEmpty())
+        QVERIFY(udisks(u"mount"_s));
+    const QDir mount(mockPartitionMount());
+    QVERIFY(mount.exists(u"iPod_Control/iTunes/iTunesDB"_s));
+    const auto relative = u"iPod_Control/Music/F00/IPUTREMT.mp3"_s;
+    const auto track = mount.filePath(relative);
+    QVERIFY(!QFile::exists(track));
+    const auto removeTrack = qScopeGuard([&] {
+        if (mockPartitionMount().isEmpty())
+            udisks(u"mount"_s);
+        QFile::remove(track);
+    });
+    QFile file(track);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray bytes(64 * 1024, 'x');
+    QCOMPARE(file.write(bytes), bytes.size());
+    file.close();
+
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qint64 bytesRead = 0;
+    const core::StagingMedia media{
+        .fingerprint = [&](int fd, qint64 size, const core::FingerprintProgress &report) {
+            qint64 last = 0;
+            return core::scanFingerprint(fd, size, [&](qint64 total) {
+                bytesRead += total - last;
+                last = total;
+                return report(total);
+            });
+        }};
+    const core::StagingFolder stage(dir.path(), media);
+    QVERIFY(stage.initialize({u"000A270021397D25"_s, {}, {}}));
+    const auto scan = [&] {
+        bytesRead = 0;
+        const auto hashes = stage.scanDeviceFingerprints(mount.path(), {track}, {}, {});
+        return hashes ? hashes->value(track) : QByteArray{};
+    };
+    const auto hash = scan();
+    QVERIFY(!hash.isEmpty());
+    QCOMPARE(bytesRead, bytes.size());
+    const auto databaseIdentity =
+        core::OpenMediaGeneration(core::classicDatabasePath(mount.path()), true)
+            .deviceIdentity(mount.path()); // Closed again: the unmount below needs that.
+    QVERIFY(databaseIdentity);
+    core::DeviceCatalog catalog{databaseIdentity->key()};
+    core::DatabaseTrack row;
+    row.mediaPath = track;
+    row.dbid = 7;
+    row.tags.title = u"Remount"_s;
+    catalog.tracks.append(row);
+    stage.saveDeviceCatalog(mount.path(), catalog);
+    QVERIFY(stage.readDeviceCatalog(mount.path()));
+
+    const auto before = core::FileGeneration::read(track);
+    QVERIFY(udisks(u"unmount"_s));
+    QVERIFY(mockPartitionMount().isEmpty());
+    QVERIFY(udisks(u"mount"_s));
+    QCOMPARE(mockPartitionMount(), mount.path());
+    const auto after = core::FileGeneration::read(track);
+    QVERIFY(before && after);
+    // The reconnect really changed the old key: FAT gave the unchanged file a new inode.
+    QVERIFY2(!(*before == *after), qPrintable(before->key() + u" == "_s + after->key()));
+    QCOMPARE(after->size, before->size);
+
+    const auto remounted = stage.readDeviceCatalog(mount.path());
+    QVERIFY(remounted && !remounted->dirty);
+    QCOMPARE(scan(), hash);
+    QCOMPARE(bytesRead, 0);
+
+    QFile changed(track);
+    QVERIFY(changed.open(QIODevice::ReadWrite));
+    QVERIFY(changed.setFileTime(QFileInfo(track).lastModified().addSecs(10),
+                                QFileDevice::FileModificationTime));
+    changed.close();
+    QCOMPARE(scan(), hash);
+    QCOMPARE(bytesRead, bytes.size());
 }
 
 void DeviceQueueTest::ejectReachesUdisksWithDamagedState() {

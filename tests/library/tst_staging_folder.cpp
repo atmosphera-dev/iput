@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "files/media_generation.h"
 #include "media/conversion_cache.h"
 #include "media/probe.h"
 #include "planner/planner.h"
@@ -504,6 +505,89 @@ private slots:
         QCOMPARE(*warm, *changed);
         QCOMPARE(inspections, 2);
         QCOMPARE(bytesRead, 4);
+    }
+
+    // A FAT remount gives every iPod file a new inode and ctime, may change st_dev, the
+    // mount point and the name case. Unchanged tracks and the catalog must stay cached;
+    // a track with a new mtime is read again.
+    void deviceCachesSurviveRemount() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto music = u"iPod_Control/Music/F00"_s, track = music + u"/ABCD.mp3"_s;
+        const auto database = u"iPod_Control/iTunes/iTunesDB"_s;
+        const QDir first(dir.filePath(u"IPOD"_s)), second(dir.filePath(u"IPOD1"_s));
+        for (const auto &mount : {first, second})
+            QVERIFY(mount.mkpath(music) && mount.mkpath(u"iPod_Control/iTunes"_s));
+        QVERIFY(writeFile(first.filePath(track), "track bytes"));
+        QVERIFY(writeFile(first.filePath(database), "database"));
+        qint64 bytesRead = 0;
+        const StagingMedia media{
+            .fingerprint = [&](int fd, qint64 size, const FingerprintProgress &report) {
+                qint64 last = 0;
+                return scanFingerprint(fd, size, [&](qint64 total) {
+                    bytesRead += total - last;
+                    last = total;
+                    return report(total);
+                });
+            }};
+        const StagingFolder stage(dir.filePath(u"stage"_s), media);
+        QVERIFY(stage.initialize(device));
+        const auto scan = [&](const QDir &mount, const QString &relative) {
+            bytesRead = 0;
+            const auto path = mount.filePath(relative);
+            const auto hashes = stage.scanDeviceFingerprints(mount.path(), {path}, {}, {});
+            return hashes ? hashes->value(path) : QByteArray{};
+        };
+        const auto hash = sha256File(first.filePath(track));
+        QCOMPARE(scan(first, track), hash);
+        QCOMPARE(bytesRead, 11);
+
+        const OpenMediaGeneration db(first.filePath(database), true);
+        QVERIFY(db.deviceIdentity(first.path()));
+        DeviceCatalog catalog{db.deviceIdentity(first.path())->key()};
+        DatabaseTrack row;
+        row.mediaPath = first.filePath(track);
+        row.dbid = 7;
+        row.tags = songTags();
+        catalog.tracks.append(row);
+        stage.saveDeviceCatalog(first.path(), catalog);
+        const auto cached = stage.readDeviceCatalog(first.path());
+        QVERIFY(cached && !cached->dirty);
+
+        // Remount: new inodes and ctimes under a new mount point; same names, sizes, mtimes.
+        for (const auto &relative : {track, database}) {
+            QVERIFY(QFile::copy(first.filePath(relative), second.filePath(relative)));
+            QFile copy(second.filePath(relative));
+            QVERIFY(copy.open(QIODevice::ReadWrite));
+            QVERIFY(copy.setFileTime(QFileInfo(first.filePath(relative)).lastModified(),
+                                     QFileDevice::FileModificationTime));
+        }
+        const auto before = FileGeneration::read(first.filePath(track));
+        const auto after = FileGeneration::read(second.filePath(track));
+        QVERIFY(before && after && before->inode != after->inode);
+        QVERIFY(QDir(first).removeRecursively());
+        const auto remounted = stage.readDeviceCatalog(second.path());
+        QVERIFY(remounted && !remounted->dirty);
+        QCOMPARE(remounted->tracks.value(0).mediaPath, second.filePath(track));
+        QCOMPARE(scan(second, track), hash);
+        QCOMPARE(bytesRead, 0);
+
+        // FAT names are case-insensitive: another spelling of the same file is still cached.
+        const auto renamed = music + u"/abcd.MP3"_s;
+        QVERIFY(QFile::rename(second.filePath(track), second.filePath(renamed)));
+        QCOMPARE(scan(second, renamed), hash);
+        QCOMPARE(bytesRead, 0);
+
+        // A changed track (new mtime) is read again.
+        QFile changed(second.filePath(renamed));
+        QVERIFY(changed.open(QIODevice::ReadWrite));
+        QVERIFY(changed.setFileTime(QFileInfo(changed).lastModified().addSecs(10),
+                                    QFileDevice::FileModificationTime));
+        changed.close();
+        QCOMPARE(scan(second, renamed), hash);
+        QCOMPARE(bytesRead, 11);
+        QCOMPARE(scan(second, renamed), hash);
+        QCOMPARE(bytesRead, 0);
     }
 
     void watcherHintRevisitsOnlyTheNamedTrack() {

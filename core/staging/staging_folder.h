@@ -159,7 +159,7 @@ public:
                            const ReportDeviceScan &report, const MediaProcess &process) const;
     std::optional<DeviceCatalog> readDeviceCatalog(const QString &mount) const;
     void saveDeviceCatalog(const QString &mount, const DeviceCatalog &catalog) const;
-    QString deviceTrackThumbnail(const QString &path, MediaKind kind,
+    QString deviceTrackThumbnail(const QString &mount, const QString &path, MediaKind kind,
                                  const MediaProcess &process) const;
     std::optional<QList<LibraryPlaylist>>
     scanPlaylists(QString *error = nullptr, ItemOutcomes *outcomes = nullptr,

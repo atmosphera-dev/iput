@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <optional>
@@ -43,6 +44,34 @@ struct FileGeneration {
     }
 };
 
+// Identity of a file on a mounted device (the iPod's FAT filesystem) that survives a
+// reconnect. FAT synthesizes inode numbers per mount, st_dev follows the block device
+// node and ctime is not a change time, so only the mount-relative path (case-insensitive,
+// as FAT is), size and mtime at FAT's 2 s granularity identify an unchanged file.
+// Local and staging files keep the full FileGeneration.
+struct MountedFileGeneration {
+    QString path; // Relative to the mount, case-folded.
+    qint64 size = 0, mtimeSeconds = 0;
+    bool operator==(const MountedFileGeneration &) const = default;
+
+    // The persisted generation; the path is persisted beside it.
+    QString key() const { return QStringLiteral("fat:%1:%2").arg(size).arg(mtimeSeconds); }
+
+    static qint64 fatSeconds(qint64 seconds) { return seconds - ((seconds % 2) + 2) % 2; }
+
+    static std::optional<MountedFileGeneration> of(const QString &mount, const QString &file,
+                                                   const FileGeneration &generation) {
+        if (mount.isEmpty() || file.isEmpty())
+            return std::nullopt;
+        const auto relative = QDir::cleanPath(QDir(mount).relativeFilePath(file));
+        if (relative.isEmpty() || relative == u"." || relative == u".." ||
+            relative.startsWith(u"../") || QDir::isAbsolutePath(relative))
+            return std::nullopt;
+        return MountedFileGeneration{relative.toCaseFolded(), generation.size,
+                                     fatSeconds(generation.mtimeSeconds)};
+    }
+};
+
 class OpenMediaGeneration {
 public:
     explicit OpenMediaGeneration(const QString &path, bool noSymlink = false)
@@ -67,6 +96,11 @@ public:
     }
 
     int descriptor() const { return m_file.handle(); }
+
+    // The reconnect-stable identity of this opened file on the device mounted at mount.
+    std::optional<MountedFileGeneration> deviceIdentity(const QString &mount) const {
+        return identity ? MountedFileGeneration::of(mount, m_path, *identity) : std::nullopt;
+    }
 
     bool unchanged() const {
         return identity && FileGeneration::read(m_path, m_file.handle()) == identity &&

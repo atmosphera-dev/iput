@@ -23,9 +23,14 @@ QStringList sidecarCandidates(const QString &trackPath) {
             folder.filePath(u"front.jpg"_s), parent.filePath(u"cover.jpg"_s)};
 }
 
-QString sidecarIdentity(const QString &path) {
+QString sidecarIdentity(const QString &path, const QString &deviceMount) {
     const auto identity = FileGeneration::read(path);
-    return identity ? identity->key() : QString{};
+    if (!identity)
+        return {};
+    if (deviceMount.isEmpty())
+        return identity->key();
+    const auto device = MountedFileGeneration::of(deviceMount, path, *identity);
+    return device ? device->path + u':' + device->key() : QString{};
 }
 
 QByteArray readSidecar(const QString &path) {
@@ -57,10 +62,10 @@ QByteArray renderArtworkThumbnail(const QByteArray &cover, CoverFormat format,
 }
 } // namespace
 
-QString artworkSidecarGeneration(const QString &trackPath) {
+QString artworkSidecarGeneration(const QString &trackPath, const QString &deviceMount) {
     QStringList identities;
     for (const auto &sidecar : sidecarCandidates(trackPath))
-        identities.append(sidecarIdentity(sidecar));
+        identities.append(sidecarIdentity(sidecar, deviceMount));
     return identities.join(u'|');
 }
 
