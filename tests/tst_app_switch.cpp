@@ -40,6 +40,70 @@ private:
     }
 
 private slots:
+    void linkedGlyphFollowsAccentAndDisabledInk() {
+        AppFiles files;
+        QQmlEngine engine;
+        engine.addImportPath(IPUT_QML_BUILD);
+        engine.addUrlInterceptor(&files);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls.Basic
+            import IPut.App
+            ApplicationWindow {
+                width: 320
+                height: 140
+                palette.highlight: "#FFFFAA"
+                palette.inactive.highlight: "#FFFFAA"
+                property color expectedMark: AccentColors.mark(palette.highlight, Theme.page)
+                property color disabledInk: Theme.disabledInk
+                property color idleInk: Theme.linkIdle
+                SyncEjectLink { objectName: "link"; linked: true }
+            }
+        )",
+                          QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->show();
+        auto *link = object->findChild<QQuickItem *>(u"link"_s);
+        QVERIFY(link);
+        QQuickItem *glyph = nullptr;
+        for (auto *item : link->findChildren<QQuickItem *>()) {
+            if (item->property("source").toUrl().toString().endsWith(u"i-link.svg"))
+                glyph = item;
+        }
+        QVERIFY(glyph);
+        QTRY_COMPARE(glyph->property("color").value<QColor>(),
+                     object->property("expectedMark").value<QColor>());
+        link->setEnabled(false);
+        QTRY_COMPARE(glyph->property("color").value<QColor>(),
+                     object->property("disabledInk").value<QColor>());
+        link->setEnabled(true);
+        link->setProperty("linked", false);
+        QTRY_COMPARE(glyph->property("color").value<QColor>(),
+                     object->property("idleInk").value<QColor>());
+    }
+
+    void checkedGlyphColor_data() {
+        QTest::addColumn<QString>("type");
+        QTest::addColumn<QColor>("accent");
+        QTest::addColumn<bool>("dark");
+        for (const auto &type : {u"AppSwitch"_s, u"ActionButton"_s}) {
+            for (const auto &accent : {u"#79C6EE"_s, u"#F7F9FB"_s, u"#C1BDC0"_s, u"#D1D1D4"_s,
+                                       u"#141316"_s, u"#161435"_s, u"#FFFFAA"_s, u"#000022"_s}) {
+                for (const bool dark : {false, true})
+                    QTest::newRow(
+                        qPrintable(type + accent + (dark ? u"-dark-face"_s : u"-light-face"_s)))
+                        << type << QColor(accent) << dark;
+            }
+        }
+    }
+
+    void checkedGlyphColor();
+
     void retainsGlyphGeometry_data() {
         QTest::addColumn<bool>("mirrored");
         QTest::newRow("left-to-right") << false;
@@ -107,6 +171,103 @@ private slots:
         }
     }
 };
+
+void AppSwitchTest::checkedGlyphColor() {
+    QFETCH(QString, type);
+    QFETCH(QColor, accent);
+    QFETCH(bool, dark);
+    AppFiles files;
+    QQmlEngine engine;
+    engine.addImportPath(IPUT_QML_BUILD);
+    engine.addUrlInterceptor(&files);
+    QQmlComponent component(&engine);
+    const auto qml = QString::fromUtf8(R"qml(
+        import QtQuick
+        import QtQuick.Controls.Basic
+        import IPut.App
+        %1 {
+            checkable: true
+            text: "Autoplay"
+            glyph: Theme.assets + "i-infinity.svg"
+            property color testAccent
+            property bool testDark
+            surface: testDark ? "#191C23" : %4
+            palette.highlight: testAccent
+            palette.inactive.highlight: testAccent
+            property color testInk: Theme.ink
+            property color testDisabledInk: Theme.disabledInk
+            property color testUnderlay: %2
+            property color testOverlay: background.children[0].color
+            property color testFace: Qt.tint(Qt.tint(testUnderlay, background.color),
+                background.children[0].visible
+                    ? Qt.rgba(testOverlay.r, testOverlay.g, testOverlay.b, background.children[0].opacity)
+                    : Theme.clear)
+            %3
+        }
+    )qml");
+    component.setData(
+        qml.arg(type, type == u"AppSwitch" ? u"surface"_s : u"Theme.page"_s,
+                type == u"ActionButton" ? u"display: AbstractButton.TextBesideIcon"_s : QString(),
+                type == u"AppSwitch" ? u"Theme.previewBand"_s : u"Theme.field"_s)
+            .toUtf8(),
+        QUrl());
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    std::unique_ptr<QObject> object(
+        component.createWithInitialProperties({{u"testAccent"_s, accent}, {u"testDark"_s, dark}}));
+    auto *control = qobject_cast<QQuickItem *>(object.get());
+    QVERIFY2(control, qPrintable(component.errorString()));
+    QQuickItem *glyph = nullptr;
+    QQuickItem *label = nullptr;
+    for (auto *item : control->findChildren<QQuickItem *>()) {
+        if (item->property("source").toUrl().toString().endsWith(u"i-infinity.svg"))
+            glyph = item;
+        if (item->property("text").toString() == u"Autoplay" &&
+            item->metaObject()->indexOfProperty("color") >= 0)
+            label = item;
+    }
+    QVERIFY(glyph);
+    if (type == u"ActionButton")
+        QVERIFY(label);
+    QQuickWindow window;
+    window.resize(320, 140);
+    control->setParentItem(window.contentItem());
+    window.show();
+    const AccentBridge colors;
+    for (const bool checked : {false, true}) {
+        control->setProperty("checked", checked);
+        for (const bool enabled : {true, false}) {
+            control->setEnabled(enabled);
+            const auto ink =
+                control->property(enabled ? "testInk" : "testDisabledInk").value<QColor>();
+            for (const bool down : {false, true}) {
+                control->setProperty("down", down);
+                const auto face = control->property("testFace").value<QColor>();
+                const auto expected = enabled && checked ? colors.mark(accent, face) : ink;
+                QCOMPARE(glyph->property("color").value<QColor>(), expected);
+                if (label)
+                    QCOMPARE(label->property("color").value<QColor>(), ink);
+                if (enabled && checked)
+                    QVERIFY(colors.contrast(expected, face) >= 3);
+            }
+            control->setProperty("down", false);
+        }
+        control->setEnabled(true);
+    }
+    if (type == u"ActionButton") {
+        control->setProperty("dimAccentWhenDisabled", true);
+        control->setEnabled(false);
+        QCOMPARE(glyph->property("color").value<QColor>(),
+                 control->property("testDisabledInk").value<QColor>());
+        control->setEnabled(true);
+        control->setProperty("checkable", false);
+        control->setProperty("checked", true);
+        QCOMPARE(glyph->property("color").value<QColor>(),
+                 control->property("testInk").value<QColor>());
+        control->setEnabled(false);
+        QCOMPARE(glyph->property("color").value<QColor>(),
+                 control->property("testInk").value<QColor>());
+    }
+}
 
 QTEST_MAIN(AppSwitchTest)
 #include "tst_app_switch.moc"
