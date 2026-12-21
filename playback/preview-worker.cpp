@@ -4,6 +4,7 @@
 #include "preview-audio.h"
 #include "preview-logic.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -92,7 +93,7 @@ private:
     void updateClock();
     std::optional<AudioState> audioState() const;
     void playAudio(bool play);
-    bool hasFrame() const { return m_video ? m_videoSeen : m_audioSeen; }
+    bool fail(const char *operation, int code);
 
     std::unique_ptr<QFile> m_file;
     const std::atomic<bool> &m_cancelled;
@@ -128,6 +129,7 @@ private:
     quint64 m_audioFrameCount = 0;
     bool m_audioSeen = false;
     bool m_videoSeen = false;
+    bool m_frameDecoded = false; // File-lifetime validity, never reset by a seek.
     bool m_stillReady = false;
     bool m_ready = false;
     bool m_eof = false;
@@ -268,10 +270,14 @@ bool Session::jump(qint64 ms, quint64 serial) {
     m_start =
         target >= m_duration && target > 0 ? target - std::min<qint64>(target, 50000) : target;
     m_position = target;
-    if (interrupted() ||
-        av_seek_frame(m_format.get(), -1, m_start + m_origin, AVSEEK_FLAG_BACKWARD) < 0 ||
-        interrupted())
+    if (interrupted())
         return false;
+    const int status = av_seek_frame(m_format.get(), -1, m_start + m_origin, AVSEEK_FLAG_BACKWARD);
+    if (interrupted())
+        return false;
+    if (status < 0)
+        return fail("av_seek_frame", status);
+    // Seeking also restarts codecs that reached their drained (AVERROR_EOF) state.
     if (m_audio)
         avcodec_flush_buffers(m_audio.get());
     if (m_video)
@@ -295,6 +301,9 @@ qint64 Session::frameTime(const AVStream *stream, qint64 fallback) const {
 }
 
 bool Session::decodeVideo() {
+    const auto validated = validatedVideoSize(m_frame.get());
+    if (!validated)
+        return fail("validatedVideoSize", AVERROR_INVALIDDATA);
     auto period = av_rescale_q(m_frame->duration, m_videoStream->time_base, AV_TIME_BASE_Q);
     if (period <= 0) {
         const auto rate = av_guess_frame_rate(m_format.get(), m_videoStream, m_frame.get());
@@ -305,9 +314,6 @@ bool Session::decodeVideo() {
     if (end <= m_start && m_start > 0)
         return true;
 
-    const auto validated = validatedVideoSize(m_frame.get());
-    if (!validated)
-        return false;
     const auto width = validated->width, height = validated->height;
     m_resolution = u"%1x%2"_s.arg(width).arg(height);
     const auto sar = av_guess_sample_aspect_ratio(m_format.get(), m_videoStream, m_frame.get());
@@ -320,19 +326,19 @@ bool Session::decodeVideo() {
         size.height(), AV_PIX_FMT_RGB32, SWS_BILINEAR, nullptr, nullptr, nullptr);
     m_scale.reset(updated);
     if (!m_scale)
-        return false;
+        return fail("sws_getCachedContext", AVERROR(ENOMEM));
     auto scaled = allocateScaledFrame(size);
     if (scaled.isNull() || scaled.size != size)
-        return false;
+        return fail("allocateScaledFrame", AVERROR(ENOMEM));
     auto *scaledData = reinterpret_cast<uint8_t *>(scaled.pixels.data());
     if (!scaledData)
-        return false;
+        return fail("scaled frame writable data", AVERROR(EINVAL));
     int stride[4] = {scaled.bytesPerLine};
     uint8_t *output[4] = {scaledData, nullptr, nullptr, nullptr};
     const int scaledLines =
         sws_scale(m_scale.get(), m_frame->data, m_frame->linesize, 0, height, output, stride);
     if (scaledLines != size.height())
-        return false;
+        return fail("sws_scale", scaledLines < 0 ? scaledLines : AVERROR_INVALIDDATA);
     PreviewFrame picture;
     picture.pixels = std::move(scaled.pixels);
     picture.size = size;
@@ -353,21 +359,25 @@ bool Session::configureResampler(const SampleCount &input) {
     m_resample.reset();
     m_inputLayout = makeChannelLayout();
     if (!m_inputLayout)
-        return false;
+        return fail("makeChannelLayout", AVERROR(ENOMEM));
     const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+    if (fmt == AV_SAMPLE_FMT_NONE || !av_channel_layout_check(&m_frame->ch_layout))
+        return fail("audio frame format/layout", AVERROR_INVALIDDATA);
+    int status = av_channel_layout_copy(m_inputLayout.get(), &m_frame->ch_layout);
+    if (status < 0)
+        return fail("av_channel_layout_copy", status);
     SwrContext *allocated = nullptr;
-    if (fmt == AV_SAMPLE_FMT_NONE || !av_channel_layout_check(&m_frame->ch_layout) ||
-        av_channel_layout_copy(m_inputLayout.get(), &m_frame->ch_layout) < 0 ||
-        swr_alloc_set_opts2(&allocated, &stereo, AV_SAMPLE_FMT_FLT, PreviewAudio::rate,
-                            m_inputLayout.get(), fmt, rate, 0, nullptr) < 0) {
-        if (allocated)
-            m_resample.reset(allocated);
-        return false;
-    }
+    status = swr_alloc_set_opts2(&allocated, &stereo, AV_SAMPLE_FMT_FLT, PreviewAudio::rate,
+                                 m_inputLayout.get(), fmt, rate, 0, nullptr);
     m_resample.reset(allocated);
-    if (!m_resample || swr_init(m_resample.get()) < 0) {
+    if (status < 0)
+        return fail("swr_alloc_set_opts2", status);
+    if (!m_resample)
+        return fail("swr_alloc_set_opts2", AVERROR(ENOMEM));
+    status = swr_init(m_resample.get());
+    if (status < 0) {
         m_resample.reset();
-        return false;
+        return fail("swr_init", status);
     }
     m_inputFormat = fmt;
     m_inputRate = rate;
@@ -377,7 +387,7 @@ bool Session::configureResampler(const SampleCount &input) {
 bool Session::decodeAudio() {
     const auto input = validatedSampleCount(m_frame.get());
     if (!input)
-        return false;
+        return fail("validatedSampleCount", AVERROR_INVALIDDATA);
     const auto time = frameTime(m_audioStream, m_audioEnd);
     const auto duration = av_rescale(input->samples, AV_TIME_BASE, input->rate);
     const auto end = time + duration;
@@ -391,41 +401,61 @@ bool Session::decodeAudio() {
     if (!configureResampler(*input))
         return false;
     const auto delay = swr_get_delay(m_resample.get(), AV_TIME_BASE);
-    const auto capacity =
-        validatedPcmCapacity(swr_get_out_samples(m_resample.get(), input->samples));
+    const int samples = swr_get_out_samples(m_resample.get(), input->samples);
+    const auto capacity = validatedPcmCapacity(samples);
     if (!capacity)
-        return false;
+        return fail("swr_get_out_samples", samples < 0 ? samples : AVERROR_INVALIDDATA);
     auto pcm = allocatePcm(*capacity, PreviewAudio::channels);
     if (pcm.samples.isEmpty() || pcm.capacity != *capacity)
-        return false;
+        return fail("allocatePcm", AVERROR(ENOMEM));
     auto *output = reinterpret_cast<uint8_t *>(pcm.data());
     if (!output)
-        return false;
+        return fail("PCM writable data", AVERROR(EINVAL));
     const int produced =
         swr_convert(m_resample.get(), &output, pcm.capacity,
                     const_cast<const uint8_t **>(m_frame->extended_data), input->samples);
     const auto producedFrames = validatedProducedFrames(produced, pcm.capacity);
     if (!producedFrames)
-        return false;
+        return fail("swr_convert", produced < 0 ? produced : AVERROR_INVALIDDATA);
     if (*producedFrames)
         m_audioFrames.push_back(AudioFrame{time - delay, 0, std::move(pcm), *producedFrames});
     return true;
 }
 
 bool Session::decode(AVCodecContext *codec, const AVPacket *packet) {
-    if (avcodec_send_packet(codec, packet) < 0)
-        return false;
+    const int sent = avcodec_send_packet(codec, packet);
+    // Sending the drain marker to an already drained decoder is also normal EOF.
+    if (!packet && sent == AVERROR_EOF)
+        return true;
+    if (sent < 0)
+        return fail(codec == m_video.get() ? "avcodec_send_packet(video)"
+                                           : "avcodec_send_packet(audio)",
+                    sent);
     while (!interrupted()) {
         const int status = avcodec_receive_frame(codec, m_frame.get());
         if (status == AVERROR(EAGAIN) || status == AVERROR_EOF)
             return true;
         if (status < 0)
-            return false;
+            return fail(codec == m_video.get() ? "avcodec_receive_frame(video)"
+                                               : "avcodec_receive_frame(audio)",
+                        status);
         const bool ok = codec == m_video.get() ? decodeVideo() : decodeAudio();
         av_frame_unref(m_frame.get());
         if (!ok)
             return false;
+        // Include valid preroll frames discarded before the seek target.
+        if (codec == (m_video ? m_video.get() : m_audio.get()))
+            m_frameDecoded = true;
     }
+    return false;
+}
+
+bool Session::fail(const char *operation, int code) {
+    char error[AV_ERROR_MAX_STRING_SIZE]{};
+    av_strerror(code, error, sizeof(error));
+    if (!m_error && !interrupted())
+        qWarning("iput preview: %s failed: %s (%d)", operation, error, code);
+    m_error = true;
     return false;
 }
 
@@ -456,7 +486,7 @@ void Session::bufferedDecode() {
             break;
         }
         if (status < 0) {
-            m_error = true;
+            fail("av_read_frame", status);
             break;
         }
         if (m_video && m_packet->stream_index == m_videoStream->index)
@@ -585,8 +615,10 @@ PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
                 if (!m_ready)
                     break;
             }
-            if (!m_ready && (m_video ? m_stillReady || preroll() == PrerollAction::StartClockOnAudio
-                                     : m_audioSeen)) {
+            if (!m_ready &&
+                ((m_eof && m_frameDecoded) ||
+                 (m_video ? m_stillReady || preroll() == PrerollAction::StartClockOnAudio
+                          : m_audioSeen))) {
                 m_ready = true;
                 m_tick = Clock::now();
             }
@@ -596,8 +628,8 @@ PlaybackSnapshot Session::advance(const PlaybackRequest &request) {
                 m_playing = true;
             }
         }
-        if (m_eof && !hasFrame())
-            m_error = true;
+        if (m_eof && !m_frameDecoded && !m_error)
+            fail("EOF without a decoded frame", AVERROR_INVALIDDATA);
         const auto decodedEnd = std::max(m_audioEnd, m_videoEnd);
         const auto audio = audioState();
         if (m_eof && m_videoFrames.empty() && m_audioFrames.empty() && (!audio || !audio->queued) &&
