@@ -16,7 +16,6 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
-#include <QStyleHints>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -25,6 +24,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QtQuickTest/quicktest.h>
 #include <QScopeGuard>
 #include <QtTest>
 #include <memory>
@@ -87,6 +87,8 @@ QRectF scene(const QQuickItem *item) {
 void click(QQuickWindow &window, QQuickItem *target) {
     QVERIFY(target && target->isVisible() && target->isEnabled());
     QTRY_VERIFY(!target->size().isEmpty());
+    // A delegate can exist before its layout assigns its final hit target.
+    QVERIFY(QQuickTest::qWaitForPolish(&window));
     const auto center = scene(target).center().toPoint();
     QVERIFY(QRect(QPoint(), window.size()).contains(center));
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center);
@@ -313,6 +315,8 @@ private slots:
         SettingsFixture test;
         QVERIFY(test.start({}));
         test.show(window.width(), window.height());
+        // Device discovery and the folder read complete independently.
+        QTRY_COMPARE(folderRows(test.page).size(), 2);
         QTRY_VERIFY(test.session.devices()->rowCount() > 0);
         const int devices = test.session.devices()->rowCount();
         const auto deviceTabs = [&] {
@@ -322,6 +326,7 @@ private slots:
         };
         // One iPod tab per known device, after the folders and App tabs.
         QTRY_COMPARE(deviceTabs().size(), devices);
+        QVERIFY(QQuickTest::qWaitForPolish(&test.window));
         for (auto *tab : deviceTabs()) {
             // Each iPod tab paints that device's miniature.
             auto *miniature = named(tab, u"settingsTabMiniature"_s);
@@ -383,8 +388,6 @@ private slots:
                  }).isEmpty());
         QVERIFY(!add->isVisible());
 
-        // A second press this soon on a nearby tab would count as a double click.
-        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
         click(test.window, foldersTab);
         QTRY_VERIFY(foldersTab->property("selected").toBool());
         QTRY_VERIFY(add->isVisible());
@@ -454,6 +457,7 @@ private slots:
              u"/mnt/Media/Concert Archive/Live Recordings/Montreux Jazz Festival"_s}));
         test.show(window.width(), window.height());
         QTRY_COMPARE(folderRows(test.page).size(), 4);
+        QVERIFY(QQuickTest::qWaitForPolish(&test.window));
         const auto rows = folderRows(test.page);
         const auto page = scene(test.page);
         qreal kindRight = -1, pathLeft = -1, previousBottom = -1;
@@ -498,6 +502,7 @@ private slots:
         QTRY_VERIFY((menu = openMenu(picker, u"folderKindMenu"_s)));
         auto *list = menu->property("contentItem").value<QQuickItem *>();
         QTRY_VERIFY(list && list->height() > 0);
+        QVERIFY(QQuickTest::qWaitForPolish(&test.window));
         const auto menuBounds = scene(list);
         QVERIFY(menuBounds.left() >= 0 && menuBounds.right() <= window.width());
         QVERIFY(menuBounds.top() >= 0 && menuBounds.bottom() <= window.height());
