@@ -54,6 +54,7 @@ class DeviceQueueTest : public QObject {
 private slots:
     void initTestCase() { qDBusRegisterMetaType<Rows>(); }
     void cachedArtworkInvalidatesTheStagingView();
+    void invalidatesCommittedPlaylistProjection();
     void keepsFilesUntilSyncFinishes();
     void rejectsExcessQueuedJobsWithBusy();
     void suppressesDuplicateOpenAfterRestart();
@@ -102,6 +103,51 @@ private slots:
 private:
     static void makeReady(DeviceObject &device, JobObject &prepareJob);
 };
+
+void DeviceQueueTest::invalidatesCommittedPlaylistProjection() {
+    QTemporaryDir root;
+    const Paths paths{root.path(), root.path(), root.path(), root.path()};
+    const auto bus = QDBusConnection::sessionBus();
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(Settings(paths.deviceSettings(guid)).save({{u"setupCompleted"_s, true}}).ok());
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    callbacks.appSettings = [] { return QJsonObject{}; };
+    callbacks.pendingCalls = [](int) {};
+    callbacks.finishJob = [](JobObject *job, const Result &result) { job->finish(result); };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    JobObject prepare(bus, 900, u"backup"_s, device.path(), [] {}, &device);
+    makeReady(device, prepare);
+    QVERIFY(device.actions().canSync);
+    device.m_stagingVersion = 3;
+    device.m_stagingStamp = "old";
+    device.m_tracks = {{{u"id"_s, u"Music/old.mp3"_s}}};
+    device.m_playlists = {{{u"id"_s, u"Playlists/old.m3u8"_s}}};
+    device.m_offlineStaging.emplace();
+    device.setProperty("StagingPath", root.filePath(u"stage"_s));
+    device.m_stagingLoadEnabled = true;
+    WorkResult invalid;
+    invalid.stagingInvalidated = true;
+    invalid.problems.staging = Rows{{{u"code"_s, u"UnreadableStagingItem"_s}}};
+    device.apply(invalid);
+    QVERIFY(device.m_stagingInvalidated);
+    QCOMPARE(device.m_stagingVersion, 4ULL);
+    QVERIFY(device.m_stagingStamp.isEmpty());
+    QVERIFY(device.m_tracks.isEmpty());
+    QVERIFY(device.m_playlists.isEmpty());
+    QVERIFY(!device.m_offlineStaging);
+    QVERIFY(!device.property("CanSync").toBool());
+    QVERIFY(device.m_refreshScheduled);
+    device.m_stagingLoadEnabled = false; // Do not run a synthetic worker after this policy test.
+    WorkResult fresh;
+    fresh.stagingChanged = true;
+    fresh.playlists = {{{u"id"_s, u"Playlists/new.m3u8"_s}}};
+    fresh.problems.staging = Rows{};
+    device.apply(fresh);
+    QVERIFY(!device.m_stagingInvalidated);
+    QVERIFY(device.actions().canSync);
+    QCOMPARE(device.m_playlists.first().value(u"id"_s).toString(), u"Playlists/new.m3u8"_s);
+}
 
 void DeviceQueueTest::libraryErrorMarkerGuard_data() {
     QTest::addColumn<QString>("file");

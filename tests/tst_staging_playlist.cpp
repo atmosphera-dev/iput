@@ -22,6 +22,43 @@ class StagingPlaylistTest : public QObject {
         return input.open(QIODevice::ReadOnly) ? input.readAll() : QByteArray{};
     }
 private slots:
+    void availabilityDoesNotChangeOccurrenceReferences_data() {
+        QTest::addColumn<bool>("initiallyAvailable");
+        QTest::newRow("returns") << false;
+        QTest::newRow("disappears") << true;
+    }
+    void availabilityDoesNotChangeOccurrenceReferences() {
+        QFETCH(bool, initiallyAvailable);
+        QTemporaryDir root;
+        StagingFolder folder(root.path());
+        QVERIFY(folder.initialize({u"a"_s, {}, {}}));
+        const auto member = u"Music/one.mp3"_s;
+        const auto id = u"Playlists/Original.m3u8"_s;
+        const QByteArray raw(
+            "#EXTM3U\r\n#EXTINF:5,Keep this hint\r\n../Music/one.mp3\r\n#tail\r\n");
+        QVERIFY(put(root.path(), id, raw));
+        if (initiallyAvailable)
+            QVERIFY(put(root.path(), member, "one"));
+        const auto document = folder.getPlaylist(id);
+        QVERIFY(document);
+        QCOMPARE(document->entries, QStringList{initiallyAvailable ? member : u"missing:0"_s});
+        if (initiallyAvailable)
+            QVERIFY(QFile::remove(root.filePath(member)));
+        else
+            QVERIFY(put(root.path(), member, "one"));
+        QString error;
+        QVERIFY2(
+            folder.savePlaylist(id, document->revision, u"Renamed"_s, document->entries, &error),
+            qPrintable(error));
+        QCOMPARE(read(root.path(), u"Playlists/Renamed.m3u8"_s), raw);
+        const auto current = folder.getPlaylist(u"Playlists/Renamed.m3u8"_s);
+        QVERIFY(current);
+        QVERIFY(
+            !folder.savePlaylist(current->id, current->revision, current->name, {u"missing:3"_s}));
+        QVERIFY(!folder.savePlaylist(current->id, current->revision, current->name,
+                                     {u"missing:0"_s, u"missing:0"_s}));
+    }
+
     void lifecycle() {
         QTemporaryDir root;
         StagingFolder folder(root.path());

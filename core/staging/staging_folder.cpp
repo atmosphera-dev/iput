@@ -1558,6 +1558,7 @@ namespace {
 struct PlaylistOccurrence {
     QString id;
     QByteArray bytes;
+    QString sourceId; // Stable spelling identity, independent of present media.
 };
 
 struct PlaylistDocumentBytes {
@@ -1647,11 +1648,15 @@ std::optional<PlaylistDocumentBytes> readPlaylistDocument(const QString &root, c
             const auto &entry = parsed.entries[occurrence];
             const auto relative = QDir(root).relativeFilePath(QDir::cleanPath(entry.localPath));
             // Never stat a foreign path or a link. Unresolved local lines stay opaque.
-            const auto member = mediaKindForStagingPath(relative) &&
-                                        !existingMedia(root, relative, nullptr).isEmpty()
-                                    ? relative
-                                    : u"missing:%1"_s.arg(occurrence);
-            doc.occurrences.append({member, pending + line});
+            const auto sourceId = mediaKindForStagingPath(relative) && !relative.contains(u'\n') &&
+                                          !relative.contains(u'\r')
+                                      ? relative
+                                      : QString{};
+            const auto member =
+                !sourceId.isEmpty() && !existingMedia(root, relative, nullptr).isEmpty()
+                    ? relative
+                    : u"missing:%1"_s.arg(occurrence);
+            doc.occurrences.append({member, pending + line, sourceId});
             pending.clear();
             ++occurrence;
         } else if (occurrence == 0 && !content.startsWith("#EXTINF:") && pending.isEmpty()) {
@@ -1686,12 +1691,18 @@ std::optional<QByteArray> editedPlaylistBytes(const QString &root, const QString
     QList<bool> used(doc.occurrences.size(), false);
     QHash<QString, QList<qsizetype>> byId;
     QHash<QString, qsizetype> next;
-    for (qsizetype i = 0; i < doc.occurrences.size(); ++i)
-        byId[doc.occurrences[i].id].append(i);
+    for (qsizetype i = 0; i < doc.occurrences.size(); ++i) {
+        byId[u"missing:%1"_s.arg(i)].append(i);
+        if (!doc.occurrences[i].sourceId.isEmpty())
+            byId[doc.occurrences[i].sourceId].append(i);
+    }
     const QDir parent(QFileInfo(QDir(root).filePath(target)).absolutePath());
     for (const auto &id : entries) {
         const auto originals = byId.constFind(id);
         auto &occurrence = next[id];
+        while (originals != byId.cend() && occurrence < originals->size() &&
+               used[originals->at(occurrence)])
+            ++occurrence;
         const auto match = originals != byId.cend() && occurrence < originals->size()
                                ? originals->at(occurrence++)
                                : -1;

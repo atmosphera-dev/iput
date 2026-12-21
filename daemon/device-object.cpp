@@ -204,6 +204,8 @@ DeviceActions DeviceObject::actions(std::optional<bool> backupVerified) const {
                       m_syncRunning || ejectInProgress());
     if (m_backupRunning)
         result.canBackup = result.canRestore = result.canPrepare = false;
+    if (m_stagingInvalidated)
+        result.canSync = false;
     return result;
 }
 
@@ -509,7 +511,24 @@ void DeviceObject::updateProgress(const Progress &progress) {
         emit LibraryTargetChanged();
 }
 
+void DeviceObject::invalidateStaging() {
+    m_stagingInvalidated = true;
+    ++m_stagingVersion;
+    m_stagingStamp.clear();
+    m_tracks.clear();
+    m_playlists.clear();
+    m_offlineStaging.reset();
+    m_summaryRemovals = 0;
+    emit StagingChanged();
+    emit LibraryTargetChanged();
+    scheduleStagingRefresh();
+}
+
 void DeviceObject::apply(WorkResult &out) {
+    if (out.stagingInvalidated)
+        invalidateStaging();
+    else if (out.stagingChanged)
+        m_stagingInvalidated = false;
     if (out.databaseState) {
         m_databaseState = out.databaseState;
         m_readiness.newIpod = *out.databaseState == core::DeviceDatabaseState::New;
@@ -1093,7 +1112,7 @@ Rows DeviceObject::browseStaging(const QString &view, const QVariantMap &query, 
     }
     if (calledFromDBus())
         scheduleStagingRefresh();
-    if (summary && !m_stagingVersion) {
+    if (summary && (!m_stagingVersion || m_stagingInvalidated)) {
         sendError({u"NotReady"_s, u"The iPod folder is still loading"_s});
         return {};
     }

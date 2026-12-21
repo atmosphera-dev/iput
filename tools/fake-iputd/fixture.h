@@ -102,7 +102,6 @@ private:
     QMap<QString, QStringList> m_syncedPlaylists;
     QQueue<Mutation> m_queue;
     uint m_revision = 1, m_nextUndo = 0;
-    uint m_playlistRevision = 1;
     DeviceState m_state = DeviceState::Disconnected;
     QString m_removedTitle, m_undoToken, m_copying;
     QSet<QString> m_added;

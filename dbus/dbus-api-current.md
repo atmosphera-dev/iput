@@ -402,6 +402,12 @@ opaque `missing:<zero-based-source-index>` tokens; the daemon does not access
 foreign files. Tokens may be kept, moved or removed but not manufactured.
 Unsupported, damaged and HLS documents are refused without rewriting them.
 
+Preserved occurrences are matched against the source document independently of
+current media availability. A retained missing token remains valid if its media
+returns, and a retained media ID remains valid if that original occurrence becomes
+unavailable. A token must address an actual source occurrence and cannot be reused
+to invent additional missing entries. Newly added media still must resolve safely.
+
 `SavePlaylist` with empty id and revision creates `Playlists/<name>.m3u8` in
 this device's staging area. Otherwise revision must match the current bytes.
 The name and entries publish together; stale edits and normalized filename

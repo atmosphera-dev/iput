@@ -3166,6 +3166,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     }
     QString error;
     Result result;
+    bool playlistCommitted = false;
     const auto process = deviceMedia(cancel, u"Staging scan"_s);
     const LibraryIndex index(m_paths.library(), {}, process, true);
     if (!refresh)
@@ -3174,16 +3175,23 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         result = stage(request, out, cancel, report);
     } else if (operation == Operation::SavePlaylist) {
         const auto doc = QJsonDocument::fromJson(request.argument.toUtf8()).object();
+        if (cancel.load())
+            return cancelled();
+        bool publicationStarted = false;
         const auto saved = m_staging->savePlaylist(
             doc.value(u"id"_s).toString(), doc.value(u"revision"_s).toString(),
             doc.value(u"name"_s).toString(), request.ids, &error, [&] {
-                return !cancel.load() &&
-                       (!request.beginSyncPublication || request.beginSyncPublication());
+                publicationStarted = !cancel.load() && (!request.beginSyncPublication ||
+                                                        request.beginSyncPublication());
+                return publicationStarted;
             });
         if (!saved) {
             qWarning().noquote() << "Playlist save:" << error;
+            if (cancel.load() && !publicationStarted)
+                return cancelled();
             result = cancel.load() ? cancelled() : failed(error);
-        }
+        } else
+            playlistCommitted = true;
     } else if (operation == Operation::CleanUp || operation == Operation::Edit) {
         result = rewrite(request, out, cancel, report);
     } else if (operation == Operation::Unstage) {
@@ -3301,47 +3309,63 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             report({id, ++done, uint(request.ids.size())});
         }
     }
-    if (!refresh)
-        report({.phase = BackgroundPhase::ScanStaging});
-    // Do not import in response to a local edit. In particular, undo stays valid until sync.
-    if (checkMount(request).ok()) {
-        const std::atomic_bool refreshCancel{false};
-        const auto refreshed =
-            plan(request, out, refresh ? cancel : refreshCancel, false, {}, scanProgress);
-        if (operation == Operation::Unstage && result.ok() && !refreshed.ok()) {
-            qWarning().noquote() << refreshed.message;
-            return result; // The move completed; the client must receive the undo token.
-        }
-        return result.ok() ? refreshed : result;
-    }
-    out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
-    auto processScan = process;
-    processScan.cancel = refresh ? &cancel : nullptr;
-    auto scan = scanStaging(out, error, scanProgress, false, processScan);
-    if (!scan) {
-        if (operation == Operation::Unstage && result.ok()) {
-            qWarning().noquote() << error;
-            return result;
-        }
-        return result.ok() ? (refresh && cancel.load() ? cancelled() : failed(error)) : result;
-    }
-    m_snapshot = std::move(scan->tracks);
-    const auto previous = m_staging->readLastSync(&error);
-    if (!previous) {
-        if (operation == Operation::Unstage && result.ok()) {
-            qWarning().noquote() << error;
-            return result;
-        }
-        return result.ok() ? failed(error) : result;
-    }
-    m_previous = *previous;
-    report({.phase = BackgroundPhase::UpdateStaging});
-    const auto refreshed = readStaging(out, *scan, {refresh ? &cancel : nullptr});
-    if (operation == Operation::Unstage && result.ok() && !refreshed.ok()) {
-        qWarning().noquote() << refreshed.message;
+    const std::atomic_bool refreshCancel{false};
+    const auto refreshed =
+        reconcileStaging(request, out, refresh ? cancel : refreshCancel, scanProgress);
+    if (playlistCommitted && !refreshed.ok()) {
+        qWarning().noquote() << "Playlist committed; projection refresh failed:"
+                             << refreshed.message;
+        out.stagingChanged = false;
+        out.stagingInvalidated = true;
+        out.tracks.clear();
+        out.playlists.clear();
+        out.offlineStaging.reset();
+        out.problems.plan.reset();
+        ItemOutcomes problems;
+        problems.skip(
+            {}, m_state.value.value(u"StagingPath"_s).toString(), {},
+            u"The playlist was saved, but the iPod folder could not be refreshed. iPut will retry; check the folder if this persists."_s);
+        out.problems.staging = outcomeRows(problems, u"UnreadableStagingItem"_s);
+        out.publicationNotice =
+            u"Playlist saved. The iPod folder could not be refreshed; iPut will retry."_s;
+        for (const auto &key :
+             {u"PendingAdds"_s, u"PendingUpdates"_s, u"PendingRemoves"_s, u"NeedsInfoCount"_s})
+            out.properties.insert(key, 0u);
+        out.properties.insert(u"CanCleanUp"_s, false);
+        out.properties.insert(u"PlanSummary"_s, QString{});
+        m_plan = {};
+        m_snapshot.clear();
+        m_playlists.clear();
+        m_stagingWatcher.scanFailed();
         return result;
     }
+    if (operation == Operation::Unstage && result.ok() && !refreshed.ok()) {
+        qWarning().noquote() << refreshed.message;
+        return result; // The move completed; the client must receive the undo token.
+    }
     return result.ok() ? refreshed : result;
+}
+
+Result DeviceWork::reconcileStaging(const DeviceRequest &request, WorkResult &out,
+                                    const std::atomic_bool &cancel, const Report &report) {
+    report({.phase = BackgroundPhase::ScanStaging});
+    // Do not import in response to a local edit. In particular, undo stays valid until sync.
+    if (checkMount(request).ok()) {
+        return plan(request, out, cancel, false, {}, report);
+    }
+    out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
+    QString error;
+    const auto processScan = deviceMedia(cancel, u"Staging scan"_s);
+    auto scan = scanStaging(out, error, report, false, processScan);
+    if (!scan)
+        return cancel.load() ? cancelled() : failed(error);
+    m_snapshot = std::move(scan->tracks);
+    const auto previous = m_staging->readLastSync(&error);
+    if (!previous)
+        return failed(error);
+    m_previous = *previous;
+    report({.phase = BackgroundPhase::UpdateStaging});
+    return readStaging(out, *scan, {&cancel});
 }
 
 Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,

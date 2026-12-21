@@ -33,6 +33,24 @@ const auto music = QDir::home().filePath(u"Music"_s);
 const auto nas = u"/mnt/NAS/Video/Music videos"_s;
 const Result notSimulated{u"Failed"_s, u"not simulated"_s};
 
+QString fakePlaylistRevision(const LibraryPlaylist &list) {
+    QJsonArray entries;
+    for (const auto &entry : list.content.entries) {
+        QJsonObject value{{u"path"_s, entry.localPath},
+                          {u"spelling"_s, entry.spelling},
+                          {u"line"_s, qint64(entry.line)}};
+        if (entry.hint) {
+            value.insert(u"title"_s, entry.hint->title);
+            value.insert(u"seconds"_s,
+                         entry.hint->seconds ? QJsonValue(*entry.hint->seconds) : QJsonValue{});
+        }
+        entries.append(value);
+    }
+    const auto bytes = QJsonDocument(QJsonObject{{u"path"_s, list.path}, {u"entries"_s, entries}})
+                           .toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
 class RemovalProbe final : public QDBusVirtualObject {
 public:
     RemovalProbe(const QString &order, JobObject *job, std::function<void()> remove)
@@ -468,7 +486,6 @@ Rows FakeDevice::ListStaging(const QString &view, const QVariantMap &query) {
 void FakeDevice::setPlaylistFixture(Rows tracks, QList<LibraryPlaylist> playlists) {
     m_tracks = std::move(tracks);
     m_playlists = std::move(playlists);
-    ++m_playlistRevision;
     changedStaging();
 }
 
@@ -492,7 +509,7 @@ QVariantMap FakeDevice::GetPlaylist(const QString &id) {
         }
         return {{u"id"_s, id},
                 {u"name"_s, QFileInfo(id).completeBaseName()},
-                {u"revision"_s, QString::number(m_playlistRevision)},
+                {u"revision"_s, fakePlaylistRevision(list)},
                 {u"entries"_s, entries}};
     }
     sendError({u"NotFound"_s, u"The staged playlist no longer exists."_s});
@@ -506,18 +523,21 @@ QDBusObjectPath FakeDevice::SavePlaylist(const QString &id, const QString &revis
     return mutation(u"save-playlist"_s, [this, id, revision, name, entries](JobObject *) -> Result {
         if (!playlistSaveFailure.isEmpty())
             return {u"Conflict"_s, playlistSaveFailure};
-        if (!id.isEmpty() && revision != QString::number(m_playlistRevision))
-            return {u"Conflict"_s, u"The playlist changed. Your draft has not been saved."_s};
         const QDir root(property("StagingPath").toString());
         const auto target = root.filePath(u"Playlists/%1.m3u8"_s.arg(name));
         LibraryPlaylist list{target, {}, true, {}};
-        QList<PlaylistEntry> previous;
+        const LibraryPlaylist *original = nullptr;
         for (const auto &old : std::as_const(m_playlists)) {
             if (root.relativeFilePath(old.path) == id)
-                previous = old.content.entries;
+                original = &old;
             else if (old.path == target)
                 return {u"Conflict"_s, u"A playlist with that name already exists."_s};
         }
+        if (!id.isEmpty() && !original)
+            return {u"NotFound"_s, u"The staged playlist no longer exists."_s};
+        if (original && revision != fakePlaylistRevision(*original))
+            return {u"Conflict"_s, u"The playlist changed. Your draft has not been saved."_s};
+        const auto previous = original ? original->content.entries : QList<PlaylistEntry>{};
         for (const auto &entry : entries) {
             if (entry.startsWith(u"missing:"_s)) {
                 const int index = entry.mid(8).toInt();
@@ -530,7 +550,6 @@ QDBusObjectPath FakeDevice::SavePlaylist(const QString &id, const QString &revis
         m_playlists.removeIf(
             [&](const auto &old) { return root.relativeFilePath(old.path) == id; });
         m_playlists.append(list);
-        ++m_playlistRevision;
         changedStaging();
         return {};
     });

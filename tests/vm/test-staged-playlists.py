@@ -20,6 +20,8 @@ def write_json(path, value):
 
 
 def run(executable, cli, root):
+    help_text = checked_output((cli, "--help"), os.environ)
+    assert help_text.index("iput edit <dev>") < help_text.index("           [--album ...] [--album-artist ...]") < help_text.index("iput playlist create"), help_text
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "iput"
     data = Path(os.environ["XDG_DATA_HOME"]) / "iput"
     staging = root / "staging"
@@ -70,6 +72,18 @@ def run(executable, cli, root):
         assert "changed" in daemon.property(job, JOB_INTERFACE, "Message").lower()
         assert "Новый mix" in command("show", GUID, "Новый mix")
         assert not (staging / "Playlists/Changed.m3u8").exists()
+        database = staging / ".iput/state.db"
+        saved_database = staging / ".iput/state.saved.db"
+        database.rename(saved_database)
+        database.mkdir()
+        try:
+            committed = command("add", GUID, "Новый mix", "Music/First song.mp3")
+            assert "Playlist saved" in committed, committed
+            assert path.read_text().count("../Music/First song.mp3") == 3
+        finally:
+            database.rmdir()
+            saved_database.rename(database)
+        command("remove", GUID, "Новый mix", "3")
         first_owner = daemon.owner
     with launch_daemon([executable], os.environ) as daemon:
         assert daemon.owner != first_owner

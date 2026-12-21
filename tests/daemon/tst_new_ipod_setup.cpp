@@ -509,8 +509,11 @@ private slots:
         QMap<QString, quint64> ids;
         QMap<quint64, QByteArray> hashes;
         for (const auto &track : database.tracks()) {
+            QVERIFY(track.filePresent);
             ids.insert(track.tags.title, track.dbid);
-            hashes.insert(track.dbid, sha256File(track.mediaPath));
+            const auto hash = sha256File(track.mediaPath);
+            QCOMPARE(hash.size(), 32);
+            hashes.insert(track.dbid, hash);
         }
         const auto firstId = ids.value(u"First song"_s), secondId = ids.value(u"Second song"_s);
         QVERIFY(firstId && secondId && firstId != secondId);
