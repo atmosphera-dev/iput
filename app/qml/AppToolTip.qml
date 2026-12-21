@@ -59,7 +59,7 @@ Item {
         delay: 0
         text: root.text
         padding: Theme.gap
-        width: Math.min(implicitWidth, Theme.pickerMaxWidth)
+        width: Math.min(Math.ceil(implicitWidth), Theme.pickerMaxWidth)
         background: Rectangle {
             color: Theme.field
             radius: Theme.buttonRadius
