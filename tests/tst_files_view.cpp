@@ -102,6 +102,7 @@ struct App {
         QTRY_VERIFY(model->loaded());
         QTRY_COMPARE(model->view(), u"files"_s);
         QTRY_COMPARE(model->rowCount(), 7);
+        QTRY_COMPARE(visibleItems(window->contentItem(), u"fileSystemName"_s).size(), 7);
         window->requestActivate();
         QTRY_VERIFY(window->isActive());
     }
@@ -331,6 +332,8 @@ private slots:
         app.show({1280, 800});
         QVERIFY(!QTest::currentTestFailed());
         app.mixed();
+        app.window->contentItem()->forceActiveFocus(Qt::OtherFocusReason);
+        QTest::mouseMove(app.window.get(), QPoint(20, 20));
         app.capture(u"frame-3-mixed-files"_s);
         app.focus(4);
         QTest::mouseMove(app.window.get(),

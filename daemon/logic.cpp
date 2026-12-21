@@ -1092,10 +1092,10 @@ QVariantMap directoryRow(const QString &path, bool root, bool rootAvailable,
                     {u"needsFixCount"_s, totals.needsFix},
                     {u"needsFix"_s, totals.needsFix > 0},
                     {u"canFix"_s, available && totals.needsFix > 0},
-                    {u"canRemove"_s, count > 0},
+                    {u"canRemove"_s, root || count > 0},
                     // A library folder itself leaves through Remove folder, not Trash.
-                    {u"canTrash"_s, !root && available && count > 0},
-                    {u"memberIds"_s, count > 0 ? QStringList{path} : QStringList{}}};
+                    {u"canTrash"_s, !root && available},
+                    {u"memberIds"_s, root || count > 0 ? QStringList{path} : QStringList{}}};
     // Folder actions name the folder; the daemon applies them to the files inside.
     if (available && totals.addable > 0)
         row.insert(u"stageIds"_s, QStringList{path});

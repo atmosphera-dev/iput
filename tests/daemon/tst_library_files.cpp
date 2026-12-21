@@ -237,11 +237,13 @@ private slots:
         const auto settings = librarySettings({music});
         const auto top = browse(paths, settings);
         QCOMPARE(top.size(), 1);
+        QVERIFY(top.first().value(u"canRemove"_s).toBool());
         QVERIFY(!top.first().value(u"canTrash"_s).toBool());
         const auto rows = browse(paths, settings, music);
         QCOMPARE(column(rows, u"path"_s), (QStringList{empty, music + u"/No media"_s}));
         for (const auto &row : rows) {
             QVERIFY(row.value(u"available"_s).toBool());
+            QVERIFY(row.value(u"canTrash"_s).toBool());
             QCOMPARE(row.value(u"count"_s).toUInt(), 0u);
             QCOMPARE(row.value(u"needsFixCount"_s).toUInt(), 0u);
             QCOMPARE(row.value(u"subtitle"_s).toString(), u"Empty folder"_s);
@@ -250,6 +252,31 @@ private slots:
                  QStringList{nested});
         QVERIFY(browse(paths, settings, music + u"/Loop"_s).isEmpty());
         QVERIFY(browse(paths, settings, music + u"/.hidden"_s).isEmpty());
+        const std::atomic_bool cancel{false};
+        const auto ignore = [](const Progress &) {};
+        const auto trashed = runLibraryFileAction(paths, settings, {}, {}, LibraryFileAction::Trash,
+                                                  {empty}, cancel, ignore, {}, empty);
+        QVERIFY2(trashed.result.ok(), qPrintable(trashed.result.message));
+        QVERIFY(!trashed.undo.isEmpty());
+        QVERIFY(!QFileInfo::exists(empty));
+        QVERIFY(QDir().mkpath(empty));
+        const auto conflict = runLibraryFileAction(
+            paths, settings, {}, {}, LibraryFileAction::UndoTrash, {trashed.undo}, cancel, ignore);
+        QCOMPARE(conflict.result.code, u"RestoreConflict"_s);
+        QVERIFY(QDir().rmdir(empty));
+        const auto undone = runLibraryFileAction(
+            paths, settings, {}, {}, LibraryFileAction::UndoTrash, {trashed.undo}, cancel, ignore);
+        QVERIFY2(undone.result.ok(), qPrintable(undone.result.message));
+        QVERIFY(QFileInfo(empty).isDir());
+        QCOMPARE(column(browse(paths, settings, music), u"path"_s), column(rows, u"path"_s));
+        // A configured root nested inside another root is protected too.
+        QVERIFY(LibraryIndex(paths.library()).scanFolder(empty, FolderKind::All));
+        const auto nestedSettings = librarySettings({music, empty});
+        const auto refused = runLibraryFileAction(
+            paths, nestedSettings, {}, {}, LibraryFileAction::Trash, {empty}, cancel, ignore);
+        QVERIFY(!refused.result.ok());
+        QVERIFY(refused.undo.isEmpty());
+        QVERIFY(QFileInfo(empty).isDir());
     }
 
     void browsesTheRealTreeThroughASymlinkedRoot() {
