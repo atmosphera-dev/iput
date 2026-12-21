@@ -73,6 +73,15 @@ const QQuickItem *layerOf(const QQuickItem *item) {
     return nullptr;
 }
 
+// ChoicePopup or a component built on it, such as FolderKindMenu.
+bool isChoicePopup(const QObject *object) {
+    for (auto *meta = object->metaObject(); meta; meta = meta->superClass()) {
+        if (QByteArray(meta->className()).startsWith("ChoicePopup"))
+            return true;
+    }
+    return false;
+}
+
 QString popupName(const QObject *popup) {
     return popup->objectName().isEmpty() ? declaredAt(popup) : popup->objectName();
 }
@@ -160,6 +169,21 @@ template <typename Visit> void walk(QQuickItem *item, Visit visit) {
     visit(item);
     for (auto *child : item->childItems())
         walk(child, visit);
+}
+
+// Every popup of the window. View delegates are not QObject children of the window, so
+// the visual tree is searched as well.
+QList<QObject *> popups(QQuickWindow &window) {
+    QList<QObject *> found;
+    const auto collect = [&found](const QObject *root) {
+        for (auto *object : root->findChildren<QObject *>()) {
+            if (object->inherits("QQuickPopup") && !found.contains(object))
+                found.append(object);
+        }
+    };
+    collect(&window);
+    walk(window.contentItem(), [&](QQuickItem *item) { collect(item); });
+    return found;
 }
 
 QList<QQuickItem *> itemsOfType(QQuickItem *root, const char *type) {
@@ -281,8 +305,8 @@ private:
 
     void checkPopups() {
         const QRectF bounds(QPointF(), m_window.size());
-        for (auto *popup : m_window.findChildren<QObject *>()) {
-            if (!popup->inherits("QQuickPopup") || !popup->property("opened").toBool())
+        for (auto *popup : popups(m_window)) {
+            if (!popup->property("opened").toBool())
                 continue;
             auto *parent = popup->property("parent").value<QQuickItem *>();
             if (!parent)
@@ -450,8 +474,8 @@ private:
     void sweepMenus(App &app, Sweep &sweep) {
         auto &window = *app.window;
         const auto base = sweep.screen;
-        for (auto *popup : window.findChildren<QObject *>()) {
-            if (!QByteArray(popup->metaObject()->className()).startsWith("ChoicePopup"))
+        for (auto *popup : popups(window)) {
+            if (!isChoicePopup(popup))
                 continue;
             auto *trigger = popup->property("trigger").value<QQuickItem *>();
             if (!trigger || !trigger->isEnabled() || !shown(trigger, window))
