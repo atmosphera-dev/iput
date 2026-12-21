@@ -1,6 +1,16 @@
 # Changelog
 
+## [0.1.13] - 2026-12-20
+
+- The iPod picker name, the header title during sync, and row titles and subtitles no longer get cut off (`bc1b559`).
+- Library paths are shown relative to their folder. Hover over a path to see it in full (`bc1b559`).
+- The setup wizard's color step shows color names again (`bc1b559`).
+- The desktop packages now depend on Liberation Sans, the font the app uses (`bc1b559`).
+- A no-truncation test covers every screen (`bc1b559`).
+
 ## [0.1.12] - 2026-12-20
+
+Version 0.1.12 was published on GitHub only.
 
 Versions 0.1.10 and 0.1.11 were tags only; this release includes their changes.
 
