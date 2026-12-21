@@ -617,6 +617,8 @@ std::optional<MediaError> patchMediaTags(const QString &path, const QByteArray &
     if (!pending.open(QIODevice::ReadOnly) || !pending.setPermissions(info.permissions()) ||
         ::fsync(pending.handle()) != 0)
         return MediaError{MediaFailure::Io, {}};
+    // Durability point: release the queued cache of the copy with it.
+    WritebackQueue::shared().flush();
     const OpenMediaGeneration verifiedCopy(temp.fileName(), true);
     if (!verifiedCopy.identity)
         return MediaError{MediaFailure::VerifyFailed, {}};
