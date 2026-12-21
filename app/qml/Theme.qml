@@ -73,7 +73,7 @@ QtObject {
     readonly property int brandTargetWidth: 56
     readonly property int brandTargetHeight: 30
     readonly property int wordmarkWidth: 42 // 75% of the approved mock's wordmark
-    readonly property int appIconPreview: 40 // app icon choice: show artwork at a readable size
+    readonly property int appIconPreview: 40 // app icon choice: a header thumbnail, settingsTab tall
     readonly property int railIcon: 26 // .src .ico
     readonly property int railDeviceHeight: 82 // .pod
     readonly property int railArtwork: 68 // .pod svg[data-art]
