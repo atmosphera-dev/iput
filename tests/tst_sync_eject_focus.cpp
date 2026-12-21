@@ -246,7 +246,7 @@ private:
             AccentBridge, iput::app::AppIcon, AppSession, BrowserModel, BrowserActions, BrowserRow,
             ChooserBridge, ChooserControl, ChoiceCatalog, ColorRowModel, ColorSelection,
             DeviceArtwork, DeviceHandle, DeviceListModel, EditDraft, SaveDraft, PreviewPlayer,
-            SettingsPanel, SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
+            SettingsPanel, SetupWizard, StatusModel, iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
@@ -1780,6 +1780,72 @@ private slots:
         resize(normalWidth);
         QTRY_VERIFY(textFits());
         checkRunningGeometry();
+    }
+
+    // The background strip's bar keeps one width whatever the text; the text elides beside it.
+    void backgroundStripBarKeepsItsWidth() {
+        DeviceViewFixture fixture;
+        auto *status = fixture.session.status();
+        status->setPageDevice(&fixture.device);
+        const auto update = [&](const QString &text) {
+            fixture.device.update(
+                {{u"Guid"_s, u"000A270021000001"_s},
+                 {u"Name"_s, u"Orange iPod"_s},
+                 {u"State"_s, u"syncing"_s},
+                 {u"StatusText"_s, text},
+                 {u"UnplugWarning"_s, u"Do not unplug"_s}},
+                {{u"Kind"_s, u"sync"_s}, {u"State"_s, u"running"_s}, {u"Progress"_s, 0.3}});
+            emit fixture.session.changed();
+        };
+        update(u"Checking iPod tracks..."_s);
+        fixture.show(u"BackgroundProgressStrip"_s, {{u"status"_s, QVariant::fromValue(status)}});
+        QVERIFY(!QTest::currentTestFailed());
+        const auto *theme = fixture.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        const auto barWidth = theme->property("progressWidth").toReal();
+        const auto inset = theme->property("contentInset").toReal();
+        const auto *text = fixture.page->findChild<QQuickItem *>(u"backgroundProgressText"_s);
+        const auto *bar = fixture.page->findChild<QQuickItem *>(u"backgroundProgressBar"_s);
+        const auto *hint = fixture.page->findChild<QQuickItem *>(u"backgroundUnplugWarning"_s);
+        QVERIFY(text && bar && hint);
+        const auto slot = [](const QQuickItem *item) {
+            return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        };
+        const QStringList texts = {
+            u"Checking iPod tracks..."_s,
+            u"Checking iPod tracks: A deliberately long song title that goes on and on and on, "
+            "far past the width of any window, to prove the bar holds still (100 of 335) "
+            "(714 MB of 14.5 GB)..."_s,
+            u"Проверка дорожек iPod: Поворот (Машина времени, концертная запись 1987 года) "
+            "(100 из 335) (714 МБ из 14,5 ГБ)..."_s,
+        };
+        for (const auto &[width, height] : {std::pair{theme->property("windowWidth").toInt(),
+                                                      theme->property("windowHeight").toInt()},
+                                            {theme->property("minimumWidth").toInt(),
+                                             theme->property("minimumHeight").toInt()}}) {
+            fixture.window.resize(width, height);
+            fixture.page->setWidth(width);
+            for (const auto &value : texts) {
+                update(value);
+                QTRY_COMPARE(text->property("text").toString(), value);
+                QTRY_VERIFY(fixture.page->isVisible() && bar->isVisible() && hint->isVisible());
+                // Laid out for this width: the hint ends at the strip's right inset.
+                QTRY_COMPARE(slot(hint).right(), width - inset);
+                QTRY_COMPARE(bar->width(), barWidth);
+                QCOMPARE(hint->width(), std::ceil(hint->implicitWidth()));
+                QVERIFY2(slot(text).right() <= slot(bar).left(), qPrintable(value));
+                QVERIFY2(slot(bar).right() <= slot(hint).left(), qPrintable(value));
+                // The short text fits; an elided text carries the full text in its tooltip.
+                if (value != texts.at(2))
+                    QCOMPARE(text->property("truncated").toBool(), value == texts.at(1));
+                const auto children = text->childItems();
+                const auto tip = std::find_if(children.cbegin(), children.cend(), [](auto *item) {
+                    return QByteArray(item->metaObject()->className()).startsWith("AppToolTip");
+                });
+                QVERIFY(tip != children.cend());
+                QCOMPARE((*tip)->property("text").toString(), value);
+            }
+        }
     }
 };
 
