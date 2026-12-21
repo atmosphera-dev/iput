@@ -8,6 +8,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <memory>
 #include <fcntl.h>
 #include <optional>
 #include <sys/mman.h>
@@ -22,12 +23,12 @@ namespace {
 constexpr qint64 fixtureBytes = 64 * 1024 * 1024;
 constexpr qsizetype chunkBytes = 1024 * 1024;
 
-bool writeFixture(const QString &path) {
+bool writeFixture(const QString &path, qint64 bytes = fixtureBytes) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly))
         return false;
-    const QByteArray chunk(chunkBytes, 'x');
-    for (qint64 offset = 0; offset < fixtureBytes; offset += chunk.size()) {
+    const QByteArray chunk(qMin<qint64>(chunkBytes, bytes), 'x');
+    for (qint64 offset = 0; offset < bytes; offset += chunk.size()) {
         if (file.write(chunk) != chunk.size())
             return false;
     }
@@ -48,6 +49,25 @@ std::optional<qsizetype> residentPages(const QFile &file, qint64 offset = 0,
     if (result != 0)
         return std::nullopt;
     return std::ranges::count_if(pages, [](unsigned char pageInfo) { return pageInfo & 1; });
+}
+
+qsizetype pagesIn(qint64 bytes) {
+    return qsizetype(bytes / ::sysconf(_SC_PAGESIZE));
+}
+
+// Checks support independently of the implementation under test: a freshly
+// written, synced fixture must be resident, then gone after the cache hint.
+const char *cacheHintUnsupported(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return "Cannot open the fixture";
+    const auto before = residentPages(file, 0, file.size());
+    if (::posix_fadvise(file.handle(), 0, 0, POSIX_FADV_DONTNEED) != 0)
+        return "The fixture filesystem rejects POSIX_FADV_DONTNEED";
+    const auto advised = residentPages(file, 0, file.size());
+    if (!before || !advised || *advised > *before / 20)
+        return "The fixture filesystem does not discard clean pages after the cache hint";
+    return nullptr;
 }
 
 } // namespace
@@ -192,38 +212,37 @@ private slots:
         QVERIFY(*outside >= begin / ::sysconf(_SC_PAGESIZE) * 9 / 10);
     }
 
-    void copyDropsDestinationCacheBeforePublishing() {
+    void copyDropsDestinationCacheWhenQueueFlushes() {
         const QTemporaryDir dir;
         const auto source = dir.filePath(QStringLiteral("source"));
         const auto target = dir.filePath(QStringLiteral("target"));
         QVERIFY(writeFixture(source));
-        QFile support(source);
-        QVERIFY(support.open(QIODevice::ReadOnly));
-        const auto before = residentPages(support);
-        QVERIFY(before);
-        QVERIFY(*before >= fixtureBytes / ::sysconf(_SC_PAGESIZE) * 9 / 10);
-        if (::posix_fadvise(support.handle(), 0, 0, POSIX_FADV_DONTNEED) != 0)
-            QSKIP("The fixture filesystem rejects POSIX_FADV_DONTNEED");
-        const auto advised = residentPages(support);
-        QVERIFY(advised);
-        if (*advised > *before / 20)
-            QSKIP("The fixture filesystem does not discard clean pages after the cache hint");
+        if (const auto reason = cacheHintUnsupported(source))
+            QSKIP(reason);
 
+        WritebackQueue queue;
         QSaveFile out(target);
         QVERIFY(out.open(QIODevice::WriteOnly));
         qint64 copiedBytes = 0;
-        QVERIFY(copyFile(source, out, [&](QByteArrayView bytes) {
-            copiedBytes += bytes.size();
-            return true;
-        }));
+        QVERIFY(copyFile(
+            source, out,
+            [&](QByteArrayView bytes) {
+                copiedBytes += bytes.size();
+                return true;
+            },
+            queue));
         QCOMPARE(copiedBytes, fixtureBytes);
         QVERIFY(!QFile::exists(target));
         QVERIFY(out.commit());
+        // Publishing left the tail queued; the flush at the job's end drops it.
+        QVERIFY(queue.bytes() > 0 && queue.bytes() <= writebackQueueBytes);
+        queue.flush();
+        QCOMPARE(queue.files(), 0);
         QFile result(target);
         QVERIFY(result.open(QIODevice::ReadOnly));
         const auto after = residentPages(result);
         QVERIFY(after);
-        QVERIFY2(*after <= *before / 20, qPrintable(QString::number(*after)));
+        QVERIFY2(*after <= pagesIn(fixtureBytes) / 20, qPrintable(QString::number(*after)));
         QCOMPARE(sha256File(target), sha256File(source));
     }
 
@@ -231,36 +250,108 @@ private slots:
         const QTemporaryDir dir;
         const auto source = dir.filePath(QStringLiteral("source"));
         QVERIFY(writeFixture(source));
-        QFile support(source);
-        QVERIFY(support.open(QIODevice::ReadOnly));
-        const auto before = residentPages(support);
-        QVERIFY(before);
-        if (::posix_fadvise(support.handle(), 0, 0, POSIX_FADV_DONTNEED) != 0)
-            QSKIP("The fixture filesystem rejects POSIX_FADV_DONTNEED");
-        const auto advised = residentPages(support);
-        QVERIFY(advised);
-        if (*advised > *before / 20)
-            QSKIP("The fixture filesystem does not discard clean pages after the cache hint");
+        if (const auto reason = cacheHintUnsupported(source))
+            QSKIP(reason);
 
+        WritebackQueue queue;
         QFile out(dir.filePath(QStringLiteral("target")));
         QVERIFY(out.open(QIODevice::ReadWrite | QIODevice::NewOnly));
-        const auto page = ::sysconf(_SC_PAGESIZE);
         qint64 copiedBytes = 0;
-        qsizetype mostBehind = 0;
-        QVERIFY(copyFile(source, out, [&](QByteArrayView bytes) {
-            copiedBytes += bytes.size();
-            // Everything but the chunk still in flight has already been dropped.
-            if (const auto behind = copiedBytes - chunkBytes; behind > 0) {
-                const auto resident = residentPages(out, 0, behind);
+        qsizetype mostResident = 0;
+        QVERIFY(copyFile(
+            source, out,
+            [&](QByteArrayView bytes) {
+                copiedBytes += bytes.size();
+                const auto resident = residentPages(out, 0, copiedBytes);
                 if (!resident)
                     return false;
-                mostBehind = std::max(mostBehind, *resident);
-            }
-            return true;
-        }));
+                mostResident = std::max(mostResident, *resident);
+                return true;
+            },
+            queue));
         QCOMPARE(copiedBytes, fixtureBytes);
-        QVERIFY2(mostBehind <= chunkBytes / page, qPrintable(QString::number(mostBehind)));
+        QVERIFY2(mostResident <= pagesIn(writebackQueueBytes),
+                 qPrintable(QString::number(mostResident)));
+        // Consecutive ranges of one output stay one entry.
+        QCOMPARE(queue.files(), 1);
+        queue.flush();
         QCOMPARE(sha256File(out.fileName()), sha256File(source));
+    }
+
+    void copyKeepsCacheBoundedAcrossManySmallFiles() {
+        constexpr qint64 smallBytes = 256 * 1024;
+        constexpr int count = int(2 * writebackQueueBytes / smallBytes);
+        static_assert(count > writebackQueueFiles);
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(QStringLiteral("source"));
+        QVERIFY(writeFixture(source, smallBytes));
+        if (const auto reason = cacheHintUnsupported(source))
+            QSKIP(reason);
+
+        WritebackQueue queue;
+        std::vector<std::unique_ptr<QFile>> outputs;
+        qsizetype mostResident = 0;
+        for (int i = 0; i < count; ++i) {
+            auto &out = outputs.emplace_back(
+                std::make_unique<QFile>(dir.filePath(QStringLiteral("out-%1").arg(i))));
+            QVERIFY(out->open(QIODevice::ReadWrite | QIODevice::NewOnly));
+            QVERIFY(copyFile(source, *out, {}, queue));
+            qsizetype resident = 0;
+            for (const auto &written : outputs) {
+                const auto pages = residentPages(*written, 0, smallBytes);
+                QVERIFY(pages);
+                resident += *pages;
+            }
+            mostResident = std::max(mostResident, resident);
+        }
+        QVERIFY2(mostResident <= pagesIn(writebackQueueBytes),
+                 qPrintable(QString::number(mostResident)));
+        queue.flush();
+        qsizetype left = 0;
+        for (const auto &written : outputs)
+            left += *residentPages(*written, 0, smallBytes);
+        QVERIFY2(left <= pagesIn(count * smallBytes) / 20, qPrintable(QString::number(left)));
+    }
+
+    void smallFileCopiesSettleOncePerBatch() {
+        constexpr int count = 1000;
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(QStringLiteral("source"));
+        QFile input(source);
+        QVERIFY(input.open(QIODevice::WriteOnly));
+        QCOMPARE(input.write("media"), 5);
+        input.close();
+
+        const auto system = systemWritebackOps();
+        int started = 0;
+        QList<qsizetype> settles;
+        qint64 settledBytes = 0;
+        WritebackQueue queue({[&](int fd, qint64 offset, qint64 length) {
+                                  ++started;
+                                  return system.start(fd, offset, length);
+                              },
+                              [&](const QList<WritebackRange> &ranges) {
+                                  settles.append(ranges.size());
+                                  for (const auto &range : ranges)
+                                      settledBytes += range.length;
+                                  system.settle(ranges);
+                              }});
+        for (int i = 0; i < count; ++i) {
+            QFile out(dir.filePath(QStringLiteral("out-%1").arg(i)));
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+            QVERIFY(copyFile(source, out, {}, queue));
+            QVERIFY(queue.files() <= writebackQueueFiles);
+        }
+        QCOMPARE(started, count);
+        // No copy waited for its own writeback: every wait settled the oldest half.
+        QVERIFY(!settles.isEmpty());
+        for (const auto files : std::as_const(settles))
+            QVERIFY2(files > writebackQueueFiles / 2, qPrintable(QString::number(files)));
+        QVERIFY(settles.size() <= count / (writebackQueueFiles / 2));
+        queue.flush();
+        QCOMPARE(queue.files(), 0);
+        QCOMPARE(queue.bytes(), 0);
+        QCOMPARE(settledBytes, qint64(count) * 5);
     }
 };
 

@@ -316,7 +316,10 @@ QString copyVerified(const QString &source, const QString &dest, const QByteArra
         return u"Source changed during copy: %1"_s.arg(source);
     if (const auto error = check(guard); !error.isEmpty())
         return error;
-    if (!output.commit() || hashFile(dest) != expected)
+    const bool committed = output.commit();
+    // Durability point: release the queued cache with it.
+    WritebackQueue::shared().flush();
+    if (!committed || hashFile(dest) != expected)
         return u"Cannot commit or verify copy: %1"_s.arg(dest);
     return {};
 }

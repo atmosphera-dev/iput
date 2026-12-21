@@ -3,6 +3,7 @@
 #include "connect-timing.h"
 #include "files/media_generation.h"
 #include "files/trash.h"
+#include "io/one-pass-io.h"
 #include "media-work-gate.h"
 #include "progress-mailbox.h"
 #include "presentation.h"
@@ -1295,6 +1296,7 @@ bool Worker::invoke(const std::function<bool()> &work) {
             const MediaChildScope media(gate ? gate->scheduler() : ScheduleMediaChild{});
             Invocation *call = payload.acquire();
             call->result = (*call->work)();
+            core::WritebackQueue::shared().flush();
             call->finished.store(1, std::memory_order_release);
         },
         Qt::BlockingQueuedConnection);
@@ -1324,6 +1326,8 @@ void Worker::submit(QObject *context, Work work, Done done,
             const auto waiting = [&](bool wait) { publishMediaWait(postProgress, latest, wait); };
             const MediaChildScope media(gate ? gate->scheduler(waiting) : ScheduleMediaChild{});
             auto result = message.work(*message.cancel, report);
+            // The job's copies leave no queued cache behind.
+            core::WritebackQueue::shared().flush();
             QMetaObject::invokeMethod(
                 message.context,
                 [done =
