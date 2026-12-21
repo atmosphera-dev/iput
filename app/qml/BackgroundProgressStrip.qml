@@ -24,22 +24,35 @@ Rectangle {
             Layout.topMargin: Theme.gap
             Layout.bottomMargin: Theme.gap
             spacing: Theme.largeGap
-            LabelText { Layout.fillWidth: true; text: strip.status.text; font.bold: true }
-            ProgressLine {
+            // The text takes the spare width and elides; the bar and the hints keep fixed widths,
+            // so the bar does not move or resize as the text changes.
+            LabelText {
+                id: progressText
+                objectName: "backgroundProgressText"
                 Layout.fillWidth: true
+                text: strip.status.text
+                font.bold: true
+                HoverHandler { id: progressTextHover }
+                AppToolTip {
+                    text: progressText.text
+                    visible: progressText.truncated && progressTextHover.hovered
+                }
+            }
+            ProgressLine {
+                objectName: "backgroundProgressBar"
                 Layout.preferredWidth: Theme.progressWidth
+                Layout.minimumWidth: Theme.progressWidth
+                Layout.maximumWidth: Theme.progressWidth
                 fraction: strip.status.fraction
                 animated: true
             }
-            LabelText {
+            HintText {
+                objectName: "backgroundUnplugWarning"
                 text: strip.status.unplugWarning
-                visible: text !== ""
-                color: Theme.muted
             }
-            LabelText {
-                visible: text !== ""
+            HintText {
+                objectName: "backgroundBackupHint"
                 text: strip.status.backupHint
-                color: Theme.muted
             }
         }
     }
@@ -50,5 +63,14 @@ Rectangle {
         font.pixelSize: Theme.bodySize
         textFormat: Text.PlainText
         elide: Text.ElideRight
+    }
+
+    // A hint at its natural width: it never shrinks, the progress text gives way instead.
+    component HintText: LabelText {
+        visible: text !== ""
+        color: Theme.muted
+        Layout.preferredWidth: Math.ceil(implicitWidth)
+        Layout.minimumWidth: Layout.preferredWidth
+        Layout.maximumWidth: Layout.preferredWidth
     }
 }
