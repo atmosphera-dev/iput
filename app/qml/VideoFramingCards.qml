@@ -19,6 +19,7 @@ RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: implicitWidth
             text: modelData.name
+            square: true
             checked: cards.value === modelData.key
             topPadding: Theme.frameCardInset
             bottomPadding: Theme.tinyGap

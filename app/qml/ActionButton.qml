@@ -11,6 +11,8 @@ T.Button {
     property bool dimAccentWhenDisabled: false
     property bool keyboardCurrent: false
     property url glyph
+    // A picture card: as wide as it is tall, its side insets following topPadding.
+    property bool square: false
     property color surface: quiet ? Theme.clear : Theme.field
     property color foreground: Theme.ink
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
@@ -21,7 +23,7 @@ T.Button {
     readonly property color displayInk: usesNormalFaceColors ? foreground : Theme.disabledInk
     // Icon-only content wider than one glyph (a swatch and a glyph, a miniature and a
     // name) is padded evenly on both sides; the button sizes itself around it.
-    readonly property bool composite: display === T.AbstractButton.IconOnly
+    readonly property bool composite: display === T.AbstractButton.IconOnly && !square
         && implicitContentWidth > icon.width
 
     implicitWidth: display === T.AbstractButton.IconOnly && !composite ? implicitHeight

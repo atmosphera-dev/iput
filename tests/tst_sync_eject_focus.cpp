@@ -1108,6 +1108,24 @@ private slots:
                      "Settings must not scroll horizontally");
     }
 
+    void framingCardsStaySquare() {
+        DeviceViewFixture fixture;
+        fixture.show(u"VideoFramingCards"_s, {{u"value"_s, u"fill"_s}});
+        QVERIFY(!QTest::currentTestFailed());
+        // Settings and the wizard lay the cards out at their own size.
+        fixture.page->setSize(
+            QSizeF(fixture.page->implicitWidth(), fixture.page->implicitHeight()));
+        for (const auto &label : {u"Fill the screen"_s, u"Show the whole picture"_s}) {
+            auto *card = button(fixture.page, label);
+            QVERIFY2(card, qPrintable(label));
+            QTRY_VERIFY(!card->size().isEmpty());
+            QCOMPARE(card->width(), card->height());
+            QCOMPARE(card->property("leftPadding").toReal(), card->property("topPadding").toReal());
+            QCOMPARE(card->property("rightPadding").toReal(),
+                     card->property("leftPadding").toReal());
+        }
+    }
+
     void storageUsesEffectiveMusicColor() {
         auto *hints = QGuiApplication::styleHints();
         hints->setColorScheme(Qt::ColorScheme::Light);
