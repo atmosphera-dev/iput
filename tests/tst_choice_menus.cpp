@@ -148,16 +148,44 @@ struct AppWindow {
     }
 };
 
-// True when a press at this point reaches the target: its layouts have
-// settled and nothing covers it.
-bool underPointer(const QQuickWindow &window, const QQuickItem *target, QPoint point) {
-    for (QQuickItem *at = window.contentItem(); at;) {
-        if (at == target)
-            return true;
-        const auto local = at->mapFromScene(point);
-        at = at->childAt(local.x(), local.y());
-    }
-    return false;
+// True when the target is laid out under this point along a chain of visible
+// ancestors, so a press there reaches it once layouts have settled.
+bool underPointer(QQuickItem *at, const QQuickItem *target, QPoint point) {
+    if (!at->isVisible() || !sceneRect(at).contains(point))
+        return false;
+    if (at == target)
+        return true;
+    const auto children = at->childItems();
+    return std::any_of(children.rbegin(), children.rend(),
+                       [&](QQuickItem *child) { return underPointer(child, target, point); });
+}
+
+// Click the item as the user does, once its layout has settled.
+void clickWhenReachable(QQuickWindow &window, QQuickItem *target, const QString &name) {
+    reveal(target, window);
+    QPoint center;
+    const auto reachable = [&] {
+        center = sceneRect(target).center().toPoint();
+        QTest::mouseMove(&window, center);
+        return underPointer(window.contentItem(), target, center);
+    };
+    QTRY_VERIFY2(reachable(), qPrintable(name));
+    // Controls can share a spot across pages; space the clicks so the second
+    // is not a double click.
+    const int apart = QGuiApplication::styleHints()->mouseDoubleClickInterval() + 1;
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center, apart);
+}
+
+QQuickItem *menuRow(QObject *menu, int index) {
+    auto *list = qvariant_cast<QQuickItem *>(menu->property("contentItem"));
+    if (!list)
+        return nullptr;
+    constexpr int contain = 4; // ListView.Contain
+    QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, index), Q_ARG(int, contain));
+    QQuickItem *row = nullptr;
+    QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row),
+                              Q_ARG(int, index));
+    return row;
 }
 
 // Open the menu from its trigger, as the user does, and check that every row
@@ -165,20 +193,12 @@ bool underPointer(const QQuickWindow &window, const QQuickItem *target, QPoint p
 void verifyMenu(QQuickWindow &window, QObject *menu) {
     auto *trigger = qvariant_cast<QQuickItem *>(menu->property("trigger"));
     QVERIFY(trigger);
-    reveal(trigger, window);
     const auto name = u"%1 (%2 %3)"_s.arg(menu->objectName(),
                                           QLatin1StringView(trigger->metaObject()->className()),
                                           trigger->property("text").toString());
-    QPoint center;
-    const auto reachable = [&] {
-        center = sceneRect(trigger).center().toPoint();
-        return underPointer(window, trigger, center);
-    };
-    QTRY_VERIFY2(reachable(), qPrintable(name));
-    // Menus can share a spot across pages; space the clicks so the second is
-    // not a double click.
-    const int apart = QGuiApplication::styleHints()->mouseDoubleClickInterval() + 1;
-    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center, apart);
+    clickWhenReachable(window, trigger, name);
+    if (QTest::currentTestFailed())
+        return;
     QTRY_VERIFY2(menu->property("opened").toBool(), qPrintable(name));
 
     auto *frame = qvariant_cast<QQuickItem *>(menu->property("background"));
@@ -201,13 +221,8 @@ void verifyMenu(QQuickWindow &window, QObject *menu) {
     const int count = list->property("count").toInt();
     QCOMPARE(count, menu->property("options").toList().size());
     for (int index = 0; index < count; ++index) {
-        constexpr int contain = 4; // ListView.Contain
-        QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, index),
-                                          Q_ARG(int, contain)));
         QQuickItem *row = nullptr;
-        QTRY_VERIFY(QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row),
-                                              Q_ARG(int, index)) &&
-                    row);
+        QTRY_VERIFY((row = menuRow(menu, index)));
         QTRY_VERIFY(row->width() > 0);
         const auto what =
             u"%1 row %2: %3"_s.arg(name).arg(index).arg(row->property("text").toString());
@@ -220,6 +235,36 @@ void verifyMenu(QQuickWindow &window, QObject *menu) {
     }
     QTest::keyClick(&window, Qt::Key_Escape);
     QTRY_VERIFY(!menu->property("visible").toBool());
+}
+QList<QQuickItem *> visibleSelects(QQuickItem *root) {
+    QList<QQuickItem *> selects;
+    for (auto *item : itemsOfType(root, "FolderKindPicker"_L1)) {
+        if (item->isVisible())
+            selects.append(item);
+    }
+    return selects;
+}
+
+// The select shows its current value inside, whole, and nothing beside it
+// repeats that value.
+void verifySelect(QQuickItem *select) {
+    auto *value = select->findChild<QQuickItem *>(u"selectValue"_s);
+    QVERIFY(value && value->isVisible());
+    const auto labels = select->property("labels").toStringList();
+    const auto shown = value->property("text").toString();
+    QCOMPARE(shown, labels.value(select->property("currentIndex").toInt()));
+    QCOMPARE(select->property("tooltip").toString(), u"Folder kind"_s);
+    QTRY_VERIFY2(
+        !value->property("truncated").toBool(),
+        qPrintable(shown + u" %1 of %2"_s.arg(value->width()).arg(value->implicitWidth())));
+    QVERIFY2(value->implicitWidth() <= value->width() + 0.5, qPrintable(shown));
+    for (auto *sibling : select->parentItem()->childItems()) {
+        if (sibling == select)
+            continue;
+        for (auto *text : itemsOfType(sibling, "QQuickText"_L1))
+            QVERIFY2(!text->isVisible() || text->property("text").toString() != shown,
+                     qPrintable(shown + u" repeated beside the select"_s));
+    }
 }
 } // namespace
 
@@ -309,6 +354,68 @@ private slots:
             opened.append(menu->objectName());
         }
         QVERIFY(opened.contains(u"folderKindMenu"_s));
+    }
+
+    void selectShowsItsValueInside_data() { menusShowWholeLabelsInsideTheWindow_data(); }
+
+    void selectShowsItsValueInside() {
+        QFETCH(bool, minimum);
+        AppWindow app(u"idle"_s);
+        app.show(windowSize(minimum));
+        if (QTest::currentTestFailed())
+            return;
+        app.window->setProperty("page", 2);
+        auto *settings = app.view("SettingsView"_L1);
+        QVERIFY(settings);
+        QVERIFY(QMetaObject::invokeMethod(settings, "showLibraryFolders"));
+        QList<QQuickItem *> selects;
+        // The Add folder select and one per folder row.
+        QTRY_VERIFY((selects = visibleSelects(settings)).size() >= 2);
+        for (auto *select : selects) {
+            verifySelect(select);
+            if (QTest::currentTestFailed())
+                return;
+        }
+
+        auto *select = selects.first();
+        auto *menu = select->findChild<QObject *>(u"folderKindMenu"_s);
+        QVERIFY(menu);
+        const int current = select->property("currentIndex").toInt();
+        const auto labels = select->property("labels").toStringList();
+        QVERIFY(labels.size() > 1);
+        const int target = current == 0 ? 1 : 0;
+        clickWhenReachable(*app.window, select, u"folder kind select"_s);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = menuRow(menu, target)));
+        clickWhenReachable(*app.window, row, labels.at(target));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        auto *value = select->findChild<QQuickItem *>(u"selectValue"_s);
+        QTRY_COMPARE(value->property("text").toString(), labels.at(target));
+        verifySelect(select);
+    }
+
+    void selectShowsAMutedPlaceholder() {
+        AppFiles files;
+        QQmlEngine engine;
+        engine.addImportPath(IPUT_QML_BUILD);
+        engine.addUrlInterceptor(&files);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import IPut.App
+            ChoiceBox { purpose: "Folder kind"; labels: ["Music", "Music videos"]; currentIndex: -1 }
+        )",
+                          QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> select(component.create());
+        QVERIFY2(select, qPrintable(component.errorString()));
+        auto *value = select->findChild<QQuickItem *>(u"selectValue"_s);
+        QVERIFY(value);
+        QCOMPARE(value->property("text").toString(), u"Choose..."_s);
+        auto *theme = engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        QCOMPARE(value->property("color").value<QColor>(),
+                 theme->property("muted").value<QColor>());
     }
 
     // ChoicePopup owns its width; a caller-supplied width is how labels got cut.
