@@ -19,6 +19,7 @@ RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: implicitWidth
             text: modelData.name
+            tooltip: "" // The caption shows the name.
             square: true
             checked: cards.value === modelData.key
             topPadding: Theme.frameCardInset
@@ -40,10 +41,11 @@ RowLayout {
                         clip: true
                     }
                 }
+                // The caption names the picture above it; the picture is the glyph.
                 ChoiceRadio {
                     Layout.alignment: Qt.AlignHCenter
+                    Layout.maximumWidth: frame.availableWidth
                     text: frame.text
-                    glyph: Theme.assets + (frame.modelData.key === "fill" ? "i-crop.svg" : "i-aspect-ratio.svg")
                     checked: frame.checked
                     enabled: false
                     displayOnly: true

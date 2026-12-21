@@ -14,19 +14,14 @@ ColumnLayout {
     readonly property color wheelColor: device && device.wheelColor ? device.wheelColor : Theme.wheel
     spacing: Theme.zero
 
-    // The App tab is a view of this screen; folders and iPods follow SettingsPanel.
-    property bool appTab: false
-    readonly property bool foldersTab: !appTab && device === null
+    readonly property bool foldersTab: device === null
 
     function showLibraryFolders() { showTab(null) }
-    function showTab(target: DeviceHandle) {
-        appTab = false
-        settings.selectDevice(target)
-    }
+    function showTab(target: DeviceHandle) { settings.selectDevice(target) }
 
     SettingsPanel { id: settings }
 
-    // One header: title, tabs and, on Library folders, Add.
+    // One header: title, tabs, on Library folders Add, and the app icon choices.
     Rectangle {
         Layout.fillWidth: true
         color: Theme.canvas
@@ -67,13 +62,6 @@ ColumnLayout {
                         selected: screen.foldersTab
                         onClicked: screen.showTab(null)
                     }
-                    Section {
-                        objectName: "settingsAppTab"
-                        text: "App"
-                        glyph: Theme.assets + "i-app-window.svg"
-                        selected: screen.appTab
-                        onClicked: screen.appTab = true
-                    }
                     Repeater {
                         model: AppSession.devices
                         Section {
@@ -83,7 +71,7 @@ ColumnLayout {
                             sourceDevice: handle
                             enabled: sourceDevice?.ready ?? false
                             text: sourceDevice?.name ?? ""
-                            selected: !screen.appTab && sourceDevice === screen.device
+                            selected: sourceDevice === screen.device
                             onClicked: screen.showTab(tab.handle)
                         }
                     }
@@ -97,6 +85,7 @@ ColumnLayout {
                 folders: screen.folders
                 onKindPicked: folderList.expectNewFolder()
             }
+            IconChoice { Layout.alignment: Qt.AlignVCenter }
         }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
@@ -152,19 +141,20 @@ ColumnLayout {
         Keys.onEnterPressed: section.click()
     }
 
+    // App icon: an image picker; each style's name is its tooltip.
     component IconChoice: RowLayout {
-        spacing: Theme.gap
-        Text { text: "App icon"; color: Theme.ink; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize; font.bold: true }
+        spacing: Theme.smallGap
         Repeater {
             model: ChoiceCatalog.appIcons
             delegate: ActionButton {
                 id: choice
                 required property var modelData
-                text: modelData.name
+                objectName: "settingsAppIcon"
+                text: "App icon: " + modelData.name
+                square: true
                 checkable: false
                 checked: AppSession.appIconStyle === modelData.key
                 enabled: AppSession.appSettingsReady
-                topPadding: Theme.buttonContentPadding
                 onClicked: AppSession.setAppIconStyle(modelData.key)
                 contentItem: Item {
                     implicitWidth: Theme.appIconPreview
@@ -179,22 +169,9 @@ ColumnLayout {
         }
     }
 
-    ColumnLayout {
-        objectName: "settingsAppPage"
-        visible: screen.appTab
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        Layout.leftMargin: Theme.contentInset
-        Layout.rightMargin: Theme.contentInset
-        Layout.topMargin: Theme.largeGap
-        spacing: Theme.zero
-        IconChoice {}
-        Item { Layout.fillHeight: true }
-    }
-
     Flickable {
         id: deviceScroll
-        visible: !screen.appTab && screen.device !== null
+        visible: screen.device !== null
         Layout.fillWidth: true
         Layout.fillHeight: true
         // The viewport is sized by the outer layout, not by its scroll content.

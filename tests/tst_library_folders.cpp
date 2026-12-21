@@ -4,6 +4,7 @@
 #include "accent-bridge.h"
 #include "browser-model.h"
 #include "chooser-bridge.h"
+#include "choices.h"
 #include "device-artwork.h"
 #include "device-handle.h"
 #include "fixture.h"
@@ -320,7 +321,7 @@ private slots:
                 return item->objectName() == u"settingsDeviceTab"_s;
             });
         };
-        // One iPod tab per known device, after the folders and App tabs.
+        // One iPod tab per known device, after the folders tab. There is no App tab.
         QTRY_COMPARE(deviceTabs().size(), devices);
         for (auto *tab : deviceTabs()) {
             // Each iPod tab paints that device's miniature.
@@ -332,14 +333,34 @@ private slots:
                          }).isEmpty());
         }
         auto *foldersTab = named(test.page, u"settingsFoldersTab"_s);
-        auto *appTab = named(test.page, u"settingsAppTab"_s);
         auto *add = named(test.page, u"settingsAddFolder"_s);
-        QVERIFY(foldersTab && appTab && add);
-        QCOMPARE(appTab->property("text").toString(), u"App"_s);
-        QTRY_VERIFY(showsImage(appTab, u"i-app-window.svg"_s));
+        QVERIFY(foldersTab && add);
+        QVERIFY(!named(test.page, u"settingsAppTab"_s));
+        QVERIFY(items(test.page, [](const QQuickItem *item) {
+                    return item->inherits("QQuickTabButton") &&
+                           item->property("text").toString() == u"App"_s;
+                }).isEmpty());
         QVERIFY(foldersTab->property("selected").toBool());
 
-        // Title, every tab and Add share one 72 px row that fits the window.
+        // The app icon choices: one thumbnail per style, named by its tooltip.
+        const auto icons = items(test.page, [](const QQuickItem *item) {
+            return item->objectName() == u"settingsAppIcon"_s;
+        });
+        const auto &styles = IPut::Client::choices(IPut::Client::ChoiceKind::AppIcon);
+        QCOMPARE(icons.size(), styles.size());
+        for (qsizetype i = 0; i < icons.size(); ++i) {
+            QCOMPARE(icons.at(i)->property("text").toString(),
+                     u"App icon: "_s + styles.at(i).label);
+            QCOMPARE(icons.at(i)->property("tooltip").toString(),
+                     u"App icon: "_s + styles.at(i).label);
+            QCOMPARE(icons.at(i)->height(), 48.0);
+            QCOMPARE(icons.at(i)->width(), icons.at(i)->height());
+        }
+        QVERIFY(items(test.page, [](const QQuickItem *item) {
+                    return item->property("text").toString() == u"App icon"_s;
+                }).isEmpty());
+
+        // Title, every tab, Add and the app icons share one 72 px row that fits the window.
         auto *header = foldersTab->parentItem();
         while (header && header->height() != 72)
             header = header->parentItem();
@@ -352,13 +373,25 @@ private slots:
                 }).isEmpty());
         auto *tabs = named(test.page, u"settingsTabs"_s);
         QVERIFY(tabs->width() >= tabs->property("contentWidth").toReal());
-        for (auto *item : QList<QQuickItem *>{foldersTab, appTab, add} + deviceTabs()) {
-            const auto bounds = scene(item);
-            QVERIFY(band.contains(bounds));
-            QCOMPARE(bounds.center().y(), band.center().y());
-        }
-        QCOMPARE(scene(add).right(), band.right() - 44);
+        const auto oneRow = [&](const QList<QQuickItem *> &controls) {
+            for (auto *item : controls) {
+                QVERIFY(item->isVisible());
+                const auto bounds = scene(item);
+                QVERIFY(band.contains(bounds));
+                QCOMPARE(bounds.center().y(), band.center().y());
+                for (auto *other : controls)
+                    QVERIFY(other == item || !bounds.intersects(scene(other)));
+            }
+            // The icons end the row at the content inset.
+            QCOMPARE(scene(icons.last()).right(), band.right() - 44);
+            for (qsizetype i = 1; i < icons.size(); ++i)
+                QVERIFY(scene(icons.at(i - 1)).right() < scene(icons.at(i)).left());
+        };
+        oneRow(QList<QQuickItem *>{foldersTab, add} + deviceTabs() + icons);
+        QVERIFY(!QTest::currentTestFailed());
+        // Add sits left of the icons, a band gap apart.
         QVERIFY(scene(deviceTabs().last()).right() < scene(add).left());
+        QCOMPARE(scene(icons.first()).left() - scene(add).right(), 36.0);
 
         // An iPod tab shows that device's settings; Add stays on Library folders.
         QQuickItem *ready = nullptr;
@@ -373,15 +406,18 @@ private slots:
         QVERIFY(!foldersTab->property("selected").toBool());
         QTRY_VERIFY(!add->isVisible());
         QVERIFY(!folderRows(test.page).size());
+        // The app icons stay in the header on every tab.
+        oneRow(QList<QQuickItem *>{foldersTab} + deviceTabs() + icons);
+        QVERIFY(!QTest::currentTestFailed());
 
-        // The App tab holds the app icon picker.
-        click(test.window, appTab);
-        QTRY_VERIFY(named(test.page, u"settingsAppPage"_s));
-        QVERIFY(appTab->property("selected").toBool() && !ready->property("selected").toBool());
-        QVERIFY(!items(named(test.page, u"settingsAppPage"_s), [](const QQuickItem *item) {
-                     return item->property("text").toString() == u"App icon"_s;
-                 }).isEmpty());
-        QVERIFY(!add->isVisible());
+        // Clicking an icon sets the app icon style; the selected one keeps its ring.
+        QTRY_VERIFY(test.session.appSettingsReady());
+        const auto picked = icons.size() - 1;
+        QVERIFY(test.session.appIconStyle() != styles.at(picked).key);
+        click(test.window, icons.at(picked));
+        QTRY_COMPARE(test.session.appIconStyle(), styles.at(picked).key);
+        for (qsizetype i = 0; i < icons.size(); ++i)
+            QTRY_COMPARE(icons.at(i)->property("checked").toBool(), i == picked);
 
         // A second press this soon on a nearby tab would count as a double click.
         QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);

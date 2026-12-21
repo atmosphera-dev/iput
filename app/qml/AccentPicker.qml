@@ -18,6 +18,7 @@ ColumnLayout {
                 id: option
                 required property var modelData
                 text: modelData.name
+                tooltip: "" // The option shows its name.
                 enabled: picker.device?.settingsReady ?? false
                 checked: picker.device?.accent === modelData.key
                 contentItem: RowLayout {
@@ -35,6 +36,12 @@ ColumnLayout {
                         Layout.preferredHeight: Theme.icon
                         source: Theme.assets + (option.modelData.key === "body" ? "i-device-mobile.svg" : "i-circle.svg")
                         color: option.displayInk
+                    }
+                    Text {
+                        text: option.text
+                        textFormat: Text.PlainText
+                        color: option.displayInk
+                        font: option.font
                     }
                 }
                 onClicked: picker.device?.setAccent(modelData.key)

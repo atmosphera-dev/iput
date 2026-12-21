@@ -4,6 +4,7 @@
 #include "accent-bridge.h"
 #include "browser-model.h"
 #include "chooser-bridge.h"
+#include "choices.h"
 #include "device-artwork.h"
 #include "device-handle.h"
 #include "fixture.h"
@@ -1278,6 +1279,68 @@ private slots:
         for (auto *flickable : std::as_const(flickables))
             QVERIFY2(flickable->property("contentWidth").toReal() <= flickable->width(),
                      "Settings must not scroll horizontally");
+    }
+
+    // A choice option's name is what you choose: every option paints its catalog label,
+    // whole and inside the option.
+    void choiceOptionsShowCatalogLabels_data() {
+        QTest::addColumn<QSize>("windowSize");
+        QTest::newRow("default") << QSize(1280, 800);
+        QTest::newRow("minimum") << QSize(1100, 600);
+    }
+
+    void choiceOptionsShowCatalogLabels() {
+        using IPut::Client::ChoiceKind;
+        QFETCH(QSize, windowSize);
+        const auto verifyLabels = [](QQuickItem *root, ChoiceKind kind) {
+            for (const auto &choice : IPut::Client::choices(kind)) {
+                auto *option = button(root, choice.label);
+                QVERIFY2(option, qPrintable(choice.label));
+                QTRY_VERIFY(!option->size().isEmpty());
+                const auto face = option->mapRectToScene(option->boundingRect());
+                QList<QQuickItem *> labels;
+                const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+                    if (!item->isVisible())
+                        return;
+                    if (item->inherits("QQuickText") &&
+                        item->property("text").toString() == choice.label)
+                        labels.append(item);
+                    for (auto *child : item->childItems())
+                        collect(child);
+                };
+                collect(option);
+                QVERIFY2(labels.size() == 1, qPrintable(choice.label));
+                auto *label = labels.first();
+                QVERIFY2(label->width() > 0 && label->height() > 0, qPrintable(choice.label));
+                QVERIFY2(!label->property("truncated").toBool(), qPrintable(choice.label));
+                const auto shown = label->mapRectToScene(label->boundingRect());
+                QVERIFY2(face.adjusted(-0.5, -0.5, 0.5, 0.5).contains(shown),
+                         qPrintable(choice.label));
+            }
+        };
+
+        iput::app::AppIcon icon; // Outlives the view that reads it.
+        DeviceViewFixture fixture;
+        fixture.window.resize(windowSize);
+        IPut::Client::Snapshot snapshot;
+        snapshot.devices[iput::dbus::Devices + u"000A270021000009"_s] = {
+            {u"Guid"_s, u"000A270021000009"_s}, {u"Name"_s, u"Blue iPod"_s}};
+        fixture.session.devices()->update(snapshot, false);
+        fixture.show(u"SettingsView"_s, {{u"folders"_s, QVariant::fromValue(&fixture.folders)},
+                                         {u"appIcon"_s, QVariant::fromValue(&icon)}});
+        QVERIFY(!QTest::currentTestFailed());
+        for (auto kind : {ChoiceKind::PlugAction, ChoiceKind::BackupPolicy, ChoiceKind::Accent,
+                          ChoiceKind::Framing}) {
+            verifyLabels(fixture.page, kind);
+            QVERIFY(!QTest::currentTestFailed());
+        }
+
+        // The setup wizard's Plug-in step shows each option with its detail.
+        fixture.show(u"PlugActionPicker"_s, {{u"value"_s, u"open"_s}, {u"detailed"_s, true}});
+        QVERIFY(!QTest::currentTestFailed());
+        fixture.page->setSize(
+            QSizeF(fixture.page->implicitWidth(), fixture.page->implicitHeight()));
+        verifyLabels(fixture.page, ChoiceKind::PlugAction);
     }
 
     void framingCardsStaySquare() {
