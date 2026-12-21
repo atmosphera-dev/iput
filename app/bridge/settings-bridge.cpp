@@ -40,7 +40,7 @@ QStringList featuredColorNames(AppearancePart part) {
     return {u"White"_s, u"Grey"_s, u"Black"_s, u"Blue Light"_s, u"Pink Light"_s};
 }
 
-ColorEntry paletteEntry(const PaletteColor &color) {
+ColorEntry featuredEntry(const PaletteColor &color) {
     return {color.hex, color.label, color.material};
 }
 
@@ -83,22 +83,22 @@ QList<ColorEntry> colorRow(AppearancePart part, const QString &current,
     for (const auto &name : featuredColorNames(part))
         if (const auto found = find([&](const auto &color) { return color.name == name; });
             found != palette.cend())
-            row.append(paletteEntry(*found));
+            row.append(featuredEntry(*found));
+    ColorEntry more{{}, u"More colors..."_s, {}};
     const auto selected = std::find_if(
         row.begin(), row.end(), [&](const auto &entry) { return sameColor(entry.hex, current); });
+    const auto key = normalizedColor(current);
     if (selected != row.end()) {
         selected->selected = true;
-        return row;
-    }
-    const auto key = normalizedColor(current);
-    if (key.isEmpty()) {
+    } else if (key.isEmpty()) {
         row.first().selected = true;
-        return row;
+    } else {
+        // A color picked from the full palette selects the palette button itself.
+        const auto named = find([&](const auto &color) { return sameColor(color.hex, key); });
+        more = {
+            key, (named == palette.cend() ? key : named->name) + u" (from palette)"_s, {}, true};
     }
-    const auto named = find([&](const auto &color) { return sameColor(color.hex, key); });
-    auto entry = named == palette.cend() ? ColorEntry{key, key, {}} : paletteEntry(*named);
-    entry.selected = true;
-    row.append(entry);
+    row.append(more);
     return row;
 }
 
@@ -328,12 +328,21 @@ void ColorSelection::setDefaultName(const QString &name) {
     syncRow();
 }
 
-QVariantMap ColorSelection::defaultEntry() const {
-    const auto entry = m_row.value(0);
+namespace {
+QVariantMap entryMap(const ColorEntry &entry) {
     return {{u"hex"_s, entry.hex},
             {u"label"_s, entry.label},
             {u"material"_s, entry.material},
             {u"selected"_s, entry.selected}};
+}
+} // namespace
+
+QVariantMap ColorSelection::defaultEntry() const {
+    return entryMap(m_row.value(0));
+}
+
+QVariantMap ColorSelection::paletteEntry() const {
+    return entryMap(m_row.value(m_row.size() - 1));
 }
 
 bool ColorSelection::isCurrent(const QString &hex, const QColor &current) const {
@@ -346,7 +355,7 @@ void ColorSelection::syncRow() {
                                   u"Default"_s};
     m_row = colorRow(part, m_current.isValid() ? m_current.name() : QString(), defaultEntry,
                      paletteColors(shippedPalette(), part));
-    m_choices.setEntries(m_row.mid(1));
+    m_choices.setEntries(m_row.mid(1, m_row.size() - 2));
     emit changed();
 }
 

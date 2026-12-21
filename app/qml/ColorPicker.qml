@@ -91,9 +91,22 @@ RowLayout {
             }
         }
         App.ActionButton {
+            id: paletteButton
+            readonly property bool selected: selection.paletteEntry.selected
             Layout.leftMargin: Theme.rowPadding
-            text: "More colors..."
+            text: selection.paletteEntry.label
             glyph: Theme.assets + "i-palette.svg"
+            surface: selected ? selection.paletteEntry.hex : Theme.field
+            foreground: selected ? AccentColors.ink(selection.paletteEntry.hex) : Theme.ink
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -Theme.tinyGap
+                radius: Theme.buttonRadius + Theme.tinyGap
+                color: Theme.clear
+                visible: paletteButton.selected
+                border.width: Theme.outlineWidth
+                border.color: Theme.ink
+            }
             onClicked: {
                 if (selection.begin())
                     more.open()

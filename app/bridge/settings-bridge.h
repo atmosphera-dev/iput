@@ -21,8 +21,9 @@ struct ColorEntry {
 // #RRGGBB in upper case, or empty for something that is not a color.
 QString normalizedColor(const QString &color);
 bool sameColor(const QString &first, const QString &second);
-// The picker row: the default, the featured colors and, when the current color
-// is neither, the current color. Exactly one entry is selected.
+// The picker row: the default, the featured colors and the palette button, always
+// in that shape. Exactly one entry is selected; a current color that is neither
+// the default nor featured selects the palette button, which then carries it.
 QList<ColorEntry> colorRow(IPut::Client::AppearancePart part, const QString &current,
                            const ColorEntry &defaultColor, const QList<PaletteColor> &palette);
 
@@ -105,6 +106,7 @@ class ColorSelection : public QObject {
     Q_PROPERTY(QColor defaultColor READ defaultColor WRITE setDefaultColor NOTIFY changed)
     Q_PROPERTY(QString defaultName READ defaultName WRITE setDefaultName NOTIFY changed)
     Q_PROPERTY(QVariantMap defaultEntry READ defaultEntry NOTIFY changed)
+    Q_PROPERTY(QVariantMap paletteEntry READ paletteEntry NOTIFY changed)
     Q_PROPERTY(ColorRowModel *choices READ choices CONSTANT)
 
 public:
@@ -117,6 +119,7 @@ public:
     QColor defaultColor() const { return m_defaultColor; }
     QString defaultName() const { return m_defaultName; }
     QVariantMap defaultEntry() const;
+    QVariantMap paletteEntry() const;
     ColorRowModel *choices() { return &m_choices; }
     void setDevice(DeviceHandle *device);
     void setPart(const QString &part);

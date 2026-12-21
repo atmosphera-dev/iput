@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "app-icon.h"
 #include "app-session.h"
 #include "accent-bridge.h"
 #include "browser-model.h"
@@ -116,6 +117,15 @@ void collectSwatches(QQuickItem *item, QList<QQuickItem *> &swatches) {
         collectSwatches(child, swatches);
 }
 
+void visibleFlickables(QQuickItem *item, QList<QQuickItem *> &found) {
+    if (!item->isVisible())
+        return;
+    if (item->inherits("QQuickFlickable"))
+        found.append(item);
+    for (auto *child : item->childItems())
+        visibleFlickables(child, found);
+}
+
 QQuickItem *imageWithSource(QQuickItem *item, const QUrl &source) {
     if (!item)
         return nullptr;
@@ -196,11 +206,11 @@ private slots:
 
 private:
     void setUpTestCase() override {
-        qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
-                                     BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
-                                     ColorRowModel, ColorSelection, DeviceArtwork, DeviceHandle,
-                                     DeviceListModel, EditDraft, SaveDraft, PreviewPlayer,
-                                     SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
+        qmlRegisterTypesAndRevisions<
+            AccentBridge, iput::app::AppIcon, AppSession, BrowserModel, BrowserActions, BrowserRow,
+            ChooserBridge, ChooserControl, ChoiceCatalog, ColorRowModel, ColorSelection,
+            DeviceArtwork, DeviceHandle, DeviceListModel, EditDraft, SaveDraft, PreviewPlayer,
+            SettingsPanel, SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
@@ -897,55 +907,45 @@ private slots:
         QCOMPARE(cue->opacity(), 1);
     }
 
-    void colorRowShowsAndSelectsPaletteOnlyColor_data() {
+    void paletteColorSelectsPaletteButtonWithoutWidening_data() {
         QTest::addColumn<QSize>("windowSize");
         QTest::newRow("default") << QSize(1280, 800);
         QTest::newRow("minimum") << QSize(1100, 600);
     }
 
-    void colorRowShowsAndSelectsPaletteOnlyColor() {
+    void paletteColorSelectsPaletteButtonWithoutWidening() {
         QFETCH(QSize, windowSize);
+        iput::app::AppIcon icon; // Outlives the view that reads it.
         DeviceViewFixture fixture;
         fixture.window.resize(windowSize);
-        const QColor orange(u"#DA6C10"_s), white(u"#F7F9FB"_s);
-        fixture.show(u"ColorPicker"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
-                                        {u"part"_s, u"wheel"_s},
-                                        {u"title"_s, u"Click wheel"_s},
-                                        {u"defaultName"_s, u"iPut White"_s},
-                                        {u"defaultColor"_s, white},
-                                        {u"value"_s, orange}});
+        const QColor orange(u"#DA6C10"_s);
+        IPut::Client::Snapshot snapshot;
+        snapshot.devices[iput::dbus::Devices + u"000A270021000009"_s] = {
+            {u"Guid"_s, u"000A270021000009"_s},
+            {u"Name"_s, u"Blue iPod"_s},
+            {u"WheelColor"_s, orange.name()}};
+        fixture.session.devices()->update(snapshot, false);
+        fixture.show(u"SettingsView"_s, {{u"folders"_s, QVariant::fromValue(&fixture.folders)},
+                                         {u"appIcon"_s, QVariant::fromValue(&icon)}});
         QVERIFY(!QTest::currentTestFailed());
-        const auto swatches = [&] {
-            QList<QQuickItem *> found;
-            collectSwatches(fixture.page, found);
-            std::sort(found.begin(), found.end(), [](auto *first, auto *second) {
-                return first->mapToScene({}).x() < second->mapToScene({}).x();
-            });
-            return found;
-        };
-        const auto selectedSwatches = [](const QList<QQuickItem *> &row) {
-            QList<QQuickItem *> picked;
-            for (auto *swatch : row)
-                if (swatch->property("selected").toBool())
-                    picked.append(swatch);
-            return picked;
-        };
-        auto row = swatches();
-        QCOMPARE(row.size(), 7);
-        QCOMPARE(selectedSwatches(row), QList<QQuickItem *>{row.last()});
-        QCOMPARE(row.last()->property("sample").value<QColor>(), orange);
-        QCOMPARE(row.last()->property("text").toString(), u"Orange"_s);
-        auto *more = button(fixture.page, u"More colors..."_s);
-        QVERIFY(more);
-        QVERIFY(row.last()->mapToScene({}).x() < more->mapToScene({}).x());
-        QVERIFY(QRectF(QPointF(), windowSize)
-                    .contains(row.last()->mapRectToScene(row.last()->boundingRect())));
 
-        QVERIFY(fixture.view->setProperty("value", white));
-        row = swatches();
-        QCOMPARE(row.size(), 6);
-        QCOMPARE(selectedSwatches(row), QList<QQuickItem *>{row.first()});
-        QCOMPARE(row.first()->property("text").toString(), u"iPut White"_s);
+        auto *palette = button(fixture.page, u"Orange (from palette)"_s);
+        QVERIFY(palette);
+        QVERIFY(palette->property("selected").toBool());
+        QCOMPARE(palette->property("surface").value<QColor>(), orange);
+        QList<QQuickItem *> swatches;
+        collectSwatches(fixture.page, swatches);
+        QCOMPARE(swatches.size(), 12); // Two rows of default plus five featured colors.
+        for (auto *swatch : std::as_const(swatches))
+            QVERIFY(swatch->property("sample").value<QColor>() != orange);
+        QVERIFY(QRectF(QPointF(), windowSize)
+                    .contains(palette->mapRectToScene(palette->boundingRect())));
+        QList<QQuickItem *> flickables;
+        visibleFlickables(fixture.page, flickables);
+        QVERIFY(!flickables.isEmpty());
+        for (auto *flickable : std::as_const(flickables))
+            QVERIFY2(flickable->property("contentWidth").toReal() <= flickable->width(),
+                     "Settings must not scroll horizontally");
     }
 
     void storageUsesEffectiveMusicColor() {

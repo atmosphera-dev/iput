@@ -234,9 +234,12 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 
     add_executable(tst_sync_eject_focus tst_sync_eject_focus.cpp ../app/preview/video-surface.cpp
+        ../app/app-icon.cpp ../app/app-icon.h
         ../app/bridge/device-artwork.cpp ../app/bridge/device-artwork.h)
     qt_add_resources(tst_sync_eject_focus app-assets PREFIX /iput BASE "${app_dir}"
         FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_sync_eject_focus app-icons PREFIX /iput/icons BASE "${app_dir}/icons"
+        FILES ${IPUT_APP_ICON_FILES})
     set_target_properties(tst_sync_eject_focus PROPERTIES AUTOMOC ON)
     target_include_directories(tst_sync_eject_focus PRIVATE "${app_dir}/preview")
     target_compile_definitions(tst_sync_eject_focus PRIVATE
