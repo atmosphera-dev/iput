@@ -9,6 +9,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QTimer>
 #include <algorithm>
 #include <chrono>
@@ -48,7 +49,8 @@ QString jobKind(Operation op) {
 }
 
 bool mountedOperation(Operation op) {
-    return op == Operation::Sync || op == Operation::Restore || op == Operation::Backup;
+    return op == Operation::Sync || op == Operation::Restore || op == Operation::Backup ||
+           op == Operation::FinishSetup;
 }
 
 std::optional<ProblemJob> problemJob(Operation op) {
@@ -138,6 +140,16 @@ DeviceObject::~DeviceObject() {
     m_deviceProbeWorker.reset();
 }
 
+void DeviceObject::artworkReady(bool pending, bool changed) {
+    if (changed) {
+        // Cached artwork changes the rows even though no staging media changed.
+        m_stagingStamp.clear();
+        scheduleStagingRefresh();
+    }
+    if (m_callbacks.pendingCalls)
+        m_callbacks.pendingCalls(pending ? 1 : -1);
+}
+
 void DeviceObject::applySettings() {
     const auto look =
         core::defaultLook(property("ModelNumber").toString(), property("Serial").toString());
@@ -146,6 +158,8 @@ void DeviceObject::applySettings() {
     if (policy != property("BackupPolicy").toString())
         clearFirstSyncChoice();
     publish(deviceSetupProperties(settings, m_guid));
+    if (m_readiness.newIpod)
+        publish({{u"NeedsSetup"_s, true}});
     publish({{u"Name"_s, settings.value(u"name"_s).toString(u"iPod "_s + m_guid)},
              {u"BodyColor"_s, settings.value(u"bodyColor"_s).toString(look.bodyColor)},
              {u"WheelColor"_s, settings.value(u"wheelColor"_s).toString(look.wheelColor)},
@@ -209,7 +223,10 @@ void DeviceObject::setBusy(bool busy) {
 }
 
 void DeviceObject::publishDisplay() {
-    const auto state = deviceStateName(m_state);
+    const bool databaseStatus = m_databaseState && m_state == DeviceState::Ready;
+    const auto state = databaseStatus && *m_databaseState != core::DeviceDatabaseState::Ok
+                           ? databaseStateKey(*m_databaseState)
+                           : deviceStateName(m_state);
     const uint done = m_job ? m_job->property("ItemsDone").toUInt() : 0u;
     const uint total = m_job ? m_job->property("ItemsTotal").toUInt() : 0u;
     uint adds = property("PendingAdds").toUInt(), updates = property("PendingUpdates").toUInt();
@@ -233,31 +250,36 @@ void DeviceObject::publishDisplay() {
                            (m_job && (background.phase == BackgroundPhase::ReadBackupSource ||
                                       background.phase == BackgroundPhase::CopyBackup ||
                                       background.phase == BackgroundPhase::VerifyBackup));
-    publish({{u"State"_s, deviceLcdState(state, backingUp)},
-             {u"StatusText"_s,
-              deviceStatus(state, done, total, false, formatBackgroundProgress(background))},
-             {u"ShortStatusText"_s,
-              deviceStatus(state, done, total, true, formatBackgroundProgress(background, true))},
-             {u"UnplugWarning"_s, unplugWarning(runningKind, background, onMountedIpod)},
-             {u"PlanSummary"_s,
-              m_state == DeviceState::Syncing
-                  ? deviceStatus(state, done, total, true)
-                  : planSummary(adds, updates, m_summaryRemovals, !m_converting.isEmpty(),
-                                uint(m_added.size()), !m_copying.isEmpty(),
-                                m_state == DeviceState::Disconnected, m_conversionProgress)},
-             {u"ConversionProgress"_s, m_conversionProgress},
-             {u"FixAllLabel"_s, fixAllLabel(property("NeedsInfoCount").toUInt())},
-             {u"StorageHeadline"_s, storageHeadline(property("FreeBytes").toULongLong(),
-                                                    property("CapacityBytes").toULongLong())},
-             {u"CapacityText"_s, formatSize(property("CapacityBytes").toULongLong())},
-             {u"FreeText"_s, formatSize(property("FreeBytes").toULongLong())},
-             {u"MusicText"_s, formatSize(property("MusicBytes").toULongLong())},
-             {u"VideoText"_s, formatSize(property("VideoBytes").toULongLong())},
-             {u"LastSyncText"_s, lastSyncText(property("LastSync").toLongLong())},
-             {u"UndoToken"_s, m_undoToken},
-             {u"UndoText"_s, m_removedTitle.isEmpty()
-                                 ? QString()
-                                 : undoText(m_removedTitle, property("Name").toString())}});
+    publish(
+        {{u"State"_s, deviceLcdState(state, backingUp)},
+         {u"StatusText"_s,
+          databaseStatus && *m_databaseState != core::DeviceDatabaseState::Ok
+              ? databaseStateText(*m_databaseState)
+              : deviceStatus(state, done, total, false, formatBackgroundProgress(background))},
+         {u"ShortStatusText"_s,
+          databaseStatus && *m_databaseState != core::DeviceDatabaseState::Ok
+              ? databaseStateText(*m_databaseState)
+              : deviceStatus(state, done, total, true, formatBackgroundProgress(background, true))},
+         {u"UnplugWarning"_s, unplugWarning(runningKind, background, onMountedIpod)},
+         {u"PlanSummary"_s,
+          m_state == DeviceState::Syncing
+              ? deviceStatus(state, done, total, true)
+              : planSummary(adds, updates, m_summaryRemovals, !m_converting.isEmpty(),
+                            uint(m_added.size()), !m_copying.isEmpty(),
+                            m_state == DeviceState::Disconnected, m_conversionProgress)},
+         {u"ConversionProgress"_s, m_conversionProgress},
+         {u"FixAllLabel"_s, fixAllLabel(property("NeedsInfoCount").toUInt())},
+         {u"StorageHeadline"_s, storageHeadline(property("FreeBytes").toULongLong(),
+                                                property("CapacityBytes").toULongLong())},
+         {u"CapacityText"_s, formatSize(property("CapacityBytes").toULongLong())},
+         {u"FreeText"_s, formatSize(property("FreeBytes").toULongLong())},
+         {u"MusicText"_s, formatSize(property("MusicBytes").toULongLong())},
+         {u"VideoText"_s, formatSize(property("VideoBytes").toULongLong())},
+         {u"LastSyncText"_s, lastSyncText(property("LastSync").toLongLong())},
+         {u"UndoToken"_s, m_undoToken},
+         {u"UndoText"_s, m_removedTitle.isEmpty()
+                             ? QString()
+                             : undoText(m_removedTitle, property("Name").toString())}});
 }
 
 void DeviceObject::updateDisk(const Disk &disk) {
@@ -276,6 +298,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
         clearBattery();
         m_live = std::make_shared<std::atomic_bool>(true);
         m_readiness = {};
+        m_databaseState.reset();
         resetBackupAttachment();
         m_ejected = false;
         m_waitForSeat = true;
@@ -420,7 +443,8 @@ DeviceRequest DeviceObject::request(Operation operation, const QStringList &ids,
 
 void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
     if (!m_worker)
-        m_worker = std::make_unique<Worker>(m_mediaGate);
+        m_worker = std::make_unique<Worker>(
+            m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); });
     m_workCancel = job ? job->cancel : std::make_shared<std::atomic_bool>(false);
     m_worker->submit(
         this,
@@ -470,6 +494,11 @@ void DeviceObject::updateProgress(const Progress &progress) {
 }
 
 void DeviceObject::apply(WorkResult &out) {
+    if (out.databaseState) {
+        m_databaseState = out.databaseState;
+        m_readiness.newIpod = *out.databaseState == core::DeviceDatabaseState::New;
+    }
+    m_readiness.initialBackupSkipped = out.initialBackupSkipped;
     observeFirstSync(out);
     if (out.unstageUndoDisplay && out.unstageUndoDisplay->first != m_undoToken) {
         m_undoToken = out.unstageUndoDisplay->first;
@@ -588,7 +617,8 @@ void DeviceObject::refreshStaging() {
     m_stagingCancel = std::make_shared<std::atomic_bool>(false);
     m_callbacks.pendingCalls(1);
     if (!m_worker)
-        m_worker = std::make_unique<Worker>(m_mediaGate);
+        m_worker = std::make_unique<Worker>(
+            m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); });
     m_worker->submit(
         this,
         [root](const auto &cancel, const auto &) {
@@ -884,7 +914,10 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     } else if (current && op == Operation::Prepare) {
         m_waitForSeat = !out.active && out.result.code != u"Cancelled"_s;
         m_seatReady = out.active;
-        changeState(out.result.ok() ? DeviceEvent::Prepared : DeviceEvent::Fail);
+        changeState(out.result.ok() || (out.databaseState &&
+                                        *out.databaseState != core::DeviceDatabaseState::Ok)
+                        ? DeviceEvent::Prepared
+                        : DeviceEvent::Fail);
     } else if (current && op == Operation::Eject) {
         if (out.sameMountAfterEject) {
             m_state = m_beforeEject;
@@ -1161,6 +1194,50 @@ QString DeviceObject::GetSettings(QString &revision) {
 
 QString DeviceObject::UpdateSettings(const QString &expected, const QString &patch) {
     m_callbacks.activity();
+    if (const auto loaded = m_settings.load(); !loaded.ok()) {
+        sendError(loaded);
+        return {};
+    }
+    const auto next = patchedSettings(m_settings.value, patch);
+    if (QJsonDocument::fromJson(patch.toUtf8()).object().value(u"setupCompleted"_s).toBool() &&
+        m_live && !m_databaseState) {
+        sendError(
+            {u"Busy"_s, u"Wait for iPut to finish checking the iPod before finishing setup."_s});
+        return {};
+    }
+    if (next &&
+        QJsonDocument::fromJson(patch.toUtf8()).object().value(u"setupCompleted"_s).toBool() &&
+        m_databaseState && *m_databaseState != core::DeviceDatabaseState::Ok) {
+        if (!revisionMatches(expected, m_settings.revision) || !validDeviceSettings(*next)) {
+            sendError(
+                {u"Conflict"_s, u"Settings changed or setup values are invalid. Try again."_s});
+            return {};
+        }
+        if (const auto admitted = available(Operation::FinishSetup); !admitted.ok()) {
+            sendError(admitted);
+            return {};
+        }
+        auto req = request(Operation::FinishSetup, {}, expected);
+        req.settings = normalizedDeviceSetup(*next);
+        const auto live = m_live;
+        setBusy(true);
+        const auto call = deferReply();
+        m_callbacks.pendingCalls(1);
+        submit(req, nullptr, [this, call, live](WorkResult out) {
+            if (live == m_live) {
+                if (out.databaseReadable)
+                    m_readiness.databaseReadable = *out.databaseReadable;
+                m_readiness.importComplete = out.importComplete;
+                m_settings.load();
+                apply(out);
+            }
+            sendReply(call, out.result, {out.result.ok() ? m_settings.revision : QString()});
+            setBusy(false);
+            m_callbacks.pendingCalls(-1);
+            startPendingEject();
+        });
+        return {};
+    }
     const auto result =
         m_settings.update(expected, patch, validDeviceSettings, normalizedDeviceSetup);
     sendError(result);

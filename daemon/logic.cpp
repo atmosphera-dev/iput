@@ -439,18 +439,19 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
         recovery = u"restore"_s;
     } else if (prepare == PrepareMode::Full) {
         recovery = u"retry-prepare"_s;
-    } else if (prepare == PrepareMode::Resume) {
+    } else if (prepare == PrepareMode::Resume && !facts.newIpod) {
         if (!facts.databaseReadable && facts.backupVerified)
             recovery = u"restore"_s;
         else if ((!facts.backupVerified && !facts.firstSyncPlan) || !facts.importComplete ||
                  !problems.imports.isEmpty() || hasUnreadableStagingItems(problems.staging))
             recovery = u"retry-prepare"_s;
     }
-    return {mounted && (facts.backupVerified || facts.firstSyncPlan) && facts.importComplete &&
-                facts.databaseReadable && recoveryState && !facts.needsSetup &&
-                !facts.requiresRestore && !recovered,
+    return {mounted &&
+                (facts.backupVerified || facts.firstSyncPlan || facts.initialBackupSkipped) &&
+                facts.importComplete && facts.databaseReadable && recoveryState &&
+                !facts.needsSetup && !facts.requiresRestore && !recovered,
             !ejectBlocked,
-            mounted,
+            mounted && !facts.newIpod,
             mounted && (!recovered || facts.recoveredStateCheckFailed),
             prepare != PrepareMode::Unavailable,
             recovery};

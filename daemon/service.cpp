@@ -80,7 +80,8 @@ Service::Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders r
     : ManagedRoot(bus), m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
       m_settings(m_paths.config + u"/settings.json"_s, SettingsFile::AppSettings),
       m_mediaGate(std::make_shared<MediaWorkGate>(QThread::idealThreadCount())),
-      m_library(std::make_unique<Worker>(m_mediaGate)) {
+      m_library(std::make_unique<Worker>(
+          m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); })) {
     m_exitDaemon = &QCoreApplication::quit;
     m_exitFence = [this](auto done) { awaitIdleFence(std::move(done)); };
     qDBusRegisterMetaType<Rows>();
@@ -564,7 +565,8 @@ void Service::refreshLibraryViews() {
         return;
     }
     if (!m_library)
-        m_library = std::make_unique<Worker>(m_mediaGate);
+        m_library = std::make_unique<Worker>(
+            m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); });
     m_libraryBusy = true;
     pendingCalls(1);
     m_library->submit(
@@ -585,6 +587,12 @@ void Service::refreshLibraryViews() {
             finishLibraryRefresh();
         },
         std::make_shared<std::atomic_bool>(false));
+}
+
+void Service::artworkReady(bool pending, bool changed) {
+    if (changed)
+        refreshLibraryViews();
+    pendingCalls(pending ? 1 : -1);
 }
 
 void Service::checkLibraryAvailability() {
@@ -728,7 +736,8 @@ QDBusObjectPath Service::scanLibrary(const QString &path) {
 
 void Service::startScan(const QString &path, JobObject *job) {
     if (!m_libraryScanner)
-        m_libraryScanner = std::make_unique<Worker>(m_mediaGate);
+        m_libraryScanner = std::make_unique<Worker>(
+            m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); });
     m_libraryBusy = true;
     m_runningLibraryTask = LibraryTaskKey{LibraryTaskKind::Scan, path};
     m_runningLibraryCancel = job->cancel;

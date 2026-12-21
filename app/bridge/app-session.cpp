@@ -203,6 +203,15 @@ void NoticeModel::collectSettingsProblem(const QString &text) {
         emit changed();
 }
 
+void NoticeModel::observeDeviceStates(const QMap<QString, QVariantMap> &devices) {
+    beginResetModel();
+    const auto added = m_center.observeDeviceStates(devices);
+    endResetModel();
+    for (auto id : added)
+        scheduleDismiss(id);
+    emit changed();
+}
+
 DeviceListModel::DeviceListModel(AppSession &session) : m_session(session) {}
 
 int DeviceListModel::rowCount(const QModelIndex &parent) const {
@@ -566,6 +575,8 @@ void AppSession::update() {
     for (const auto &path : m_noticeDevices - attached)
         m_notices.clearDevice(path);
     m_noticeDevices = attached;
+    m_notices.observeDeviceStates(ready() ? m_service.snapshot().devices
+                                          : QMap<QString, QVariantMap>{});
     if (ready())
         m_notices.collectSettingsProblem(
             m_service.snapshot().root.value("SettingsProblem").toString());

@@ -98,7 +98,7 @@ private slots:
     }
 
     void status() {
-        QCOMPARE(deviceStatus(u"ready"_s, 0, 0), u"Connected"_s);
+        QCOMPARE(deviceStatus(u"ready"_s, 0, 0), u"Ready"_s);
         QCOMPARE(deviceStatus(u"connected"_s, 0, 0), u"Connected"_s);
         QCOMPARE(deviceStatus(u"syncing"_s, 12, 40), u"Syncing 12 of 40..."_s);
         QCOMPARE(deviceStatus(u"syncing"_s, 55, 40), u"Syncing 40 of 40..."_s);

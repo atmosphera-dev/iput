@@ -53,6 +53,7 @@ class DeviceQueueTest : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase() { qDBusRegisterMetaType<Rows>(); }
+    void cachedArtworkInvalidatesTheStagingView();
     void keepsFilesUntilSyncFinishes();
     void rejectsExcessQueuedJobsWithBusy();
     void suppressesDuplicateOpenAfterRestart();
@@ -153,16 +154,25 @@ void DeviceQueueTest::libraryErrorMarkerGuard() {
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(dbus::Service)); });
     auto *device = service.addDevice(u"000A27000000F00D"_s);
+    device->m_live = std::make_shared<std::atomic_bool>(true);
+    device->changeState(DeviceEvent::Attach);
     auto *job = service.addJob(u"backup"_s, device->path());
     WorkResult out;
     out.result = result;
     out.active = true;
+    if (core::DeviceFailure(reason) == core::DeviceFailure::DatabaseMissing)
+        out.databaseState = core::DeviceDatabaseState::DatabaseMissing;
+    else if (core::DeviceFailure(reason) == core::DeviceFailure::DatabaseUnreadable)
+        out.databaseState = core::DeviceDatabaseState::DatabaseUnreadable;
     device->jobFinished(Operation::Prepare, out, job, true, false);
     QCOMPARE(job->property("Message").toString(), result.message);
     const auto problems = device->property("Problems").value<Rows>();
     QCOMPARE(problems.size(), 1);
     QCOMPARE(problems.first().value(u"detail"_s).toString(), result.message);
     IPut::Client::NoticeCenter notices;
+    notices.observeDeviceStates({{device->path().path(),
+                                  {{u"State"_s, device->property("State")},
+                                   {u"StatusText"_s, device->property("StatusText")}}}});
     notices.collect({job->path().path(), u"failed"_s, result.code, result.message},
                     {u"Prepare"_s, device->path().path(), u"backup"_s, false, true},
                     bus.baseService());
@@ -218,6 +228,23 @@ void DeviceQueueTest::attachmentProblemsClear() {
         device.detach();
     }
     QVERIFY(device.property("Problems").value<Rows>().isEmpty());
+}
+
+void DeviceQueueTest::cachedArtworkInvalidatesTheStagingView() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    int pending = 0;
+    DeviceCallbacks callbacks;
+    callbacks.pendingCalls = [&](int change) { pending += change; };
+    const QDBusConnection bus(u"artwork-stamp"_s);
+    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+    device.m_stagingStamp = "unchanged media";
+    device.artworkReady(true, false);
+    QCOMPARE(pending, 1);
+    QCOMPARE(device.m_stagingStamp, QByteArray("unchanged media"));
+    device.artworkReady(false, true);
+    QCOMPARE(pending, 0);
+    QVERIFY(device.m_stagingStamp.isEmpty());
 }
 
 void DeviceQueueTest::problemsSurviveUnrelatedJobs() {

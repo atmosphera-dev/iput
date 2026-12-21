@@ -113,6 +113,7 @@ private:
     void showOfflineStaging();
     bool startPrepareIfReady();
     void refreshStaging();
+    void artworkReady(bool pending, bool changed);
     void checkSession();
     void refreshBattery();
     void clearBattery();
@@ -155,6 +156,7 @@ private:
     JobObject *m_job = nullptr;
     bool m_busy = false, m_waitForSeat = false, m_waitForGui = false;
     DeviceReadiness m_readiness;
+    std::optional<core::DeviceDatabaseState> m_databaseState;
     DeviceProblems m_problems;
     void clearAttachmentProblems();
     QHash<QString, QString> m_problemJobs; // Skipped item path -> the job that skipped it.

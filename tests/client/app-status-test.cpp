@@ -151,7 +151,7 @@ private slots:
         NoticeModel notices;
         const auto first = u"/devices/first"_s, second = u"/devices/second"_s;
         const OperationOutcome error{
-            {}, u"failed"_s, u"DeviceDatabaseMissing"_s, u"RAW-LIBRARY-MARKER /private/mount"_s};
+            {}, u"failed"_s, u"DeviceWriteFailed"_s, u"RAW-LIBRARY-MARKER /private/mount"_s};
         notices.collectDevice(error, {u"Prepare"_s, first, u"prepare"_s, true, true}, {},
                               u"First iPod"_s, true, true);
         notices.collectDevice(error, {u"Prepare"_s, second, u"prepare"_s, true, true}, {},
@@ -207,7 +207,7 @@ private slots:
             QCOMPARE(notices.count(), 0); // Moving away cannot replay a visible outcome.
         }
         const auto reason = u"This iPod's music database wasn't found."_s;
-        notices.collectDevice({u"/jobs/error"_s, u"failed"_s, u"DeviceDatabaseMissing"_s, reason},
+        notices.collectDevice({u"/jobs/error"_s, u"failed"_s, u"DeviceWriteFailed"_s, reason},
                               {u"Prepare"_s, device, u"prepare"_s, true, true}, owner,
                               u"Blue iPod"_s, true, true);
         QCOMPARE(notices.count(), 1);

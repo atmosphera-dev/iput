@@ -2,6 +2,8 @@
 #include "media/artwork.h"
 
 #include <QtTest/QtTest>
+#include <QFile>
+#include <QTemporaryDir>
 
 using namespace iput::core;
 using namespace Qt::StringLiterals;
@@ -10,6 +12,22 @@ class ArtworkTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void prefersSameBasenameCaseInsensitiveSidecars() {
+        const QTemporaryDir dir;
+        const auto track = dir.filePath(u"Original.mp4"_s);
+        QFile source(track);
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        source.write("video");
+        source.close();
+        const auto jpeg = QByteArray::fromHex("ffd8ff01ffd9");
+        QFile sidecar(dir.filePath(u"Original.JpEg"_s));
+        QVERIFY(sidecar.open(QIODevice::WriteOnly));
+        sidecar.write(jpeg);
+        sidecar.close();
+        QCOMPARE(readArtworkCover(track, MediaKind::MusicVideo, {}), jpeg);
+        const auto embedded = QByteArray::fromHex("ffd8ff02ffd9");
+        QCOMPARE(readArtworkCover(track, MediaKind::MusicVideo, embedded), embedded);
+    }
     void prefersEmbeddedThenLocalSidecarsInOrder() {
         const QString track = u"/album/CD 1/Песня.m4v"_s;
         const QString cover = u"/album/CD 1/cover.jpg"_s;

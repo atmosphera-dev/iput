@@ -5,6 +5,10 @@
 
 namespace IPut::Client {
 namespace {
+QString deviceProblemNoticeMessage() {
+    return QStringLiteral("This iPod needs attention. See its device page.");
+}
+
 QString noticeMessage(const OperationOutcome &outcome) {
     if (outcome.state == unknownJobResult().state)
         return QStringLiteral("Finished, result unknown.");
@@ -52,6 +56,10 @@ QVariantList noticeProblemRows(const Notice &notice, const QVariantList &problem
 
 std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
                                              const NoticeSource &source, const QString &owner) {
+    // These failures are presented once from the device state, with attachment lifetime.
+    if (outcome.errorCode.endsWith("DeviceDatabaseMissing") ||
+        outcome.errorCode.endsWith("DeviceDatabaseUnreadable"))
+        return std::nullopt;
     const auto entry = std::find_if(m_notices.begin(), m_notices.end(),
                                     [&](const auto &notice) { return sameSource(notice, source); });
     const bool success = outcome.state == "done" && outcome.skippedCount == 0;
@@ -60,7 +68,7 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
         message = outcome.message.isEmpty() ? source.label + QStringLiteral(" finished.")
                                             : outcome.message;
     if (outcome.state == "failed" && source.failureHasDeviceProblem)
-        message = QStringLiteral("This iPod needs attention. See its device page.");
+        message = deviceProblemNoticeMessage();
     if (message.isEmpty()) {
         // A later success of the same operation clears what an earlier attempt left.
         if (success && entry != m_notices.end()) {
@@ -116,6 +124,41 @@ void NoticeCenter::collectSettingsProblem(const QString &text) {
     m_seenSettingsProblems.insert(text);
     m_notices.append({++m_nextId, {}, text});
     emit changed();
+}
+
+QList<quint64> NoticeCenter::observeDeviceStates(const QMap<QString, QVariantMap> &devices) {
+    QList<quint64> added;
+    auto remaining = m_deviceNoticeStates.keys();
+    for (auto it = devices.cbegin(); it != devices.cend(); ++it) {
+        const auto state = it.value().value("State").toString();
+        const bool info = state == "new";
+        const bool error = state == "database-missing" || state == "database-unreadable";
+        const auto key = info || error ? state : QString{};
+        remaining.removeAll(it.key());
+        if (m_deviceNoticeStates.value(it.key()) == key)
+            continue;
+        dismiss(m_deviceNoticeIds.take(it.key()));
+        m_deviceNoticeStates.insert(it.key(), key);
+        if (key.isEmpty())
+            continue;
+        Notice notice{++m_nextId,
+                      {},
+                      error ? deviceProblemNoticeMessage()
+                            : it.value().value("StatusText").toString(),
+                      it.key()};
+        notice.persistent = error;
+        if (error)
+            notice.action = QStringLiteral("show-device");
+        m_deviceNoticeIds.insert(it.key(), notice.id);
+        added.append(notice.id);
+        m_notices.append(std::move(notice));
+        emit changed();
+    }
+    for (const auto &path : remaining) {
+        dismiss(m_deviceNoticeIds.take(path));
+        m_deviceNoticeStates.remove(path);
+    }
+    return added;
 }
 
 } // namespace IPut::Client

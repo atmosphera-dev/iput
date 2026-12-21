@@ -8,7 +8,7 @@ commands below from the repository root in the VM's disk-backed workspace.
 Arch Linux VM packages:
 
 ```text
-base-devel cmake ninja qt6-base qt6-declarative qt6-svg qt6-tools libgpod taglib sqlite ffmpeg clang
+base-devel cmake ninja qt6-base qt6-declarative qt6-svg qt6-tools libgpod taglib sqlite ffmpeg clang cppcheck
 ```
 
 M1 uses only QtCore and Qt Test and needs no additional packages. The media

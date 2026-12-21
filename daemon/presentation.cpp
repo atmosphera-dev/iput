@@ -6,14 +6,14 @@
 #include "media/cleanup.h"
 #include "work.h"
 
-#include <QDir>
-#include <QSet>
 #include <QDateTime>
 #include <QDebug>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLocale>
 #include <QMetaEnum>
+#include <QSet>
 #include <QUrl>
 #include <algorithm>
 
@@ -169,6 +169,76 @@ QString discoveryState(bool available) {
 
 QString discoveryText(bool available) {
     return available ? QString() : u"Cannot look for iPods because UDisks2 is unavailable"_s;
+}
+
+QString databaseStateKey(core::DeviceDatabaseState state) {
+    using enum core::DeviceDatabaseState;
+    switch (state) {
+    case New:
+        return u"new"_s;
+    case DatabaseMissing:
+        return u"database-missing"_s;
+    case DatabaseUnreadable:
+        return u"database-unreadable"_s;
+    case Ok:
+        return u"ok"_s;
+    }
+    Q_UNREACHABLE();
+}
+
+QString databaseStateText(core::DeviceDatabaseState state) {
+    using enum core::DeviceDatabaseState;
+    switch (state) {
+    case New:
+        return u"New iPod: finish setup to prepare it"_s;
+    case DatabaseMissing:
+        return deviceReason(core::DeviceFailure::DatabaseMissing);
+    case DatabaseUnreadable:
+        return deviceReason(core::DeviceFailure::DatabaseUnreadable);
+    case Ok:
+        return u"Ready"_s;
+    }
+    Q_UNREACHABLE();
+}
+
+Result databaseStateResult(core::DeviceDatabaseState state) {
+    using enum core::DeviceDatabaseState;
+    switch (state) {
+    case New:
+    case Ok:
+        return {};
+    case DatabaseMissing:
+        return {u"DeviceDatabaseMissing"_s, databaseStateText(state)};
+    case DatabaseUnreadable:
+        return {u"DeviceDatabaseUnreadable"_s, databaseStateText(state)};
+    }
+    Q_UNREACHABLE();
+}
+
+Result initializeIpodResult(const core::InitializeIpodResult &result) {
+    using enum core::InitializeIpodFailure;
+    switch (result.failure) {
+    case None:
+        return {};
+    case NotNew:
+        if (const auto failure = databaseStateResult(result.state); !failure.ok())
+            return failure;
+        return {u"DeviceChanged"_s,
+                u"This iPod is no longer empty. Setup did not replace its database."_s};
+    case Identity:
+        return {u"DeviceIdentityMissing"_s,
+                u"iPut cannot verify this iPod's identity. Setup did not initialize it."_s};
+    case Layout:
+        return {
+            u"DeviceSetupFailed"_s,
+            u"The iPod changed or its folders cannot be prepared. Reconnect it and try setup again."_s};
+    case Write:
+    case Verify:
+        return {
+            u"DeviceSetupFailed"_s,
+            u"iPut could not prepare the iPod's database. Reconnect it and check the iPod before trying again."_s};
+    }
+    Q_UNREACHABLE();
 }
 
 QString formatSize(qulonglong bytes) {
@@ -456,6 +526,8 @@ QString deviceStatus(const QString &state, uint done, uint total, bool shortForm
                      const QString &background) {
     if (!background.isEmpty())
         return background;
+    if (state == u"new"_s)
+        return databaseStateText(core::DeviceDatabaseState::New);
     if (state == u"disconnected"_s)
         return shortForm ? u"Not connected"_s : u"Not connected - changes will sync next time"_s;
     if (state == u"syncing"_s) {
@@ -471,7 +543,9 @@ QString deviceStatus(const QString &state, uint done, uint total, bool shortForm
         return u"Backing up..."_s;
     if (state == u"problem"_s)
         return u"This iPod needs attention"_s;
-    if (state == u"ready"_s || state == u"connected"_s)
+    if (state == u"ready"_s)
+        return databaseStateText(core::DeviceDatabaseState::Ok);
+    if (state == u"connected"_s)
         return u"Connected"_s;
     return {};
 }

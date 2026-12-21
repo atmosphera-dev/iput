@@ -145,6 +145,8 @@ struct DeviceReadiness {
     bool requiresRestore = false;
     bool recoveredStateCheckFailed = false;
     bool firstSyncPlan = false;
+    bool initialBackupSkipped = false;
+    bool newIpod = false;
 };
 enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);

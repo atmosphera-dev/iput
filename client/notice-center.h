@@ -46,6 +46,8 @@ public:
     std::optional<quint64> collect(const OperationOutcome &outcome, const NoticeSource &source,
                                    const QString &owner);
     void collectSettingsProblem(const QString &text);
+    // Device-state notices last only for the current attachment/state, not job history.
+    QList<quint64> observeDeviceStates(const QMap<QString, QVariantMap> &devices);
     void dismiss(quint64 id);
     void clearSubject(const QString &subject);
 
@@ -57,6 +59,8 @@ private:
     QList<Notice> m_notices;
     QHash<QString, QSet<QString>> m_seenJobs;
     QSet<QString> m_seenSettingsProblems;
+    QMap<QString, QString> m_deviceNoticeStates;
+    QMap<QString, quint64> m_deviceNoticeIds;
 };
 
 } // namespace IPut::Client
