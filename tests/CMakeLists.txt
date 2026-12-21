@@ -227,11 +227,18 @@ if(IPUT_BUILD_APP)
 
     set(app_dir "${PROJECT_SOURCE_DIR}/app")
     set(app_bridge "${app_dir}/bridge")
+    add_executable(tst_playlist_draft tst_playlist_draft.cpp
+        "${app_bridge}/playlist-draft.cpp" "${app_bridge}/playlist-draft.h")
+    set_target_properties(tst_playlist_draft PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_playlist_draft PRIVATE "${app_bridge}")
+    target_link_libraries(tst_playlist_draft PRIVATE iput-client Qt6::Quick Qt6::Test)
+    iput_add_isolated_test(NAME iput-playlist-draft COMMAND $<TARGET_FILE:tst_playlist_draft>)
     add_library(iput-app-test-bridge STATIC
         "${app_bridge}/app-session.cpp" "${app_bridge}/app-session.h"
         "${app_bridge}/device-handle.cpp" "${app_bridge}/device-handle.h"
         "${app_bridge}/browser-model.cpp" "${app_bridge}/browser-model.h"
         "${app_bridge}/draft-bridge.cpp" "${app_bridge}/draft-bridge.h"
+        "${app_bridge}/playlist-draft.cpp" "${app_bridge}/playlist-draft.h"
         "${app_bridge}/chooser-bridge.cpp" "${app_bridge}/chooser-bridge.h"
         "${app_bridge}/settings-bridge.cpp" "${app_bridge}/settings-bridge.h"
         "${app_bridge}/accent-bridge.cpp" "${app_bridge}/accent-bridge.h"
@@ -242,6 +249,22 @@ if(IPUT_BUILD_APP)
     target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}"
         "${PROJECT_BINARY_DIR}/app")
     target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick PRIVATE iput-colors)
+
+    add_executable(tst_playlist_editor tst_playlist_editor.cpp ../app/app-icon.cpp
+        ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
+    qt_add_resources(tst_playlist_editor playlist-editor-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_playlist_editor playlist-editor-icons PREFIX /iput/icons
+        BASE "${app_dir}/icons" FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_playlist_editor PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_playlist_editor PRIVATE "${app_dir}/preview" "${PROJECT_BINARY_DIR}/app")
+    target_compile_definitions(tst_playlist_editor PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
+    target_link_libraries(tst_playlist_editor PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-dbus-contract iput-qml-warning-test Qt6::Test)
+    add_dependencies(tst_playlist_editor iput-app)
+    iput_add_isolated_test(NAME iput-playlist-editor COMMAND $<TARGET_FILE:tst_playlist_editor>)
+    set_tests_properties(iput-playlist-editor PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
 
     add_executable(tst_file_manager_reveal tst_file_manager_reveal.cpp)
     set_target_properties(tst_file_manager_reveal PROPERTIES AUTOMOC ON)

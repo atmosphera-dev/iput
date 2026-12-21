@@ -68,6 +68,8 @@ QtObject {
     readonly property int windowHeight: 800 // .win
     readonly property int minimumWidth: 1100 // desktop layout: preserve authored columns
     readonly property int minimumHeight: 600 // desktop layout: list remains scrollable
+    readonly property int playlistEditorWidth: 940
+    readonly property int playlistEditorHeight: 650
     readonly property int railWidth: 76
     readonly property real railDeviceShare: 0.55 // allow many devices to scroll without hiding Settings
     readonly property int brandTargetWidth: 56

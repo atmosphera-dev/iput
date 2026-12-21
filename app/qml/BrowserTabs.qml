@@ -11,6 +11,7 @@ ColumnLayout {
     property string selected: "music-videos"
     property bool inkUnderline: false
     property bool offlineVideos: false
+    property alias actions: extraActions.data
     signal picked(string key)
     spacing: Theme.zero
     Layout.fillHeight: false
@@ -92,6 +93,10 @@ ColumnLayout {
             }
         }
         Item { Layout.fillWidth: true }
+        RowLayout {
+            id: extraActions
+            spacing: Theme.gap
+        }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
 }

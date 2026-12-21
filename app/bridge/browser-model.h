@@ -5,6 +5,7 @@
 #include "draft-bridge.h"
 #include "file-manager-reveal.h"
 #include "preview-player.h"
+#include "playlist-draft.h"
 #include "row-actions.h"
 
 #include <QAbstractListModel>
@@ -98,10 +99,12 @@ class BrowserActions {
     QML_VALUE_TYPE(browserActions)
     Q_PROPERTY(bool opensGroup READ opensGroup CONSTANT)
     Q_PROPERTY(bool showDeviceActions READ showDeviceActions CONSTANT)
+    Q_PROPERTY(bool playlistAdd READ playlistAdd CONSTANT)
+    bool playlistAdd() const { return m_playlistAdd; }
     bool opensGroup() const { return m_actions.open; }
     bool showDeviceActions() const {
         return m_actions.edit.visible || m_actions.save.visible || m_actions.remove.visible ||
-               m_actions.cleanUp.visible;
+               m_actions.cleanUp.visible || m_playlistAdd;
     }
 #define IPUT_ACTION_ROLE(name)                                                                     \
     Q_PROPERTY(bool name##Visible READ name##Visible CONSTANT)                                     \
@@ -125,10 +128,12 @@ class BrowserActions {
 
 public:
     BrowserActions() = default;
-    explicit BrowserActions(const IPut::Client::RowActions &actions) : m_actions(actions) {}
+    explicit BrowserActions(const IPut::Client::RowActions &actions, bool playlistAdd = false)
+        : m_actions(actions), m_playlistAdd(playlistAdd) {}
 
 private:
     IPut::Client::RowActions m_actions;
+    bool m_playlistAdd = false;
 };
 
 class BrowserModel : public QAbstractListModel {
@@ -193,6 +198,8 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(QString previewActionText READ previewActionText NOTIFY previewChanged)
     Q_PROPERTY(EditDraft *editDraft READ editDraft CONSTANT)
     Q_PROPERTY(SaveDraft *saveDraft READ saveDraft CONSTANT)
+    Q_PROPERTY(PlaylistDraft *playlistDraft READ playlistDraft CONSTANT)
+    Q_PROPERTY(bool canNewPlaylist READ canNewPlaylist NOTIFY changed)
 
 public:
     // QML applies the focus/click mechanics after the shared client chooses the action.
@@ -205,7 +212,8 @@ public:
         Save = int(IPut::Client::RowAction::Save),
         Remove = int(IPut::Client::RowAction::Remove),
         CleanUp = int(IPut::Client::RowAction::CleanUp),
-        Trash = int(IPut::Client::RowAction::Trash)
+        Trash = int(IPut::Client::RowAction::Trash),
+        AddToPlaylist = 100
     };
     Q_ENUM(Action)
 
@@ -281,6 +289,9 @@ public:
     QString previewActionText() const;
     EditDraft *editDraft() { return &m_edit; }
     SaveDraft *saveDraft() { return &m_save; }
+    PlaylistDraft *playlistDraft() { return &m_playlist; }
+    bool canNewPlaylist() const;
+    Q_INVOKABLE void newPlaylist();
 
     Q_INVOKABLE void pickTargetChoice(int index);
     Q_INVOKABLE void selectView(const QString &view);
@@ -344,6 +355,8 @@ private:
     QList<iput::preview::PreviewEntry> previewEntries() const;
     const IPut::Client::Item *previewRow() const;
     IPut::Client::RowActions describe(const IPut::Client::Item &row) const;
+    bool canAddToPlaylist(const IPut::Client::Item &row) const;
+    void beginPlaylist(const QString &id, const QString &add = {});
     AppSession &m_session;
     IPut::Client::Browser m_browser;
     int m_currentRow = -1;
@@ -358,6 +371,7 @@ private:
     uint m_fixView = 0, m_fixAll = 0;
     EditDraft m_edit;
     SaveDraft m_save;
+    PlaylistDraft m_playlist;
     QPointer<DeviceHandle> m_defaultDevice, m_device;
     bool m_syncing = false;
     QPointer<BrowserModel> m_destinations;

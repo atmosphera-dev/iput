@@ -8,6 +8,7 @@ import IPut.App
 ColumnLayout {
     id: screen
     readonly property BrowserModel noticeBrowser: stagingItems
+    readonly property PlaylistDraft playlistDraft: stagingItems.playlistDraft
     readonly property real noticeFooterHeight: stagingList.visible ? stagingList.footerHeight : 0
     property real noticeClearance: 0
     required property PreviewPlayer preview
@@ -22,6 +23,7 @@ ColumnLayout {
 
     BrowserModel {
         id: stagingItems
+        objectName: "stagingItems"
         preview: screen.preview
         previewVisible: stagingList.visible
         defaultDevice: screen.device
@@ -377,6 +379,14 @@ ColumnLayout {
         heading: "On this iPod"
         selected: stagingItems.view
         onPicked: key => stagingItems.selectTab(key)
+        actions: ActionButton {
+            objectName: "newPlaylist"
+            text: "New playlist"
+            glyph: Theme.assets + "i-plus.svg"
+            visible: stagingItems.view === "playlists"
+            enabled: stagingItems.canNewPlaylist
+            onClicked: stagingItems.newPlaylist()
+        }
     }
     ItemList {
         id: stagingList
@@ -480,5 +490,6 @@ ColumnLayout {
     }
 
     EditItemDialog { draft: stagingItems.editDraft }
+    PlaylistEditor { draft: stagingItems.playlistDraft }
     FirstSyncDialog { device: screen.device }
 }

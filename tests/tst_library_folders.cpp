@@ -193,8 +193,8 @@ private:
         qmlRegisterTypesAndRevisions<AccentBridge, AppIcon, AppSession, BrowserModel,
                                      BrowserActions, BrowserRow, ChooserBridge, ChooserControl,
                                      ChoiceCatalog, ColorSelection, DeviceArtwork, DeviceHandle,
-                                     DeviceListModel, EditDraft, SaveDraft, PreviewPlayer,
-                                     SettingsPanel, SetupWizard>("IPut.App", 1);
+                                     DeviceListModel, EditDraft, SaveDraft, PlaylistDraft,
+                                     PreviewPlayer, SettingsPanel, SetupWizard>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
     }
 

@@ -160,10 +160,20 @@ FocusScope {
                 onClicked: row.actionRequested(BrowserModel.CleanUp)
             }
             ActionButton {
+                objectName: "addToPlaylist"
+                visible: row.actions.playlistAdd
+                text: "Add to playlist"
+                display: AbstractButton.IconOnly
+                glyph: Theme.assets + "i-playlist-add.svg"
+                quiet: true
+                onClicked: row.actionRequested(BrowserModel.AddToPlaylist)
+            }
+            ActionButton {
                 id: editButton
                 visible: row.actions.editVisible
                 enabled: row.actions.editEnabled
-                text: row.entry.editLabel ?? ""
+                objectName: "editStagedItem"
+                text: row.entry.kind === "playlist" ? "Edit playlist" : row.entry.editLabel ?? ""
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-pencil.svg"
                 quiet: true
@@ -188,7 +198,8 @@ FocusScope {
                 id: removeButton
                 visible: row.actions.removeVisible
                 enabled: row.actions.removeEnabled
-                text: "Remove"
+                objectName: "removeStagedItem"
+                text: row.entry.kind === "playlist" ? "Delete playlist only" : "Remove"
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-trash.svg"
                 quiet: true

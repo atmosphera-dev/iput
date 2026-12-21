@@ -504,8 +504,9 @@ private:
         qmlRegisterTypesAndRevisions<
             AccentBridge, iput::app::AppIcon, AppSession, BrowserModel, BrowserActions, BrowserRow,
             ChooserBridge, ChooserControl, ChoiceCatalog, ColorSelection, DeviceArtwork,
-            DeviceHandle, DeviceListModel, EditDraft, NoticeModel, SaveDraft, SettingsPanel,
-            PreviewPlayer, SetupWizard, StatusModel, iput::preview::VideoSurface>("IPut.App", 1);
+            DeviceHandle, DeviceListModel, EditDraft, NoticeModel, SaveDraft, PlaylistDraft,
+            SettingsPanel, PreviewPlayer, SetupWizard, StatusModel, iput::preview::VideoSurface>(
+            "IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
         QDesktopServices::setUrlHandler(u"file"_s, this, "ignoreUrl");
     }

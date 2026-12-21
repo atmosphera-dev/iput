@@ -60,7 +60,15 @@ ApplicationWindow {
     Binding { target: AppSession.notices; property: "windowActive"; value: window.active }
     Binding { target: AppSession.notices; property: "undoSource"; value: window.page === 1
         ? libraryScreen.noticeBrowser : window.page === 0 ? deviceScreen.noticeBrowser : null }
-    onClosing: mediaPreview.stop()
+    onClosing: event => {
+        event.accepted = deviceScreen.playlistDraft.requestClose()
+        if (event.accepted)
+            mediaPreview.stop()
+    }
+    Connections {
+        target: deviceScreen.playlistDraft
+        function onCloseApproved() { window.close() }
+    }
 
     PreviewPlayer { id: mediaPreview }
 
