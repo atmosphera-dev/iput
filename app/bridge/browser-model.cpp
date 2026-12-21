@@ -112,7 +112,8 @@ BrowserModel::BrowserModel(QObject *parent)
     : QAbstractListModel(parent), m_session(AppSession::current()),
       m_browser(m_session.connection()), m_edit(*this), m_save(*this),
       m_playlist({[this](const QString &device, const QString &view) {
-                      return m_session.connection().listStaging(device, view);
+                      return m_session.connection().browse(
+                          {BrowseTarget::Surface::Staging, QDBusObjectPath(device)}, view);
                   },
                   [this](const QString &device, const QString &id) {
                       return m_session.connection().getPlaylist(device, id);
@@ -136,6 +137,7 @@ BrowserModel::BrowserModel(QObject *parent)
                                      u"Could not open %1 in the file manager."_s.arg(path));
             });
     connect(&m_session, &AppSession::listsInvalidated, &m_browser, &Browser::invalidateLists);
+    connect(&m_session, &AppSession::listsInvalidated, &m_playlist, &PlaylistDraft::refreshStaging);
     connect(&m_session, &AppSession::foldersInvalidated, &m_browser, &Browser::invalidateFolders);
     connect(&m_browser, &Browser::rowsAboutToChange, this, [this] {
         const auto &rows = m_browser.rows();
@@ -307,6 +309,12 @@ void BrowserModel::syncDevice() {
     m_playlist.revalidate(device ? device->objectPath() : QString(), m_session.generation(),
                           m_session.ready() && device && device->ready(),
                           device && device->stagingBusy());
+    const bool playlistActionsAvailable = canNewPlaylist();
+    if (m_playlistActionsAvailable != playlistActionsAvailable) {
+        m_playlistActionsAvailable = playlistActionsAvailable;
+        updateActions();
+        emit changed();
+    }
     if (switched)
         emit deviceChanged();
     const bool syncing = !m_library && device && device->syncing();

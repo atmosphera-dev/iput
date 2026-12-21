@@ -6,6 +6,10 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+QVariant browseRows(const QVariantList &rows = {}) {
+    return QVariant::fromValue(IPut::Client::BrowseResult{IPut::Client::decodeItems(rows), {}});
+}
+
 struct Draft {
     Draft()
         : draft({[this](const QString &device, const QString &view) {
@@ -26,22 +30,23 @@ struct Draft {
                      return ++request;
                  }}) {}
     void begin(const QString &id = u"Playlists/Drive.m3u8"_s, const QString &add = {}) {
+        const auto first = request + 1;
         draft.begin(u"/device/one"_s, 4, u"Athena"_s, u"/staging/Athena"_s, id, add);
-        draft.completeRead(1,
-                           QVariantList{QVariantMap{{u"id"_s, u"Music/a.mp3"_s},
-                                                    {u"kind"_s, u"song"_s},
-                                                    {u"title"_s, u"Дорога домой"_s},
-                                                    {u"artist"_s, u"Маяк"_s},
-                                                    {u"path"_s, u"Music/a.mp3"_s}},
-                                        QVariantMap{{u"id"_s, u"Music/b.mp3"_s},
-                                                    {u"kind"_s, u"song"_s},
-                                                    {u"title"_s, u"夜の散歩"_s},
-                                                    {u"artist"_s, u"青空"_s},
-                                                    {u"path"_s, u"Music/b.mp3"_s}}},
+        draft.completeRead(first,
+                           browseRows(QVariantList{QVariantMap{{u"id"_s, u"Music/a.mp3"_s},
+                                                               {u"kind"_s, u"song"_s},
+                                                               {u"title"_s, u"Дорога домой"_s},
+                                                               {u"artist"_s, u"Маяк"_s},
+                                                               {u"path"_s, u"Music/a.mp3"_s}},
+                                                   QVariantMap{{u"id"_s, u"Music/b.mp3"_s},
+                                                               {u"kind"_s, u"song"_s},
+                                                               {u"title"_s, u"夜の散歩"_s},
+                                                               {u"artist"_s, u"青空"_s},
+                                                               {u"path"_s, u"Music/b.mp3"_s}}}),
                            {}, {});
-        draft.completeRead(2, QVariantList{}, {}, {});
+        draft.completeRead(first + 1, browseRows(), {}, {});
         if (!id.isEmpty() && add.isEmpty())
-            document(3);
+            document(first + 2);
     }
     void document(quint64 id) {
         draft.completeRead(id,
@@ -62,6 +67,76 @@ struct Draft {
 class PlaylistDraftTest : public QObject {
     Q_OBJECT
 private slots:
+    void notReadyWaitsForStagingAndCoalescesRefreshes() {
+        Draft f;
+        f.draft.begin(u"/device/one"_s, 4, u"Athena"_s, u"/staging/Athena"_s);
+        f.draft.completeRead(1, {}, u"io.github.alexindigo.IPut.Error.NotReady"_s,
+                             u"The iPod folder is still loading"_s);
+        f.draft.completeRead(2, browseRows(), {}, {});
+        QVERIFY(f.draft.loading());
+        QVERIFY(f.draft.error().isEmpty());
+        QCOMPARE(f.draft.emptyCandidateText(), u"Staged tracks are not loaded."_s);
+        f.draft.refreshStaging(u"/device/other"_s);
+        QCOMPARE(f.request, quint64(2));
+        f.draft.refreshStaging(u"/device/one"_s);
+        QCOMPARE(f.request, quint64(4));
+        f.draft.refreshStaging(u"/device/one"_s); // One more invalidation while reads run.
+        QCOMPARE(f.request, quint64(4));
+        f.draft.completeRead(3, browseRows(), {}, {});
+        f.draft.completeRead(4, browseRows(), {}, {});
+        QCOMPARE(f.request, quint64(6));
+        f.draft.completeRead(5, browseRows(), {}, {});
+        f.draft.completeRead(6, browseRows(), {}, {});
+        QVERIFY(!f.draft.loading());
+        QCOMPARE(f.draft.emptyCandidateText(), u"No staged tracks on this iPod."_s);
+        QVERIFY(!f.draft.emptyOrderText().contains(u"from the right"_s));
+        f.draft.setSearch(u"not present"_s);
+        QCOMPARE(f.draft.emptyCandidateText(), u"No staged tracks on this iPod."_s);
+    }
+    void candidateRefreshReplacesInventoryButNeverTheDocument() {
+        Draft f;
+        f.begin();
+        const auto entries = f.draft.entryIds();
+        f.draft.setName(u"My unsaved name"_s);
+        f.draft.toggleCandidate(u"Music/a.mp3"_s);
+        f.draft.refreshStaging(u"/device/one"_s);
+        f.draft.completeRead(4,
+                             browseRows({QVariantMap{{u"id"_s, u"Music/a.mp3"_s},
+                                                     {u"kind"_s, u"song"_s},
+                                                     {u"title"_s, u"New title"_s}}}),
+                             {}, {});
+        f.draft.completeRead(5, browseRows(), {}, {});
+        QCOMPARE(f.draft.candidates().size(), 1);
+        QCOMPARE(f.draft.selectedCount(), 1);
+        QCOMPARE(f.draft.name(), u"My unsaved name"_s);
+        QCOMPARE(f.draft.entryIds(), entries);
+        QVERIFY(f.draft.dirty());
+        f.draft.setSearch(u"not present"_s);
+        QCOMPARE(f.draft.emptyCandidateText(), u"No matching tracks."_s);
+        f.draft.refreshStaging(u"/device/one"_s);
+        f.draft.completeRead(6, browseRows(), {}, {});
+        f.draft.completeRead(7, browseRows(), {}, {});
+        QCOMPARE(f.draft.selectedCount(), 0);
+        QCOMPARE(f.draft.entryIds(), entries);
+        QCOMPARE(f.draft.entries().first().toMap().value(u"available"_s), false);
+    }
+    void inventoryFailureCanRetryWithoutDiscardingEdits() {
+        Draft f;
+        f.begin();
+        const auto entries = f.draft.entryIds();
+        f.draft.setName(u"Keep these edits"_s);
+        f.draft.refreshStaging(u"/device/one"_s);
+        f.draft.completeRead(4, {}, u"Failed"_s, u"Tracks are temporarily unreadable."_s);
+        f.draft.completeRead(5, browseRows(), {}, {});
+        QVERIFY(f.draft.canRetry());
+        f.draft.retry();
+        f.draft.completeRead(6, browseRows(), {}, {});
+        f.draft.completeRead(7, browseRows(), {}, {});
+        QVERIFY(f.draft.error().isEmpty());
+        QCOMPARE(f.draft.name(), u"Keep these edits"_s);
+        QCOMPARE(f.draft.entryIds(), entries);
+        QVERIFY(f.draft.dirty());
+    }
     void orderedOccurrencesAndUnavailableEntries() {
         Draft f;
         f.begin();
@@ -141,11 +216,12 @@ private slots:
         Draft f;
         f.begin({}, u"Music/b.mp3"_s);
         QVERIFY(f.draft.picking());
-        f.draft.completeRead(3,
-                             QVariantList{QVariantMap{{u"id"_s, u"Playlists/Drive.m3u8"_s},
-                                                      {u"title"_s, u"Drive"_s},
-                                                      {u"kind"_s, u"playlist"_s}}},
-                             {}, {});
+        f.draft.completeRead(
+            3,
+            browseRows(QVariantList{QVariantMap{{u"id"_s, u"Playlists/Drive.m3u8"_s},
+                                                {u"title"_s, u"Drive"_s},
+                                                {u"kind"_s, u"playlist"_s}}}),
+            {}, {});
         f.draft.choosePlaylist(u"foreign"_s);
         QVERIFY(f.draft.picking());
         f.draft.choosePlaylist(u"Playlists/Drive.m3u8"_s);
@@ -158,7 +234,7 @@ private slots:
     void addToNewAndGuardClose() {
         Draft f;
         f.begin({}, u"Music/b.mp3"_s);
-        f.draft.completeRead(3, QVariantList{}, {}, {});
+        f.draft.completeRead(3, browseRows(), {}, {});
         f.draft.choosePlaylist({});
         QCOMPARE(f.draft.entryIds(), QStringList{u"Music/b.mp3"_s});
         QSignalSpy close(&f.draft, &PlaylistDraft::closeApproved);
@@ -187,6 +263,7 @@ private slots:
         QCOMPARE(f.draft.name(), u"Keep me"_s);
         f.draft.discard();
         f.begin();
+        QVERIFY(f.draft.editable());
         f.draft.revalidate(u"/device/one"_s, 5, true, false);
         QVERIFY(!f.draft.editable());
     }
@@ -194,15 +271,15 @@ private slots:
         Draft f;
         f.draft.begin(u"/device/one"_s, 4, u"Athena"_s, u"/staging/Athena"_s,
                       u"Playlists/Drive.m3u8"_s);
-        f.draft.completeRead(1, QVariantList{}, {}, {});
-        f.draft.completeRead(2, QVariantList{}, {}, {});
+        f.draft.completeRead(1, browseRows(), {}, {});
+        f.draft.completeRead(2, browseRows(), {}, {});
         f.draft.completeRead(3, {}, u"Failed"_s, u"Could not read playlist."_s);
         QCOMPARE(f.draft.error(), u"Could not read playlist."_s);
         QVERIFY(f.draft.active() && !f.draft.canSave());
         f.draft.retry();
         QVERIFY(f.draft.loading());
-        f.draft.completeRead(4, QVariantList{}, {}, {});
-        f.draft.completeRead(5, QVariantList{}, {}, {});
+        f.draft.completeRead(4, browseRows(), {}, {});
+        f.draft.completeRead(5, browseRows(), {}, {});
         f.document(6);
         QCOMPARE(f.draft.entries().size(), 3);
         QVERIFY(f.draft.error().isEmpty());

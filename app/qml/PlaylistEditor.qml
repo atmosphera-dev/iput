@@ -17,7 +17,7 @@ OverlayDialog {
     implicitHeight: Theme.playlistEditorHeight
     padding: Theme.rowGap
     cornerRadius: Theme.rowPadding
-    onOpened: nameField.forceActiveFocus(Qt.TabFocusReason)
+    onOpened: (draft.picking ? targets : nameField).forceActiveFocus(Qt.TabFocusReason)
 
     Connections {
         target: editor.draft
@@ -87,8 +87,8 @@ OverlayDialog {
         }
         ActionButton {
             objectName: "playlistReadRetry"
-            visible: editor.draft.error !== "" && !editor.draft.dirty
-            enabled: !editor.draft.loading && !editor.draft.saving
+            visible: editor.draft.canRetry
+            enabled: editor.draft.canRetry
             text: "Retry"
             glyph: Theme.assets + "i-refresh.svg"
             onClicked: editor.draft.retry()
@@ -104,16 +104,18 @@ OverlayDialog {
             activeFocusOnTab: true
             keyNavigationEnabled: true
             ScrollBar.vertical: AppScrollBar {}
-            header: ActionButton {
+            header: ChoiceDelegate {
                 anchors.left: parent?.left
                 anchors.right: parent?.right
                 objectName: "playlistTargetNew"
                 text: "New playlist"
                 glyph: Theme.assets + "i-plus.svg"
+                focusPolicy: Qt.StrongFocus
+                detailed: true
                 enabled: editor.draft.editable
                 onClicked: editor.draft.choosePlaylist("")
             }
-            delegate: ActionButton {
+            delegate: ChoiceDelegate {
                 required property var modelData
                 required property int index
                 anchors.left: parent?.left
@@ -121,12 +123,14 @@ OverlayDialog {
                 objectName: "playlistTarget"
                 text: modelData.title
                 glyph: Theme.assets + "i-playlist.svg"
+                focusPolicy: Qt.StrongFocus
+                detailed: true
                 enabled: editor.draft.editable
-                keyboardCurrent: ListView.isCurrentItem && targets.activeFocus
+                highlighted: ListView.isCurrentItem && targets.activeFocus
                 onClicked: editor.draft.choosePlaylist(modelData.id)
             }
-            Keys.onReturnPressed: (currentItem as ActionButton)?.click()
-            Keys.onEnterPressed: (currentItem as ActionButton)?.click()
+            Keys.onReturnPressed: (currentItem as ChoiceDelegate)?.click()
+            Keys.onEnterPressed: (currentItem as ChoiceDelegate)?.click()
         }
         RowLayout {
             visible: !editor.draft.picking
@@ -159,7 +163,7 @@ OverlayDialog {
                     PlainLabel {
                         anchors.centerIn: parent
                         visible: ordered.count === 0 && !editor.draft.loading
-                        text: "Add songs and music videos from the right."
+                        text: editor.draft.emptyOrderText
                         width: parent.width - 2 * Theme.gap
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
@@ -313,7 +317,7 @@ OverlayDialog {
                     PlainLabel {
                         anchors.centerIn: parent
                         visible: available.count === 0 && !editor.draft.loading
-                        text: editor.draft.search === "" ? "No staged tracks on this iPod." : "No matching tracks."
+                        text: editor.draft.emptyCandidateText
                         width: parent.width - 2 * Theme.gap
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
@@ -387,6 +391,7 @@ OverlayDialog {
         }
     }
     footer: ColumnLayout {
+        Keys.onEscapePressed: editor.draft.requestDismiss()
         spacing: Theme.gap
         Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
         RowLayout {

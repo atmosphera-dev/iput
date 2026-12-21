@@ -374,6 +374,7 @@ private:
     PlaylistDraft m_playlist;
     QPointer<DeviceHandle> m_defaultDevice, m_device;
     bool m_syncing = false;
+    bool m_playlistActionsAvailable = false;
     QPointer<BrowserModel> m_destinations;
     QPointer<PreviewPlayer> m_preview;
     const QUuid m_previewScope = QUuid::createUuid();

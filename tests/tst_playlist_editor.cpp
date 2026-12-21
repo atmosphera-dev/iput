@@ -58,6 +58,18 @@ QQuickItem *named(QQuickWindow &window, const QString &name) {
     return items(window.contentItem(), name).value(0);
 }
 
+bool visibleText(QQuickItem *root, const QString &text) {
+    if (!root || !root->isVisible())
+        return false;
+    if (root->inherits("QQuickText") && root->property("text").toString() == text)
+        return true;
+    for (auto *child : root->childItems()) {
+        if (visibleText(child, text))
+            return true;
+    }
+    return false;
+}
+
 QPoint center(QQuickItem *item) {
     return item->mapRectToScene(item->boundingRect()).center().toPoint();
 }
@@ -248,7 +260,6 @@ private slots:
         QVERIFY(qAbs(leftBounds.bottom() - rightBounds.bottom()) < 0.5);
         QVERIFY(qAbs(leftBounds.width() - rightBounds.width()) < 0.5);
         app.capture(u"editor-before"_s);
-        const auto before = draft.entryIds();
         const auto candidates = items(app.window->contentItem(), u"playlistCandidate"_s);
         QVERIFY(!candidates.isEmpty());
         click(*app.window, candidates.first());
@@ -267,17 +278,20 @@ private slots:
         QVERIFY(grips.size() >= 3);
         const auto start = center(grips.at(0));
         const auto finish = center(grips.at(2));
+        auto moved = draft.entryIds();
+        moved.move(0, 2);
         QTest::mousePress(app.window.get(), Qt::LeftButton, Qt::NoModifier, start);
         QTest::mouseMove(app.window.get(), start + QPoint(0, 16), 30);
         QTest::mouseMove(app.window.get(), finish, 30);
         QTest::mouseRelease(app.window.get(), Qt::LeftButton, Qt::NoModifier, finish);
-        QTRY_COMPARE(draft.entryIds().at(2), before.first());
+        QTRY_COMPARE(draft.entryIds(), moved);
         auto *ordered = named(*app.window, u"playlistEntries"_s);
         QVERIFY(ordered);
         ordered->forceActiveFocus(Qt::TabFocusReason);
         ordered->setProperty("currentIndex", 2);
         QTest::keyClick(app.window.get(), Qt::Key_Up, Qt::AltModifier);
-        QTRY_COMPARE(draft.entryIds().at(1), before.first());
+        moved.move(2, 1);
+        QTRY_COMPARE(draft.entryIds(), moved);
         QCOMPARE(ordered->property("currentIndex").toInt(), 1);
         QVERIFY(draft.entryIds().contains(u"missing:4"_s));
         auto *search = named(*app.window, u"playlistSearch"_s);
@@ -338,6 +352,13 @@ private slots:
         click(*app.window, name);
         typeText(*app.window, "Empty playlist");
         QTRY_VERIFY(draft.canSave());
+        QVERIFY(!visibleText(app.window->contentItem(),
+                             u"Add songs and music videos from the right."_s));
+        click(*app.window, named(*app.window, u"playlistSearch"_s));
+        typeText(*app.window, "not present");
+        QVERIFY(visibleText(app.window->contentItem(), u"No staged tracks on this iPod."_s));
+        QTest::keyClick(app.window.get(), Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(app.window.get(), Qt::Key_Backspace);
         app.capture(u"empty-editor"_s);
         click(*app.window, named(*app.window, u"playlistSave"_s));
         QTRY_VERIFY(!draft.active());
@@ -440,6 +461,151 @@ private slots:
         click(*app.window, named(*app.window, u"playlistReadRetry"_s));
         QTRY_VERIFY(!draft.loading() && draft.error().isEmpty());
         QCOMPARE(draft.entries().size(), 5);
+    }
+    void footerEscapeGuardsBothCleanAndDirtyDrafts() {
+        App app;
+        app.show({1100, 600}, Qt::ColorScheme::Light);
+        QVERIFY(!QTest::currentTestFailed());
+        app.openEditor();
+        QVERIFY(!QTest::currentTestFailed());
+        auto &draft = *app.model->playlistDraft();
+        named(*app.window, u"playlistCancel"_s)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(app.window.get(), Qt::Key_Escape);
+        QTRY_VERIFY(!draft.active());
+        app.openEditor();
+        QVERIFY(!QTest::currentTestFailed());
+        draft.setName(u"Unsaved name"_s);
+        const auto entries = draft.entryIds();
+        named(*app.window, u"playlistSave"_s)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(app.window.get(), Qt::Key_Escape);
+        QTRY_VERIFY(draft.confirmDiscard());
+        QCOMPARE(draft.name(), u"Unsaved name"_s);
+        QCOMPARE(draft.entryIds(), entries);
+    }
+    void busyOnlyChangesRefreshEveryActionPolicy() {
+        App app;
+        app.show({1100, 600}, Qt::ColorScheme::Light);
+        QVERIFY(!QTest::currentTestFailed());
+        auto *button = named(*app.window, u"newPlaylist"_s);
+        QVERIFY(button && button->isEnabled());
+        auto *row = items(app.window->contentItem(), u"browserItemRow"_s).value(0);
+        QVERIFY(row);
+        row->forceActiveFocus(Qt::TabFocusReason);
+        auto *edit = named(*app.window, u"editStagedItem"_s);
+        auto *remove = named(*app.window, u"removeStagedItem"_s);
+        QVERIFY(edit && remove && edit->isEnabled() && remove->isEnabled());
+        auto *device = app.model->device();
+        const auto state = app.connection.snapshot().devices.value(device->objectPath());
+        QSignalSpy changed(app.model, &BrowserModel::changed);
+        QSignalSpy actions(app.model, &QAbstractItemModel::dataChanged);
+        device->update(state, {{u"State"_s, u"running"_s}});
+        QVERIFY(!app.model->canNewPlaylist());
+        QTRY_VERIFY(!button->isEnabled());
+        QVERIFY(!edit->isEnabled() && !remove->isEnabled());
+        QVERIFY(!changed.isEmpty() && !actions.isEmpty());
+        changed.clear();
+        actions.clear();
+        device->update(state, {});
+        QTRY_VERIFY(button->isEnabled());
+        QVERIFY(edit->isEnabled() && remove->isEnabled());
+        QVERIFY(!changed.isEmpty() && !actions.isEmpty());
+        app.model->selectTab(u"songs"_s);
+        QTRY_VERIFY(app.model->loaded());
+        row = items(app.window->contentItem(), u"browserItemRow"_s).value(0);
+        QVERIFY(row);
+        row->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(named(*app.window, u"addToPlaylist"_s));
+        device->update(state, {{u"State"_s, u"running"_s}});
+        QTRY_VERIFY(!named(*app.window, u"addToPlaylist"_s));
+        device->update(state, {});
+        QTRY_VERIFY(named(*app.window, u"addToPlaylist"_s));
+    }
+    void stagingRefreshPreservesTheEditedDocument() {
+        App app;
+        app.show({1100, 600}, Qt::ColorScheme::Light);
+        QVERIFY(!QTest::currentTestFailed());
+        app.openEditor();
+        QVERIFY(!QTest::currentTestFailed());
+        auto &draft = *app.model->playlistDraft();
+        draft.setName(u"Unsaved draft"_s);
+        const auto entries = draft.entryIds();
+        auto tracks = app.devices.first()->ListStaging(u"songs"_s, {});
+        tracks += app.devices.first()->ListStaging(u"music-videos"_s, {});
+        tracks.append({{u"id"_s, u"Music/new.mp3"_s},
+                       {u"kind"_s, u"song"_s},
+                       {u"title"_s, u"Newly staged track"_s},
+                       {u"artist"_s, u"Luna Park"_s},
+                       {u"available"_s, true}});
+        const QDir root(app.devices.first()->property("StagingPath").toString());
+        iput::core::LibraryPlaylist list{
+            root.filePath(u"Playlists/On the way home.m3u8"_s), {}, true, {}};
+        for (const auto &id : entries)
+            list.content.entries.append({{}, root.filePath(id), {}});
+        app.devices.first()->setPlaylistFixture(tracks, {list});
+        QTRY_COMPARE(draft.candidates().size(), 9);
+        QCOMPARE(draft.name(), u"Unsaved draft"_s);
+        QCOMPARE(draft.entryIds(), entries);
+        QVERIFY(draft.dirty());
+    }
+    void inventoryReadsUseReadinessAwareBrowse() {
+        App app;
+        app.show({1100, 600}, Qt::ColorScheme::Light);
+        QVERIFY(!QTest::currentTestFailed());
+        QSignalSpy replies(&app.connection, &IPut::Client::ServiceConnection::intentFinished);
+        app.model->newPlaylist();
+        auto &draft = *app.model->playlistDraft();
+        QTRY_VERIFY(draft.active() && !draft.loading());
+        int browseReplies = 0;
+        for (const auto &reply : replies) {
+            if (reply.at(1).canConvert<IPut::Client::BrowseResult>())
+                ++browseReplies;
+        }
+        QCOMPARE(browseReplies, 2);
+    }
+    void namedPicker_data() {
+        QTest::addColumn<QSize>("size");
+        QTest::newRow("large") << QSize(1280, 800);
+        QTest::newRow("small") << QSize(1100, 600);
+    }
+    void namedPicker() {
+        QFETCH(QSize, size);
+        App app;
+        app.show(size, Qt::ColorScheme::Light);
+        QVERIFY(!QTest::currentTestFailed());
+        const QDir root(app.devices.first()->property("StagingPath").toString());
+        QList<iput::core::LibraryPlaylist> lists;
+        const QStringList names{u"On the way home"_s, u"Дорога домой"_s, u"夜の散歩"_s};
+        for (const auto &name : names) {
+            iput::core::LibraryPlaylist list{
+                root.filePath(u"Playlists/%1.m3u8"_s.arg(name)), {}, true, {}};
+            list.content.entries.append({{}, root.filePath(app.ids.first()), {}});
+            lists.append(list);
+        }
+        auto tracks = app.devices.first()->ListStaging(u"songs"_s, {});
+        tracks += app.devices.first()->ListStaging(u"music-videos"_s, {});
+        app.devices.first()->setPlaylistFixture(tracks, lists);
+        app.model->selectTab(u"songs"_s);
+        QTRY_VERIFY(app.model->loaded());
+        QTRY_COMPARE(app.model->rowCount(), 7);
+        auto *row = items(app.window->contentItem(), u"browserItemRow"_s).value(0);
+        QVERIFY(row);
+        row->forceActiveFocus(Qt::TabFocusReason);
+        click(*app.window, named(*app.window, u"addToPlaylist"_s));
+        auto &draft = *app.model->playlistDraft();
+        QTRY_VERIFY(draft.picking() && !draft.loading());
+        QCOMPARE(draft.playlists().size(), 3);
+        QVERIFY(visibleText(named(*app.window, u"playlistTargetNew"_s), u"New playlist"_s));
+        for (auto *choice : items(app.window->contentItem(), u"playlistTarget"_s))
+            QVERIFY(visibleText(choice, choice->property("text").toString()));
+        app.capture(u"named-picker"_s);
+        auto *targets = named(*app.window, u"playlistTargets"_s);
+        const auto chosenName = draft.playlists().at(1).toMap().value(u"title"_s).toString();
+        targets->forceActiveFocus(Qt::TabFocusReason);
+        targets->setProperty("currentIndex", 1);
+        QTest::keyClick(app.window.get(), Qt::Key_Return);
+        QTRY_VERIFY(!draft.picking() && !draft.loading());
+        QCOMPARE(draft.name(), chosenName);
+        QCOMPARE(draft.entries().size(), 2);
     }
 };
 QTEST_MAIN(PlaylistEditorTest)

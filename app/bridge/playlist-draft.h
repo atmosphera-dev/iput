@@ -19,12 +19,15 @@ class PlaylistDraft final : public QObject {
     Q_PROPERTY(bool editable READ editable NOTIFY changed)
     Q_PROPERTY(bool dirty READ dirty NOTIFY changed)
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
+    Q_PROPERTY(bool canRetry READ canRetry NOTIFY changed)
     Q_PROPERTY(bool picking READ picking NOTIFY changed)
     Q_PROPERTY(bool confirmDiscard READ confirmDiscard NOTIFY changed)
     Q_PROPERTY(QString name READ name NOTIFY changed)
     Q_PROPERTY(QString search READ search NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QString destination READ destination NOTIFY changed)
+    Q_PROPERTY(QString emptyOrderText READ emptyOrderText NOTIFY changed)
+    Q_PROPERTY(QString emptyCandidateText READ emptyCandidateText NOTIFY changed)
     Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged)
     Q_PROPERTY(QVariantList candidates READ candidates NOTIFY candidatesChanged)
     Q_PROPERTY(QVariantList playlists READ playlists NOTIFY changed)
@@ -41,23 +44,27 @@ public:
     void begin(const QString &device, int generation, const QString &deviceName,
                const QString &stagingPath, const QString &id = {}, const QString &add = {});
     void revalidate(const QString &device, int generation, bool ready, bool busy);
+    void refreshStaging(const QString &device);
     void completeRead(quint64 request, const QVariant &reply, const QString &error,
                       const QString &message);
     void completeSave(quint64 request, const IPut::Client::OperationOutcome &outcome);
     bool active() const { return m_active; }
-    bool loading() const { return !m_reads.isEmpty(); }
+    bool loading() const { return !m_reads.isEmpty() || m_waitingForStaging; }
     bool saving() const { return m_saveRequest != 0; }
     bool editable() const {
         return m_active && m_valid && (m_loaded || m_picking) && !loading() && !saving() && !m_busy;
     }
     bool dirty() const;
     bool canSave() const;
+    bool canRetry() const;
     bool picking() const { return m_picking; }
     bool confirmDiscard() const { return m_confirmDiscard; }
     QString name() const { return m_name; }
     QString search() const { return m_search; }
-    QString error() const { return m_error; }
+    QString error() const { return m_error.isEmpty() ? m_inventoryError : m_error; }
     QString destination() const;
+    QString emptyOrderText() const;
+    QString emptyCandidateText() const;
     QVariantList entries() const;
     QVariantList candidates() const;
     QVariantList playlists() const { return m_playlists; }
@@ -87,6 +94,9 @@ signals:
 private:
     QVariantMap presentEntry(const QString &id) const;
     void readCandidates();
+    bool inventoryReading() const;
+    bool inventoryReady() const;
+    void replaceCandidates(const QString &view, const QList<IPut::Client::Item> &rows);
     void readPlaylist();
     void appendPending();
     void clear();
@@ -95,11 +105,13 @@ private:
     QMap<QString, IPut::Client::Item> m_tracks;
     QStringList m_trackOrder, m_entries, m_initialEntries;
     QSet<QString> m_selected;
+    QSet<QString> m_readyViews;
     QVariantList m_playlists;
     QString m_device, m_deviceName, m_stagingPath, m_id, m_revision, m_name, m_initialName;
-    QString m_search, m_error, m_pendingAdd;
+    QString m_search, m_error, m_inventoryError, m_pendingAdd;
     int m_generation = 0;
     quint64 m_saveRequest = 0;
     bool m_active = false, m_valid = false, m_busy = false, m_picking = false;
     bool m_loaded = false, m_confirmDiscard = false, m_closeAfterDiscard = false;
+    bool m_waitingForStaging = false, m_refreshRequested = false;
 };
