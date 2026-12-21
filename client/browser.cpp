@@ -324,7 +324,7 @@ BrowseRequest Browser::currentRequest() const {
 }
 
 QVariantMap Browser::libraryFixContext() const {
-    if (!library() || m_view.isEmpty() || m_view == u"folders"_s || filesView())
+    if (!library() || m_view.isEmpty() || m_view == u"folders"_s)
         return {};
     const auto request = currentRequest();
     auto context = browseArguments({BrowseTarget::Surface::Library, {}}, request.query);

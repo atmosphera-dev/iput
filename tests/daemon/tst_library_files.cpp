@@ -213,7 +213,7 @@ private slots:
         QVERIFY(!validItemRequest(u"files"_s, {{u"contentType"_s, u"music"_s}}, true, true));
         QVERIFY(!validItemRequest(u"files"_s, {{u"folder"_s, u"/lib"_s}}, true, true));
         QVERIFY(!validItemRequest(u"files"_s, {{u"parent"_s, u"/lib"_s}}, true, true));
-        QVERIFY(!libraryFixSelection({}, {}, {}, u"view"_s, {}, {{u"view"_s, u"files"_s}}));
+        QVERIFY(libraryFixSelection({}, {}, {}, u"view"_s, {}, {{u"view"_s, u"files"_s}}));
     }
 
     void browsesTheRealTreeThroughASymlinkedRoot() {
@@ -283,7 +283,14 @@ private slots:
         QCOMPARE(out.playlists.size(), 1);
     }
 
+    void removeAndFixCountTheFilesInside_data() {
+        QTest::addColumn<QString>("scope");
+        QTest::newRow("folder-row") << u"items"_s;
+        QTest::newRow("files-view") << u"view"_s;
+    }
+
     void removeAndFixCountTheFilesInside() {
+        QFETCH(QString, scope);
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const auto paths = pathsFor(dir);
@@ -301,9 +308,26 @@ private slots:
 
         const auto rows = browse(paths, settings, music);
         QCOMPARE(rows.first().value(u"needsFixCount"_s).toUInt(), 2u);
+        const auto before = refreshLibrary(paths, settings, false, cancel, {});
+        const QVariantMap context{
+            {u"view"_s, u"files"_s}, {u"path"_s, rock}, {u"offset"_s, 100u}, {u"limit"_s, 0u}};
+        const auto selected = libraryFixSelection(before.tracks, before.playlists, before.folders,
+                                                  u"view"_s, {}, context);
+        QVERIFY(selected);
+        QCOMPARE(selected->size(), 2);
+        QCOMPARE(libraryFixSelection(before.tracks, before.playlists, before.folders, u"view"_s, {},
+                                     {{u"view"_s, u"files"_s}})
+                     ->size(),
+                 3);
+        uint completed = 0;
         const auto fixed = runLibraryMetadataAction(
-            paths, settings, {}, {}, {.scope = u"items"_s, .ids = {rock}}, cancel, ignore);
+            paths, settings, {}, {},
+            {.scope = scope,
+             .ids = scope == u"items"_s ? QStringList{rock} : QStringList{},
+             .context = scope == u"view"_s ? context : QVariantMap{}},
+            cancel, [&](const Progress &progress) { completed = progress.done; });
         QVERIFY2(fixed.result.ok(), qPrintable(fixed.result.message));
+        QCOMPARE(completed, uint(selected->size()));
         QCOMPARE(browse(paths, settings, music).first().value(u"needsFixCount"_s).toUInt(), 0u);
         // The track outside the folder keeps its problem.
         QVERIFY(browse(paths, settings, music).last().value(u"needsFix"_s).toBool());

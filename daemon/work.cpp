@@ -549,6 +549,7 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
                 item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
             auto row = trackRow(item.id, tags, item.sizeBytes, item.durationMs);
             row.insert(u"folder"_s, item.folder);
+            row.insert(u"path"_s, item.path);
             row.insert(u"available"_s, item.available);
             setLibraryTagCapabilities(row, item, aliases);
             tracks.append(row);

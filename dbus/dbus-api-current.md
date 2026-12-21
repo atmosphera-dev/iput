@@ -396,8 +396,11 @@ the rows are the library folders. With it, the rows are the subfolders of
 `path` that hold indexed files, then the indexed songs, music videos and
 playlists directly in it; each group is in natural, case-insensitive name order.
 A path outside every library folder returns no rows. The view ignores content
-types and rejects `folder`, `contentType`, `parent` and group selectors; it has
-no Fix context (`view` scope).
+types and rejects `folder`, `contentType`, `parent` and group selectors.
+Its Fix context is `view=files` with the optional `path`: `view` counts and fixes
+the needs-fix tracks recursively below that path, or every library folder at
+the top level. `all` always covers the whole Library. Counts and jobs share
+the same selection, independent of paging or playlist references elsewhere.
 
 Folder rows have `kind` `directory`, `id` and `path` (the absolute folder path),
 `title` (its name), `root` (b, a library folder), `count`, `musicCount`,

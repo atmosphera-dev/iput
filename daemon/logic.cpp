@@ -1154,10 +1154,27 @@ std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &p
     if (scope == u"view"_s) {
         const auto view = context.take(u"view"_s);
         if (!ids.isEmpty() || view.metaType().id() != QMetaType::QString || view == u"folders"_s ||
-            view == u"files"_s || !validItemRequest(view.toString(), context, true, true))
+            !validItemRequest(view.toString(), context, true, true))
             return std::nullopt;
-        // Select the full current Browse scope, not just a loaded page.
-        itemView(tracks, playlists, folders, view.toString(), context, true, &result);
+        if (view == u"files"_s) {
+            // Directory rows are aggregates, not track IDs. Select the recursive tracks directly
+            // so counts and jobs share the same selection, independently of paging or playlists.
+            const auto path = context.value(u"path"_s).toString();
+            for (const auto &track : tracks) {
+                const auto file = track.value(u"path"_s).toString();
+                if (track.value(u"needsFix"_s).toBool() &&
+                    (path.isEmpty() || insideDirectory(path, file)) &&
+                    std::any_of(folders.cbegin(), folders.cend(), [&](const auto &folder) {
+                        const auto root = folder.value(u"id"_s).toString();
+                        return insideDirectory(root, file) &&
+                               (path.isEmpty() || path == root || insideDirectory(root, path));
+                    }))
+                    result.append(track.value(u"id"_s).toString());
+            }
+        } else {
+            // Select the full current Browse scope, not just a loaded page.
+            itemView(tracks, playlists, folders, view.toString(), context, true, &result);
+        }
     } else if ((scope == u"all"_s && ids.isEmpty() && context.isEmpty()) ||
                (scope == u"items"_s && !ids.isEmpty() && context.isEmpty())) {
         if (scope == u"items"_s) {
