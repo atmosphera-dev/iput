@@ -8,15 +8,17 @@ ColumnLayout {
     required property color bodyColor
     required property color wheelColor
     required property color accentColor
+    required property color accentInk
     Layout.alignment: Qt.AlignTop
     Layout.preferredWidth: Theme.settingsPreviewWidth
     spacing: Theme.rowPadding
-    IpodDrawing {
+    DeviceMiniature {
         Layout.alignment: Qt.AlignHCenter
-        Layout.preferredHeight: Theme.previewHeight
+        implicitHeight: Theme.previewHeight
         bodyColor: preview.bodyColor
         wheelColor: preview.wheelColor
-        accentColor: preview.accentColor
+        screenColor: Theme.podScreen
+        screenContent: LcdMenu { accent: preview.accentColor; accentInk: preview.accentInk }
     }
     Text {
         Layout.alignment: Qt.AlignHCenter

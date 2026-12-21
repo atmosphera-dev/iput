@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -14,10 +13,7 @@ ActionButton {
     property string unselectedText: "Choose..."
     readonly property bool chosen: currentIndex >= 0 && currentIndex < labels.length
     signal activated(int index)
-    implicitWidth: implicitContentWidth + leftPadding + rightPadding
     implicitHeight: Theme.buttonHeight
-    leftPadding: Theme.buttonPadding
-    rightPadding: Theme.smallGap
     topPadding: 0
     bottomPadding: 0
     text: chosen ? labels[currentIndex] : unselectedText
@@ -42,7 +38,7 @@ ActionButton {
             font: box.font
             Accessible.ignored: true
         }
-        Impl.IconImage {
+        SvgImage {
             Layout.preferredWidth: Theme.markerIcon
             Layout.preferredHeight: Theme.markerIcon
             source: Theme.assets + "i-chev-down.svg"

@@ -856,6 +856,54 @@ private slots:
         QVERIFY(!imageWithSource(lcd, oldSource));
     }
 
+    // The artwork is rasterized at its painted size, so its rim keeps antialiased
+    // partial-alpha pixels; a 2048 px raster scaled down to 200 px loses most of them.
+    void headerArtEdgesAreAntialiased() {
+        const auto softEdges = [](const QImage &image) {
+            const auto argb = image.convertToFormat(QImage::Format_ARGB32);
+            int count = 0;
+            for (int y = 0; y < argb.height(); ++y) {
+                const auto *row = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+                for (int x = 0; x < argb.width(); ++x)
+                    count += qAlpha(row[x]) > 0 && qAlpha(row[x]) < 255;
+            }
+            return count;
+        };
+        const QColor connector(Qt::black);
+        const auto frame =
+            DeviceArtwork().frame(u"lit"_s, QColor(u"#79C6EE"_s), QColor(u"#F7F9FB"_s), connector);
+        DeviceViewFixture fixture;
+        fixture.device.update(batteryProperties(80), {});
+        fixture.window.resize(200, 200);
+        fixture.window.setColor(Qt::transparent);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, connector}});
+        QVERIFY(!QTest::currentTestFailed());
+        verifyReadyImage(imageWithSource(fixture.page, frame));
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = lcdContent(fixture.page);
+        QVERIFY(lcd);
+        lcd->setVisible(false);
+        const auto sized = softEdges(fixture.window.grabWindow());
+
+        QQmlComponent planted(&fixture.engine);
+        planted.setData("import QtQuick\nImage { anchors.fill: parent; smooth: true; "
+                        "fillMode: Image.PreserveAspectFit }",
+                        QUrl(u"qrc:/planted-unsized-image.qml"_s));
+        std::unique_ptr<QObject> unsized(
+            planted.createWithInitialProperties({{u"source"_s, frame}}));
+        auto *image = qobject_cast<QQuickItem *>(unsized.get());
+        QVERIFY2(image, qPrintable(planted.errorString()));
+        fixture.page->setVisible(false);
+        image->setParentItem(fixture.window.contentItem());
+        verifyReadyImage(image);
+        QVERIFY(!QTest::currentTestFailed());
+        const auto aliased = softEdges(fixture.window.grabWindow());
+        qInfo("partial-alpha pixels at DPR %g: sized %d, unsized %d",
+              fixture.window.effectiveDevicePixelRatio(), sized, aliased);
+        QVERIFY2(sized > 2 * aliased, qPrintable(u"%1 vs %2"_s.arg(sized).arg(aliased)));
+    }
+
     void unknownBatteryNeverDrawsBatteryOutline_data() {
         QTest::addColumn<QVariantMap>("battery");
         QTest::addColumn<QString>("glyph");
@@ -1081,7 +1129,11 @@ private slots:
 
     void centersRailArtworkInDeviceTarget() {
         DeviceViewFixture fixture;
-        QQmlComponent component(&fixture.engine, u"IPut.App"_s, u"SourceButton"_s);
+        // The rail delegate's bindings: the name and the connection state as detail.
+        QQmlComponent component(&fixture.engine);
+        component.setData("import IPut.App\nSourceButton { text: device?.sidebarName ?? \"\"; "
+                          "detail: device?.railConnectionLabel ?? \"\" }",
+                          QUrl(u"qrc:/rail-source-button.qml"_s));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         std::unique_ptr<QObject> source(component.createWithInitialProperties(
             {{u"device"_s, QVariant::fromValue(&fixture.device)}, {u"width"_s, 76}}));
@@ -1103,13 +1155,88 @@ private slots:
         QCOMPARE(artwork->size(), QSizeF(68, 68));
         QCOMPARE(artwork->mapToItem(tile, QPointF(34, 34)), QPointF(38, 41));
         QCOMPARE(artwork->childItems().constFirst()->size(), artwork->size());
-        auto *cue = imageWithSource(lane, QUrl(u"qrc:/iput/assets/i-device-tablet.svg"_s));
-        verifyReadyImage(cue);
-        QVERIFY(cue->mapToItem(tile, cue->boundingRect().center()).y() > 68);
-        QVERIFY(cue->opacity() < 1);
-        fixture.device.update(batteryProperties(80), {});
+        QVERIFY(!imageWithSource(lane, QUrl(u"qrc:/iput/assets/i-device-tablet.svg"_s)));
+        QCOMPARE(fixture.device.railConnectionLabel(), u"Disconnected"_s);
+        QCOMPARE(artwork->opacity(), 0.45);
+        QVERIFY(tile->property("sourceDescription").toString().endsWith(u" - Disconnected"_s));
+        auto connected = batteryProperties(80);
+        connected.insert(u"Name"_s, u"Blue iPod"_s);
+        fixture.device.update(connected, {});
         QCOMPARE(fixture.device.railConnectionLabel(), u"Connected"_s);
-        QCOMPARE(cue->opacity(), 1);
+        QCOMPARE(artwork->opacity(), 1);
+        QCOMPARE(tile->property("sourceDescription").toString(), u"Blue iPod - Connected"_s);
+        QObject *tip = nullptr;
+        for (auto *child : tile->findChildren<QObject *>()) {
+            if (QByteArray(child->metaObject()->className()).startsWith("AppToolTip"))
+                tip = child;
+        }
+        QVERIFY(tip);
+        QCOMPARE(tip->property("text").toString(), tile->property("sourceDescription").toString());
+    }
+
+    void settingsPreviewDrawsUserArtWithAccentMenu() {
+        DeviceViewFixture fixture;
+        fixture.window.resize(1280, 800);
+        const QColor body(u"#79C6EE"_s), wheel(u"#F7F9FB"_s), accent(u"#E0457B"_s);
+        const QColor screen(u"#E3EBF1"_s);
+        fixture.show(u"DevicePreviewColumn"_s, {{u"bodyColor"_s, body},
+                                                {u"wheelColor"_s, wheel},
+                                                {u"accentColor"_s, accent},
+                                                {u"accentInk"_s, QColor(Qt::white)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *art = imageWithSource(fixture.page, DeviceArtwork().miniature(body, wheel, screen));
+        verifyReadyImage(art);
+        QVERIFY(!QTest::currentTestFailed());
+        QList<QQuickItem *> rows;
+        const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+            if (item->property("highlighted").isValid())
+                rows.append(item);
+            for (auto *child : item->childItems())
+                collect(child);
+        };
+        collect(fixture.page);
+        QCOMPARE(rows.size(), 4);
+        int highlighted = 0;
+        for (auto *row : rows) {
+            if (row->property("highlighted").toBool()) {
+                ++highlighted;
+                QCOMPARE(row->property("color").value<QColor>(), accent);
+            }
+            // The menu sits on the artwork's screen.
+            QVERIFY(art->mapRectToScene(art->boundingRect())
+                        .contains(row->mapRectToScene(row->boundingRect())));
+        }
+        QCOMPARE(highlighted, 1);
+        const QColor black(u"#26272B"_s);
+        QVERIFY(fixture.page->setProperty("bodyColor", black));
+        verifyReadyImage(
+            imageWithSource(fixture.page, DeviceArtwork().miniature(black, wheel, screen)));
+    }
+
+    void accentPickerPadsContentEvenly() {
+        DeviceViewFixture fixture;
+        fixture.show(u"AccentPicker"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                         {u"bodyColor"_s, QColor(u"#79C6EE"_s)},
+                                         {u"wheelColor"_s, QColor(u"#F7F9FB"_s)}});
+        QVERIFY(!QTest::currentTestFailed());
+        for (const auto &label : {u"Device"_s, u"Click wheel"_s}) {
+            auto *option = button(fixture.page, label);
+            QVERIFY2(option, qPrintable(label));
+            QTRY_VERIFY(!option->size().isEmpty());
+            auto *content = option->property("contentItem").value<QQuickItem *>();
+            QVERIFY(content);
+            QRectF parts;
+            for (auto *part : content->childItems()) {
+                if (part->isVisible())
+                    parts |= part->mapRectToScene(part->boundingRect());
+            }
+            QVERIFY(!parts.isEmpty());
+            const auto face = option->mapRectToScene(option->boundingRect());
+            const auto left = parts.left() - face.left();
+            const auto right = face.right() - parts.right();
+            QVERIFY2(left > 0 && qAbs(left - right) <= 0.5,
+                     qPrintable(u"%1: left %2, right %3"_s.arg(label).arg(left).arg(right)));
+        }
     }
 
     void paletteColorSelectsPaletteButtonWithoutWidening_data() {
@@ -1151,6 +1278,24 @@ private slots:
         for (auto *flickable : std::as_const(flickables))
             QVERIFY2(flickable->property("contentWidth").toReal() <= flickable->width(),
                      "Settings must not scroll horizontally");
+    }
+
+    void framingCardsStaySquare() {
+        DeviceViewFixture fixture;
+        fixture.show(u"VideoFramingCards"_s, {{u"value"_s, u"fill"_s}});
+        QVERIFY(!QTest::currentTestFailed());
+        // Settings and the wizard lay the cards out at their own size.
+        fixture.page->setSize(
+            QSizeF(fixture.page->implicitWidth(), fixture.page->implicitHeight()));
+        for (const auto &label : {u"Fill the screen"_s, u"Show the whole picture"_s}) {
+            auto *card = button(fixture.page, label);
+            QVERIFY2(card, qPrintable(label));
+            QTRY_VERIFY(!card->size().isEmpty());
+            QCOMPARE(card->width(), card->height());
+            QCOMPARE(card->property("leftPadding").toReal(), card->property("topPadding").toReal());
+            QCOMPARE(card->property("rightPadding").toReal(),
+                     card->property("leftPadding").toReal());
+        }
     }
 
     void storageUsesEffectiveMusicColor() {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -49,7 +48,7 @@ ItemDelegate {
             bodyColor: choice.device?.bodyColor || Theme.defaultBody
             wheelColor: choice.device?.wheelColor || Theme.wheel
         }
-        Impl.IconImage {
+        SvgImage {
             visible: choice.glyph.toString() !== ""
             Layout.preferredWidth: Theme.markerIcon
             Layout.preferredHeight: Theme.markerIcon
@@ -64,7 +63,7 @@ ItemDelegate {
             font: choice.font
             color: choice.ink
         }
-        Impl.IconImage {
+        SvgImage {
             visible: !choice.detailed
             Layout.preferredWidth: Theme.markerIcon
             Layout.preferredHeight: Theme.markerIcon

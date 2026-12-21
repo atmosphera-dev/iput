@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -62,22 +61,15 @@ ColumnLayout {
                 checkable: false
                 checked: AppSession.appIconStyle === modelData.key
                 enabled: AppSession.appSettingsReady
-                leftPadding: Theme.zero
-                rightPadding: Theme.buttonPadding
-                topPadding: Theme.zero
+                topPadding: Theme.buttonContentPadding
                 onClicked: AppSession.setAppIconStyle(modelData.key)
-                contentItem: RowLayout {
-                    spacing: Theme.zero
-                    Item {
-                        Layout.preferredWidth: Theme.appIconSlot
-                        Layout.preferredHeight: Theme.appIconSlot
-                        Image {
-                            anchors.centerIn: parent
-                            width: Theme.appIconPreview
-                            height: width
-                            source: screen.appIcon.preview(choice.modelData.key, Application.styleHints.colorScheme)
-                            fillMode: Image.PreserveAspectFit
-                        }
+                contentItem: Item {
+                    implicitWidth: Theme.appIconPreview
+                    implicitHeight: Theme.appIconPreview
+                    Image {
+                        anchors.fill: parent
+                        source: screen.appIcon.preview(choice.modelData.key, Application.styleHints.colorScheme)
+                        fillMode: Image.PreserveAspectFit
                     }
                 }
             }
@@ -101,15 +93,14 @@ ColumnLayout {
             bottomPadding: topPadding
             contentItem: RowLayout {
                 spacing: Theme.gap
-                IpodDrawing {
+                DeviceMiniature {
                     visible: section.sourceDevice !== null
-                    mini: true
                     Layout.preferredWidth: Theme.tabMiniWidth
                     Layout.preferredHeight: Theme.tabMiniHeight
                     bodyColor: section.sourceDevice && section.sourceDevice.bodyColor ? section.sourceDevice.bodyColor : Theme.defaultBody
                     wheelColor: section.sourceDevice && section.sourceDevice.wheelColor ? section.sourceDevice.wheelColor : Theme.wheel
                 }
-                Impl.IconImage {
+                SvgImage {
                     visible: section.sourceDevice === null
                     Layout.preferredWidth: Theme.tabIcon
                     Layout.preferredHeight: Theme.tabIcon
@@ -260,6 +251,7 @@ ColumnLayout {
                 bodyColor: screen.bodyColor
                 wheelColor: screen.wheelColor
                 accentColor: screen.device?.accentColor || screen.bodyColor
+                accentInk: screen.device?.lightAccentText ? Theme.podMenuHighlightInk : Theme.ink
             }
         }
     }
