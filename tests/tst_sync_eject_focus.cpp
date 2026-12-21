@@ -279,7 +279,7 @@ private slots:
         view->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(&test.window, Qt::Key_Down);
         QTRY_VERIFY(popup->property("opened").toBool());
-        QCOMPARE(items->viewChoices().size(), 3);
+        QCOMPARE(items->viewChoices().size(), 4);
         auto *popupList = qvariant_cast<QQuickItem *>(popup->property("contentItem"));
         verifyReadyImage(imageWithSource(popupList, QUrl(u"qrc:/iput/assets/i-movie.svg"_s)));
         const auto menuX = popupList->mapToScene({}).x();
@@ -293,6 +293,8 @@ private slots:
         QTest::keyClick(&test.window, Qt::Key_Down);
         QTRY_VERIFY(popup->property("opened").toBool());
         QTest::keyClick(&test.window, Qt::Key_Down);
+        QCOMPARE(popup->property("keyboardIndex").toInt(), 0); // Wrap after Folders & Files.
+        QTest::keyClick(&test.window, Qt::Key_Down);
         QTest::keyClick(&test.window, Qt::Key_Return);
         QTRY_COMPARE(items->view(), u"artists"_s);
         QTRY_VERIFY(!popup->property("visible").toBool());
@@ -300,7 +302,7 @@ private slots:
         QVERIFY(back->isVisible());
         back->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(&test.window, Qt::Key_Return);
-        QTRY_COMPARE(items->view(), u"playlists"_s);
+        QTRY_COMPARE(items->view(), u"files"_s);
         QVERIFY(!back->isVisible());
 
         auto *scopeMenu = test.view->findChild<QObject *>(u"libraryScopeMenu"_s);
@@ -706,8 +708,9 @@ private slots:
         QVERIFY(test.page);
         auto *items = test.view->findChild<BrowserModel *>(u"libraryItems"_s);
         auto *scope = test.view->findChild<QQuickItem *>(u"libraryScope"_s);
-        auto *open = test.view->findChild<QQuickItem *>(u"libraryOpenFolder"_s);
-        QVERIFY(items && scope && open);
+        QVERIFY(!test.view->findChild<QQuickItem *>(u"libraryOpenFolder"_s));
+        QVERIFY(items && scope);
+        items->selectViewChoice(u"songs"_s);
         QTRY_VERIFY(items->canOpenInFileManager());
         const auto openChoices = [items, &clips] {
             const auto choices = items->openFolderChoices();
@@ -744,13 +747,9 @@ private slots:
         const auto restoreHandler =
             qScopeGuard([] { QDesktopServices::unsetUrlHandler(u"file"_s); });
         m_openedFolder = QUrl{};
-        click(test.window, open);
-        QTRY_VERIFY(menuButton(u"libraryOpenFolderMenu", clipsLabel));
-        offline = menuButton(u"libraryOpenFolderMenu", nasLabel);
-        QVERIFY(offline && !offline->isEnabled());
-        auto *online = menuButton(u"libraryOpenFolderMenu", clipsLabel);
-        QVERIFY(online->isEnabled());
-        click(test.window, online);
+        // The removed header menu's external-open intent now belongs to rows.
+        // FileManagerReveal's protocol fallback has its own service tests.
+        items->showFolder(clips);
         QTRY_COMPARE(m_openedFolder, QUrl::fromLocalFile(clips));
         QCOMPARE(items->contentType(), u"music"_s);
         QVERIFY(items->folderScope().isEmpty());

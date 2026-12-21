@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import IPut.App
+
+FocusScope {
+    id: row
+    required property browserRow entry
+    required property browserActions actions
+    required property bool highlighted
+    property string addText
+    property bool compact: false
+    readonly property bool reveal: entry.available && (hover.hovered || highlighted || activeFocus)
+    signal picked()
+    signal actionRequested(int action)
+    signal showRequested()
+    signal previewRequested()
+    signal focusEntered()
+    onActiveFocusChanged: { if (activeFocus) focusEntered() }
+    implicitHeight: Math.max(compact ? Theme.filesCompactRow : Theme.filesRow, layout.implicitHeight)
+
+    function activate(action: int) {
+        switch (action) {
+        case BrowserModel.Open: picked(); break
+        case BrowserModel.Add: addButton.click(); break
+        case BrowserModel.Edit: editButton.forceActiveFocus(Qt.TabFocusReason); break
+        case BrowserModel.Remove: removeButton.forceActiveFocus(Qt.TabFocusReason); break
+        }
+    }
+
+    HoverHandler { id: hover }
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: row.actions.opensGroup ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: row.picked()
+    }
+    Rectangle {
+        anchors.fill: parent
+        color: AccentColors.tint(row.palette.highlight, Theme.libraryRowTintOpacity)
+        visible: row.reveal
+    }
+    Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: Theme.tabBar
+        color: AccentColors.mark(row.palette.highlight, Theme.page)
+        visible: row.highlighted || row.activeFocus
+    }
+    RowLayout {
+        id: layout
+        anchors.fill: parent
+        anchors.leftMargin: Theme.rowPadding
+        anchors.rightMargin: Theme.rowPadding
+        spacing: Theme.zero
+        Item {
+            Layout.preferredWidth: Theme.filesTypeColumn
+            Layout.minimumWidth: Layout.preferredWidth
+            implicitHeight: Theme.filesTarget
+            SvgImage {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: row.entry.directory ? Theme.filesFolderGlyph : Theme.filesFileGlyph
+                height: width
+                source: Theme.assets + "i-" + row.entry.fileSystemGlyph + ".svg"
+                color: row.entry.directory && row.entry.available
+                    ? AccentColors.mark(row.palette.highlight, Theme.page) : Theme.muted
+            }
+            TapHandler {
+                enabled: row.entry.canPreview
+                onTapped: row.previewRequested()
+            }
+        }
+        ColumnLayout {
+            id: identity
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.smallGap
+            Layout.bottomMargin: Theme.smallGap
+            spacing: Theme.hairGap
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.largeGap
+                Text {
+                    objectName: "fileSystemName"
+                    Layout.fillWidth: true
+                    text: row.entry.fileSystemName
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    color: row.entry.available ? Theme.ink : Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.bodySize
+                    font.bold: true
+                }
+                Text {
+                    objectName: "fileSystemFolderPath"
+                    visible: row.entry.directory && (row.entry.root || row.reveal)
+                    Layout.fillWidth: true
+                    text: row.entry.path
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.smallSize
+                }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: row.width < Theme.filesInlinePathWidth ? 1 : 2
+                columnSpacing: Theme.largeGap
+                rowSpacing: Theme.hairGap
+                Text {
+                    objectName: "fileSystemSubtitle"
+                    Layout.fillWidth: true
+                    text: row.entry.fileSystemSubtitle
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.smallSize
+                }
+                LibraryPath {
+                    objectName: "libraryRowPath"
+                    visible: !row.entry.directory && row.reveal
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Theme.libraryRowPathMinimum
+                    text: row.entry.libraryPath
+                    absolutePath: row.entry.path
+                }
+            }
+        }
+        Text {
+            objectName: "fileSystemMetric"
+            Layout.preferredWidth: row.entry.directory ? Theme.filesFolderMetric : Theme.filesFileMetric
+            Layout.minimumWidth: Layout.preferredWidth
+            Layout.maximumWidth: Layout.preferredWidth
+            text: row.entry.fileSystemMetric
+            textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignRight
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.smallSize
+        }
+        Item {
+            Layout.preferredWidth: Theme.filesActionsColumn
+            Layout.minimumWidth: Layout.preferredWidth
+            implicitHeight: Theme.filesTarget
+            RowLayout {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.hairGap
+                visible: row.reveal
+                FileAction {
+                    objectName: "fileSystemShow"
+                    text: (row.entry.directory ? "Open in file manager - " : "Show in folder - ") + row.entry.fileSystemName
+                    glyph: Theme.assets + (row.entry.directory ? "i-folder-open.svg" : "i-folder-search.svg")
+                    onClicked: row.showRequested()
+                }
+                FileAction {
+                    id: editButton
+                    objectName: "fileSystemEdit"
+                    visible: row.actions.editVisible
+                    enabled: row.actions.editEnabled
+                    text: "Edit " + row.entry.fileSystemName
+                    glyph: Theme.assets + "i-pencil.svg"
+                    onClicked: row.actionRequested(BrowserModel.Edit)
+                }
+                FileAction {
+                    objectName: "fileSystemFix"
+                    visible: row.actions.cleanUpVisible
+                    enabled: row.actions.cleanUpEnabled
+                    text: "Fix metadata - " + row.entry.fileSystemName
+                    glyph: Theme.assets + "i-wand.svg"
+                    onClicked: row.actionRequested(BrowserModel.CleanUp)
+                }
+                FileAction {
+                    id: removeButton
+                    objectName: "fileSystemRemove"
+                    visible: row.actions.removeVisible
+                    enabled: row.actions.removeEnabled
+                    text: "Remove from Library - " + row.entry.fileSystemName
+                    glyph: Theme.assets + "i-circle-minus.svg"
+                    onClicked: row.actionRequested(BrowserModel.Remove)
+                }
+                FileAction {
+                    objectName: "fileSystemTrash"
+                    Layout.leftMargin: Theme.smallGap
+                    visible: row.actions.trashVisible
+                    enabled: row.actions.trashEnabled
+                    text: "Delete from disk - " + row.entry.fileSystemName
+                    glyph: Theme.assets + "i-trash.svg"
+                    foreground: Theme.dangerInk
+                    onClicked: row.actionRequested(BrowserModel.Trash)
+                }
+            }
+        }
+        Item {
+            Layout.preferredWidth: Theme.filesAddColumn
+            Layout.minimumWidth: Layout.preferredWidth
+            implicitHeight: Theme.filesTarget
+            ActionButton {
+                id: addButton
+                objectName: "fileSystemAdd"
+                anchors.centerIn: parent
+                implicitHeight: Theme.filesTarget
+                visible: row.actions.addVisible
+                enabled: row.actions.addEnabled
+                text: row.addText + " - " + row.entry.fileSystemName
+                glyph: Theme.assets + "i-plus.svg"
+                surface: hover.hovered ? row.palette.highlight : Theme.field
+                foreground: hover.hovered ? row.palette.highlightedText : Theme.ink
+                edge: hover.hovered ? Theme.clear : Theme.rule
+                onClicked: row.actionRequested(BrowserModel.Add)
+            }
+            SvgImage {
+                anchors.centerIn: parent
+                width: Theme.icon
+                height: width
+                visible: row.entry.available && !addButton.visible && row.entry.markerIcon !== ""
+                source: row.entry.markerIcon !== "" ? Theme.assets + "i-" + row.entry.markerIcon + ".svg" : ""
+                color: Theme.muted
+            }
+        }
+        Text {
+            objectName: "fileSystemSize"
+            Layout.preferredWidth: Theme.filesSizeColumn
+            Layout.minimumWidth: Layout.preferredWidth
+            Layout.maximumWidth: Layout.preferredWidth
+            text: row.entry.fileSystemSize
+            textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignRight
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.smallSize
+        }
+    }
+    component FileAction: ActionButton {
+        implicitHeight: Theme.filesTarget
+        icon.width: Theme.filesActionGlyph
+        icon.height: Theme.filesActionGlyph
+        quiet: true
+        edge: Theme.clear
+    }
+}

@@ -43,6 +43,9 @@ private:
 struct LibraryTrashSelection {
     QString id, path;
     quint64 context;
+    // A folder's confirmation also shows what it holds, e.g. "12 songs, 1 playlist".
+    bool folder = false;
+    QString detail = {};
 
     static std::optional<LibraryTrashSelection> fromRow(const Item &row, const RowActions &actions,
                                                         quint64 context);

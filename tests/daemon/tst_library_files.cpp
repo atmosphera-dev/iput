@@ -196,7 +196,8 @@ private slots:
         QVERIFY(view(u"/lib/b/sub/none"_s).isEmpty());
 
         const auto presented = presentRows(lib, RowSurface::Library);
-        QCOMPARE(presented.at(2).value(u"countText"_s).toString(),
+        QCOMPARE(presented.at(2).value(u"countText"_s).toString(), u"5 items"_s);
+        QCOMPARE(presented.at(2).value(u"subtitle"_s).toString(),
                  u"3 songs, 1 music video, 1 playlist"_s);
         QCOMPARE(itemSummary(u"files"_s, lib), u"3 folders, 1 file"_s);
     }
@@ -231,7 +232,8 @@ private slots:
 
         const auto top = browse(paths, settings);
         QCOMPARE(column(top, u"id"_s), QStringList{linked});
-        QCOMPARE(top.first().value(u"countText"_s).toString(), u"2 songs, 1 playlist"_s);
+        QCOMPARE(top.first().value(u"countText"_s).toString(), u"3 items"_s);
+        QCOMPARE(top.first().value(u"subtitle"_s).toString(), u"2 songs, 1 playlist"_s);
         const auto rock = browse(paths, settings, linked + u"/Rock"_s);
         // Unsupported files are absent; supported ones keep the configured (symlink) path.
         QCOMPARE(column(rock, u"path"_s),

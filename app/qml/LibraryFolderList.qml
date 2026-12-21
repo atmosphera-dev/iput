@@ -56,7 +56,7 @@ ColumnLayout {
             Layout.fillWidth: true
             entry: rowInfo
             divider: index > 0
-            onOpenRequested: list.folders.openInFileManager(row.entry.id)
+            onOpenRequested: list.folders.showFolder(row.entry.id)
             onKindPicked: key => list.folders.changeVideoKind(row.entry.id, key)
             onRemoveRequested: {
                 list.removedId = row.entry.id

@@ -575,6 +575,7 @@ Result FakeDevice::stageItems(const QStringList &ids, bool paths) {
 }
 
 QDBusObjectPath FakeDevice::Stage(const QStringList &ids) {
+    stageRequests.append(ids);
     if (!m_service->cliFixture().jobRemovalOrder.isEmpty())
         return m_service->startRemovalProbe(path());
     const auto terminal = m_service->cliFixture().stageTerminal;
@@ -1620,7 +1621,7 @@ QDBusObjectPath FakeService::simulatedLibraryJob(const QString &kind, const QStr
         job->update(progress);
         if (undo)
             job->setUndoToken(u"fake-undo-%1"_s.arg(m_nextJob));
-        finishJob(job);
+        finishJob(job, {{}, items == 1 ? u"1 file"_s : u"%1 files"_s.arg(items)});
     });
     return job->path();
 }
@@ -1710,6 +1711,17 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
     if (!validItemRequest(view, query, true, browse)) {
         sendError({u"InvalidArgument"_s, u"Unknown library view or invalid query"_s});
         return {};
+    }
+    if (!m_filesFixture.isEmpty() && (view == u"files"_s || view == u"folders"_s)) {
+        auto rows = m_filesFixture.value(view == u"files"_s ? query.value(u"path"_s).toString()
+                                                            : QString());
+        if (view == u"folders"_s) {
+            for (auto &row : rows) {
+                row.insert(u"kind"_s, u"folder"_s);
+                row.insert(u"folderKind"_s, u"all"_s);
+            }
+        }
+        return presentRows(rows, RowSurface::Library);
     }
     const auto *device = m_byGuid.value(queryDeviceGuid(query.value(u"device"_s)));
     if (query.contains(u"device"_s) && !device) {

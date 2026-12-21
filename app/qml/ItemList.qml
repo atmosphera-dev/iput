@@ -50,11 +50,39 @@ ColumnLayout {
     }
     EmptyState {
         Layout.fillWidth: true
-        visible: title !== "" || description !== ""
+        visible: title !== "" || (description !== "" && !browser.items.filesView)
         title: browser.items.readError
-        description: browser.items.empty ? "Nothing here yet." : ""
+        description: browser.items.empty ? browser.items.emptyDescription : ""
         action: title !== "" ? retryBrowse : null
         Component { id: retryBrowse; ActionButton { text: "Retry"; glyph: Theme.assets + "i-refresh.svg"; onClicked: browser.items.reload() } }
+    }
+    Item {
+        objectName: "filesEmptyState"
+        visible: browser.items.filesView && browser.items.empty && browser.items.readError === ""
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        ColumnLayout {
+            anchors.centerIn: parent
+            width: parent.width - 2 * Theme.contentInset
+            spacing: Theme.largeGap
+            SvgImage {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Theme.folderEmptyGlyph
+                Layout.preferredHeight: Theme.folderEmptyGlyph
+                source: Theme.assets + "i-folder.svg"
+                color: Theme.muted
+            }
+            Text {
+                Layout.fillWidth: true
+                text: browser.items.emptyDescription
+                textFormat: Text.PlainText
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WrapAnywhere
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallSize
+            }
+        }
     }
     BrowserListView {
         id: view
@@ -63,6 +91,7 @@ ColumnLayout {
         Layout.leftMargin: Theme.listInset
         Layout.rightMargin: Theme.listInset
         clip: true
+        visible: !(browser.items.filesView && browser.items.empty)
         browserModel: browser.items
         activeFocusOnTab: count > 0
         keyNavigationEnabled: true
@@ -77,7 +106,10 @@ ColumnLayout {
             spacing: Theme.zero
 
             function activate() {
-                itemRow.activate(browser.items.keyboardAction(listRow.index, listRow.rowInfo.id, itemRow.reveal))
+                if (browser.items.filesView)
+                    fileRow.activate(browser.items.keyboardAction(listRow.index, listRow.rowInfo.id, fileRow.reveal))
+                else
+                    itemRow.activate(browser.items.keyboardAction(listRow.index, listRow.rowInfo.id, itemRow.reveal))
             }
 
             Rectangle {
@@ -88,6 +120,7 @@ ColumnLayout {
             }
             ItemRow {
                 id: itemRow
+                visible: !browser.items.filesView
                 Layout.fillWidth: true
                 entry: listRow.rowInfo
                 actions: listRow.rowActions
@@ -106,6 +139,30 @@ ColumnLayout {
                     view.currentIndex = listRow.index
                     browser.items.requestPreview(listRow.index, listRow.rowInfo.id)
                 }
+            }
+            FileSystemRow {
+                id: fileRow
+                visible: browser.items.filesView
+                Layout.fillWidth: true
+                entry: listRow.rowInfo
+                actions: listRow.rowActions
+                addText: browser.items.device?.addText ?? ""
+                compact: browser.height < Theme.minimumHeight
+                highlighted: view.currentIndex === listRow.index && view.activeFocus
+                onFocusEntered: view.currentIndex = listRow.index
+                onPicked: {
+                    view.currentIndex = listRow.index
+                    view.forceActiveFocus(Qt.MouseFocusReason)
+                    browser.items.act(BrowserModel.Open, listRow.index, listRow.rowInfo.id)
+                }
+                onActionRequested: action => browser.items.act(action, listRow.index, listRow.rowInfo.id)
+                onShowRequested: {
+                    if (entry.directory)
+                        browser.items.showFolder(entry.id)
+                    else
+                        browser.items.showItem(listRow.index, entry.id)
+                }
+                onPreviewRequested: browser.items.requestPreview(listRow.index, listRow.rowInfo.id)
             }
         }
         Keys.onReturnPressed: (currentItem as ListEntry)?.activate()

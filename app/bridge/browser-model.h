@@ -3,6 +3,7 @@
 
 #include "device-handle.h"
 #include "draft-bridge.h"
+#include "file-manager-reveal.h"
 #include "preview-player.h"
 #include "row-actions.h"
 
@@ -20,6 +21,7 @@ class BrowserRow {
         return m_row.name;                                                                         \
     }
     IPUT_ROW_ROLE(QString, id)
+    IPUT_ROW_ROLE(QString, kind)
     IPUT_ROW_ROLE(QString, title)
     IPUT_ROW_ROLE(QString, state)
     IPUT_ROW_ROLE(QString, subtitle)
@@ -53,12 +55,32 @@ class BrowserRow {
     IPUT_ROW_ROLE(bool, needsFix)
     IPUT_ROW_ROLE(bool, showSize)
     IPUT_ROW_ROLE(double, progress)
+    // Folders & Files: a file's name; a folder's file counts (all files below it).
+    IPUT_ROW_ROLE(QString, fileName)
+    IPUT_ROW_ROLE(bool, root)
+    IPUT_ROW_ROLE(uint, count)
+    IPUT_ROW_ROLE(uint, musicCount)
+    IPUT_ROW_ROLE(uint, videoCount)
+    IPUT_ROW_ROLE(uint, playlistCount)
+    IPUT_ROW_ROLE(uint, needsFixCount)
 #undef IPUT_ROW_ROLE
     // A library file's path relative to its library folder, for display; path stays absolute.
     Q_PROPERTY(QString libraryPath MEMBER m_libraryPath CONSTANT)
+    Q_PROPERTY(bool directory READ directory CONSTANT)
+    Q_PROPERTY(QString fileSystemName READ fileSystemName CONSTANT)
+    Q_PROPERTY(QString fileSystemGlyph READ fileSystemGlyph CONSTANT)
+    Q_PROPERTY(QString fileSystemMetric READ fileSystemMetric CONSTANT)
+    Q_PROPERTY(QString fileSystemSubtitle READ fileSystemSubtitle CONSTANT)
+    Q_PROPERTY(QString fileSystemSize READ fileSystemSize CONSTANT)
 
 public:
     BrowserRow() = default;
+    bool directory() const;
+    QString fileSystemName() const;
+    QString fileSystemGlyph() const;
+    QString fileSystemMetric() const;
+    QString fileSystemSubtitle() const;
+    QString fileSystemSize() const;
     BrowserRow(const IPut::Client::Item &row, const IPut::Client::RowMarker &marker,
                QString libraryPath = {})
         : m_row(row), m_marker(marker),
@@ -117,6 +139,11 @@ class BrowserModel : public QAbstractListModel {
                    destinationsChanged)
     Q_PROPERTY(bool library READ library WRITE setLibrary NOTIFY libraryChanged)
     Q_PROPERTY(QString view READ view NOTIFY changed)
+    Q_PROPERTY(bool filesView READ filesView NOTIFY changed)
+    Q_PROPERTY(QString emptyDescription READ emptyDescription NOTIFY changed)
+    Q_PROPERTY(QString breadcrumbScopeTitle READ breadcrumbScopeTitle NOTIFY changed)
+    Q_PROPERTY(QVariantList breadcrumbTrail READ breadcrumbTrail NOTIFY changed)
+    Q_PROPERTY(QString locationKey READ locationKey NOTIFY changed)
     Q_PROPERTY(QString contentType READ contentType NOTIFY changed)
     Q_PROPERTY(QVariantList contentTypes READ contentTypes CONSTANT)
     Q_PROPERTY(QVariantList viewChoices READ viewChoices NOTIFY changed)
@@ -147,6 +174,8 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
     Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
     Q_PROPERTY(QString trashPath READ trashPath NOTIFY trashPathChanged)
+    Q_PROPERTY(bool trashFolder READ trashFolder NOTIFY trashPathChanged)
+    Q_PROPERTY(QString trashDetail READ trashDetail NOTIFY trashPathChanged)
     Q_PROPERTY(uint libraryFixViewCount READ libraryFixViewCount NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(uint libraryFixAllCount READ libraryFixAllCount NOTIFY libraryFixCountsChanged)
     Q_PROPERTY(bool canFixLibraryView READ canFixLibraryView NOTIFY libraryFixCountsChanged)
@@ -194,6 +223,11 @@ public:
     bool library() const { return m_library; }
     bool isFolderSource() const;
     QString view() const { return m_browser.view(); }
+    bool filesView() const { return view() == QStringLiteral("files"); }
+    QString emptyDescription() const;
+    QString breadcrumbScopeTitle() const;
+    QVariantList breadcrumbTrail() const;
+    QString locationKey() const;
     QString contentType() const { return m_browser.contentType(); }
     QVariantList contentTypes() const;
     QVariantList viewChoices() const;
@@ -224,6 +258,8 @@ public:
     QString categoryCleanUpLabel() const { return m_browser.categoryCleanUpLabel(); }
     QString undoMessage() const;
     QString trashPath() const { return m_trashSelection ? m_trashSelection->path : QString(); }
+    bool trashFolder() const { return m_trashSelection && m_trashSelection->folder; }
+    QString trashDetail() const { return m_trashSelection ? m_trashSelection->detail : QString(); }
     uint libraryFixViewCount() const { return m_fixView; }
     uint libraryFixAllCount() const { return m_fixAll; }
     bool canFixLibraryView() const { return ready() && !m_countsRequest && m_fixView > 0; }
@@ -250,7 +286,10 @@ public:
     Q_INVOKABLE void reload();
     Q_INVOKABLE void back();
     Q_INVOKABLE void navigateTo(int index);
-    Q_INVOKABLE void openInFileManager(const QString &id);
+    // Show a folder (a folder row, a library folder, or the current folder for "") or a file row
+    // selected in its folder, in the desktop's file manager.
+    Q_INVOKABLE void showFolder(const QString &id);
+    Q_INVOKABLE void showItem(int index, const QString &id);
     Q_INVOKABLE void setCurrentRow(int index);
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
     Q_INVOKABLE void act(Action action, int index, const QString &id);
@@ -321,4 +360,5 @@ private:
     bool m_previewVisible = false;
     QString m_pickedTarget;
     bool m_library = false;
+    iput::app::FileManagerReveal m_reveal;
 };

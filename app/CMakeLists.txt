@@ -9,6 +9,7 @@ set(qml_files
     qml/DeviceHeaderArt.qml qml/DeviceMiniature.qml qml/LcdContent.qml
     qml/ItemList.qml qml/ListFooterBar.qml qml/ItemRow.qml qml/LibraryView.qml qml/SettingsView.qml
     qml/ContentTypeBar.qml qml/BreadcrumbBar.qml qml/LibraryTrashDialog.qml qml/FirstSyncDialog.qml
+    qml/FileSystemRow.qml qml/LibraryPath.qml
     qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml qml/BrowserListView.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/DevicePicker.qml
     qml/OperationNotices.qml qml/DeviceProblems.qml
@@ -43,6 +44,7 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
             bridge/accent-bridge.h bridge/accent-bridge.cpp
             bridge/device-artwork.h bridge/device-artwork.cpp
             bridge/preview-player.h bridge/preview-player.cpp
+            bridge/file-manager-reveal.h bridge/file-manager-reveal.cpp
             preview/video-surface.h preview/video-surface.cpp)
 file(GLOB artwork CONFIGURE_DEPENDS "assets/*.svg")
 list(APPEND artwork

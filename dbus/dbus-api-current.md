@@ -402,8 +402,9 @@ no Fix context (`view` scope).
 Folder rows have `kind` `directory`, `id` and `path` (the absolute folder path),
 `title` (its name), `root` (b, a library folder), `count`, `musicCount`,
 `videoCount`, `playlistCount` and `needsFixCount` (u) for all files below it,
-`sizeBytes` and `durationMs` (t) of its tracks, `countText` (s, e.g. `3 songs,
-1 playlist`), `needsFix`, `canFix`, `canRemove`, `canTrash` (b), and the usual
+`sizeBytes` and `durationMs` (t) of its tracks, `countText` (s, the total, e.g.
+`4 items`), `subtitle` (s, by type, e.g. `3 songs, 1 playlist`), `needsFix`,
+`canFix`, `canRemove`, `canTrash` (b), and the usual
 `state` (`offline`, `converting`, `on-device`, `will-be-added` or `none`). File
 rows are the songs, music-videos and playlists rows of the other views plus
 `fileName` (s). An offline library folder stays browsable; its rows are
@@ -470,7 +471,7 @@ The build-tree fake uses this same wire surface. Except for retrying the backup
 preview, its unsimulated StagePaths, Backup, ListBackups, Restore, Forget,
 RestoreLibraryItems, EditLibraryItem and non-`items` FixLibraryMetadata calls
 return `Error.Failed` with message `not simulated`. Its other library item jobs
-finish `done`, count the files they name (a folder counts the files inside) and
-change no rows. It operates on in-memory fixtures. Optional
+finish `done` with the number of files they name in `Message` (a folder counts
+the files inside) and change no rows. It operates on in-memory fixtures. Optional
 `--preview-audio` and `--preview-video` arguments expose real files for preview;
 the fake does not edit or delete these files.

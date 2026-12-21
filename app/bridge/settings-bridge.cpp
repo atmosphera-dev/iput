@@ -10,12 +10,16 @@ using namespace IPut::Client;
 using namespace Qt::StringLiterals;
 
 namespace {
-QVariantList choiceRows(ChoiceKind kind) {
+QVariantList choiceRows(const QList<Choice> &options) {
     QVariantList rows;
-    for (const auto &choice : choices(kind))
+    for (const auto &choice : options)
         rows.append(QVariantMap{
             {u"key"_s, choice.key}, {u"name"_s, choice.label}, {u"detail"_s, choice.detail}});
     return rows;
+}
+
+QVariantList choiceRows(ChoiceKind kind) {
+    return choiceRows(choices(kind));
 }
 
 QList<Choice> committedFolderChoices(const QString &committedKind) {
@@ -189,7 +193,7 @@ QVariantList ChoiceCatalog::framing() const {
     return choiceRows(ChoiceKind::Framing);
 }
 QVariantList ChoiceCatalog::mediaTabs() const {
-    return choiceRows(ChoiceKind::MediaView);
+    return choiceRows(stagingViews());
 }
 
 SettingsPanel::SettingsPanel(QObject *parent) : QObject(parent), m_session(AppSession::current()) {

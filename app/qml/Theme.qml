@@ -242,4 +242,20 @@ QtObject {
     readonly property real kindPairHeight: 32 * kindGlyph / 24
     readonly property int kindLabelGap: 10
 
+    // Folders & Files: fixed metric/action lanes, a wrapping identity lane.
+    readonly property int filesRow: 68
+    readonly property int filesCompactRow: 60
+    readonly property int filesTypeColumn: 54
+    readonly property int filesFolderMetric: 136
+    readonly property int filesFileMetric: 92
+    readonly property int filesActionsColumn: 202
+    readonly property int filesAddColumn: 60
+    readonly property int filesSizeColumn: 80
+    readonly property int filesTarget: 36
+    readonly property int filesActionGlyph: 19
+    readonly property int filesFolderGlyph: 28
+    readonly property int filesFileGlyph: 23
+    readonly property int filesTrashWidth: 566
+    readonly property int filesInlinePathWidth: 1100
+
 }

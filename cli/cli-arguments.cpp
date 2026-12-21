@@ -43,7 +43,15 @@ int writeBrowseReply(const IntentReply &reply, const QString &view, QTextStream 
     };
     using namespace Qt::StringLiterals;
     const auto result = reply.result.value<Client::BrowseResult>();
-    if (view == u"folders") {
+    if (view == u"files") {
+        write({u"HANDLE", u"NAME", u"DETAIL", u"STATE"});
+        for (const auto &row : result.rows) {
+            const bool folder = row.kind == u"directory";
+            const auto handle = Client::ItemHandle{row.kind, row.id}.text();
+            write({handle, folder ? row.title : row.fileName, folder ? row.subtitle : row.title,
+                   row.state});
+        }
+    } else if (view == u"folders") {
         write({u"ID", u"KIND", u"STATE", u"DETAIL"});
         for (const auto &row : result.rows) {
             const auto state = row.state.isEmpty()
@@ -104,7 +112,8 @@ Arguments browseArguments(const QStringList &values) {
     const bool library = values.first() == u"library"_s;
     const auto &view = values[1];
     const bool members = view == u"members"_s;
-    if (!members && !canonicalChoice(Client::ChoiceKind::MediaView, view))
+    if (!members && (!canonicalChoice(Client::ChoiceKind::MediaView, view) ||
+                     (!library && Client::libraryOnlyView(view))))
         return {};
     Client::BrowseQuery query;
     bool paths = false;
@@ -119,12 +128,16 @@ Arguments browseArguments(const QStringList &values) {
         if (i == values.size())
             return {};
         const auto &id = values[i++];
-        if (flag == u"--in"_s && query.parent.isEmpty() && !members) {
+        if (flag == u"--path"_s && library && view == u"files"_s && query.path.isEmpty() &&
+            !id.isEmpty() && !id.startsWith(u"--"_s) && !id.contains(u'\0')) {
+            query.path = id; // The caller resolves it against the working directory.
+        } else if (flag == u"--in"_s && query.parent.isEmpty() && !members) {
             query.parent = id; // Keep legacy raw IDs, including ones that start with '--'.
         } else if (flag == u"--folder"_s && library && query.folder.isEmpty() &&
                    !id.startsWith(u"--"_s) && !id.contains(u'\0')) {
             query.folder = id;
-        } else if (flag == u"--type"_s && library && query.contentType.isEmpty()) {
+        } else if (flag == u"--type"_s && library && query.contentType.isEmpty() &&
+                   view != u"files"_s) {
             const auto *type = Client::ContentTypeRegistry::find(id);
             if (!type || (!members && !type->views.contains(view)))
                 return {};
@@ -240,6 +253,43 @@ std::optional<QStringList> libraryTrackIds(const QStringList &values) {
     return result.isEmpty() ? std::nullopt : std::optional(result);
 }
 
+// iput library add|fix-metadata|remove|trash --folder <dir>; add also names the iPod.
+Arguments libraryFolderArguments(const QStringList &values) {
+    const auto &action = values.first();
+    const auto operands = values.mid(3);
+    if (values.size() < 3 || values[1] != "--folder" || values[2].isEmpty() ||
+        values[2].startsWith("--") || values[2].contains(QChar(0)))
+        return {};
+    Arguments result{.values = {values[2]}, .folderTarget = true};
+    if (action == "add") {
+        if (operands.size() != 1 || operands.first().isEmpty() || operands.first().startsWith("--"))
+            return {};
+        result.command = Command::StageLibraryFolder;
+        result.device = operands.first();
+        return result;
+    }
+    if (!operands.isEmpty())
+        return {};
+    if (action == "fix-metadata") {
+        result.command = Command::FixLibraryMetadata;
+        result.cleanupScope = "items";
+    } else if (action == "remove") {
+        result.command = Command::RemoveLibraryItems;
+    } else if (action == "trash") {
+        result.command = Command::TrashLibraryItems;
+    } else {
+        return {};
+    }
+    return result;
+}
+
+// iput library browse --view <view> [--path <dir>]
+Arguments libraryBrowseArguments(const QStringList &values) {
+    if (values.size() < 3 || values[1] != "--view")
+        return {};
+    return browseArguments(QStringList{"library", values[2]} + values.mid(3));
+}
+
 Arguments libraryActionArguments(const QStringList &values) {
     const auto operands = values.mid(1);
     if (values.first() == "edit") {
@@ -286,6 +336,13 @@ Arguments libraryActionArguments(const QStringList &values) {
 }
 } // namespace
 
+QString libraryDirectoryTarget(const QString &operand, const QString &directory) {
+    const auto prefix = QStringLiteral("directory:");
+    if (operand.startsWith(prefix) && operand.size() > prefix.size())
+        return QDir::cleanPath(operand.mid(prefix.size()));
+    return libraryFolderTarget(operand, directory);
+}
+
 QString libraryFolderTarget(const QString &operand, const QString &directory) {
     if (const auto handle = Client::parseItemHandle(operand); handle && handle->kind == "folder")
         return handle->id;
@@ -308,6 +365,10 @@ Arguments parseArguments(const QStringList &args) {
                                                : Arguments{};
     if (verb == "library" && values.size() > 1) {
         const auto &action = values.first();
+        if (values[1] == "--folder")
+            return libraryFolderArguments(values);
+        if (action == "browse")
+            return libraryBrowseArguments(values);
         if (action == "edit" || action == "fix-metadata" || action == "restore" ||
             action == "trash" || action == "undo" ||
             (action == "remove" && (values.size() > 2 || values[1].startsWith("song:") ||

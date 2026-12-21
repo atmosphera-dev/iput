@@ -2,9 +2,10 @@
 #include "browser-model.h"
 #include "app-session.h"
 
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QUrl>
 #include <algorithm>
 #include <chrono>
@@ -32,11 +33,90 @@ QVariantList presentFolderChoices(const QList<BrowseFolderChoice> &choices) {
 }
 } // namespace
 
+bool BrowserRow::directory() const {
+    return m_row.kind == u"directory"_s;
+}
+
+QString BrowserRow::fileSystemName() const {
+    if (!m_row.fileName.isEmpty())
+        return m_row.fileName;
+    return !directory() && !m_row.path.isEmpty() ? QFileInfo(m_row.path).fileName() : m_row.title;
+}
+
+QString BrowserRow::fileSystemGlyph() const {
+    if (directory())
+        return m_row.available ? u"folder"_s : u"folder-off"_s;
+    if (m_row.kind == u"playlist"_s)
+        return u"playlist"_s;
+    return m_row.video ? u"movie"_s : u"music"_s;
+}
+
+QString BrowserRow::fileSystemMetric() const {
+    if (directory()) {
+        if (!m_row.available || m_row.needsFixCount == 0)
+            return {};
+        return u"%1 %2"_s.arg(m_row.needsFixCount)
+            .arg(m_row.needsFixCount == 1 ? u"needs fixing"_s : u"need fixing"_s);
+    }
+    if (m_row.kind == u"playlist"_s)
+        return u"%1 %2"_s.arg(m_row.count).arg(m_row.count == 1 ? u"track"_s : u"tracks"_s);
+    return m_row.countText.isEmpty() ? m_row.durationText : m_row.countText;
+}
+
+QString BrowserRow::fileSystemSubtitle() const {
+    if (directory() && m_row.available && m_row.count == 0)
+        return u"Empty folder"_s;
+    return !m_row.available && directory() ? (m_row.reason.isEmpty() ? u"Offline"_s : m_row.reason)
+                                           : m_row.subtitle;
+}
+
+QString BrowserRow::fileSystemSize() const {
+    return !m_row.available                          ? QString{}
+           : m_row.sizeText.isEmpty() && directory() ? u"0 B"_s
+                                                     : m_row.sizeText;
+}
+
+QString BrowserModel::emptyDescription() const {
+    return filesView() ? u"No supported files here"_s : u"Nothing here yet."_s;
+}
+
+QString BrowserModel::breadcrumbScopeTitle() const {
+    if (filesView() && m_browser.path().last().kind == u"directory"_s)
+        return m_browser.path().first().title;
+    return folderScopeTitle();
+}
+
+QVariantList BrowserModel::breadcrumbTrail() const {
+    QVariantList result;
+    const auto &locations = m_browser.path();
+    for (qsizetype i = 1; i < locations.size(); ++i) {
+        const auto &location = locations.at(i);
+        if (location.kind == u"directory"_s || (inGroup() && i == locations.size() - 1))
+            result.append(QVariantMap{{u"title"_s, location.title},
+                                      {u"index"_s, i},
+                                      {u"current"_s, i == locations.size() - 1}});
+    }
+    return result;
+}
+
+QString BrowserModel::locationKey() const {
+    QJsonArray locations;
+    for (const auto &location : m_browser.path())
+        locations.append(QJsonArray{location.kind, location.id});
+    return view() + QString::fromUtf8(QJsonDocument(locations).toJson(QJsonDocument::Compact));
+}
+
 BrowserModel::BrowserModel(QObject *parent)
     : QAbstractListModel(parent), m_session(AppSession::current()),
       m_browser(m_session.connection()), m_edit(*this), m_save(*this) {
     connect(&m_session, &AppSession::changed, this, &BrowserModel::syncDevice);
     connect(&m_session, &AppSession::generationChanged, this, &BrowserModel::syncDevice);
+    connect(&m_reveal, &iput::app::FileManagerReveal::finished, this,
+            [this](const QString &path, iput::app::RevealRoute route) {
+                if (route == iput::app::RevealRoute::Failed)
+                    m_session.notify(u"Open folder"_s,
+                                     u"Could not open %1 in the file manager."_s.arg(path));
+            });
     connect(&m_session, &AppSession::listsInvalidated, &m_browser, &Browser::invalidateLists);
     connect(&m_session, &AppSession::foldersInvalidated, &m_browser, &Browser::invalidateFolders);
     connect(&m_browser, &Browser::rowsAboutToChange, this, [this] {
@@ -471,6 +551,8 @@ QVariantList BrowserModel::openFolderChoices() const {
 }
 
 bool BrowserModel::canOpenInFileManager() const {
+    if (!m_browser.directoryScope().isEmpty())
+        return true;
     if (!m_folderSource || !m_folderSource->ready())
         return false;
     return folderScope().isEmpty()
@@ -518,11 +600,17 @@ void BrowserModel::navigateTo(int index) {
     m_browser.navigateTo(index);
 }
 
-void BrowserModel::openInFileManager(const QString &id) {
-    const auto path = m_folderSource ? m_browser.folderToOpen(id, &m_folderSource->browser())
-                                     : m_browser.libraryFolderToOpen(id);
-    if (!path.isEmpty() && !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
-        m_session.notify(u"Open folder"_s, u"Could not open %1 in the file manager."_s.arg(path));
+void BrowserModel::showFolder(const QString &id) {
+    const auto path =
+        m_browser.folderToShow(id, m_folderSource ? &m_folderSource->browser() : nullptr);
+    if (!path.isEmpty())
+        m_reveal.showFolder(path);
+}
+
+void BrowserModel::showItem(int index, const QString &id) {
+    const auto path = m_browser.itemToShow(index, id);
+    if (!path.isEmpty())
+        m_reveal.showItem(path);
 }
 
 BrowserModel::Action BrowserModel::keyboardAction(int index, const QString &id,
@@ -538,6 +626,8 @@ void BrowserModel::act(Action action, int index, const QString &id) {
     if (action == Open) {
         if (row->kind == u"folder"_s)
             m_browser.openFolder(index, id, m_browser);
+        else if (row->kind == u"directory"_s)
+            m_browser.openDirectory(index, id);
         else
             m_browser.openGroup(index, id);
         return;

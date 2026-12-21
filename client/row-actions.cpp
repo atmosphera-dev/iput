@@ -31,7 +31,13 @@ std::optional<LibraryTrashSelection>
 LibraryTrashSelection::fromRow(const Item &row, const RowActions &actions, quint64 context) {
     if (!actions.trash.enabled || row.id.isEmpty() || !row.path.startsWith(u'/'))
         return std::nullopt;
-    return LibraryTrashSelection{row.id, row.path, context};
+    const bool folder = row.kind == u"directory"_s;
+    QStringList details;
+    if (folder && !row.subtitle.isEmpty())
+        details.append(row.subtitle);
+    if (!row.sizeText.isEmpty())
+        details.append(row.sizeText);
+    return LibraryTrashSelection{row.id, row.path, context, folder, details.join(u" \u00b7 "_s)};
 }
 
 bool LibraryTrashSelection::matches(const Item &row, const RowActions &actions,
@@ -41,13 +47,15 @@ bool LibraryTrashSelection::matches(const Item &row, const RowActions &actions,
 
 bool opensGroup(const Item &row) {
     return row.kind == u"album"_s || row.kind == u"artist"_s || row.kind == u"playlist"_s ||
-           row.kind == u"folder"_s;
+           row.kind == u"folder"_s || row.kind == u"directory"_s;
 }
 
 RowActions describeRow(const Item &row, bool library, bool ready, bool target, bool destination) {
     RowActions result;
-    result.open = ready && opensGroup(row);
-    const bool showAdd = library && target && row.add;
+    result.open = ready && opensGroup(row) &&
+                  ((row.kind != u"folder"_s && row.kind != u"directory"_s) || row.available);
+    const bool showAdd =
+        library && target && row.add && (row.kind != u"directory"_s || !row.stageIds.isEmpty());
     const bool showUndo = !library && row.canUndo;
     const bool showEdit = row.canEdit;
     const bool showSave = !library && row.save;

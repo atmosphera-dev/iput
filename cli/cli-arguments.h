@@ -31,6 +31,7 @@ enum class Command {
     RemoveLibraryItems,
     RestoreLibraryItems,
     TrashLibraryItems,
+    StageLibraryFolder,
     UndoLibraryTrash,
     Stage,
     FixMetadata,
@@ -66,6 +67,8 @@ struct Arguments {
     Client::BrowseRequest browse = {};
     bool paths = false;
     QString firstSyncChoice = {};
+    // values.first() names a folder (a path or a directory: handle) for a Library folder action.
+    bool folderTarget = false;
 };
 
 enum class DeviceMatch { Found, NotFound, Ambiguous };
@@ -78,6 +81,9 @@ struct ResolvedDevice {
 Arguments parseArguments(const QStringList &args);
 // A Library folder named by its path (relative to `directory`) or by its `folder:` handle.
 QString libraryFolderTarget(const QString &operand, const QString &directory);
+// A folder named by its path (relative to `directory`), its `directory:` handle from the
+// Folders & Files view, or a `folder:` handle.
+QString libraryDirectoryTarget(const QString &operand, const QString &directory);
 void writeMemoryReport(QTextStream &out, const QVariantMap &report);
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector);
 QString plugActionPatch(const QString &action);

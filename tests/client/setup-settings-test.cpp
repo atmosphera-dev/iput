@@ -297,8 +297,8 @@ private slots:
         check(ChoiceKind::AppIcon, {u"plastic"_s, u"neon"_s, u"drawing"_s});
         check(ChoiceKind::PlugAction, {u"nothing"_s, u"open"_s, u"sync-eject"_s});
         check(ChoiceKind::Framing, {u"fill"_s, u"whole"_s});
-        check(ChoiceKind::MediaView,
-              {u"playlists"_s, u"artists"_s, u"albums"_s, u"songs"_s, u"music-videos"_s});
+        check(ChoiceKind::MediaView, {u"playlists"_s, u"artists"_s, u"albums"_s, u"songs"_s,
+                                      u"music-videos"_s, u"files"_s});
         QCOMPARE(defaultFolderKind(), u"music"_s);
         QCOMPARE(choiceIndex(ChoiceKind::Folder, u"movies"_s), -1);
         QCOMPARE(folderKindIcon(u"music"_s), u"music"_s);
@@ -341,7 +341,9 @@ private slots:
         for (const auto &choice : choices(ChoiceKind::AppIcon))
             QVERIFY(iput::daemon::validAppSettings(appIconPatch(choice.key)));
         for (const auto &choice : choices(ChoiceKind::MediaView))
-            QVERIFY(iput::daemon::validView(choice.key, false));
+            QCOMPARE(iput::daemon::validView(choice.key, false), !libraryOnlyView(choice.key));
+        for (const auto &choice : choices(ChoiceKind::MediaView))
+            QVERIFY(iput::daemon::validView(choice.key, true));
         for (const bool linked : {false, true}) {
             const auto patch = syncEjectLinkPatch(linked);
             QCOMPARE(patch, (QJsonObject{{u"linkSyncEject"_s, linked}}));

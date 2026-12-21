@@ -11,6 +11,7 @@
 #include "device-handle.h"
 #include "draft-bridge.h"
 #include "fixture.h"
+#include "files-view-fixture.h"
 #include "iput-dbus-contract.h"
 #include "preview-player.h"
 #include "qml-warning-test.h"
@@ -557,6 +558,7 @@ private:
                 sweepGroup(app, sweep, items, screen);
             }
         }
+        sweepFiles(app, sweep, items);
         // A scope on the long folder, and a revealed row with its actions.
         items->selectContentType(u"music"_s);
         items->selectViewChoice(u"songs"_s);
@@ -583,6 +585,87 @@ private:
         sweepDialogs(app, sweep, items, u"Library"_s);
         items->selectFolder({});
         QVERIFY(waitLoaded(items));
+    }
+
+    void sweepFiles(App &app, Sweep &sweep, BrowserModel *items) {
+        auto fixture = iput::test::filesViewFixture();
+        fixture[iput::test::FilesDecade].append(iput::test::filesLeaf(
+            u"Очень длинное имя концертной записи - 真夜中のドア Stay With Me (2021 Remaster).flac"_s,
+            u"Машина времени и симфонический оркестр Мариинского театра"_s, 412, 9800000,
+            u"song"_s));
+        app.daemon.setFilesFixture(fixture);
+        items->selectFolder({});
+        items->selectViewChoice(u"files"_s);
+        items->reload();
+        QTRY_VERIFY(items->loaded() && items->rowCount() == 7);
+        sweepScreen(app, sweep, u"Library files > roots"_s);
+        items->act(BrowserModel::Open, 2, iput::test::FilesRoot);
+        QTRY_VERIFY(items->loaded() && items->rowCount() == 2);
+        items->act(BrowserModel::Open, 0, iput::test::FilesDecade);
+        QTRY_VERIFY(items->loaded() && items->rowCount() == 8);
+        sweepScreen(app, sweep, u"Library files > mixed"_s);
+        const auto rows = itemsOfType(app.window->contentItem(), "FileSystemRow");
+        QVERIFY(!rows.isEmpty());
+        checkFilesPathAllocation(app, sweep.minimum);
+        if (QTest::currentTestFailed())
+            return;
+        rows.first()->forceActiveFocus(Qt::TabFocusReason);
+        sweepScreen(app, sweep, u"Library files > folder actions"_s);
+        items->act(BrowserModel::Trash, 0, iput::test::FilesDecade + u"/Аквариум"_s);
+        QTRY_VERIFY(!items->trashPath().isEmpty());
+        sweepScreen(app, sweep, u"Library files > folder Delete"_s);
+        items->cancelTrash();
+        items->act(BrowserModel::Open, 2, iput::test::FilesDecade + u"/Новые записи"_s);
+        QTRY_VERIFY(items->loaded() && items->empty());
+        sweepScreen(app, sweep, u"Library files > empty directory"_s);
+        app.daemon.setFilesFixture({});
+        items->navigateTo(0);
+        items->reload();
+        QVERIFY(waitLoaded(items));
+    }
+
+    void checkFilesPathAllocation(App &app, bool minimum) {
+        QQuickItem *file = nullptr;
+        walk(app.window->contentItem(), [&](QQuickItem *item) {
+            if (item->objectName() == u"fileSystemName"_s &&
+                item->property("text").toString() == u"10 - Город золотой.flac"_s) {
+                file = item;
+                while (file &&
+                       !QByteArray(file->metaObject()->className()).startsWith("FileSystemRow"))
+                    file = file->parentItem();
+            }
+        });
+        QVERIFY(file);
+        file->forceActiveFocus(Qt::TabFocusReason);
+        QQuickItem *path = nullptr, *metric = nullptr;
+        walk(file, [&](QQuickItem *item) {
+            if (item->objectName() == u"libraryRowPath"_s)
+                path = item;
+            if (item->objectName() == u"fileSystemMetric"_s)
+                metric = item;
+        });
+        QTRY_VERIFY(path && metric && path->isVisible() && path->width() > 0);
+        QTest::qWait(150);
+        // Text.boundingRect() is the painted glyphs, not the layout allocation.
+        const auto right =
+            path->mapRectToScene(QRectF(0, 0, path->width(), path->height())).right();
+        const auto trailing = metric->mapToScene(QPointF()).x();
+        // The complete relative string keeps all space from its left neighbor to the
+        // first trailing lane, not an arbitrary pixel or character allowance.
+        QVERIFY2(qAbs(right - trailing) <= 1,
+                 qPrintable(
+                     u"minimum=%1 path x=%2 width=%3 natural=%4 right=%5 trailing=%6"_s.arg(minimum)
+                         .arg(path->mapToScene(QPointF()).x())
+                         .arg(path->width())
+                         .arg(path->implicitWidth())
+                         .arg(right)
+                         .arg(trailing)));
+        if (!minimum) {
+            QVERIFY(path->implicitWidth() <= path->width());
+            QVERIFY(!path->property("truncated").toBool());
+        } else if (path->property("truncated").toBool()) {
+            QVERIFY(qAbs(path->width() - (trailing - path->mapToScene(QPointF()).x())) <= 1);
+        }
     }
 
     void sweepGroup(App &app, Sweep &sweep, BrowserModel *items, const QString &screen) {
@@ -835,7 +918,7 @@ private slots:
         // Every menu of the screens above was opened at least once.
         for (const auto &menu :
              {u"libraryScopeMenu"_s, u"libraryViewMenu"_s, u"libraryDeviceMenu"_s,
-              u"libraryOpenFolderMenu"_s, u"folderKindMenu"_s, u"color palette"_s})
+              u"libraryAddFolderMenu"_s, u"folderKindMenu"_s, u"color palette"_s})
             QVERIFY2(m_openedMenus.contains(menu), qPrintable(menu));
     }
 

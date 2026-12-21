@@ -224,11 +224,20 @@ if(IPUT_BUILD_APP)
         "${app_bridge}/settings-bridge.cpp" "${app_bridge}/settings-bridge.h"
         "${app_bridge}/accent-bridge.cpp" "${app_bridge}/accent-bridge.h"
         "${app_bridge}/preview-player.h" "${app_bridge}/preview-player.cpp"
+        "${app_bridge}/file-manager-reveal.h" "${app_bridge}/file-manager-reveal.cpp"
         "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
     set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
     target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}"
         "${PROJECT_BINARY_DIR}/app")
     target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick PRIVATE iput-colors)
+
+    add_executable(tst_file_manager_reveal tst_file_manager_reveal.cpp)
+    set_target_properties(tst_file_manager_reveal PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_file_manager_reveal PRIVATE iput-app-test-bridge Qt6::Test)
+    iput_add_isolated_test(NAME iput-file-manager-reveal
+        COMMAND $<TARGET_FILE:tst_file_manager_reveal>)
+    set_tests_properties(iput-file-manager-reveal PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(tst_portal_chooser tst_portal_chooser.cpp)
     set_target_properties(tst_portal_chooser PROPERTIES AUTOMOC ON)
@@ -282,6 +291,22 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME iput-library-folders COMMAND $<TARGET_FILE:tst_library_folders>)
     set_tests_properties(iput-library-folders PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
+
+    add_executable(tst_files_view tst_files_view.cpp ../app/app-icon.cpp
+        ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
+    qt_add_resources(tst_files_view files-view-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_files_view files-view-icons PREFIX /iput/icons
+        BASE "${app_dir}/icons" FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_files_view PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_files_view PRIVATE "${app_dir}/preview" "${PROJECT_BINARY_DIR}/app")
+    target_compile_definitions(tst_files_view PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
+    target_link_libraries(tst_files_view PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-dbus-contract iput-qml-warning-test Qt6::Test)
+    add_dependencies(tst_files_view iput-app)
+    iput_add_isolated_test(NAME iput-files-view COMMAND $<TARGET_FILE:tst_files_view>)
+    set_tests_properties(iput-files-view PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
 
     add_executable(tst_choice_menus tst_choice_menus.cpp ../app/app-icon.cpp
         ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
