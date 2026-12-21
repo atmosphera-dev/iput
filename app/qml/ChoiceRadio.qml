@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import IPut.App
 
+// One option of a choice group. Its name is the content being chosen, so the
+// label is always painted; the glyph, when given, goes before it.
 RadioButton {
     id: radio
     property bool displayOnly: false
     property url glyph
+    readonly property color ink: enabled || displayOnly ? Theme.ink : Theme.muted
     checkable: false
     autoExclusive: false
-    implicitHeight: Theme.radioHeight
+    implicitHeight: Math.max(Theme.radioHeight, implicitContentHeight + topPadding + bottomPadding)
     padding: Theme.zero
+    leftPadding: Theme.tabIcon + spacing
     spacing: Theme.mediumGap
     font.family: Theme.fontFamily
     font.pixelSize: Theme.bodySize
@@ -34,17 +40,23 @@ RadioButton {
         }
     }
     Accessible.name: text
-    AppToolTip { text: radio.text; visible: !radio.displayOnly && (radio.hovered || radio.visualFocus) }
-    contentItem: Item {
-        implicitWidth: Theme.tabIcon + radio.spacing + radio.indicator.width
-        implicitHeight: Theme.tabIcon
+    contentItem: RowLayout {
+        spacing: radio.spacing
         SvgImage {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: Theme.tabIcon
-            height: width
+            visible: radio.glyph.toString() !== ""
+            Layout.preferredWidth: Theme.tabIcon
+            Layout.preferredHeight: Theme.tabIcon
             source: radio.glyph
-            color: radio.enabled || radio.displayOnly ? Theme.ink : Theme.muted
+            color: radio.ink
+        }
+        Text {
+            objectName: "choiceLabel"
+            Layout.fillWidth: true
+            text: radio.text
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            font: radio.font
+            color: radio.ink
         }
     }
     Keys.onReturnPressed: radio.click()
