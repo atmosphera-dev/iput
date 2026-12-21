@@ -226,19 +226,43 @@ const Column columns[] = {
     {"DevicePicker.qml", [](const QObject &t) { return themeValue(t, "pickerMaxWidth"); }},
     {"BreadcrumbBar.qml:", [](const QObject &t) { return themeValue(t, "pickerMaxWidth"); }},
     {"FolderRow.qml", [](const QObject &t) { return minimumLane(t) / 2; }},
-    {"ItemRow.qml",
-     [](const QObject &t) {
-         // Title/subtitle lane: the row minus artwork, measures, status and actions.
-         return minimumLane(t) - 2 * themeValue(t, "rowPadding") - themeValue(t, "coverSize") -
-                themeValue(t, "measureWidth") - themeValue(t, "sizeMeasure") -
-                themeValue(t, "rowStatusWidth") - 4 * themeValue(t, "rowGap");
-     }},
     {"DeviceView.qml", [](const QObject &t) { return minimumLane(t) / 2; }},
     {"Sidebar.qml", [](const QObject &t) { return themeValue(t, "railWidth"); }},
     {"SourceButton.qml", [](const QObject &t) { return themeValue(t, "railWidth"); }},
 };
 
-qreal columnWidth(const QString &key, const QObject &theme) {
+// An ItemRow's text column at the minimum window, from Theme: the row minus padding, artwork,
+// gaps and the fixed lanes of its kind. A revealed device row also gives way to its actions,
+// which are sized by their buttons.
+qreal itemRowColumn(const QQuickItem *text, const QObject &t) {
+    const QQuickItem *column = text;
+    const QQuickItem *row = nullptr;
+    for (; column && column->parentItem(); column = column->parentItem()) {
+        auto *candidate = column->parentItem()->parentItem();
+        if (candidate && QByteArray(candidate->metaObject()->className()).startsWith("ItemRow")) {
+            row = candidate;
+            break;
+        }
+    }
+    if (!row)
+        return -1;
+    const auto lanes = column->parentItem()->childItems();
+    const bool video = lanes.value(0) && lanes.value(0)->property("video").toBool();
+    auto width = minimumLane(t) - 2 * themeValue(t, "rowPadding") -
+                 themeValue(t, video ? "thumbWidth" : "coverSize") - themeValue(t, "measureWidth");
+    if (row->property("library").toBool())
+        return width - 5 * themeValue(t, "rowGap") - themeValue(t, "libraryRowActionsWidth") -
+               themeValue(t, "libraryRowStatusWidth") - themeValue(t, "sizeMeasure");
+    width -= 3 * themeValue(t, "rowGap") + themeValue(t, "rowStatusWidth");
+    const auto *actions = lanes.value(lanes.indexOf(const_cast<QQuickItem *>(column)) + 1);
+    if (actions && actions->isVisible())
+        width -= themeValue(t, "rowGap") + actions->width();
+    return width;
+}
+
+qreal columnWidth(const QString &key, const QQuickItem *item, const QObject &theme) {
+    if (key.startsWith(u"ItemRow.qml"_s))
+        return itemRowColumn(item, theme);
     for (const auto &column : columns) {
         if (key.startsWith(QLatin1StringView(column.where)))
             return column.width(theme);
@@ -293,7 +317,7 @@ private:
                 add(u"truncated-1280"_s, key, detail);
                 return;
             }
-            const auto column = columnWidth(key, m_theme);
+            const auto column = columnWidth(key, item, m_theme);
             if (column < 0)
                 add(u"truncated-1100"_s, key, detail + u" (no Theme column)"_s);
             else if (natural <= column)
@@ -361,10 +385,6 @@ struct Known {
 
 const std::vector<Known> known = {
     {"idle", "truncated-1280 ItemRow.qml:130 in ItemList.qml:89", "unowned"},
-    {"syncing", "truncated-1100 ItemRow.qml:109 in ItemList.qml:89", "unowned"},
-    {"syncing", "truncated-1100 ItemRow.qml:91 in ItemList.qml:89", "unowned"},
-    {"needsAttention", "truncated-1100 ItemRow.qml:109 in ItemList.qml:89", "unowned"},
-    {"needsAttention", "truncated-1100 ItemRow.qml:91 in ItemList.qml:89", "unowned"},
 };
 
 struct App {
