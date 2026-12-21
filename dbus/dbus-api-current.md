@@ -422,7 +422,10 @@ apply to the indexed files below it (Stage and Remove include its playlists;
 Fix covers only its tracks, not tracks its playlists name elsewhere). Their
 item counts are the files. TrashLibraryItems moves the folder itself, with every
 file in it, to the desktop Trash as one undo journal entry; its indexed files
-leave the Library. A library folder itself has `canTrash` false and is refused.
+leave the Library. Available non-root directories have `canTrash` true even
+when empty. A library folder itself (including a nested configured root) has
+`canTrash` false and is refused. Its `canRemove` is true even when empty; the
+client routes that row action to `RemoveLibraryFolder`, not `RemoveLibraryItems`.
 UndoLibraryTrash renames the folder back only if nothing is at its path (else
 `RestoreConflict`, keeping the token) and returns its files to the Library.
 

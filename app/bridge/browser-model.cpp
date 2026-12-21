@@ -579,10 +579,13 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         if (!intent)
             return;
         auto &connection = m_session.connection();
-        if (action == Remove)
-            m_session.watchIntent(connection.removeLibraryItems(intent->ids),
-                                  u"Remove from library"_s);
-        else if (action == CleanUp)
+        if (action == Remove) {
+            if (intent->scope == u"folder"_s)
+                m_session.removeFolder(intent->ids.first());
+            else
+                m_session.watchIntent(connection.removeLibraryItems(intent->ids),
+                                      u"Remove from library"_s);
+        } else if (action == CleanUp)
             m_session.watchIntent(connection.fixLibraryMetadata(intent->scope, intent->ids),
                                   u"Fix Metadata"_s);
         return;

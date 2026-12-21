@@ -61,7 +61,7 @@ RowActions describeRow(const Item &row, bool library, bool ready, bool target, b
     result.save = {showSave, showSave && target && destination};
     result.remove = {showRemove, showRemove && (library ? ready : target) &&
                                      row.kind != u"folder"_s &&
-                                     (!opensGroup(row) || !row.memberIds.isEmpty())};
+                                     (row.root || !opensGroup(row) || !row.memberIds.isEmpty())};
     result.cleanUp = {showCleanup, showCleanup && (library ? ready : target)};
     result.trash = {library && row.canTrash, library && row.canTrash && ready};
     return result;
@@ -91,9 +91,12 @@ std::optional<RowIntent> rowIntent(RowAction action, const Item &row, const RowA
             return RowIntent{.ids = row.stageIds};
         break;
     case RowAction::Remove:
-        if (actions.remove.enabled)
+        if (actions.remove.enabled) {
+            if (row.kind == u"directory"_s && row.root)
+                return RowIntent{.ids = {row.id}, .scope = u"folder"_s};
             // For playlists the daemon supplies the .m3u8 path instead of the member tracks.
             return RowIntent{.ids = opensGroup(row) ? row.memberIds : QStringList{row.id}};
+        }
         break;
     case RowAction::Undo:
         if (actions.undo.enabled)

@@ -242,6 +242,15 @@ private slots:
         QVERIFY(selection && selection->folder);
         QCOMPARE(selection->detail, folder.subtitle);
         QVERIFY(!LibraryTrashSelection::fromRow(item(u"x"_s), actions, 7));
+        folder.root = true;
+        folder.canTrash = false;
+        folder.memberIds.clear();
+        const auto rootActions = describeRow(folder, true, true, true, false);
+        QVERIFY(rootActions.remove.enabled && !rootActions.trash.visible);
+        const auto removeRoot = rowIntent(RowAction::Remove, folder, rootActions);
+        QVERIFY(removeRoot);
+        QCOMPARE(removeRoot->scope, u"folder"_s);
+        QCOMPARE(removeRoot->ids, QStringList{folder.id});
         // Staging has no Folders & Files tab.
         QVERIFY(libraryOnlyView(u"files"_s));
         const auto staging = stagingViews();

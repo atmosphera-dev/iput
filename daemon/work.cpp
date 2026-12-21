@@ -715,7 +715,9 @@ std::optional<MediaError> trashLibraryDirectory(const QString &path,
                                                 uint &files) {
     const auto *root = holdingLibraryFolder(snapshot, path);
     const QFileInfo info(path);
-    if (!root || !root->available || info.isSymLink() || !info.isDir())
+    const bool libraryRoot = std::any_of(snapshot.folders.cbegin(), snapshot.folders.cend(),
+                                         [&](const auto &folder) { return folder.path == path; });
+    if (libraryRoot || !root || !root->available || info.isSymLink() || !info.isDir())
         return MediaError{MediaFailure::Unreadable, {}};
     LibraryTrashEntry entry{path, libraryCanonicalPath(path), root->path, {}, {}};
     entry.directory = true;
