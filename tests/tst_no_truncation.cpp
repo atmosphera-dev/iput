@@ -360,7 +360,6 @@ struct Known {
 };
 
 const std::vector<Known> known = {
-    {"idle", "truncated-1280 DevicePicker.qml:25 in LibraryView.qml:60", "unowned"},
     {"idle", "truncated-1280 ItemRow.qml:130 in ItemList.qml:89", "unowned"},
     {"syncing", "truncated-1100 ItemRow.qml:109 in ItemList.qml:89", "unowned"},
     {"syncing", "truncated-1100 ItemRow.qml:91 in ItemList.qml:89", "unowned"},

@@ -10,7 +10,10 @@ ActionButton {
     required property DeviceHandle selectedDevice
     required property DeviceListModel devices
     signal picked(int index)
-    Layout.maximumWidth: Theme.pickerMaxWidth
+    // The device name is the picker's value: it takes its natural width and gives way only
+    // when the header runs out of room. Whole pixels, so a fractional width cannot elide it.
+    Layout.fillWidth: true
+    Layout.maximumWidth: Math.ceil(implicitWidth)
     text: selectedDevice?.addingToLabel ?? ""
     quiet: true
     edge: Theme.clear
@@ -24,6 +27,7 @@ ActionButton {
         }
         Text {
             Layout.fillWidth: true
+            Layout.preferredWidth: Math.ceil(implicitWidth)
             text: picker.selectedDevice?.sidebarName ?? ""
             textFormat: Text.PlainText
             elide: Text.ElideRight
