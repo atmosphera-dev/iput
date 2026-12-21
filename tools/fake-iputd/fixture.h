@@ -32,8 +32,8 @@ public:
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
     QDBusObjectPath SyncAndEject();
-    QDBusObjectPath ChooseFirstSync(const QString &);
-    void SetBackupPolicy(const QString &);
+    QDBusObjectPath ChooseFirstSync(const QString &choice);
+    void SetBackupPolicy(const QString &policy);
     void StopSync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
@@ -67,6 +67,9 @@ private:
     void syncTick(JobObject *job, const QStringList &paths, uint done, bool ejectAfter);
     void finishSync(JobObject *job, const Result &result, bool ejectAfter);
     void backupPreviewTick(quint64 bytes);
+    QDBusObjectPath startBackup();
+    bool offerFirstSyncChoice();
+    QVariantMap firstSyncChoice() const;
     Rows stagingPlaylists(const Rows &tracks) const;
     Rows stagingView(const QString &view, const QVariantMap &query, bool browse);
     QDBusObjectPath mutation(const QString &kind, std::function<Result(JobObject *)> run);
@@ -95,6 +98,8 @@ private:
     JobObject *m_active = nullptr;
     iput::daemon::Progress m_background;
     bool m_failedImport = false;
+    QString m_backupPolicy = QStringLiteral("connect");
+    bool m_manualBackup = false, m_syncAfterBackup = false, m_backupAfterSync = false;
 };
 
 class FakeService : public iput::daemon::ManagedRoot {

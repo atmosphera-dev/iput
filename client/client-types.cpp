@@ -205,6 +205,8 @@ DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob)
     const auto state = properties.value("State").toString();
     if (state == u"safe-to-unplug"_s)
         return {.artwork = u"off"_s};
+    if (deviceBackingUp(properties, activeJob))
+        return {u"lit"_s, u"backup"_s};
     if (state == u"first-connect"_s)
         return {u"lit"_s, u"database-export"_s};
     if (state == u"ejecting"_s)
@@ -241,6 +243,39 @@ DeviceLcd batteryLcd(const DeviceBattery &battery) {
     // An unknown level must not look like an empty battery.
     return {
         u"lit"_s, u"plug-connected"_s, {}, battery, u"Battery level isn't available over USB"_s};
+}
+
+bool deviceBackingUp(const QVariantMap &device, const QVariantMap &activeJob) {
+    using namespace Qt::StringLiterals;
+    const auto state = device.value("State").toString();
+    if (state == u"backup"_s)
+        return true;
+    const bool attached = state == u"connected"_s || state == u"first-connect"_s ||
+                          state == u"ready"_s || state == u"problem"_s;
+    return attached && activeJob.value("Kind") == u"backup"_s &&
+           activeJob.value("State") == u"running"_s;
+}
+
+QVariantMap firstSyncDialog(const QVariantMap &device) {
+    using namespace Qt::StringLiterals;
+    const auto choice = device.value("FirstSyncChoice").toMap();
+    if (choice.isEmpty())
+        return {};
+    const auto text = [&choice](const char *key, const QString &fallback = {}) {
+        const auto value = choice.value(QString::fromLatin1(key)).toString();
+        return value.isEmpty() ? fallback : value;
+    };
+    return {{u"title"_s, text("title", u"First sync on %1"_s.arg(device.value("Name").toString()))},
+            {u"backupText"_s, text("backupText")},
+            {u"syncText"_s, text("syncText")},
+            {u"warningText"_s, text("warningText")},
+            {u"backupFirstLabel"_s, text("backupFirstLabel", u"Back up first"_s)},
+            {u"syncNowLabel"_s, text("syncNowLabel", u"Sync now"_s)},
+            {u"cancelLabel"_s, text("cancelLabel", u"Cancel"_s)}};
+}
+
+bool offersFirstSyncChoice(const OperationOutcome &outcome) {
+    return outcome.errorCode == QLatin1StringView(iput::dbus::NeedsFirstSyncChoice);
 }
 
 QString restoreHint(const QVariantMap &device) {

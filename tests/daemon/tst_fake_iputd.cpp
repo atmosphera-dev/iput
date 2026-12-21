@@ -132,7 +132,8 @@ private slots:
         QVERIFY(service.start(u"backup"_s));
         auto *device = blueDevice(service);
         QVERIFY(device);
-        QCOMPARE(device->property("State").toString(), u"first-connect"_s);
+        // Like the daemon, the published state is the LCD's backup state while a backup runs.
+        QCOMPARE(device->property("State").toString(), u"backup"_s);
         QVERIFY(!device->property("CanEject").toBool());
         QVERIFY(!device->property("CanSync").toBool());
         const auto active = device->property("ActiveJob").value<QDBusObjectPath>();

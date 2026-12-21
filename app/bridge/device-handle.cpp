@@ -2,6 +2,8 @@
 #include "device-handle.h"
 #include "app-session.h"
 
+#include <utility>
+
 using namespace Qt::StringLiterals;
 
 DeviceHandle::DeviceHandle(AppSession &session, const QString &path, quint64 incarnation)
@@ -132,8 +134,44 @@ void DeviceHandle::stopSync() {
 }
 
 void DeviceHandle::backup() {
-    if (ready())
+    if (ready() && canBackup())
         m_session.watchIntent(m_session.connection().backup(m_path), u"Backup"_s, m_path);
+}
+
+bool DeviceHandle::canStopBackup() const {
+    const auto job = m_device.value("ActiveJob").toString();
+    return ready() && backingUp() && !job.isEmpty() && job != u"/"_s;
+}
+
+void DeviceHandle::stopBackup() {
+    if (canStopBackup())
+        m_session.watchIntent(m_session.connection().cancel(m_device.value("ActiveJob").toString()),
+                              u"Stop backup"_s, m_path);
+}
+
+void DeviceHandle::offerFirstSync() {
+    m_firstSyncRequested = true;
+    emit changed();
+}
+
+void DeviceHandle::chooseFirstSync(const QString &choice) {
+    if (!firstSyncOpen())
+        return;
+    m_firstSyncRequested = false;
+    emit changed();
+    m_session.watchIntent(m_session.connection().chooseFirstSync(m_path, choice), u"Sync"_s,
+                          m_path);
+}
+
+void DeviceHandle::dismissFirstSync() {
+    if (std::exchange(m_firstSyncRequested, false))
+        emit changed();
+}
+
+void DeviceHandle::setBackupPolicy(const QString &value) {
+    if (settingsReady() && value != backupPolicy())
+        m_session.watchIntent(m_session.connection().setBackupPolicy(m_path, value), u"Backup"_s,
+                              m_path);
 }
 
 void DeviceHandle::prepare() {

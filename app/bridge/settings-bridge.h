@@ -13,6 +13,7 @@ class ChoiceCatalog : public QObject {
     Q_PROPERTY(QVariantList accents READ accents CONSTANT)
     Q_PROPERTY(QVariantList appIcons READ appIcons CONSTANT)
     Q_PROPERTY(QVariantList plugActions READ plugActions CONSTANT)
+    Q_PROPERTY(QVariantList backupPolicies READ backupPolicies CONSTANT)
     Q_PROPERTY(QVariantList framing READ framing CONSTANT)
     Q_PROPERTY(QVariantList mediaTabs READ mediaTabs CONSTANT)
 
@@ -22,6 +23,7 @@ public:
     QVariantList accents() const;
     QVariantList appIcons() const;
     QVariantList plugActions() const;
+    QVariantList backupPolicies() const;
     QVariantList framing() const;
     QVariantList mediaTabs() const;
     Q_INVOKABLE int folderIndex(const QString &key) const;
