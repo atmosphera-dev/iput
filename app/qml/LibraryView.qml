@@ -75,7 +75,7 @@ ColumnLayout {
                         if (libraryItems.folderScope === "")
                             openMenu.openFor()
                         else
-                            libraryItems.openInFileManager("")
+                            libraryItems.showFolder("")
                     }
                     ChoicePopup {
                         id: openMenu
@@ -83,7 +83,7 @@ ColumnLayout {
                         detailed: true
                         trigger: openButton
                         options: libraryItems.openFolderChoices
-                        onActivated: index => libraryItems.openInFileManager(options[index].id)
+                        onActivated: index => libraryItems.showFolder(options[index].id)
                     }
                 }
                 ActionButton {

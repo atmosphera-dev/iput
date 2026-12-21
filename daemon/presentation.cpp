@@ -638,6 +638,15 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
         row.remove(u"covered"_s);
         if (surface == RowSurface::Library && raw.contains(u"path"_s))
             row.insert(u"displayPath"_s, folderDisplayPath(raw.value(u"path"_s).toString()));
+        if (raw.value(u"kind"_s) == u"directory"_s) {
+            // The count column holds the total; the subtitle breaks it down by type.
+            const auto n = raw.value(u"count"_s).toUInt();
+            row.insert(u"countText"_s, u"%1 %2"_s.arg(QLocale(QLocale::English).toString(n),
+                                                      n == 1 ? u"item"_s : u"items"_s));
+            row.insert(u"subtitle"_s, directoryCountText(raw.value(u"musicCount"_s).toUInt(),
+                                                         raw.value(u"videoCount"_s).toUInt(),
+                                                         raw.value(u"playlistCount"_s).toUInt()));
+        }
         if (raw.value(u"kind"_s) == u"folder"_s) {
             const auto id = raw.value(u"id"_s).toString();
             row.insert(u"path"_s, id);
@@ -674,6 +683,18 @@ QString itemSummary(const QString &view, const QList<QVariantMap> &rows) {
     if (rows.isEmpty())
         return {};
     const auto count = rows.size();
+    if (view == u"files"_s) {
+        const auto folders = std::count_if(rows.cbegin(), rows.cend(), [](const auto &row) {
+            return row.value(u"kind"_s) == u"directory"_s;
+        });
+        const auto files = count - folders;
+        QStringList parts;
+        if (folders)
+            parts.append(folders == 1 ? u"1 folder"_s : u"%1 folders"_s.arg(folders));
+        if (files)
+            parts.append(files == 1 ? u"1 file"_s : u"%1 files"_s.arg(files));
+        return parts.join(u", "_s);
+    }
     if (view == u"members"_s)
         return count == 1 ? u"1 item"_s : u"%1 items"_s.arg(count);
     if (view == u"music-videos"_s) {
@@ -689,6 +710,18 @@ QString itemSummary(const QString &view, const QList<QVariantMap> &rows) {
     }
     const auto noun = count == 1 ? view.chopped(1) : view;
     return u"%1 %2"_s.arg(count).arg(noun);
+}
+
+QString directoryCountText(uint songs, uint videos, uint playlists) {
+    QStringList parts;
+    const auto add = [&parts](uint n, const QString &one, const QString &many) {
+        if (n)
+            parts.append(n == 1 ? one : many.arg(n));
+    };
+    add(songs, u"1 song"_s, u"%1 songs"_s);
+    add(videos, u"1 music video"_s, u"%1 music videos"_s);
+    add(playlists, u"1 playlist"_s, u"%1 playlists"_s);
+    return parts.isEmpty() ? u"Empty folder"_s : parts.join(u", "_s);
 }
 
 QString librarySummary(qsizetype folders) {

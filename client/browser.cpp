@@ -111,6 +111,12 @@ QString Browser::folderScope() const {
     return folder ? folder->id : QString();
 }
 
+QString Browser::directoryScope() const {
+    if (!filesView())
+        return {};
+    return m_path.last().kind == u"directory"_s ? m_path.last().id : folderScope();
+}
+
 QString Browser::folderScopeTitle() const {
     const auto *folder = folderLocation();
     return folder ? folder->title : AllFolders;
@@ -159,12 +165,34 @@ QString Browser::libraryFolderToOpen(const QString &id) const {
     return row && row->available ? row->id : QString();
 }
 
+QString Browser::folderToShow(const QString &id, const Browser *folders) const {
+    if (library() && filesView()) {
+        if (id.isEmpty() && !directoryScope().isEmpty())
+            return directoryScope();
+        const auto &list = rows();
+        const auto row = std::find_if(list.cbegin(), list.cend(), [&](const Item &entry) {
+            return entry.kind == u"directory"_s && !id.isEmpty() && entry.id == id;
+        });
+        if (row != list.cend())
+            return row->available ? row->path : QString();
+    }
+    return folders ? folderToOpen(id, folders) : libraryFolderToOpen(id);
+}
+
+QString Browser::itemToShow(qsizetype index, const QString &id) const {
+    const auto *row = indexedRow(rows(), index, id);
+    const bool file = row && (row->kind == u"song"_s || row->kind == u"music-video"_s ||
+                              row->kind == u"playlist"_s);
+    return library() && file && row->available && row->path.startsWith(u'/') ? row->path
+                                                                             : QString();
+}
+
 qsizetype Browser::scopeSize() const {
     return folderScope().isEmpty() ? 1 : 2;
 }
 
 bool Browser::inGroup() const {
-    return m_path.size() == scopeSize() + 2;
+    return !filesView() && m_path.size() == scopeSize() + 2;
 }
 
 QString Browser::effectiveView() const {
@@ -228,7 +256,7 @@ void Browser::selectTab(const QString &view) {
     if (library())
         return;
     const auto title = choiceLabel(ChoiceKind::MediaView, view);
-    if (title.isEmpty())
+    if (title.isEmpty() || libraryOnlyView(view))
         return;
     auto path = m_path.first(scopeSize());
     path.append({u"tab"_s, view, title, {}});
@@ -246,6 +274,9 @@ void Browser::selectContentType(const QString &id, const Browser *folders) {
         if ((current || !folders) && folderHoldsContentType(*type, kind))
             path.append({folder->kind, folder->id, current ? current->title : folder->title, kind});
     }
+    // The content type does not filter Folders & Files: stay in the same folder.
+    if (filesView() && path.size() == scopeSize() && type->views.contains(m_view))
+        path.append(m_path.mid(scopeSize()));
     m_defaultView.clear();
     changePath(std::move(path));
 }
@@ -279,6 +310,10 @@ void Browser::reload() {
 
 BrowseRequest Browser::currentRequest() const {
     BrowseQuery query;
+    if (filesView()) {
+        query.path = directoryScope();
+        return browseRequest(m_view, query);
+    }
     query.folder = folderScope();
     query.contentType = contentType();
     if (inGroup()) {
@@ -354,6 +389,17 @@ void Browser::openGroup(qsizetype index, const QString &id) {
     const auto *row = indexedRow(rows(), index, id);
     const auto kind = browseGroupKind(m_view);
     if (!ready() || !row || id.isEmpty() || kind.isEmpty() || row->kind != kind || inGroup())
+        return;
+    auto path = m_path;
+    if (path.size() == scopeSize())
+        path.append({viewLocationKind(), m_view, choiceLabel(ChoiceKind::MediaView, m_view), {}});
+    path.append({row->kind, row->id, row->title, {}});
+    changePath(std::move(path));
+}
+
+void Browser::openDirectory(qsizetype index, const QString &id) {
+    const auto *row = indexedRow(rows(), index, id);
+    if (!ready() || !filesView() || !row || row->kind != u"directory"_s || id.isEmpty())
         return;
     auto path = m_path;
     if (path.size() == scopeSize())

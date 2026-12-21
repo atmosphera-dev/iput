@@ -279,6 +279,60 @@ def test_cli(executable, cli):
         assert track.read_bytes() == before
 
 
+def test_folder_contracts(executable, cli):
+    folder = Path.home() / "Folder contracts"
+    empty = folder / "Empty"
+    no_media = folder / "No media"
+    nested = folder / "Rock/deep"
+    for path in (empty, no_media / "Child", nested, folder / ".hidden/Child"):
+        path.mkdir(parents=True)
+    (no_media / "notes.txt").write_text("not media")
+    (folder / "loop").symlink_to(folder, target_is_directory=True)
+    for path in (nested / "one.mp3", nested.parent / "two.mp3", folder / "outside.mp3"):
+        make_fix_fixture(path)
+    # A playlist inside the scope must not pull the outside track into Fix.
+    (nested.parent / "List.m3u8").write_text("../outside.mp3\ndeep/one.mp3\n")
+    with launch_daemon([executable], os.environ) as daemon:
+        job(daemon, "AddLibraryFolder", "ss", str(folder), "all")
+        roots = unpack(daemon.call(ROOT, SERVICE, "BrowseLibrary", "sa{sv}", "files", "0")[0])
+        root = next(row for row in roots if row["path"] == str(folder))
+        assert root["root"] and root["canRemove"] and not root["canTrash"], root
+        output = run_cli(cli, "library", "browse", "--view", "files", "--path", str(folder))
+        for path in (empty, no_media, nested.parent):
+            assert f"directory:{path}\t" in output, output
+        assert "Empty folder" in output and ".hidden" not in output and "loop" not in output
+        output = run_cli(cli, "library", "browse", "--view", "files", "--path", str(no_media))
+        assert f"directory:{no_media / 'Child'}\t" in output, output
+        context = ["2", "view", "s", "files", "path", "s", str(nested.parent)]
+        counts = call(daemon, "GetLibraryFixCounts", "a{sv}", *context)
+        top_counts = call(daemon, "GetLibraryFixCounts", "a{sv}", "1", "view", "s", "files")
+        assert counts["view"] == 2 and counts["all"] >= 3, counts
+        assert top_counts["view"] == top_counts["all"], top_counts
+        fixed = job(daemon, "FixLibraryMetadata", "sasa{sv}", "view", "0", *context)
+        assert fixed["ItemsDone"] == counts["view"], fixed
+        assert call(daemon, "GetLibraryFixCounts", "a{sv}", *context)["view"] == 0
+        outside = next(row for row in songs(daemon) if row["path"] == str(folder / "outside.mp3"))
+        assert outside["needsFix"], outside
+        run_cli(cli, "library", "fix-metadata", "--view", "files", "--path", str(folder))
+        assert call(daemon, "GetLibraryFixCounts", "a{sv}", "2", "view", "s", "files",
+                    "path", "s", str(folder))["view"] == 0
+        output = run_cli(cli, "library", "trash", "--folder", str(empty))
+        [token] = [line.split("\t", 1)[1] for line in output.splitlines() if line.startswith("undo-token\t")]
+        assert token and not empty.exists(), output
+        empty.mkdir()
+        refused = job(daemon, "UndoLibraryTrash", "s", token, state="failed", skipped=1)
+        assert refused["ErrorCode"] == "RestoreConflict" and empty.is_dir(), refused
+        empty.rmdir()
+        run_cli(cli, "library", "undo", token)
+        assert empty.is_dir() and not list(empty.iterdir())
+        run_cli(cli, "library", "trash", "--folder", str(folder), expected=1)
+        assert folder.is_dir()
+        # Removing a root is the non-destructive RemoveLibraryFolder route, not Trash.
+        run_cli(cli, "library", "remove", str(folder))
+        roots = unpack(daemon.call(ROOT, SERVICE, "BrowseLibrary", "sa{sv}", "files", "0")[0])
+        assert not any(row["path"] == str(folder) for row in roots) and empty.is_dir()
+
+
 def test_group_actions(executable):
     with launch_daemon([executable], os.environ) as daemon:
         for view in ("albums", "artists", "playlists"):
@@ -317,4 +371,5 @@ if __name__ == "__main__":
     test_save(*sys.argv[1:])
     test_edit_and_fix(sys.argv[1])
     test_cli(*sys.argv[1:])
+    test_folder_contracts(*sys.argv[1:])
     test_group_actions(sys.argv[1])

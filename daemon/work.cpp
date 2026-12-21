@@ -549,14 +549,22 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
                 item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
             auto row = trackRow(item.id, tags, item.sizeBytes, item.durationMs);
             row.insert(u"folder"_s, item.folder);
+            row.insert(u"path"_s, item.path);
             row.insert(u"available"_s, item.available);
             setLibraryTagCapabilities(row, item, aliases);
             tracks.append(row);
             byPath.insert(item.path, row);
         }
-        const auto selected = libraryFixSelection(
-            tracks, playlistRows(snapshot->playlists, byPath, QDir(), true),
-            libraryFolderRows(*snapshot), request.scope, request.ids, request.context);
+        // A folder's Fix covers the tracks inside it, not tracks its playlists name elsewhere.
+        const auto requested = expandLibraryDirectories(*snapshot, request.ids, false);
+        const bool emptyFolders =
+            request.scope == u"items"_s && !request.ids.isEmpty() && requested.isEmpty();
+        const auto selected =
+            emptyFolders
+                ? std::optional(QStringList{})
+                : libraryFixSelection(
+                      tracks, playlistRows(snapshot->playlists, byPath, QDir(), true),
+                      libraryFolderRows(*snapshot), request.scope, requested, request.context);
         if (!selected) {
             out.result = {u"InvalidArgument"_s, u"Invalid library metadata scope"_s};
             return out;
@@ -619,20 +627,37 @@ namespace {
 struct LibraryTrashEntry {
     QString path, canonical, folder, trash;
     QByteArray hash;
+    // A directory entry records its identity and the indexed files it held, instead of a hash.
+    bool directory = false;
+    QByteArray identity;
+    QStringList files;
 };
 
 QJsonObject trashEntryJson(const LibraryTrashEntry &entry) {
-    return {{u"path"_s, entry.path},
-            {u"canonical"_s, entry.canonical},
-            {u"folder"_s, entry.folder},
-            {u"trash"_s, entry.trash},
-            {u"hash"_s, QString::fromLatin1(entry.hash.toHex())}};
+    QJsonObject json{{u"path"_s, entry.path},
+                     {u"canonical"_s, entry.canonical},
+                     {u"folder"_s, entry.folder},
+                     {u"trash"_s, entry.trash}};
+    if (entry.directory) {
+        json.insert(u"kind"_s, u"directory"_s);
+        json.insert(u"identity"_s, QString::fromLatin1(entry.identity));
+        json.insert(u"files"_s, QJsonArray::fromStringList(entry.files));
+    } else {
+        json.insert(u"hash"_s, QString::fromLatin1(entry.hash.toHex()));
+    }
+    return json;
 }
 
 LibraryTrashEntry readTrashEntry(const QJsonObject &entry) {
-    return {entry.value(u"path"_s).toString(), entry.value(u"canonical"_s).toString(),
-            entry.value(u"folder"_s).toString(), entry.value(u"trash"_s).toString(),
-            QByteArray::fromHex(entry.value(u"hash"_s).toString().toLatin1())};
+    LibraryTrashEntry result{
+        entry.value(u"path"_s).toString(), entry.value(u"canonical"_s).toString(),
+        entry.value(u"folder"_s).toString(), entry.value(u"trash"_s).toString(),
+        QByteArray::fromHex(entry.value(u"hash"_s).toString().toLatin1())};
+    result.directory = entry.value(u"kind"_s).toString() == u"directory"_s;
+    result.identity = entry.value(u"identity"_s).toString().toLatin1();
+    for (const auto &file : entry.value(u"files"_s).toArray())
+        result.files.append(file.toString());
+    return result;
 }
 
 Result saveTrashBatch(Settings &journal, const QString &token, const QJsonArray &entries) {
@@ -672,6 +697,89 @@ std::optional<MediaError> trashLibraryItem(const LibraryItem &item, const Librar
     return std::nullopt;
 }
 
+const LibraryFolder *holdingLibraryFolder(const LibrarySnapshot &snapshot, const QString &path) {
+    const LibraryFolder *holder = nullptr;
+    for (const auto &folder : snapshot.folders)
+        if (insideDirectory(folder.path, path) &&
+            (!holder || folder.path.size() > holder->path.size()))
+            holder = &folder;
+    return holder;
+}
+
+// Moves a folder below a library folder to Trash as one journal entry; the indexed files it held
+// leave the Library. `files` receives their number.
+std::optional<MediaError> trashLibraryDirectory(const QString &path,
+                                                const LibrarySnapshot &snapshot,
+                                                const LibraryIndex &index, Settings &journal,
+                                                const QString &token, QJsonArray &batch,
+                                                uint &files) {
+    const auto *root = holdingLibraryFolder(snapshot, path);
+    const QFileInfo info(path);
+    const bool libraryRoot = std::any_of(snapshot.folders.cbegin(), snapshot.folders.cend(),
+                                         [&](const auto &folder) { return folder.path == path; });
+    if (libraryRoot || !root || !root->available || info.isSymLink() || !info.isDir())
+        return MediaError{MediaFailure::Unreadable, {}};
+    LibraryTrashEntry entry{path, libraryCanonicalPath(path), root->path, {}, {}};
+    entry.directory = true;
+    entry.identity = directoryIdentity(path);
+    QList<const LibraryItem *> items;
+    QList<const LibraryPlaylist *> lists;
+    for (const auto &item : snapshot.items)
+        if (insideDirectory(path, item.path)) {
+            items.append(&item);
+            entry.files.append(item.path);
+        }
+    for (const auto &list : snapshot.playlists)
+        if (insideDirectory(path, list.path)) {
+            lists.append(&list);
+            entry.files.append(list.path);
+        }
+    if (const auto failure = trashVerifiedDirectory(path, entry.identity, entry.trash))
+        return failure;
+    auto candidate = batch;
+    candidate.append(trashEntryJson(entry));
+    if (const auto saved = saveTrashBatch(journal, token, candidate); !saved.ok()) {
+        if (const auto rollback =
+                restoreVerifiedTrashDirectory(entry.trash, entry.path, entry.identity)) {
+            qWarning().noquote() << "Library Trash rollback:" << rollback->diagnostic;
+            return MediaError{MediaFailure::Io, saved.message, entry.trash};
+        }
+        return MediaError{MediaFailure::Io, saved.message};
+    }
+    batch = std::move(candidate);
+    files = uint(entry.files.size());
+    // The folder is in Trash and journaled for Undo. A file left in the index shows as missing.
+    QString error;
+    for (const auto *item : std::as_const(items))
+        if (!index.excludeItem(*item, &error))
+            qWarning().noquote() << "Library Trash:" << error;
+    for (const auto *list : std::as_const(lists))
+        if (!index.excludePlaylist(*list, &error))
+            qWarning().noquote() << "Library Trash:" << error;
+    return std::nullopt;
+}
+
+std::optional<MediaError> restoreLibraryTrashDirectory(const LibraryTrashEntry &entry,
+                                                       const LibraryIndex &index) {
+    // Never replace what now stands at the original path; accept only the same directory.
+    if (!directoryIdentity(entry.trash).isEmpty()) {
+        if (const auto failed =
+                restoreVerifiedTrashDirectory(entry.trash, entry.path, entry.identity))
+            return failed;
+    } else if (directoryIdentity(entry.path) != entry.identity) {
+        return MediaError{MediaFailure::Unreadable, {}};
+    }
+    QStringList errors;
+    for (const auto &file : entry.files) {
+        QString error;
+        if (!index.restoreItem(file, &error) && !index.indexFile(entry.folder, file, &error))
+            errors.append(u"%1: %2"_s.arg(file, error));
+    }
+    if (!errors.isEmpty())
+        return MediaError{MediaFailure::Io, errors.join(u"; "_s)};
+    return std::nullopt;
+}
+
 QString libraryFileFailureCode(const ItemOutcomes &failures) {
     if (failures.skipped.isEmpty())
         return {};
@@ -697,8 +805,13 @@ std::optional<MediaError> restoreLibraryTrashEntry(const LibraryTrashEntry &entr
     const auto root = std::find_if(snapshot.folders.cbegin(), snapshot.folders.cend(),
                                    [&](const auto &folder) { return folder.path == entry.folder; });
     if (root == snapshot.folders.cend() || !root->available || !absolutePath(entry.path) ||
-        !absolutePath(entry.trash) || libraryCanonicalPath(entry.path) != entry.canonical ||
-        !LibraryPolicy().admits(entry.path, entry.folder, root->kind) || entry.hash.isEmpty())
+        !absolutePath(entry.trash) || libraryCanonicalPath(entry.path) != entry.canonical)
+        return MediaError{MediaFailure::Io, {}};
+    if (entry.directory)
+        return insideDirectory(entry.folder, entry.path) && !entry.identity.isEmpty()
+                   ? restoreLibraryTrashDirectory(entry, index)
+                   : std::optional(MediaError{MediaFailure::Io, {}});
+    if (!LibraryPolicy().admits(entry.path, entry.folder, root->kind) || entry.hash.isEmpty())
         return MediaError{MediaFailure::Io, {}};
     const auto source = QFileInfo(entry.trash);
     // A durable token may outlive a successful rename if the daemon died before
@@ -744,7 +857,8 @@ WorkResult undoLibraryTrash(const Paths &paths, const QJsonObject &settings,
                           mediaFailureKey(error->kind));
             remaining.append(value);
         } else {
-            ++finished;
+            // A restored folder counts the files it brings back.
+            finished += entry.directory ? std::max(1u, uint(entry.files.size())) : 1u;
         }
         report({entry.path, ++done, uint(entries.size())});
     }
@@ -781,11 +895,13 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
         out.result = failed(userReason(MediaFailure::Io, MediaOperation::Scan));
         return out;
     }
+    // A folder is confirmed by its path, which is also its ID.
     if (!expectedPath.isEmpty() &&
         (items.size() != 1 ||
-         std::none_of(snapshot->items.cbegin(), snapshot->items.cend(), [&](const auto &item) {
-             return matchesLibraryTrashConfirmation(item, items.first(), expectedPath);
-         }))) {
+         !((items.first() == expectedPath && isLibraryDirectoryId(*snapshot, expectedPath)) ||
+           std::any_of(snapshot->items.cbegin(), snapshot->items.cend(), [&](const auto &item) {
+               return matchesLibraryTrashConfirmation(item, items.first(), expectedPath);
+           })))) {
         out.result = {u"FileChanged"_s, u"The selected Library file changed. No file was moved."_s};
         return out;
     }
@@ -804,6 +920,9 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
                                 items.first(), cancel, report);
     const auto token = trash ? QUuid::createUuid().toString(QUuid::WithoutBraces) : QString{};
     QJsonArray batch;
+    // Removing a folder hides each indexed file inside it; Trash moves the folder itself.
+    if (action == LibraryFileAction::Remove)
+        items = expandLibraryDirectories(*snapshot, items, true);
     items.removeDuplicates();
     ItemOutcomes failures;
     uint done = 0, successful = 0;
@@ -812,11 +931,21 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
             break;
         const LibraryItem *item = nullptr;
         bool changed = false;
+        uint files = 1;
         auto failure = MediaFailure::Unreadable;
         QString recoveryPath;
         detail.clear();
         if (action == LibraryFileAction::Restore) {
             changed = index.restoreItem(value, &detail).has_value();
+        } else if (trash && isLibraryDirectoryId(*snapshot, value)) {
+            if (const auto error =
+                    trashLibraryDirectory(value, *snapshot, index, journal, token, batch, files)) {
+                failure = error->kind;
+                detail = error->diagnostic;
+                recoveryPath = error->recoveryPath;
+            } else {
+                changed = true;
+            }
         } else {
             const auto found = std::find_if(snapshot->items.cbegin(), snapshot->items.cend(),
                                             [&](const auto &entry) { return entry.id == value; });
@@ -842,7 +971,7 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
             }
         }
         if (changed) {
-            ++successful;
+            successful += files;
         } else {
             if (!detail.isEmpty())
                 qWarning().noquote() << "Library file action:" << detail;
@@ -1080,9 +1209,55 @@ bool validStagePaths(const QStringList &paths) {
     return !paths.isEmpty() && std::all_of(paths.cbegin(), paths.cend(), absolutePath);
 }
 
+bool isLibraryDirectoryId(const LibrarySnapshot &snapshot, const QString &id) {
+    if (!id.startsWith(u'/') || QDir::cleanPath(id) != id)
+        return false;
+    const auto named = [&](const auto &rows) {
+        return std::any_of(rows.cbegin(), rows.cend(),
+                           [&](const auto &row) { return row.path == id; });
+    };
+    if (named(snapshot.items) || named(snapshot.playlists))
+        return false;
+    const auto holds = [&](const auto &rows) {
+        return std::any_of(rows.cbegin(), rows.cend(),
+                           [&](const auto &row) { return insideDirectory(id, row.path); });
+    };
+    // A path that is neither indexed nor a folder (a missing file) is not a folder ID.
+    return std::any_of(snapshot.folders.cbegin(), snapshot.folders.cend(), [&](const auto &root) {
+        return root.path == id || (insideDirectory(root.path, id) &&
+                                   (holds(snapshot.items) || holds(snapshot.playlists) ||
+                                    directoryIdentity(id).size()));
+    });
+}
+
+QStringList expandLibraryDirectories(const LibrarySnapshot &snapshot, const QStringList &ids,
+                                     bool playlists) {
+    QStringList result;
+    for (const auto &id : ids) {
+        if (!isLibraryDirectoryId(snapshot, id)) {
+            result.append(id);
+            continue;
+        }
+        QList<QPair<QString, QString>> inside; // path, ID
+        for (const auto &item : snapshot.items)
+            if (item.kind != LibraryKind::Movie && insideDirectory(id, item.path))
+                inside.append({item.path, item.id});
+        if (playlists)
+            for (const auto &list : snapshot.playlists)
+                if (insideDirectory(id, list.path))
+                    inside.append({list.path, list.path});
+        std::sort(inside.begin(), inside.end());
+        for (const auto &entry : std::as_const(inside))
+            result.append(entry.second);
+    }
+    result.removeDuplicates();
+    return result;
+}
+
 std::optional<StageSelection> resolveStageSelection(const LibrarySnapshot &snapshot,
-                                                    const QStringList &ids, bool paths,
+                                                    const QStringList &requested, bool paths,
                                                     ItemOutcomes *outcomes) {
+    const auto ids = paths ? requested : expandLibraryDirectories(snapshot, requested, true);
     if (ids.isEmpty())
         return std::nullopt;
     if (paths) {

@@ -122,6 +122,12 @@ QList<Item> decodeItems(const QVariantList &rows) {
             .remove = row.value("remove").toBool(),
             .save = row.value("save").toBool(),
             .canUndo = row.value("canUndo").toBool(),
+            .fileName = row.value("fileName").toString(),
+            .root = row.value("root").toBool(),
+            .musicCount = row.value("musicCount").toUInt(),
+            .videoCount = row.value("videoCount").toUInt(),
+            .playlistCount = row.value("playlistCount").toUInt(),
+            .needsFixCount = row.value("needsFixCount").toUInt(),
         });
     }
     return items;
@@ -183,6 +189,8 @@ QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query
         arguments.insert("groupId", query.groupId);
     if (!query.contentType.isEmpty())
         arguments.insert("contentType", query.contentType);
+    if (!query.path.isEmpty())
+        arguments.insert("path", query.path);
     return arguments;
 }
 

@@ -427,3 +427,30 @@ run 0 stop "$online"
 test_daemon_wait_property "$device_path" "$IPUT_TEST_DBUS_DEVICE" State ready
 property "$root/jobs/1" "$IPUT_TEST_DBUS_JOB" State | grep -F 'string "cancelled"'
 device_property CanStopSync | grep -F 'boolean false'
+
+# Folders & Files: browse the folder tree and act on a whole folder.
+start_fake --state idle --cli-fixture
+run 0 library browse --view files
+expect $'HANDLE\tNAME\tDETAIL\tSTATE'
+expect "directory:$music"$'\tMusic\t'
+expect $'directory:/mnt/NAS/Video/Music videos\tMusic videos\t'
+run 0 browse library files --path "$music"
+expect "playlist:$music/for Athena.m3u8"$'\tfor Athena.m3u8\tfor Athena\t'
+expect 'song:'
+cp "$work/out" "$work/music-files"
+(cd "$HOME" && run 0 library browse --view files --path Music/)
+cmp "$work/out" "$work/music-files"
+run 0 browse library files --path /elsewhere
+[[ $(wc -l <"$work/out") == 1 ]]
+run 2 browse library songs --path "$music"
+run 2 browse "$online" files
+tracks=$(grep -cE '^(song|music-video):' "$work/music-files")
+lists=$(grep -c '^playlist:' "$work/music-files")
+run 0 library fix-metadata --folder "$music"
+expect " done: $tracks files"
+run 0 library remove --folder "directory:$music"
+expect " done: $((tracks + lists)) files"
+run 0 library trash --folder "$music"
+expect $'undo-token\tfake-undo-'
+run 0 library add --folder "$music" "$online"
+expect ' done'

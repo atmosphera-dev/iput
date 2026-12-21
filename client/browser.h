@@ -67,6 +67,8 @@ public:
     bool canOpenFolder(const Item &row) const;
     void openFolder(qsizetype index, const QString &id, const Browser &source);
     void openGroup(qsizetype index, const QString &id);
+    // Folders & Files: list a folder row's contents; its name joins the path (breadcrumbs).
+    void openDirectory(qsizetype index, const QString &id);
     void back();
     void navigateTo(qsizetype index);
 
@@ -79,6 +81,9 @@ public:
     const QString &view() const { return m_view; }
     const QList<BrowseLocation> &path() const { return m_path; }
     QString folderScope() const;
+    // Folders & Files: the folder being listed, or empty for the library folders.
+    QString directoryScope() const;
+    bool filesView() const { return m_view == u"files"; }
     QString folderScopeTitle() const;
     QString contentType() const;
     BrowseRequest currentRequest() const;
@@ -88,6 +93,12 @@ public:
     QString folderToOpen(const QString &id, const Browser *folders) const;
     // An available folder row of this Library folders catalogue.
     QString libraryFolderToOpen(const QString &id) const;
+    // The folder to show in the file manager: an available Folders & Files folder row, the folder
+    // being listed (for an empty id), or else a library folder as folderToOpen (with a catalogue)
+    // or libraryFolderToOpen (without one) resolves it.
+    QString folderToShow(const QString &id, const Browser *folders) const;
+    // An available Library file row's path, to show selected in its folder.
+    QString itemToShow(qsizetype index, const QString &id) const;
     bool canBack() const { return m_path.size() > 1; }
     bool inGroup() const;
     QString groupTitle() const { return inGroup() ? m_path.last().title : QString(); }

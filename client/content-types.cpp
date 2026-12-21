@@ -11,13 +11,13 @@ const QList<ContentType> &ContentTypeRegistry::all() {
         {u"music"_s,
          u"music"_s,
          u"Music"_s,
-         {u"playlists"_s, u"artists"_s, u"albums"_s, u"songs"_s},
+         {u"playlists"_s, u"artists"_s, u"albums"_s, u"songs"_s, u"files"_s},
          {u"song"_s},
          {u"all"_s, u"music"_s, u"movies"_s}},
         {u"music-videos"_s,
          u"movie"_s,
          u"Music videos"_s,
-         {u"playlists"_s, u"artists"_s, u"music-videos"_s},
+         {u"playlists"_s, u"artists"_s, u"music-videos"_s, u"files"_s},
          {u"music-video"_s},
          {u"all"_s, u"music-videos"_s}}};
     return registry;

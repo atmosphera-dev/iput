@@ -1599,9 +1599,34 @@ void FakeService::runLibraryTask(LibraryTask task) {
     }
 }
 
-QDBusObjectPath FakeService::RemoveLibraryItems(const QStringList &) {
-    sendError({u"Failed"_s, u"not simulated"_s});
-    return noObject();
+QDBusObjectPath FakeService::simulatedLibraryJob(const QString &kind, const QStringList &ids,
+                                                 bool playlists, bool undo) {
+    if (ids.isEmpty() || ids.contains(QString{})) {
+        sendError({u"InvalidArgument"_s, u"At least one library item is required"_s});
+        return noObject();
+    }
+    auto *job = startJob(kind, noObject());
+    if (!job) {
+        sendError({u"Failed"_s, u"Cannot export library job"_s});
+        return noObject();
+    }
+    libraryItemRequests.append({kind, ids});
+    // Count the work as the daemon does: a folder stands for the files inside it.
+    const auto items = uint(expandLibraryDirectories(m_library, ids, playlists).size());
+    job->start();
+    QTimer::singleShot(0, job, [this, job, items, undo] {
+        Progress progress;
+        progress.done = progress.total = items;
+        job->update(progress);
+        if (undo)
+            job->setUndoToken(u"fake-undo-%1"_s.arg(m_nextJob));
+        finishJob(job, {{}, items == 1 ? u"1 file"_s : u"%1 files"_s.arg(items)});
+    });
+    return job->path();
+}
+
+QDBusObjectPath FakeService::RemoveLibraryItems(const QStringList &ids) {
+    return simulatedLibraryJob(u"remove-library-items"_s, ids, true, false);
 }
 
 QDBusObjectPath FakeService::RestoreLibraryItems(const QStringList &) {
@@ -1609,19 +1634,16 @@ QDBusObjectPath FakeService::RestoreLibraryItems(const QStringList &) {
     return noObject();
 }
 
-QDBusObjectPath FakeService::TrashLibraryItems(const QStringList &) {
-    sendError({u"Failed"_s, u"not simulated"_s});
-    return noObject();
+QDBusObjectPath FakeService::TrashLibraryItems(const QStringList &ids) {
+    return simulatedLibraryJob(u"trash-library-items"_s, ids, true, true);
 }
 
-QDBusObjectPath FakeService::TrashLibraryItemChecked(const QString &, const QString &) {
-    sendError({u"Failed"_s, u"not simulated"_s});
-    return noObject();
+QDBusObjectPath FakeService::TrashLibraryItemChecked(const QString &id, const QString &) {
+    return simulatedLibraryJob(u"trash-library-items"_s, {id}, true, true);
 }
 
-QDBusObjectPath FakeService::UndoLibraryTrash(const QString &) {
-    sendError({u"Failed"_s, u"not simulated"_s});
-    return noObject();
+QDBusObjectPath FakeService::UndoLibraryTrash(const QString &token) {
+    return simulatedLibraryJob(u"undo-library-trash"_s, {token}, true, false);
 }
 
 QDBusObjectPath FakeService::EditLibraryItem(const QString &, const QVariantMap &) {
@@ -1629,10 +1651,13 @@ QDBusObjectPath FakeService::EditLibraryItem(const QString &, const QVariantMap 
     return noObject();
 }
 
-QDBusObjectPath FakeService::FixLibraryMetadata(const QString &, const QStringList &,
+QDBusObjectPath FakeService::FixLibraryMetadata(const QString &scope, const QStringList &ids,
                                                 const QVariantMap &) {
-    sendError({u"Failed"_s, u"not simulated"_s});
-    return noObject();
+    if (scope != u"items"_s) {
+        sendError({u"Failed"_s, u"not simulated"_s});
+        return noObject();
+    }
+    return simulatedLibraryJob(u"fix-library-metadata"_s, ids, false, false);
 }
 
 QVariantMap FakeService::GetLibraryFixCounts(const QVariantMap &context) {

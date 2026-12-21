@@ -154,6 +154,8 @@ public:
                                        const QVariantMap &context);
     QVariantMap GetLibraryFixCounts(const QVariantMap &context);
     QList<QVariantMap> libraryFixCountQueries;
+    // Library item jobs (kind, IDs) in request order. They change no rows.
+    QList<QPair<QString, QStringList>> libraryItemRequests;
 
 signals:
     void SettingsChanged(const QString &revision);
@@ -186,6 +188,8 @@ private:
     void startScan(JobObject *job, const QString &pendingFolder);
     QDBusObjectPath scanLibrary(const QString &pendingFolder);
     Rows libraryView(const QString &view, const QVariantMap &query, bool browse);
+    QDBusObjectPath simulatedLibraryJob(const QString &kind, const QStringList &ids, bool playlists,
+                                        bool undo);
 
     QList<QDBusObjectPath> m_devices, m_jobs;
     QMap<QString, FakeDevice *> m_byGuid;

@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <cerrno>
+#include <sys/stat.h>
 
 namespace iput::core {
 using namespace Qt::StringLiterals;
@@ -88,6 +89,48 @@ std::optional<MediaError> trashVerifiedFile(const QString &path, const QByteArra
         return failure;
     if (!verifiedMove(source, trashPath, hash, movedHash))
         return rollbackUnexpectedMove(trashPath, path, true);
+    return std::nullopt;
+}
+
+QByteArray directoryIdentity(const QString &path) {
+    struct stat info{};
+    if (path.contains(u'\0') || ::lstat(QFile::encodeName(path).constData(), &info) != 0 ||
+        !S_ISDIR(info.st_mode))
+        return {};
+    return QByteArray::number(quint64(info.st_dev)) + ':' +
+           QByteArray::number(quint64(info.st_ino));
+}
+
+std::optional<MediaError> trashVerifiedDirectory(const QString &path, const QByteArray &identity,
+                                                 QString &trashPath) {
+    if (!QFileInfo(path).isAbsolute() || identity.isEmpty() || directoryIdentity(path) != identity)
+        return MediaError{MediaFailure::VerifyFailed, {}};
+    const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (!QDir().mkpath(data))
+        return MediaError{MediaFailure::TrashUnavailable,
+                          u"Cannot create desktop Trash data directory: %1"_s.arg(data)};
+    if (!QFile::moveToTrash(path, &trashPath))
+        return MediaError{MediaFailure::TrashUnavailable, {}};
+    if (directoryIdentity(trashPath) != identity)
+        return rollbackUnexpectedMove(trashPath, path, true);
+    return std::nullopt;
+}
+
+std::optional<MediaError> restoreVerifiedTrashDirectory(const QString &trashPath,
+                                                        const QString &target,
+                                                        const QByteArray &identity) {
+    if (!QFileInfo(target).isAbsolute() || identity.isEmpty() ||
+        directoryIdentity(trashPath) != identity)
+        return MediaError{MediaFailure::VerifyFailed, {}};
+    int error = 0;
+    QString diagnostic;
+    if (!renameNewFile(trashPath, target, &diagnostic, &error))
+        return MediaError{error == EEXIST || error == ENOTEMPTY ? MediaFailure::RestoreConflict
+                                                                : MediaFailure::Io,
+                          diagnostic};
+    if (directoryIdentity(target) != identity)
+        return rollbackUnexpectedMove(target, trashPath, false);
+    cleanTrashInfo(trashPath);
     return std::nullopt;
 }
 

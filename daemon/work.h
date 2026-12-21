@@ -361,6 +361,13 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
                                          const std::atomic_bool &cancel, const Report &report,
                                          const QJsonObject &settings = {},
                                          const QStringList &stagingRoots = {});
+// A folder ID (an absolute directory path in or equal to a library folder) stands for the indexed
+// supported files below it, in path order, with its playlists when `playlists` is set; other IDs
+// are kept. A folder that holds none of them expands to nothing.
+QStringList expandLibraryDirectories(const core::LibrarySnapshot &snapshot, const QStringList &ids,
+                                     bool playlists);
+// Whether `id` names a folder in or equal to a library folder rather than an indexed file.
+bool isLibraryDirectoryId(const core::LibrarySnapshot &snapshot, const QString &id);
 std::optional<QList<core::LibraryItem>> resolveStageItems(const QList<core::LibraryItem> &items,
                                                           const QStringList &ids, bool paths);
 bool validStagePaths(const QStringList &paths);

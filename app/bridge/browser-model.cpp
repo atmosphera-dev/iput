@@ -2,7 +2,6 @@
 #include "browser-model.h"
 #include "app-session.h"
 
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QUrl>
@@ -37,6 +36,12 @@ BrowserModel::BrowserModel(QObject *parent)
       m_browser(m_session.connection()), m_edit(*this), m_save(*this) {
     connect(&m_session, &AppSession::changed, this, &BrowserModel::syncDevice);
     connect(&m_session, &AppSession::generationChanged, this, &BrowserModel::syncDevice);
+    connect(&m_reveal, &iput::app::FileManagerReveal::finished, this,
+            [this](const QString &path, iput::app::RevealRoute route) {
+                if (route == iput::app::RevealRoute::Failed)
+                    m_session.notify(u"Open folder"_s,
+                                     u"Could not open %1 in the file manager."_s.arg(path));
+            });
     connect(&m_session, &AppSession::listsInvalidated, &m_browser, &Browser::invalidateLists);
     connect(&m_session, &AppSession::foldersInvalidated, &m_browser, &Browser::invalidateFolders);
     connect(&m_browser, &Browser::rowsAboutToChange, this, [this] {
@@ -471,6 +476,8 @@ QVariantList BrowserModel::openFolderChoices() const {
 }
 
 bool BrowserModel::canOpenInFileManager() const {
+    if (!m_browser.directoryScope().isEmpty())
+        return true;
     if (!m_folderSource || !m_folderSource->ready())
         return false;
     return folderScope().isEmpty()
@@ -518,11 +525,17 @@ void BrowserModel::navigateTo(int index) {
     m_browser.navigateTo(index);
 }
 
-void BrowserModel::openInFileManager(const QString &id) {
-    const auto path = m_folderSource ? m_browser.folderToOpen(id, &m_folderSource->browser())
-                                     : m_browser.libraryFolderToOpen(id);
-    if (!path.isEmpty() && !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
-        m_session.notify(u"Open folder"_s, u"Could not open %1 in the file manager."_s.arg(path));
+void BrowserModel::showFolder(const QString &id) {
+    const auto path =
+        m_browser.folderToShow(id, m_folderSource ? &m_folderSource->browser() : nullptr);
+    if (!path.isEmpty())
+        m_reveal.showFolder(path);
+}
+
+void BrowserModel::showItem(int index, const QString &id) {
+    const auto path = m_browser.itemToShow(index, id);
+    if (!path.isEmpty())
+        m_reveal.showItem(path);
 }
 
 BrowserModel::Action BrowserModel::keyboardAction(int index, const QString &id,
@@ -538,6 +551,8 @@ void BrowserModel::act(Action action, int index, const QString &id) {
     if (action == Open) {
         if (row->kind == u"folder"_s)
             m_browser.openFolder(index, id, m_browser);
+        else if (row->kind == u"directory"_s)
+            m_browser.openDirectory(index, id);
         else
             m_browser.openGroup(index, id);
         return;
@@ -564,10 +579,13 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         if (!intent)
             return;
         auto &connection = m_session.connection();
-        if (action == Remove)
-            m_session.watchIntent(connection.removeLibraryItems(intent->ids),
-                                  u"Remove from library"_s);
-        else if (action == CleanUp)
+        if (action == Remove) {
+            if (intent->scope == u"folder"_s)
+                m_session.removeFolder(intent->ids.first());
+            else
+                m_session.watchIntent(connection.removeLibraryItems(intent->ids),
+                                      u"Remove from library"_s);
+        } else if (action == CleanUp)
             m_session.watchIntent(connection.fixLibraryMetadata(intent->scope, intent->ids),
                                   u"Fix Metadata"_s);
         return;

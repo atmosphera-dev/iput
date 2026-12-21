@@ -37,14 +37,19 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | 15 | `iput link-eject <device> on\|off` | Show Sync and Eject as one Sync + Eject action in the app. `iput status --verbose` prints the setting. |
 | 16 | `iput stop <device>` | Stop a running sync before it publishes the device database. |
 | 17 | `iput library edit <track-handle> --title <title>` | Edit tags in the original; omitted fields stay unchanged. Repeat `--artist` or `--album-artist` for multiple credits. |
-| 18 | `iput library fix-metadata <track-handle>...`, `--view <view>`, or `--all` | Fix metadata in the selected tracks, Browse scope, or whole library. `--view` accepts Browse's `--type`, `--folder`, `--in` and `--group` options. |
+| 18 | `iput library fix-metadata <track-handle>...`, `--view <view>`, or `--all` | Fix metadata in the selected tracks, Browse scope, or whole library. `--view` accepts Browse's `--type`, `--folder`, `--in` and `--group` options; `--view files [--path <dir>]` fixes recursively inside that directory, or all Library folders at the top level. |
 | 19 | `iput library remove <track-handle>...` | Hide these versions without deleting the files. The legacy single folder path form still removes a folder. |
 | 20 | `iput library restore <path>...` | Return hidden files to the Library. |
 | 21 | `iput library trash <track-handle>...` | Move files to desktop Trash and print `undo-token`. |
 | 22 | `iput library undo <undo-token>` | Restore without overwriting; tokens survive daemon restart. |
 | 23 | `iput folders kind <folder\|folder:id> music\|music-videos\|all` | Change a Library folder's kind. It waits for earlier Library work, such as a running scan, then rescans that folder. |
+| 24 | `iput library browse --view files [--path <dir>]` (or `iput browse library files [--path <dir>]`) | Folders & Files: the library folders, or the subfolders and then the songs, music videos and playlists in `<dir>`, by name. Columns: handle (`directory:<path>` for folders), name, counts or title, state. |
+| 25 | `iput library add --folder <dir> <device>` | Add every song, music video and playlist below `<dir>` to the iPod. |
+| 26 | `iput library fix-metadata\|remove\|trash --folder <dir>` | Fix the tracks below `<dir>`, hide its files from the Library, or move the folder itself to desktop Trash (printing `undo-token`; a library folder itself is refused). |
 
-Browse views are `playlists`, `artists`, `albums`, `songs` and `music-videos`.
+Browse views are `playlists`, `artists`, `albums`, `songs` and `music-videos`;
+the Library also has `files`. A `<dir>` is a path (relative to the working
+directory) or a `directory:` handle.
 Browse and Library lists use tab-separated columns with a header row. Every
 tab-separated field escapes backslash as `\\`, tab as `\t`, line feed as `\n`,
 and carriage return as `\r`. All other characters are unchanged. Browse's
