@@ -29,8 +29,11 @@
 #include <QScopeGuard>
 #include <QStyleHints>
 #include <QtTest>
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -473,6 +476,175 @@ private slots:
             edge = bounds.right();
         }
         QVERIFY(edge < sceneBounds(size).left());
+    }
+
+    void rowSubtitleUsesTheWholeTextColumn_data() {
+        QTest::addColumn<QString>("surface");
+        QTest::addColumn<int>("windowWidth");
+        QTest::addColumn<QString>("subtitle");
+        // 1 elides, 0 fits, -1 depends on the font: compared with the measured space.
+        QTest::addColumn<int>("truncated");
+        const auto artist = u"Машина времени"_s;
+        const auto band = u"Андрей Макаревич и группа «Машина времени»"_s;
+        const auto credits = u"Андрей Макаревич, Евгений Маргулис, Александр Кутиков, Валерий "
+                             u"Ефремов, Пётр Подгородецкий и группа «Машина времени»"_s;
+        for (const auto &surface :
+             {u"device"_s, u"staging"_s, u"library"_s, u"library-revealed"_s}) {
+            for (const int width : {1280, 1100}) {
+                const auto label = u"%1-%2-"_s.arg(surface).arg(width);
+                QTest::addRow("%s", qPrintable(label + u"artist"_s))
+                    << surface << width << artist << 0;
+                QTest::addRow("%s", qPrintable(label + u"band"_s))
+                    << surface << width << band << -1;
+                QTest::addRow("%s", qPrintable(label + u"credits"_s))
+                    << surface << width << credits << 1;
+            }
+        }
+    }
+
+    void rowSubtitleUsesTheWholeTextColumn() {
+        QFETCH(QString, surface);
+        QFETCH(int, windowWidth);
+        QFETCH(QString, subtitle);
+        QFETCH(int, truncated);
+        DeviceViewFixture test;
+        test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+        const bool library = surface.startsWith(u"library"_s);
+        IPut::Client::Item row{.id = u"song:povorot"_s,
+                               .title = u"Поворот"_s,
+                               .state = surface == u"staging"_s ? u"will-be-added"_s
+                                        : library               ? u"on-device"_s
+                                                                : u"none"_s,
+                               .sizeText = u"9.4 MB"_s,
+                               .subtitle = subtitle,
+                               .durationText = u"4:05"_s,
+                               .path = u"/home/user/Music/Машина времени/Поворот.mp3"_s};
+        row.showSize = surface != u"staging"_s;
+        const IPut::Client::RowMarker marker =
+            surface == u"staging"_s ? IPut::Client::RowMarker{u"Will be added"_s, u"plus"_s}
+            : library               ? IPut::Client::RowMarker{u"On iPod"_s, u"check"_s}
+                                    : IPut::Client::RowMarker{};
+        test.show(u"ItemRow"_s, {{u"entry"_s, QVariant::fromValue(BrowserRow(row, marker))},
+                                 {u"actions"_s, QVariant::fromValue(BrowserActions{})},
+                                 {u"highlighted"_s, surface == u"library-revealed"_s},
+                                 {u"library"_s, library}});
+        QVERIFY(test.page);
+        const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        const auto rowWidth = windowWidth - theme->property("railWidth").toInt() -
+                              2 * theme->property("listInset").toInt();
+        test.page->setSize(QSizeF(rowWidth, test.page->implicitHeight()));
+        QQuickItem neutral(test.window.contentItem());
+        if (surface != u"library-revealed"_s) {
+            neutral.forceActiveFocus(Qt::TabFocusReason);
+            // Two distinct moves: QTest drops a move to the position it already reports.
+            QTest::mouseMove(&test.window, {1, test.window.height() - 1});
+            QTest::mouseMove(&test.window, {rowWidth / 2, test.window.height() - 10});
+        }
+        auto *text = test.view->findChild<QQuickItem *>(u"rowSubtitle"_s);
+        auto *path = test.view->findChild<QQuickItem *>(u"libraryRowPath"_s);
+        QVERIFY(text && path);
+        QCOMPARE(text->property("text").toString(), subtitle);
+        QTRY_COMPARE(path->isVisible(), surface == u"library-revealed"_s);
+        const auto bounds = [](QQuickItem *item) {
+            return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        };
+        auto *column = text->parentItem()->parentItem();
+        auto *lane = column->parentItem();
+        const auto siblings = lane->childItems();
+        const auto trailing =
+            std::find_if(siblings.begin() + siblings.indexOf(column) + 1, siblings.end(),
+                         [](QQuickItem *item) { return item->isVisible() && item->width() > 0; });
+        QVERIFY(trailing != siblings.end());
+        const auto trailingLeft = bounds(*trailing).left();
+        const auto space =
+            bounds(column).width() - (path->isVisible()
+                                          ? theme->property("gap").toReal() +
+                                                theme->property("libraryRowPathMinimum").toReal()
+                                          : 0);
+        const bool elides = std::ceil(text->implicitWidth()) > space;
+        if (truncated >= 0)
+            QCOMPARE(elides, truncated == 1);
+        QTRY_COMPARE(text->property("truncated").toBool(), elides);
+        QVERIFY(bounds(column).right() <= trailingLeft);
+        QVERIFY(bounds(text).right() <= trailingLeft);
+        if (path->isVisible()) {
+            QVERIFY(path->width() >= theme->property("libraryRowPathMinimum").toReal());
+            QVERIFY(bounds(text).right() <= bounds(path).left());
+            QVERIFY(bounds(path).right() <= trailingLeft);
+        } else if (elides) {
+            // Elided text runs up to the trailing columns, with only the row's gap between.
+            QCOMPARE(bounds(text).right(), bounds(column).right());
+            QCOMPARE(trailingLeft - bounds(column).right(), theme->property("rowGap").toReal());
+        } else {
+            QVERIFY(text->width() >= text->implicitWidth());
+        }
+    }
+
+    void naturalWidthTextIsNotElided_data() {
+        QTest::addColumn<int>("windowWidth");
+        QTest::newRow("1280") << 1280;
+        QTest::newRow("1100") << 1100;
+    }
+
+    void naturalWidthTextIsNotElided() {
+        QFETCH(int, windowWidth);
+        const auto pageWidth = [&](DeviceViewFixture &test) {
+            const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+            return windowWidth - theme->property("railWidth").toInt();
+        };
+        const auto byText = [](QQuickItem *root, const QString &text) {
+            std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *item) {
+                if (item->property("text").toString() == text)
+                    return item;
+                for (auto *child : item->childItems())
+                    if (auto *found = find(child))
+                        return found;
+                return static_cast<QQuickItem *>(nullptr);
+            };
+            return find(root);
+        };
+        // Realistic labels with different fractional natural widths.
+        for (const auto &label : {u"Missing"_s, u"Offline"_s}) {
+            DeviceViewFixture test;
+            test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+            const IPut::Client::Item row{.id = u"song:missing"_s,
+                                         .title = u"Поворот"_s,
+                                         .state = u"missing"_s,
+                                         .subtitle = u"Машина времени"_s,
+                                         .durationText = u"5:02"_s};
+            test.show(u"ItemRow"_s,
+                      {{u"entry"_s, QVariant::fromValue(BrowserRow(
+                                        row, IPut::Client::RowMarker{label, u"folder-off"_s}))},
+                       {u"actions"_s, QVariant::fromValue(BrowserActions{})},
+                       {u"highlighted"_s, false}});
+            QVERIFY(test.page);
+            const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+            test.page->setSize(QSizeF(pageWidth(test) - 2 * theme->property("listInset").toInt(),
+                                      test.page->implicitHeight()));
+            auto *status = test.view->findChild<QQuickItem *>(u"rowStatusText"_s);
+            QVERIFY(status);
+            QTRY_VERIFY(status->isVisible());
+            QTRY_VERIFY2(!status->property("truncated").toBool(), qPrintable(label));
+        }
+        const std::pair<QString, QString> summaries[] = {
+            {u"7 music videos by 4 artists"_s, u"3 will be added, 1 is converting"_s},
+            {u"1,204 songs by 312 artists"_s, u"12 will be removed"_s},
+            {u"58 albums by 17 artists"_s, u"2 will be updated"_s},
+            {u"9 playlists"_s, u"1 will be added"_s},
+        };
+        for (const auto &[left, right] : summaries) {
+            DeviceViewFixture test;
+            test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+            test.show(u"ListFooterBar"_s, {{u"summary"_s, left}, {u"summaryRight"_s, right}});
+            QVERIFY(test.page);
+            test.page->setSize(QSizeF(pageWidth(test), test.page->implicitHeight()));
+            for (const auto &text : {left, right}) {
+                auto *summary = byText(test.page, text);
+                QVERIFY2(summary, qPrintable(text));
+                QTRY_VERIFY2(!summary->property("truncated").toBool(), qPrintable(text));
+            }
+        }
     }
 
     void libraryLongSubtitleLeavesRoomForPathAtMinimumWidth() {
