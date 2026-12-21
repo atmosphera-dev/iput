@@ -765,16 +765,36 @@ void DeviceObject::startJob(QueuedJob queued) {
     } else {
         publishDisplay();
     }
-    submit(req, object,
-           [this, live = req.live, op, object, automatic, combined, title](WorkResult out) {
-               if (op == Operation::Unstage && !out.undo.isEmpty()) {
-                   m_removedTitle =
-                       out.result.ok() ? title : u"%1 item(s)"_s.arg(out.processedCount);
-                   m_undoToken = out.undo;
-                   object->setUndoToken(out.undo);
-               }
-               jobFinished(op, std::move(out), object, live == m_live, automatic, combined);
-           });
+    auto finished = [this, live = req.live, op, object, automatic, combined,
+                     title](WorkResult out) {
+        if (op == Operation::Unstage && !out.undo.isEmpty()) {
+            m_removedTitle = out.result.ok() ? title : u"%1 item(s)"_s.arg(out.processedCount);
+            m_undoToken = out.undo;
+            object->setUndoToken(out.undo);
+        }
+        jobFinished(op, std::move(out), object, live == m_live, automatic, combined);
+    };
+    if ((op == Operation::Stage || op == Operation::StagePaths) &&
+        m_callbacks.prepareLibrarySelection) {
+        m_callbacks.prepareLibrarySelection(
+            req,
+            [guard = QPointer<DeviceObject>(this), req, object, finishJob = m_callbacks.finishJob,
+             finished = std::move(finished)](Result result) mutable {
+                if (!guard) {
+                    finishJob(object, {u"NotConnected"_s, u"The iPod connection changed"_s});
+                    return;
+                }
+                if (object->cancel->load())
+                    result = cancelled();
+                if (!result.ok()) {
+                    WorkResult out;
+                    out.result = std::move(result);
+                    finished(std::move(out));
+                } else
+                    guard->submit(req, object, std::move(finished));
+            });
+    } else
+        submit(req, object, std::move(finished));
 }
 
 void DeviceObject::startQueuedJob() {

@@ -22,6 +22,7 @@ struct DeviceCallbacks {
     IndexSavedFile indexSavedFile;
     std::function<QStringList()> libraryStagingRoots;
     std::function<JobObject *()> stagingLibraryJob;
+    std::function<void(const DeviceRequest &, std::function<void(Result)>)> prepareLibrarySelection;
     std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
         checkDeviceSession;
     std::function<bool(const Disk &, const Attachment &)> attachmentIsPresent = attachmentPresent;

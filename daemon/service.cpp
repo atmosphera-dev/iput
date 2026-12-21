@@ -83,6 +83,10 @@ Service::Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders r
       m_library(std::make_unique<Worker>(
           m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); })) {
     m_exitDaemon = &QCoreApplication::quit;
+    connect(&m_libraryPathWatcher, &QFileSystemWatcher::directoryChanged, this,
+            &Service::libraryPathChanged);
+    connect(&m_libraryPathWatcher, &QFileSystemWatcher::fileChanged, this,
+            &Service::libraryPathChanged);
     m_exitFence = [this](auto done) { awaitIdleFence(std::move(done)); };
     qDBusRegisterMetaType<Rows>();
     qDBusRegisterMetaType<ObjectPaths>();
@@ -180,6 +184,10 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };
     callbacks.libraryStagingRoots = [this] { return stagingLocations().keys(); };
     callbacks.stagingLibraryJob = [this] { return m_stagingLibraryJob; };
+    callbacks.prepareLibrarySelection = [this](const DeviceRequest &request,
+                                               std::function<void(Result)> done) {
+        prepareLibrarySelection(request, std::move(done));
+    };
     callbacks.indexSavedFile = [writer = m_library.get(), db = m_paths.library(),
                                 readers = m_libraryReaders](
                                    const QString &folder, const QString &path,
@@ -516,6 +524,18 @@ bool Service::reconcileConfiguredFolders() {
     QSet<QString> configured;
     for (const auto &value : m_settings.value.value(u"libraryFolders"_s).toArray())
         configured.insert(value.toObject().value(u"path"_s).toString());
+    bool removedWatches = false;
+    for (auto it = m_observedLibraryPaths.begin(); it != m_observedLibraryPaths.end();) {
+        if (!configured.contains(it.key())) {
+            m_verifiedDirectoryRoots.remove(it.key());
+            m_pendingDirectoryChecks.remove(it.key());
+            it = m_observedLibraryPaths.erase(it);
+            removedWatches = true;
+        } else
+            ++it;
+    }
+    if (removedWatches)
+        observeLibraryPaths({});
     const auto unconfigured = [&](const auto &row) {
         return !configured.contains(row.value(u"folder"_s).toString());
     };
@@ -595,7 +615,9 @@ void Service::artworkReady(bool pending, bool changed) {
     pendingCalls(pending ? 1 : -1);
 }
 
-void Service::checkLibraryAvailability() {
+void Service::checkLibraryAvailability(const QStringList &roots) {
+    for (const auto &root : roots)
+        m_pendingDirectoryChecks.insert(root);
     if (m_libraryBusy || m_checkingLibraryAvailability)
         return;
     if (!m_libraryVersion) {
@@ -605,24 +627,41 @@ void Service::checkLibraryAvailability() {
     auto indexedRows = m_folders;
     indexedRows.removeIf([](const auto &row) { return row.value(u"unindexed"_s).toBool(); });
     m_checkingLibraryAvailability = true;
+    const auto checking = std::exchange(m_pendingDirectoryChecks, {}).values();
     pendingCalls(1);
     m_library->submit(
         this,
         [paths = m_paths, readers = m_libraryReaders, settings = m_settings.value,
-         staging = stagingLocations().keys(),
+         staging = stagingLocations().keys(), checking,
          cached = LibraryBrowseCache{std::move(indexedRows), m_tracks, m_playlists}](
             const auto &cancel, const auto &report) {
             return refreshLibrary(paths, settings, false, cancel, report, {}, readers, staging, {},
-                                  false, &cached);
+                                  false, &cached, checking);
         },
-        [this, version = m_libraryVersion](WorkResult out) {
+        [this, version = m_libraryVersion, checking](WorkResult out) {
             m_checkingLibraryAvailability = false;
+            bool verified = false;
+            if (out.result.ok() && !m_libraryBusy && m_libraryVersion == version) {
+                observeLibraryPaths(out.libraryObservedPaths);
+                for (const auto &root : checking)
+                    if (!out.pendingLibraryScans.contains(root) &&
+                        !m_pendingDirectoryChecks.contains(root) &&
+                        !m_verifiedDirectoryRoots.contains(root)) {
+                        m_verifiedDirectoryRoots.insert(root);
+                        verified = true;
+                    }
+            } else if (out.result.ok())
+                for (const auto &root : checking)
+                    m_pendingDirectoryChecks.insert(root);
             if (!m_libraryBusy && m_libraryVersion == version && out.libraryChanged) {
                 m_startupScans.append(out.pendingLibraryScans);
                 applyLibrary(out);
                 finishLibraryRefresh();
             }
+            if (verified && !out.libraryChanged)
+                emit LibraryChanged();
             pendingCalls(-1);
+            finishLibraryRefresh();
         },
         std::make_shared<std::atomic_bool>(false));
 }
@@ -632,6 +671,50 @@ void Service::finishLibraryRefresh() {
     advanceLibraryQueue();
     if (!m_libraryBusy && std::exchange(m_libraryDirty, false))
         refreshLibraryViews();
+    if (!m_libraryBusy && !m_checkingLibraryAvailability && !m_pendingDirectoryChecks.isEmpty())
+        checkLibraryAvailability();
+}
+
+QStringList Service::directoryRoots(const QString &path) const {
+    QStringList roots;
+    for (const auto &folder : m_folders) {
+        const auto root = folder.value(u"id"_s).toString();
+        if (path.isEmpty() || !core::libraryDirectorySpelling(root, path).isEmpty())
+            roots.append(root);
+    }
+    return roots;
+}
+
+void Service::observeLibraryPaths(const QMap<QString, QStringList> &paths) {
+    const auto before = m_libraryPathWatcher.files() + m_libraryPathWatcher.directories();
+    for (auto it = paths.cbegin(); it != paths.cend(); ++it)
+        m_observedLibraryPaths.insert(it.key(), it.value());
+    QSet<QString> wanted;
+    for (auto it = m_observedLibraryPaths.cbegin(); it != m_observedLibraryPaths.cend(); ++it)
+        for (const auto &path : it.value())
+            wanted.insert(path);
+    QStringList removed, added;
+    for (const auto &path : before)
+        if (!wanted.remove(path))
+            removed.append(path);
+    added = wanted.values();
+    if (!removed.isEmpty())
+        m_libraryPathWatcher.removePaths(removed);
+    if (!added.isEmpty()) {
+        const auto failed = m_libraryPathWatcher.addPaths(added);
+        if (!failed.isEmpty())
+            qInfo() << "Library paths not watchable:" << failed.size();
+    }
+}
+
+void Service::libraryPathChanged(const QString &path) {
+    QStringList roots;
+    for (auto it = m_observedLibraryPaths.cbegin(); it != m_observedLibraryPaths.cend(); ++it)
+        if (it.value().contains(path)) {
+            m_verifiedDirectoryRoots.remove(it.key());
+            roots.append(it.key());
+        }
+    checkLibraryAvailability(roots);
 }
 
 void Service::queueStartupScans() {
@@ -725,6 +808,75 @@ void Service::runLibraryTask(LibraryTask task) {
         job->cancel, [job](const Progress &progress) { job->update(progress); });
 }
 
+void Service::prepareLibrarySelection(const DeviceRequest &request,
+                                      std::function<void(Result)> done) {
+    if (request.operation == Operation::StagePaths) {
+        QSet<QString> known;
+        for (const auto &track : m_tracks)
+            if (track.value(u"available"_s).toBool())
+                known.insert(track.value(u"path"_s).toString());
+        bool current = true;
+        QMap<QString, QString> aliases;
+        for (const auto &value : request.appSettings.value(u"libraryFolders"_s).toArray()) {
+            const auto root = value.toObject().value(u"path"_s).toString();
+            aliases.insert(core::libraryCanonicalPath(root), root);
+        }
+        for (const auto &path : request.ids) {
+            bool found = known.contains(path);
+            for (auto it = aliases.cbegin(); it != aliases.cend(); ++it) {
+                const auto relative = core::libraryDirectoryRelativePath(it.key(), path);
+                found |= !relative.isEmpty() && known.contains(QDir(it.value()).filePath(relative));
+            }
+            current &= found;
+        }
+        if (current) {
+            done({});
+            return;
+        }
+    }
+    QStringList roots;
+    for (const auto &value : request.appSettings.value(u"libraryFolders"_s).toArray()) {
+        const auto root = value.toObject().value(u"path"_s).toString();
+        const auto canonical = core::libraryCanonicalPath(root);
+        const bool selected =
+            std::any_of(request.ids.cbegin(), request.ids.cend(), [&](const auto &id) {
+                if (!QDir::isAbsolutePath(id))
+                    return false;
+                if (request.operation == Operation::StagePaths)
+                    return insideDirectory(root, id) || insideDirectory(canonical, id);
+                return !core::libraryDirectorySpelling(root, id).isEmpty();
+            });
+        if (selected)
+            roots.append(root);
+    }
+    scanSelectionRoots(std::move(roots), std::move(done));
+}
+
+void Service::scanSelectionRoots(QStringList roots, std::function<void(Result)> done) {
+    if (roots.isEmpty()) {
+        done({});
+        return;
+    }
+    const auto root = roots.takeFirst();
+    // Membership must be current even if a covered root was copied into after its last scan.
+    auto *job = queueLibraryTask({.key = {LibraryTaskKind::Scan, root}}, u"scan"_s);
+    if (!job) {
+        done({u"Failed"_s, u"Cannot refresh the library"_s});
+        return;
+    }
+    connect(
+        job, &JobObject::Finished, this,
+        [this, roots = std::move(roots), done = std::move(done)](
+            const QString &, const QString &code, const QString &message) mutable {
+            // Scan skips remain explicit on the scan job; readable supported members can still stage.
+            if (!code.isEmpty() && code != u"LibraryScanSkipped"_s)
+                done({code, message});
+            else
+                scanSelectionRoots(std::move(roots), std::move(done));
+        },
+        Qt::SingleShotConnection);
+}
+
 QDBusObjectPath Service::scanLibrary(const QString &path) {
     auto *job = queueLibraryTask({.key = {LibraryTaskKind::Scan, path}}, u"scan"_s);
     if (!job) {
@@ -741,6 +893,16 @@ void Service::startScan(const QString &path, JobObject *job) {
     m_libraryBusy = true;
     m_runningLibraryTask = LibraryTaskKey{LibraryTaskKind::Scan, path};
     m_runningLibraryCancel = job->cancel;
+    for (auto &folder : m_folders)
+        if (path.isEmpty() || folder.value(u"id"_s) == path) {
+            folder.insert(u"covered"_s, false);
+            const auto root = folder.value(u"id"_s).toString();
+            m_verifiedDirectoryRoots.remove(root);
+            if (m_observedLibraryPaths.contains(root) ||
+                (m_haveFileBrowsePath && directoryRoots(m_lastFileBrowsePath).contains(root)))
+                m_pendingDirectoryChecks.insert(root);
+        }
+    emit LibraryChanged();
     job->start();
     m_libraryScanner->submit(
         this,
@@ -922,7 +1084,20 @@ Rows Service::browseLibrary(const QString &view, const QVariantMap &query, QStri
         return {};
     }
     if (calledFromDBus()) {
-        checkLibraryAvailability();
+        if (view == u"files"_s) {
+            const auto path = query.value(u"path"_s).toString();
+            const auto roots = directoryRoots(path);
+            const bool moved = !m_haveFileBrowsePath || path != m_lastFileBrowsePath;
+            m_haveFileBrowsePath = true;
+            m_lastFileBrowsePath = path;
+            QStringList check;
+            for (const auto &root : roots)
+                if (moved || !m_verifiedDirectoryRoots.contains(root))
+                    check.append(root);
+            checkLibraryAvailability(check);
+        } else {
+            checkLibraryAvailability();
+        }
         if (device && view != u"folders"_s)
             device->scheduleStagingRefresh();
     }
@@ -946,8 +1121,13 @@ Rows Service::libraryView(const QString &view, const QVariantMap &query,
         tracks = withLibraryTarget(tracks, targets, name);
         playlists = withLibraryTarget(playlists, targets, name);
     }
-    return presentRows(itemView(tracks, playlists, m_folders, view, query, true),
-                       RowSurface::Library, m_settings.value.value(u"libraryFolders"_s).toArray());
+    auto folders = m_folders;
+    if (view == u"files"_s)
+        for (auto &folder : folders)
+            if (!m_verifiedDirectoryRoots.contains(folder.value(u"id"_s).toString()))
+                folder.insert(u"covered"_s, false);
+    return presentRows(itemView(tracks, playlists, folders, view, query, true), RowSurface::Library,
+                       m_settings.value.value(u"libraryFolders"_s).toArray());
 }
 
 Rows Service::BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary) {

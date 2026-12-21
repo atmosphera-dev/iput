@@ -148,6 +148,7 @@ struct WorkResult {
     std::optional<std::pair<QString, QString>> unstageUndoDisplay;
     QString publicationNotice;
     QStringList pendingLibraryScans;
+    QMap<QString, QStringList> libraryObservedPaths;
     QByteArray stagingStamp;
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
@@ -351,7 +352,8 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                           const QString &onlyFolder = {}, core::LibraryReaders readers = {},
                           const QStringList &stagingRoots = {},
                           const core::LibraryWrite &write = {}, bool reconcile = false,
-                          const LibraryBrowseCache *cached = nullptr);
+                          const LibraryBrowseCache *cached = nullptr,
+                          const QStringList &verifyRoots = {});
 core::LibraryFolderKinds configuredLibraryFolders(const QJsonObject &settings);
 enum class LibraryFileAction { Remove, Restore, Trash, UndoTrash };
 struct LibraryMetadataRequest {
@@ -379,6 +381,7 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
 QStringList expandLibraryDirectories(const core::LibrarySnapshot &snapshot, const QStringList &ids,
                                      bool playlists);
 // Whether `id` names a folder in or equal to a library folder rather than an indexed file.
+QString registeredLibraryDirectory(const core::LibrarySnapshot &snapshot, const QString &requested);
 bool isLibraryDirectoryId(const core::LibrarySnapshot &snapshot, const QString &id);
 std::optional<QList<core::LibraryItem>> resolveStageItems(const QList<core::LibraryItem> &items,
                                                           const QStringList &ids, bool paths);

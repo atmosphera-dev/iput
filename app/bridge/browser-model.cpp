@@ -64,7 +64,7 @@ QString BrowserRow::fileSystemMetric() const {
 }
 
 QString BrowserRow::fileSystemSubtitle() const {
-    if (directory() && m_row.available && m_row.count == 0)
+    if (directory() && m_row.available && m_row.count == 0 && m_row.subtitle.isEmpty())
         return u"Empty folder"_s;
     if (directory() && m_row.available)
         return QString(m_row.subtitle).replace(u", "_s, u" \u00b7 "_s);

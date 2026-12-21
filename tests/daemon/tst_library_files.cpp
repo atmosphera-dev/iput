@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "logic.h"
 #include "presentation.h"
+#include "service.h"
 #include "work.h"
 #include "../media/ffmpeg_fixture.h"
 #include "files/trash.h"
 #include "media/conversion_cache.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QDBusPendingReply>
+#include <QSemaphore>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -130,6 +135,67 @@ class LibraryFilesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void cachedBrowseReturnsBeforeBlockedDiscovery() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const auto music = dir.filePath(u"Music"_s);
+        const auto other = dir.filePath(u"Unrelated"_s);
+        QVERIFY(QDir().mkpath(music + u"/Empty"_s));
+        QVERIFY(QDir().mkpath(other));
+        const LibraryIndex index(paths.library());
+        QVERIFY(index.scanFolder(music, FolderKind::Music));
+        QVERIFY(index.scanFolder(other, FolderKind::Music));
+        auto settings = librarySettings({music, other});
+        auto folders = settings.value(u"libraryFolders"_s).toArray();
+        for (int i = 0; i < folders.size(); ++i) {
+            auto folder = folders.at(i).toObject();
+            folder.insert(u"kind"_s, u"music"_s);
+            folders[i] = folder;
+        }
+        settings.insert(u"libraryFolders"_s, folders);
+        QVERIFY(writeFile(paths.config + u"/settings.json"_s, QJsonDocument(settings).toJson()));
+        QSemaphore entered, release;
+        std::atomic_int observations{0};
+        QString observedRoot;
+        LibraryReaders readers;
+        readers.beforeDiscovery = [&](const QString &root) {
+            observedRoot = root;
+            ++observations;
+            entered.release();
+            release.acquire();
+        };
+        auto server =
+            QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"folder-browse"_s);
+        Service service(paths, server, readers);
+        const auto unblock = qScopeGuard([&] { release.release(100); });
+        QVERIFY(service.start());
+        QTRY_COMPARE(service.ListLibrary(u"folders"_s, {}).size(), 2);
+        const QVariantMap query{{u"path"_s, music}};
+        auto call = QDBusMessage::createMethodCall(
+            QString::fromLatin1(iput::dbus::Service), rootPath(),
+            QString::fromLatin1(iput::dbus::RootInterface), u"ListLibrary"_s);
+        call << u"files"_s << query;
+        QDBusPendingReply<Rows> reply = QDBusConnection::sessionBus().asyncCall(call);
+        QTRY_VERIFY(entered.available() > 0);
+        QCOMPARE(observedRoot, music);
+        QTRY_VERIFY(reply.isFinished());
+        QVERIFY2(!reply.isError(), qPrintable(reply.error().message()));
+        QCOMPARE(reply.value().first().value(u"subtitle"_s).toString(), u"Scanning folder"_s);
+        // The cached reply was delivered while discovery was still blocked, not after release.
+        QStringList order{u"discovery blocked"_s, u"cached reply"_s};
+        release.release();
+        QTRY_COMPARE(service.ListLibrary(u"files"_s, query).first().value(u"subtitle"_s).toString(),
+                     u"Empty folder"_s);
+        order.append(u"confirmed empty published"_s);
+        QCOMPARE(order, (QStringList{u"discovery blocked"_s, u"cached reply"_s,
+                                     u"confirmed empty published"_s}));
+        QDBusPendingReply<Rows> refreshed = QDBusConnection::sessionBus().asyncCall(call);
+        QTRY_VERIFY(refreshed.isFinished());
+        QCOMPARE(observations.load(), 1);
+        server.unregisterService(QString::fromLatin1(iput::dbus::Service));
+    }
+
     void naturalNameOrder() {
         QStringList names{u"track 10"_s, u"Track 2"_s, u"b"_s, u"A"_s, u"a2"_s};
         std::sort(names.begin(), names.end(), naturalLess);
@@ -311,6 +377,86 @@ private slots:
                  QStringList{u"One"_s});
     }
 
+    void nestedOnlyFoldersKeepRecursiveActions() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const auto real = dir.filePath(u"real"_s);
+        const auto relative =
+            u"for_athena/Артист/Альбом й/日本の音楽"_s.normalized(QString::NormalizationForm_D);
+        QVERIFY(song(real + u'/' + relative + u"/one.mp3"_s, u"One"_s));
+        QVERIFY(song(real + u'/' + relative + u"/two.mp3"_s, u"Two"_s));
+        QVERIFY(song(real + u"/for_athena_other/outside.mp3"_s, u"Outside"_s));
+        const auto linked = dir.filePath(u"Music"_s);
+        QVERIFY(QFile::link(real, linked));
+        const auto settings = librarySettings({linked});
+        QVERIFY(LibraryIndex(paths.library()).scanFolder(linked, FolderKind::All));
+        const auto folder = linked + u"/for_athena"_s;
+        const auto snapshot = LibraryIndex(paths.library()).snapshot();
+        QVERIFY(snapshot);
+        const auto direct =
+            resolveStageSelection(*snapshot, {real + u'/' + relative + u"/one.mp3"_s}, true);
+        QVERIFY(direct);
+        QCOMPARE(direct->items.size(), 1);
+        QCOMPARE(direct->items.first().path, linked + u'/' + relative + u"/one.mp3"_s);
+        QVERIFY(QFile::link(real + u"/for_athena_other"_s, folder + u"/Interior link"_s));
+        QVERIFY(!isLibraryDirectoryId(*snapshot, folder + u"/Interior link"_s));
+        const auto rows = browse(paths, settings, linked);
+        QCOMPARE(rows.first().value(u"path"_s).toString(), folder);
+        QCOMPARE(rows.first().value(u"count"_s).toUInt(), 2u);
+        QCOMPARE(rows.first().value(u"musicCount"_s).toUInt(), 2u);
+        QCOMPARE(rows.first().value(u"subtitle"_s).toString(), u"2 songs"_s);
+        const auto size = QFileInfo(real + u'/' + relative + u"/one.mp3"_s).size() +
+                          QFileInfo(real + u'/' + relative + u"/two.mp3"_s).size();
+        QCOMPARE(rows.first().value(u"sizeBytes"_s).toULongLong(), quint64(size));
+        QCOMPARE(rows.first().value(u"stageIds"_s).toStringList(), QStringList{folder});
+        DeviceRequest stage{Operation::Stage};
+        stage.ids = {real + u"/for_athena"_s};
+        const auto out = DeviceWork(paths, guid).run(stage, {}, [](const Progress &) {});
+        QVERIFY2(out.result.ok(), qPrintable(out.result.message));
+        QCOMPARE(out.tracks.size(), 2);
+        auto titles = column(out.tracks, u"title"_s);
+        titles.sort();
+        QCOMPARE(titles, (QStringList{u"One"_s, u"Two"_s}));
+    }
+
+    void unscannedFolderIsNotEmpty() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto music = dir.filePath(u"Music"_s);
+        QVERIFY(QDir().mkpath(music + u"/for_athena/Artist/Album"_s));
+        const Rows folders{{{u"id"_s, music}, {u"available"_s, true}, {u"covered"_s, false}}};
+        const auto rows = presentRows(directoryView({}, {}, folders, music), RowSurface::Library);
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().value(u"stageIds"_s).toStringList(),
+                 QStringList{music + u"/for_athena"_s});
+        QVERIFY(rows.first().value(u"subtitle"_s).toString() != u"Empty folder"_s);
+    }
+
+    void completedScanCanBecomeStale() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const auto music = dir.filePath(u"Music"_s);
+        QVERIFY(QDir().mkpath(music));
+        const LibraryIndex index(paths.library());
+        QVERIFY(index.scanFolder(music, FolderKind::Music));
+        QCOMPARE(index.changedFolders().value(), QStringList{});
+        QVERIFY(song(music + u"/for_athena/Artist/Album/one.mp3"_s, u"One"_s));
+        QCOMPARE(index.changedFolders().value(), QStringList{music});
+        QVERIFY(index.scanFolder(music, FolderKind::Music));
+        QCOMPARE(index.changedFolders().value(), QStringList{});
+        QVERIFY(song(music + u"/for_athena/Artist/Album/two.mp3"_s, u"Two"_s));
+        QCOMPARE(index.changedFolders().value(), QStringList{music});
+        QVERIFY(index.scanFolder(music, FolderKind::Music));
+        QCOMPARE(index.changedFolders().value(), QStringList{});
+        QVERIFY(writeFile(music + u"/unsupported.mp3"_s, "not audio"));
+        QVERIFY(QDir().mkpath(music + u"/empty"_s));
+        QVERIFY(index.scanFolder(music, FolderKind::Music));
+        QCOMPARE(index.changedFolders().value(), QStringList{});
+        QCOMPARE(index.changedFolders().value(), QStringList{});
+    }
+
     void addStagesExactlyTheFilesInside() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -318,7 +464,7 @@ private slots:
         const auto music = dir.filePath(u"Music"_s);
         QVERIFY(song(music + u"/Rock/a.mp3"_s, u"A"_s));
         QVERIFY(song(music + u"/Rock/deep/b.mp3"_s, u"B"_s));
-        QVERIFY(writeFile(music + u"/Rock/list.m3u8"_s, "a.mp3\n"));
+        QVERIFY(writeFile(music + u"/Rock/list.m3u8"_s, "a.mp3\n../Pop/c.mp3\n"));
         QVERIFY(song(music + u"/Pop/c.mp3"_s, u"C"_s));
         const LibraryIndex index(paths.library());
         QVERIFY(index.scanFolder(music, FolderKind::All));
@@ -335,6 +481,10 @@ private slots:
         QVERIFY(expandLibraryDirectories(*snapshot, {rock + u"/empty"_s}, true).isEmpty());
         QCOMPARE(expandLibraryDirectories(*snapshot, {rock}, true).size(), 3);
         QCOMPARE(expandLibraryDirectories(*snapshot, {rock}, false).size(), 2);
+        const auto explicitPlaylist =
+            resolveStageSelection(*snapshot, {rock + u"/list.m3u8"_s}, false);
+        QVERIFY(explicitPlaylist);
+        QCOMPARE(explicitPlaylist->items.size(), 2);
 
         DeviceWork worker(paths, guid);
         DeviceRequest stage{Operation::Stage};

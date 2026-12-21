@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import unicodedata
 from runpy import run_path
 
 from daemon_launch import DEVICE_INTERFACE as DEVICE_IFACE
@@ -33,6 +34,12 @@ def job(daemon, method, *args, **outcome):
 def make_audio_sample(destination):
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                     "sine=duration=0.2", destination], check=True, timeout=30)
+
+
+def audio_digest(path):
+    return subprocess.check_output(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
+                                    "-map", "0:a:0", "-f", "hash", "-hash", "sha256", "-"],
+                                   timeout=30)
 
 
 def test_exclusions(executable):
@@ -333,6 +340,81 @@ def test_folder_contracts(executable, cli):
         assert not any(row["path"] == str(folder) for row in roots) and empty.is_dir()
 
 
+def test_nested_alias_folder_add(executable, cli):
+    real = Path.home() / "Alias real"
+    linked = Path.home() / "Alias library"
+    album = real / "for_athena" / unicodedata.normalize("NFD", "Артист/Альбом й")
+    real.mkdir()
+    linked.symlink_to(real, target_is_directory=True)
+    with launch_daemon([executable], os.environ) as daemon:
+        job(daemon, "AddLibraryFolder", "ss", str(linked), "all")
+        album /= "長いアルバム名と音楽"
+        album.mkdir(parents=True)
+        make_audio_sample(album / "One.mp3")
+        other = real / "for_athena_other"
+        other.mkdir()
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=frequency=880:duration=0.2", "-metadata", "title=Outside",
+                        str(other / "Outside.mp3")], check=True, timeout=30)
+        playlist = linked / "for_athena/List.m3u8"
+        playlist.write_text("../for_athena_other/Outside.mp3\n" +
+                            (album / "One.mp3").relative_to(real / "for_athena").as_posix() + "\n")
+        (linked / "for_athena/Interior link").symlink_to(other, target_is_directory=True)
+        # No browse or explicit rescan precedes Add. Initial coverage is already complete.
+        state = Path(os.environ["XDG_DATA_HOME"]) / f"iput/devices/{GUID}.json"
+        before = set(json.loads(state.read_text()).get("LibraryLinks", {}))
+        run_cli(cli, "library", "add", "--folder", str(real / "for_athena"), GUID)
+        expected = {row["id"] for row in songs(daemon)
+                    if row["path"].startswith(str(linked / "for_athena") + "/")}
+        after = set(json.loads(state.read_text())["LibraryLinks"])
+        assert len(expected) == 1 and after - before == expected | {str(playlist)}, (after, expected)
+        # A prior nonempty scan must not prevent a later new file from being discovered.
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=duration=0.2", "-metadata", "title=Alias Two",
+                        str(album / "Two.mp3")], check=True, timeout=30)
+        def current_folder():
+            rows = call(daemon, "ListLibrary", "sa{sv}", "files", "1", "path", "s", str(linked))
+            return next(row for row in rows if row["title"] == "for_athena")
+        row = wait_for(current_folder, lambda row: row["count"] == 3)
+        assert row["add"] and row["stageIds"], row
+        for root in (linked, real):
+            output = run_cli(cli, "library", "browse", "--view", "files", "--path", str(root))
+            assert "2 songs" in output, output
+            rows = call(daemon, "ListLibrary", "sa{sv}", "files", "1", "path", "s", str(root))
+            row = next(row for row in rows if row["title"] == "for_athena")
+            assert row["count"] == 3 and row["musicCount"] == 2 and row["stageIds"] and row["add"], row
+            assert row["sizeBytes"] == sum(path.stat().st_size for path in album.glob("*.mp3")) + playlist.stat().st_size, row
+        expected = {row["id"] for row in songs(daemon)
+                    if row["path"].startswith(str(linked / "for_athena") + "/")}
+        assert len(expected) == 2, expected
+        run_cli(cli, "library", "add", "--folder", str(real / "for_athena"), GUID)
+        after = set(json.loads(state.read_text())["LibraryLinks"])
+        assert after - before == expected | {str(playlist)}, (after - before, expected)
+        saved = json.loads(state.read_text())
+        links = saved["LibraryLinks"]
+        staging = Path(saved["StagingPath"])
+        actual_paths = {(staging / links[item]["path"]).resolve() for item in expected}
+        assert len(actual_paths) == 2 and all(path.is_file() for path in actual_paths), actual_paths
+        for row in songs(daemon):
+            if row["id"] in expected:
+                assert audio_digest(staging / links[row["id"]]["path"]) == audio_digest(row["path"])
+        assert audio_digest(other / "Outside.mp3") not in {audio_digest(path) for path in actual_paths}
+        staged_playlist = staging / links[str(playlist)]["path"]
+        members = [line for line in staged_playlist.read_text().splitlines()
+                   if line and not line.startswith("#")]
+        actual_members = {(staged_playlist.parent / member).resolve() for member in members}
+        one = next(row for row in songs(daemon) if row["path"].endswith("/One.mp3") and row["id"] in expected)
+        assert actual_members == {(staging / links[one["id"]]["path"]).resolve()}, actual_members
+        job(daemon, "RescanLibrary")
+        assert set(json.loads(state.read_text())["LibraryLinks"]) == after
+        print(f"folder freshness: 2 nested tracks, {len(actual_members)} playlist member, outside excluded; stable after rescan")
+        empty = linked / "Empty"
+        empty.mkdir()
+        proc = subprocess.run([cli, "library", "add", "--folder", str(empty), GUID],
+                              capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 1 and "No songs or videos found in Empty" in proc.stderr, proc
+
+
 def test_group_actions(executable):
     with launch_daemon([executable], os.environ) as daemon:
         for view in ("albums", "artists", "playlists"):
@@ -372,4 +454,5 @@ if __name__ == "__main__":
     test_edit_and_fix(sys.argv[1])
     test_cli(*sys.argv[1:])
     test_folder_contracts(*sys.argv[1:])
+    test_nested_alias_folder_add(*sys.argv[1:])
     test_group_actions(sys.argv[1])

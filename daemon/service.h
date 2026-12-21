@@ -4,6 +4,7 @@
 #include "device-object.h"
 
 #include <QDBusServiceWatcher>
+#include <QFileSystemWatcher>
 
 namespace iput::daemon {
 
@@ -75,13 +76,18 @@ private:
     void startScan(const QString &path, JobObject *job);
     void refreshLibraryViews();
     void artworkReady(bool pending, bool changed);
-    void checkLibraryAvailability();
+    void checkLibraryAvailability(const QStringList &roots = {});
+    QStringList directoryRoots(const QString &path) const;
+    void observeLibraryPaths(const QMap<QString, QStringList> &paths);
+    void libraryPathChanged(const QString &path);
     void finishLibraryRefresh();
     Rows browseLibrary(const QString &view, const QVariantMap &query, QString *summary);
     Rows libraryView(const QString &view, const QVariantMap &query,
                      const DeviceObject *device) const;
     QDBusObjectPath scanLibrary(const QString &path = {});
     void queueStartupScans();
+    void prepareLibrarySelection(const DeviceRequest &request, std::function<void(Result)> done);
+    void scanSelectionRoots(QStringList roots, std::function<void(Result)> done);
     QDBusObjectPath libraryFileJob(const QString &kind, const QStringList &items,
                                    LibraryFileAction action, const QString &expectedPath = {});
     QDBusObjectPath libraryMetadataJob(const QString &kind, LibraryMetadataRequest request);
@@ -129,6 +135,11 @@ private:
     bool m_libraryBusy = false, m_libraryDirty = false;
     JobObject *m_stagingLibraryJob = nullptr;
     bool m_checkingLibraryAvailability = false;
+    QFileSystemWatcher m_libraryPathWatcher;
+    QMap<QString, QStringList> m_observedLibraryPaths;
+    QSet<QString> m_verifiedDirectoryRoots, m_pendingDirectoryChecks;
+    QString m_lastFileBrowsePath;
+    bool m_haveFileBrowsePath = false;
     bool m_appOpen = false;
     bool m_graceElapsed = false, m_confirming = false, m_confirmed = false;
 };
