@@ -225,7 +225,8 @@ using Done = std::function<void(WorkResult)>;
 
 class Worker {
 public:
-    explicit Worker(std::shared_ptr<MediaWorkGate> gate = {});
+    using ArtworkChanged = std::function<void(bool pending, bool changed)>;
+    explicit Worker(std::shared_ptr<MediaWorkGate> gate = {}, ArtworkChanged artworkChanged = {});
     ~Worker();
     bool invoke(const std::function<bool()> &work);
     void submit(QObject *context, Work work, Done done, std::shared_ptr<std::atomic_bool> cancel,
@@ -233,6 +234,7 @@ public:
 
 private:
     std::shared_ptr<MediaWorkGate> m_mediaGate;
+    ArtworkChanged m_artworkChanged;
     QThread m_thread;
     QObject *m_runner;
 };
@@ -254,6 +256,10 @@ private:
                  const Report &report);
     Result stage(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
+    std::optional<QString> refreshLinkedArtwork(const core::LibraryItem &item,
+                                                const QString &relative,
+                                                const core::StageOptions &options,
+                                                const std::atomic_bool &cancel, QString *error);
     // Converts staged videos again whose recipe (framing, cropped picture) has changed.
     Result refreshStaleConversions(const DeviceRequest &request, const std::atomic_bool &cancel,
                                    const Report &report);

@@ -93,8 +93,10 @@ Rows listBackups(const QString &root) {
 
 QString trackThumbnail(const Paths &paths, const QString &file, MediaKind kind,
                        const QByteArray &embedded, const MediaProcess &process = {}) {
-    return cacheArtworkThumbnail(QDir(paths.cache).filePath(u"artwork"_s),
-                                 readArtworkCover(file, kind, embedded), process, file);
+    return cacheArtworkThumbnail(
+        QDir(paths.cache).filePath(u"artwork"_s),
+        readArtworkCover(file, kind, embedded, process, QDir(paths.cache).filePath(u"artwork"_s)),
+        process, file);
 }
 
 } // namespace
@@ -246,13 +248,16 @@ QJsonObject stagingLink(const QString &path, const QByteArray &fingerprint,
 
 Result rememberLibraryLink(Settings &settings, const QString &root, const QString &id,
                            const QString &path, bool savedToLibrary = false,
-                           const QString &recipe = {}) {
+                           const QString &recipe = {}, const QString &artworkGeneration = {}) {
     const auto fingerprint = sha256File(QDir(root).filePath(path));
     if (fingerprint.isEmpty())
         return failed(u"Cannot fingerprint staged item: "_s + path);
     auto state = settings.value;
     auto links = state.value(u"LibraryLinks"_s).toObject();
-    links.insert(id, stagingLink(path, fingerprint, recipe));
+    auto link = stagingLink(path, fingerprint, recipe);
+    if (!artworkGeneration.isEmpty())
+        link.insert(u"artworkGeneration"_s, artworkGeneration);
+    links.insert(id, link);
     state.insert(u"LibraryLinks"_s, links);
     if (savedToLibrary) {
         auto imported = state.value(u"Imported"_s).toArray();
@@ -313,8 +318,11 @@ Result migrateRewriteState(Settings &settings, const QDir &root, const QString &
         const auto hash = sha256File(root.filePath(target));
         if (hash.isEmpty())
             return failed(u"Cannot fingerprint edited staging item: "_s + target);
-        // An edit changes tags, not the picture: the link keeps its recipe.
-        links.insert(it.key(), stagingLink(target, hash, link.value(u"recipe"_s).toString()));
+        // Keep source-art identity and recipe when staged tags or artwork are edited.
+        auto updated = link;
+        updated.insert(u"path"_s, target);
+        updated.insert(u"fingerprint"_s, QString::fromLatin1(hash.toHex()));
+        links.insert(it.key(), updated);
     }
     state.insert(u"LibraryLinks"_s, links);
     auto imported = state.value(u"Imported"_s).toArray();
@@ -448,12 +456,47 @@ bool libraryCanPatch(const LibraryItem &item) {
            QFileInfo(item.path).isWritable();
 }
 
+struct LibraryFixAssessment {
+    TagPatch patch;
+    bool missingCover = false;
+};
+
+LibraryFixAssessment assessLibraryFix(const LibraryItem &item, const ArtistAliases &aliases,
+                                      const MediaProcess &process, const QString &artworkCache,
+                                      bool deferArtwork) {
+    LibraryFixAssessment result{libraryCleanupPatch(item, aliases)};
+    if (!item.available || item.kind == LibraryKind::Movie)
+        return result;
+    const auto metadata = readTags(item.path);
+    if (!metadata || (coverFormat(metadata->cover) != CoverFormat::Unknown &&
+                      !isDummyCoverHash(metadata->cover)))
+        return result;
+    result.missingCover = true;
+    if (!libraryCanPatch(item))
+        return result;
+    const auto kind =
+        item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
+    const auto cover =
+        readArtworkCover(item.path, kind, {}, process, artworkCache, nullptr, deferArtwork);
+    if (!cover.isEmpty())
+        result.patch.artwork = {ArtworkIntent::Replace, cover};
+    return result;
+}
+
 void setLibraryTagCapabilities(QVariantMap &row, const LibraryItem &item,
-                               const ArtistAliases &aliases) {
+                               const ArtistAliases &aliases, const MediaProcess &process,
+                               const QString &artworkCache, bool deferArtwork = true) {
     const auto editable = libraryCanPatch(item);
+    const auto assessment = assessLibraryFix(item, aliases, process, artworkCache, deferArtwork);
     row.insert(u"canEdit"_s, editable);
     row.insert(u"canFix"_s, editable);
-    row.insert(u"needsFix"_s, editable && hasTagPatch(libraryCleanupPatch(item, aliases)));
+    // Counts and execution use the same actual patch. A coverless song with no
+    // sidecar is still missing information, but Fix cannot change that alone.
+    row.insert(u"needsFix"_s, editable && hasTagPatch(assessment.patch));
+    row.insert(u"needsInfo"_s, assessment.missingCover);
+    row.insert(u"needsInfoReason"_s, assessment.missingCover ? u"Missing cover art"_s : QString{});
+    row.insert(u"needsInfoLabel"_s,
+               assessment.missingCover ? needsInfoLabel({InfoIssue::Cover}) : QString{});
     row.insert(u"artists"_s, item.tags.artists);
     row.insert(u"albumArtists"_s, item.tags.albumArtists);
 }
@@ -537,6 +580,8 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
         return out;
     }
     const auto aliases = artistAliases(settings);
+    const auto process = deviceMedia(cancel, u"Library metadata"_s);
+    const auto artworkCache = QDir(paths.cache).filePath(u"artwork"_s);
     QStringList ids{request.editId};
     if (!edit) {
         Rows tracks;
@@ -551,7 +596,7 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
             row.insert(u"folder"_s, item.folder);
             row.insert(u"path"_s, item.path);
             row.insert(u"available"_s, item.available);
-            setLibraryTagCapabilities(row, item, aliases);
+            setLibraryTagCapabilities(row, item, aliases, process, artworkCache, false);
             tracks.append(row);
             byPath.insert(item.path, row);
         }
@@ -585,11 +630,14 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
             resultCode = u"NotFound"_s;
             continue;
         }
-        auto failure = !item->available
-                           ? std::optional(MediaError{MediaFailure::Unreadable, {}})
-                           : patchMediaTags(item->path, item->contentHash,
-                                            edit ? *patch : libraryCleanupPatch(*item, aliases),
-                                            [&] { return !cancel.load(); });
+        auto failure =
+            !item->available
+                ? std::optional(MediaError{MediaFailure::Unreadable, {}})
+                : patchMediaTags(
+                      item->path, item->contentHash,
+                      edit ? *patch
+                           : assessLibraryFix(*item, aliases, process, artworkCache, false).patch,
+                      [&] { return !cancel.load(); });
         if (!failure) {
             refresh = true;
             error.clear();
@@ -619,6 +667,7 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
         out.result = cancel.load() ? cancelled()
                                    : outcomeResult(failures, resultCode, successful,
                                                    OutcomeDetailDestination::Message);
+    out.processedCount = successful;
     return out;
 }
 
@@ -1474,8 +1523,9 @@ void publishMediaWait(const Report &report, const Progress &last, bool waiting) 
 
 } // namespace
 
-Worker::Worker(std::shared_ptr<MediaWorkGate> gate)
-    : m_mediaGate(std::move(gate)), m_runner(new QObject) {
+Worker::Worker(std::shared_ptr<MediaWorkGate> gate, ArtworkChanged artworkChanged)
+    : m_mediaGate(std::move(gate)), m_artworkChanged(std::move(artworkChanged)),
+      m_runner(new QObject) {
     m_runner->moveToThread(&m_thread);
     QObject::connect(&m_thread, &QThread::finished, m_runner, &QObject::deleteLater);
     m_thread.start();
@@ -1515,9 +1565,10 @@ void Worker::submit(QObject *context, Work work, Done done,
                     std::shared_ptr<std::atomic_bool> cancel, Report report) {
     QMetaObject::invokeMethod(
         m_runner,
-        [gate = m_mediaGate, payload = Handoff<SubmitMessage>{SubmitMessage{
-                                 context, std::move(work), std::move(done), std::move(cancel),
-                                 std::move(report)}}]() mutable {
+        [gate = m_mediaGate, artworkChanged = m_artworkChanged,
+         payload = Handoff<SubmitMessage>{SubmitMessage{context, std::move(work), std::move(done),
+                                                        std::move(cancel),
+                                                        std::move(report)}}]() mutable {
             auto &message = payload.acquire();
             const auto mailbox = std::make_shared<ProgressMailbox>(std::move(message.report));
             const auto postProgress = [context = message.context, mailbox](const Progress &p) {
@@ -1530,7 +1581,12 @@ void Worker::submit(QObject *context, Work work, Done done,
             };
             const auto waiting = [&](bool wait) { publishMediaWait(postProgress, latest, wait); };
             const MediaChildScope media(gate ? gate->scheduler(waiting) : ScheduleMediaChild{});
+            const auto artwork = artworkChanged ? std::make_unique<ArtworkLookupScope>() : nullptr;
             auto result = message.work(*message.cancel, report);
+            const bool pending = artwork && artwork->hasPending();
+            if (pending)
+                QMetaObject::invokeMethod(message.context,
+                                          [artworkChanged] { artworkChanged(true, false); });
             // The job's copies leave no queued cache behind.
             core::WritebackQueue::shared().flush();
             QMetaObject::invokeMethod(
@@ -1541,6 +1597,15 @@ void Worker::submit(QObject *context, Work work, Done done,
                     doneMessage.done(std::move(doneMessage.result));
                 },
                 Qt::QueuedConnection);
+            if (pending) {
+                // The browse job is already published. Background art shares
+                // admission, but must not report progress to a finished job.
+                const MediaChildScope artworkMedia(gate ? gate->scheduler() : ScheduleMediaChild{});
+                const bool changed = artwork->complete();
+                core::WritebackQueue::shared().flush();
+                QMetaObject::invokeMethod(
+                    message.context, [artworkChanged, changed] { artworkChanged(false, changed); });
+            }
         },
         Qt::QueuedConnection);
 }
@@ -1569,7 +1634,10 @@ bool librarySourcesChanged(const LibraryBrowseCache &cached, const LibrarySnapsh
     for (const auto &item : snapshot.items) {
         if (item.kind == LibraryKind::Movie)
             continue;
-        if (i >= cached.tracks.size() || !matches(cached.tracks.at(i++), item, item.id))
+        if (i >= cached.tracks.size() ||
+            (item.available && cached.tracks.at(i).value(u"artworkGeneration"_s).toString() !=
+                                   sourceArtworkGeneration(item.path)) ||
+            !matches(cached.tracks.at(i++), item, item.id))
             return true;
     }
     if (i != cached.tracks.size())
@@ -1730,7 +1798,10 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                                      readTags(item.path).value_or(ReadTagsResult{}).cover, process)
                     : QString();
             auto row = libraryTrackRow(item, artwork, process);
-            setLibraryTagCapabilities(row, item, artistAliases(settings));
+            row.insert(u"artworkGeneration"_s,
+                       item.available ? sourceArtworkGeneration(item.path) : QString{});
+            setLibraryTagCapabilities(row, item, artistAliases(settings), process,
+                                      QDir(paths.cache).filePath(u"artwork"_s));
             out.tracks.append(row);
             byPath.insert(item.path, row);
         }
@@ -2775,11 +2846,20 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
             return cancelled();
         const auto title =
             item.tags.title.isEmpty() ? QFileInfo(item.path).fileName() : item.tags.title;
+        const auto artworkGeneration = sourceArtworkGeneration(item.path);
         options.reportDiagnostic = mediaDiagnostics(stageOperation, item.id);
         auto progress = stageProgress(title, done);
         report(progress);
         if (const auto existing = linked(item.id); mediaKindForStagingPath(existing)) {
-            staged.insert(item.id, existing);
+            const auto refreshed = refreshLinkedArtwork(item, existing, options, cancel, &error);
+            if (!refreshed) {
+                if (cancel.load())
+                    return cancelled();
+                out.stageSkips.skip(item.id, item.path, title, error, item.tags.artist());
+                ++done;
+                continue;
+            }
+            staged.insert(item.id, *refreshed);
             ++out.processedCount;
             ++done;
             continue;
@@ -2819,8 +2899,8 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
             report(stageProgress(title, ++done));
             continue;
         }
-        if (const auto result =
-                rememberLibraryLink(m_state, staging.path(), item.id, *relative, false, recipe);
+        if (const auto result = rememberLibraryLink(m_state, staging.path(), item.id, *relative,
+                                                    false, recipe, artworkGeneration);
             !result.ok())
             return result;
         if (encodeTimer.isValid() && item.durationMs > 0)
@@ -2866,6 +2946,54 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         ++out.processedCount;
     }
     return {};
+}
+
+std::optional<QString> DeviceWork::refreshLinkedArtwork(const LibraryItem &item,
+                                                        const QString &relative,
+                                                        const StageOptions &options,
+                                                        const std::atomic_bool &cancel,
+                                                        QString *error) {
+    const auto link = m_state.value.value(u"LibraryLinks"_s).toObject().value(item.id).toObject();
+    const auto identity = sourceArtworkGeneration(item.path);
+    if (link.value(u"artworkGeneration"_s).toString() == identity)
+        return relative;
+    const auto kind =
+        item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
+    const auto process = deviceMedia(cancel, u"Stage artwork"_s, item.id);
+    const auto metadata = readTags(item.path);
+    const auto cover =
+        readArtworkCover(item.path, kind, metadata ? metadata->cover : QByteArray{}, process,
+                         QDir(m_paths.cache).filePath(u"artwork"_s), nullptr, false);
+    // Absence of fallback art never discards the user's staged cover or edits.
+    if (cover.isEmpty())
+        return relative;
+    const auto root = m_state.value.value(u"StagingPath"_s).toString();
+    QTemporaryDir work(QDir(root).filePath(u".iput/restage-art-XXXXXX"_s));
+    if (!work.isValid()) {
+        if (error)
+            *error = work.errorString();
+        return std::nullopt;
+    }
+    const auto path = work.filePath(u"cover.jpg"_s);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(cover) != cover.size()) {
+        if (error)
+            *error = file.errorString();
+        return std::nullopt;
+    }
+    file.close();
+    const auto changed = m_staging->editStagedItem(
+        relative, {.coverPath = path}, options.coverNormalizer, error, nullptr, process);
+    if (!changed)
+        return std::nullopt;
+    const auto saved = rememberLibraryLink(m_state, root, item.id, changed->relativePath, false,
+                                           link.value(u"recipe"_s).toString(), identity);
+    if (!saved.ok()) {
+        if (error)
+            *error = saved.message;
+        return std::nullopt;
+    }
+    return changed->relativePath;
 }
 
 QVariantMap DeviceWork::libraryConversionRow(const LibraryItem &item, const QString &title,
@@ -3404,16 +3532,17 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
                              : failed(u"Staging files changed while preparing sync"_s);
     PreparedSync prepared;
     report({.phase = BackgroundPhase::PrepareSync});
-    if (const auto result =
-            prepareSyncInputs(m_state.value.value(u"StagingPath"_s).toString(), work.path(),
-                              planToExecute, snapshot, m_previous, m_tracks, cancel, prepared,
-                              [&report](const ScanProgress &p) {
-                                  report({.current = p.currentItem,
-                                          .done = p.itemsDone,
-                                          .total = p.itemsTotal,
-                                          .phase = BackgroundPhase::PrepareSync});
-                                  return true;
-                              });
+    if (const auto result = prepareSyncInputs(
+            m_state.value.value(u"StagingPath"_s).toString(), work.path(), planToExecute, snapshot,
+            m_previous, m_tracks, cancel, prepared,
+            [&report](const ScanProgress &p) {
+                report({.current = p.currentItem,
+                        .done = p.itemsDone,
+                        .total = p.itemsTotal,
+                        .phase = BackgroundPhase::PrepareSync});
+                return true;
+            },
+            QDir(m_paths.cache).filePath(u"artwork"_s));
         !result.ok())
         return result;
     const auto &inputs = prepared.inputs;

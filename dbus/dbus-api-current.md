@@ -92,6 +92,15 @@ the full Browse scope, not paging, and deduplicates track IDs. Edit accepts
 and `discNumber` (u). Omitted fields are preserved. Library rows expose
 `canEdit`, `canFix`, `canRemove`, `canTrash`, and `needsFix` (b).
 
+`needsFix` means a writable, supported file has a concrete metadata or artwork
+patch that Fix can apply. Missing embedded artwork sets `needsInfo` and the
+`needsInfoLabel` "Missing cover", even if a fallback thumbnail is displayed.
+Fix embeds the resolver's sidecar, or a cached/extracted video frame, through
+the preserving MP4 `covr` / ID3 `APIC` writer. Songs never request frames: a
+song with no sidecar is not counted for missing-cover alone. View/all Fix
+counts and execution use this same patch assessment. Background frame work
+can turn a placeholder into an available artwork patch through LibraryChanged.
+
 ## io.github.alexindigo.IPut.Device
 
 | Member | Name | In/type | Out | Meaning |

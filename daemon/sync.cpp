@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sync.h"
+#include "media/artwork.h"
+#include "media/cleanup.h"
 #include "library/m3u8.h"
 #include "media/conversion_cache.h"
 #include "media/device_admission.h"
@@ -118,7 +120,8 @@ void rejectSyncItem(const QString &relative, const QString &source, const QStrin
 Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, SyncPlan &plan,
                          StagingSnapshot &staging, const LastSyncRecord &previous,
                          const QMap<quint64, DatabaseTrack> &tracks, const std::atomic_bool &cancel,
-                         PreparedSync &prepared, const ReportScan &report) {
+                         PreparedSync &prepared, const ReportScan &report,
+                         const QString &artworkCache) {
     const QDir root(stagingRoot), work(workRoot);
     for (auto it = staging.cbegin(); it != staging.cend(); ++it) {
         if (!it->admissionReason.isEmpty())
@@ -145,10 +148,18 @@ Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, Sy
         if (!kind)
             return {u"Failed"_s, u"Unsupported staging media kind: "_s + relative};
         const auto tags = readTags(file, item.container);
+        const MediaProcess media{&cancel};
+        auto artwork = readArtworkCover(source, *kind, tags ? tags->cover : QByteArray{}, media,
+                                        artworkCache, &item.probe, false);
+        if (tags && tags->cover.isEmpty() && !artwork.isEmpty()) {
+            std::optional<MediaError> error;
+            artwork = normalizeCoverArtWithProcess(artwork, *kind == MediaKind::Music ? 600 : 400,
+                                                   workRoot, media, source, error);
+        }
         ProbeResult details;
         details.sizeBytes = QFileInfo(file).size();
         details.durationMs = item.durationMs;
-        auto reason = deviceAdmission(file, details, *kind, tags ? tags->cover : QByteArray{});
+        auto reason = deviceAdmission(file, details, *kind, artwork);
         if (reason.isEmpty() && !tags)
             reason = u"Cannot read staged track metadata: "_s + file;
         if (!reason.isEmpty()) {
@@ -159,12 +170,12 @@ Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, Sy
         }
         TrackInput input{tags->tags, item.durationMs, file, {}};
         input.tags.kind = *kind;
-        if (!tags->cover.isEmpty()) {
-            const auto format = coverFormat(tags->cover);
+        if (!artwork.isEmpty()) {
+            const auto format = coverFormat(artwork);
             QFile cover(
                 work.filePath(scratch + (format == CoverFormat::Png ? u".png"_s : u".jpg"_s)));
-            if (!cover.open(QIODevice::WriteOnly) ||
-                cover.write(tags->cover) != tags->cover.size() || !cover.flush())
+            if (!cover.open(QIODevice::WriteOnly) || cover.write(artwork) != artwork.size() ||
+                !cover.flush())
                 return {u"Failed"_s, u"Cannot prepare embedded artwork"_s};
             input.artworkFile = cover.fileName();
         }

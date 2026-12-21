@@ -139,6 +139,16 @@ DeviceObject::~DeviceObject() {
     m_deviceProbeWorker.reset();
 }
 
+void DeviceObject::artworkReady(bool pending, bool changed) {
+    if (changed) {
+        // Cached artwork changes the rows even though no staging media changed.
+        m_stagingStamp.clear();
+        scheduleStagingRefresh();
+    }
+    if (m_callbacks.pendingCalls)
+        m_callbacks.pendingCalls(pending ? 1 : -1);
+}
+
 void DeviceObject::applySettings() {
     const auto look =
         core::defaultLook(property("ModelNumber").toString(), property("Serial").toString());
@@ -418,7 +428,8 @@ DeviceRequest DeviceObject::request(Operation operation, const QStringList &ids,
 
 void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
     if (!m_worker)
-        m_worker = std::make_unique<Worker>(m_mediaGate);
+        m_worker = std::make_unique<Worker>(
+            m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); });
     m_workCancel = job ? job->cancel : std::make_shared<std::atomic_bool>(false);
     m_worker->submit(
         this,
@@ -591,7 +602,8 @@ void DeviceObject::refreshStaging() {
     m_stagingCancel = std::make_shared<std::atomic_bool>(false);
     m_callbacks.pendingCalls(1);
     if (!m_worker)
-        m_worker = std::make_unique<Worker>(m_mediaGate);
+        m_worker = std::make_unique<Worker>(
+            m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); });
     m_worker->submit(
         this,
         [root](const auto &cancel, const auto &) {
