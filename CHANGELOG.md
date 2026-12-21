@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.14] - 2026-12-20
+
+- Folders & Files is the default Library view: browse a folder tree with every supported file type, act on whole folders, and use Show in folder to open the location in your desktop's file manager (`65fecee`, `9f3d45b`).
+- Reconnecting an iPod reuses cached scans, fingerprints, and artwork for unchanged files (`ddde3d4`).
+- Previews finish normally after seeking near the end instead of reporting a playback error (`ed20024`).
+- Settings choices show their names, and app icon choices appear in the Settings header (`1a36e10`, `ef2f6f8`).
+- Checked toggles use the iPod's accent, and the background progress bar keeps a stable width (`e771d0f`, `8590b0a`).
+
 ## [0.1.13] - 2026-12-20
 
 - The iPod picker name, the header title during sync, and row titles and subtitles no longer get cut off (`bc1b559`).
