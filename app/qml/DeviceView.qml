@@ -7,6 +7,9 @@ import IPut.App
 
 ColumnLayout {
     id: screen
+    readonly property BrowserModel noticeBrowser: stagingItems
+    readonly property real noticeFooterHeight: stagingList.visible ? stagingList.footerHeight : 0
+    property real noticeClearance: 0
     required property PreviewPlayer preview
     required property DeviceHandle device
     required property BrowserModel folders
@@ -377,6 +380,7 @@ ColumnLayout {
     }
     ItemList {
         id: stagingList
+        noticeClearance: screen.noticeClearance
         visible: screen.device !== null && !screen.onboarding
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -397,23 +401,6 @@ ColumnLayout {
                 visible: text !== "" && (screen.device?.canCleanUp ?? false)
                 quiet: true
                 onClicked: stagingItems.cleanUpAll()
-            }
-        ]
-        notices: [
-            NoticeStrip {
-                visible: stagingItems.undoMessage !== ""
-                Layout.fillWidth: true
-                radius: Theme.undoRadius
-                color: Theme.ink
-                foreground: Theme.page
-                actionEdge: Theme.undoLine
-                message: stagingItems.undoMessage
-                symbol: "trash"
-                actionText: "Undo"
-                dismissText: "Close"
-                actionEnabled: stagingItems.ready
-                onActed: stagingItems.undo()
-                onDismissed: stagingItems.dismissUndo()
             }
         ]
     }

@@ -173,6 +173,7 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
     Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
     Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
+    Q_PROPERTY(bool undoPaused READ undoPaused WRITE setUndoPaused NOTIFY undoMessageChanged)
     Q_PROPERTY(QString trashPath READ trashPath NOTIFY trashPathChanged)
     Q_PROPERTY(bool trashFolder READ trashFolder NOTIFY trashPathChanged)
     Q_PROPERTY(QString trashDetail READ trashDetail NOTIFY trashPathChanged)
@@ -257,6 +258,8 @@ public:
     bool sortedByArtist() const { return m_browser.sortedByArtist(); }
     QString categoryCleanUpLabel() const { return m_browser.categoryCleanUpLabel(); }
     QString undoMessage() const;
+    bool undoPaused() const { return m_undoPaused; }
+    void setUndoPaused(bool paused);
     QString trashPath() const { return m_trashSelection ? m_trashSelection->path : QString(); }
     bool trashFolder() const { return m_trashSelection && m_trashSelection->folder; }
     QString trashDetail() const { return m_trashSelection ? m_trashSelection->detail : QString(); }
@@ -346,6 +349,8 @@ private:
     IPut::Client::UndoBanner m_undo;
     IPut::Client::LibraryUndoRequests m_libraryUndo;
     QTimer m_libraryUndoTimeout;
+    bool m_undoPaused = false;
+    int m_undoRemaining = 10000;
     std::optional<IPut::Client::LibraryTrashSelection> m_trashSelection;
     quint64 m_countsRequest = 0;
     uint m_fixView = 0, m_fixAll = 0;

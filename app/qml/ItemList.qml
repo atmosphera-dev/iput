@@ -11,7 +11,8 @@ ColumnLayout {
     required property PreviewPlayer preview
     property string summaryRight: items.device?.connectionState === "syncing" ? "" : items.device?.planSummary ?? ""
     property alias footerActions: footer.actions
-    property alias notices: noticeStack.data
+    property real noticeClearance: 0
+    readonly property real footerHeight: footer.height
     spacing: Theme.zero
 
     Connections {
@@ -95,6 +96,7 @@ ColumnLayout {
         browserModel: browser.items
         activeFocusOnTab: count > 0
         keyNavigationEnabled: true
+        footer: Item { height: browser.noticeClearance; width: view.width }
         ScrollBar.vertical: AppScrollBar {}
         delegate: ListEntry {}
         component ListEntry: ColumnLayout {
@@ -168,14 +170,6 @@ ColumnLayout {
         Keys.onReturnPressed: (currentItem as ListEntry)?.activate()
         Keys.onEnterPressed: (currentItem as ListEntry)?.activate()
         Keys.onSpacePressed: event => event.accepted = browser.items.toggleAudioPreview()
-    }
-    ColumnLayout {
-        id: noticeStack
-        Layout.fillWidth: true
-        Layout.fillHeight: false
-        Layout.leftMargin: Theme.contentInset
-        Layout.rightMargin: Theme.contentInset
-        spacing: Theme.gap
     }
     Component {
         id: audioPreview

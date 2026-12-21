@@ -56,6 +56,9 @@ ApplicationWindow {
     Binding { target: AppSession; property: "selectedPageLoaded"; value: window.selectedDevice !== null && deviceScreen.loaded }
     Binding { target: AppSession; property: "nullPageVisible"; value: emptyDevice.visible }
     Binding { target: AppSession.status; property: "pageDevice"; value: window.pageDevice }
+    Binding { target: AppSession.notices; property: "windowActive"; value: window.active }
+    Binding { target: AppSession.notices; property: "undoSource"; value: window.page === 1
+        ? libraryScreen.noticeBrowser : window.page === 0 ? deviceScreen.noticeBrowser : null }
     onClosing: mediaPreview.stop()
 
     PreviewPlayer { id: mediaPreview }
@@ -103,18 +106,12 @@ ApplicationWindow {
             onCloseRequested: window.close()
         }
 
-        ColumnLayout {
+        Item {
+            id: pageArea
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: Theme.zero
-            OperationNotices {
-                Layout.fillWidth: true
-                maximumBodyHeight: window.height / 4
-                modelSource: AppSession.notices
-            }
             StackLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                anchors.fill: parent
                 currentIndex: window.page
                 StackLayout {
                     currentIndex: window.showNullState ? 1 : 0
@@ -123,6 +120,7 @@ ApplicationWindow {
                         device: window.selectedDevice
                         folders: folderItems
                         preview: mediaPreview
+                        noticeClearance: floatingNotice.visible ? floatingNotice.collapsedHeight + 2 * Theme.gap : 0
                     }
                     NullStateView {
                         id: emptyDevice
@@ -137,6 +135,7 @@ ApplicationWindow {
                     defaultDevice: window.selectedDevice
                     folders: folderItems
                     preview: mediaPreview
+                    noticeClearance: floatingNotice.visible ? floatingNotice.collapsedHeight + 2 * Theme.gap : 0
                 }
                     SettingsView {
                         id: settingsScreen
@@ -144,6 +143,17 @@ ApplicationWindow {
                     appIcon: icons
                 }
             }
+            OperationNotices {
+                id: floatingNotice
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Theme.gap + (window.page === 1 ? libraryScreen.noticeFooterHeight
+                    : window.page === 0 ? deviceScreen.noticeFooterHeight : 0)
+                width: Math.min(Math.ceil(implicitWidth), parent.width - 2 * Theme.gap)
+                maximumBodyHeight: pageArea.height * 0.4
+                modelSource: AppSession.notices
+            }
         }
     }
+    NoticeProblems { modelSource: AppSession.notices }
 }
