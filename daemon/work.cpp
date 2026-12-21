@@ -456,12 +456,47 @@ bool libraryCanPatch(const LibraryItem &item) {
            QFileInfo(item.path).isWritable();
 }
 
+struct LibraryFixAssessment {
+    TagPatch patch;
+    bool missingCover = false;
+};
+
+LibraryFixAssessment assessLibraryFix(const LibraryItem &item, const ArtistAliases &aliases,
+                                      const MediaProcess &process, const QString &artworkCache,
+                                      bool deferArtwork) {
+    LibraryFixAssessment result{libraryCleanupPatch(item, aliases)};
+    if (!item.available || item.kind == LibraryKind::Movie)
+        return result;
+    const auto metadata = readTags(item.path);
+    if (!metadata || (coverFormat(metadata->cover) != CoverFormat::Unknown &&
+                      !isDummyCoverHash(metadata->cover)))
+        return result;
+    result.missingCover = true;
+    if (!libraryCanPatch(item))
+        return result;
+    const auto kind =
+        item.kind == LibraryKind::MusicVideo ? MediaKind::MusicVideo : MediaKind::Music;
+    const auto cover =
+        readArtworkCover(item.path, kind, {}, process, artworkCache, nullptr, deferArtwork);
+    if (!cover.isEmpty())
+        result.patch.artwork = {ArtworkIntent::Replace, cover};
+    return result;
+}
+
 void setLibraryTagCapabilities(QVariantMap &row, const LibraryItem &item,
-                               const ArtistAliases &aliases) {
+                               const ArtistAliases &aliases, const MediaProcess &process,
+                               const QString &artworkCache, bool deferArtwork = true) {
     const auto editable = libraryCanPatch(item);
+    const auto assessment = assessLibraryFix(item, aliases, process, artworkCache, deferArtwork);
     row.insert(u"canEdit"_s, editable);
     row.insert(u"canFix"_s, editable);
-    row.insert(u"needsFix"_s, editable && hasTagPatch(libraryCleanupPatch(item, aliases)));
+    // Counts and execution use the same actual patch. A coverless song with no
+    // sidecar is still missing information, but Fix cannot change that alone.
+    row.insert(u"needsFix"_s, editable && hasTagPatch(assessment.patch));
+    row.insert(u"needsInfo"_s, assessment.missingCover);
+    row.insert(u"needsInfoReason"_s, assessment.missingCover ? u"Missing cover art"_s : QString{});
+    row.insert(u"needsInfoLabel"_s,
+               assessment.missingCover ? needsInfoLabel({InfoIssue::Cover}) : QString{});
     row.insert(u"artists"_s, item.tags.artists);
     row.insert(u"albumArtists"_s, item.tags.albumArtists);
 }
@@ -545,6 +580,8 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
         return out;
     }
     const auto aliases = artistAliases(settings);
+    const auto process = deviceMedia(cancel, u"Library metadata"_s);
+    const auto artworkCache = QDir(paths.cache).filePath(u"artwork"_s);
     QStringList ids{request.editId};
     if (!edit) {
         Rows tracks;
@@ -559,7 +596,7 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
             row.insert(u"folder"_s, item.folder);
             row.insert(u"path"_s, item.path);
             row.insert(u"available"_s, item.available);
-            setLibraryTagCapabilities(row, item, aliases);
+            setLibraryTagCapabilities(row, item, aliases, process, artworkCache, false);
             tracks.append(row);
             byPath.insert(item.path, row);
         }
@@ -593,11 +630,14 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
             resultCode = u"NotFound"_s;
             continue;
         }
-        auto failure = !item->available
-                           ? std::optional(MediaError{MediaFailure::Unreadable, {}})
-                           : patchMediaTags(item->path, item->contentHash,
-                                            edit ? *patch : libraryCleanupPatch(*item, aliases),
-                                            [&] { return !cancel.load(); });
+        auto failure =
+            !item->available
+                ? std::optional(MediaError{MediaFailure::Unreadable, {}})
+                : patchMediaTags(
+                      item->path, item->contentHash,
+                      edit ? *patch
+                           : assessLibraryFix(*item, aliases, process, artworkCache, false).patch,
+                      [&] { return !cancel.load(); });
         if (!failure) {
             refresh = true;
             error.clear();
@@ -627,6 +667,7 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
         out.result = cancel.load() ? cancelled()
                                    : outcomeResult(failures, resultCode, successful,
                                                    OutcomeDetailDestination::Message);
+    out.processedCount = successful;
     return out;
 }
 
@@ -1759,7 +1800,8 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
             auto row = libraryTrackRow(item, artwork, process);
             row.insert(u"artworkGeneration"_s,
                        item.available ? sourceArtworkGeneration(item.path) : QString{});
-            setLibraryTagCapabilities(row, item, artistAliases(settings));
+            setLibraryTagCapabilities(row, item, artistAliases(settings), process,
+                                      QDir(paths.cache).filePath(u"artwork"_s));
             out.tracks.append(row);
             byPath.insert(item.path, row);
         }
