@@ -133,6 +133,9 @@ public:
     QStringList addLongTextContent();
     // Deterministic files-view replies for GUI layout/action tests; no disk mutation.
     void setFilesFixture(QMap<QString, Rows> views) { m_filesFixture = std::move(views); }
+    void setLibraryProblems(const Rows &rows) {
+        publish({{"LibraryProblems", QVariant::fromValue(rows)}});
+    }
     // Keep a started sync running on its first item. Only tst_no_truncation sets this.
     void holdSync(bool hold) { m_holdSync = hold; }
     bool holdsSync() const { return m_holdSync; }

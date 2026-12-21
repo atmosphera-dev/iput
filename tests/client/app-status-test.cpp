@@ -146,6 +146,98 @@ private slots:
         notices.collect({u"/job/2"_s, u"done"_s, {}, {}, 0}, source, {});
         QCOMPARE(notices.count(), 0);
     }
+
+    void noticePriorityAndStableControls() {
+        NoticeModel notices;
+        notices.setSchedule([](int, std::function<void()>) {});
+        notices.collect({{}, u"done"_s, {}, u"Added"_s}, {u"Add"_s, {}, {}, true}, {});
+        notices.collect({{}, u"done"_s, {}, u"7 files skipped"_s, 7}, {u"Scan"_s, {}, u"scan"_s},
+                        {});
+        QCOMPARE(notices.current().value("severity").toInt(), int(Notice::Partial));
+        QCOMPARE(notices.current().value("actionText").toString(), u"Show 7 skipped files"_s);
+        const auto partial = notices.current().value("noticeId").toULongLong();
+        notices.setInteracting(true);
+        notices.collect({{}, u"failed"_s, {}, u"Failed"_s}, {u"Sync"_s}, {});
+        QCOMPARE(notices.count(), 2); // Disclosure and dismissal keep their positions.
+        QCOMPARE(notices.current().value("noticeId").toULongLong(), partial);
+        notices.setInteracting(false);
+        QCOMPARE(notices.count(), 3);
+        QCOMPARE(notices.current().value("severity").toInt(), int(Notice::Error));
+        QCOMPARE(notices.current().value("text").toString(), u"Failed"_s);
+        notices.setExpanded(true);
+        notices.collect({{}, u"failed"_s, {}, u"New failure"_s}, {u"Edit"_s}, {});
+        QCOMPARE(notices.current().value("text").toString(), u"Failed"_s);
+        notices.setExpanded(false);
+        QCOMPARE(notices.current().value("text").toString(), u"New failure"_s);
+        notices.dismiss(notices.current().value("noticeId").toULongLong());
+        QCOMPARE(notices.current().value("text").toString(), u"Failed"_s);
+    }
+
+    void successUsesActiveUninterruptedInspectionTime() {
+        NoticeModel notices;
+        qint64 now = 0;
+        notices.setClock([&] { return now; });
+        QList<std::pair<int, std::function<void()>>> scheduled;
+        notices.setSchedule(
+            [&](int ms, std::function<void()> done) { scheduled.append({ms, std::move(done)}); });
+        notices.collect({{}, u"done"_s, {}, u"Added"_s}, {u"Add"_s, {}, {}, true}, {});
+        QCOMPARE(scheduled.last().first, 5000);
+        now = 1200;
+        notices.setInteracting(true);
+        scheduled.last().second();
+        QCOMPARE(notices.count(), 1);
+        now = 9000;
+        notices.setInteracting(false);
+        QCOMPARE(scheduled.last().first, 3800);
+        now = 10000;
+        notices.setExpanded(true);
+        notices.setExpanded(false);
+        QCOMPARE(scheduled.last().first, 2800);
+        notices.setWindowActive(false);
+        scheduled.last().second();
+        QCOMPARE(notices.count(), 1);
+        notices.setWindowActive(true);
+        scheduled.last().second();
+        QCOMPARE(notices.count(), 0);
+    }
+
+    void showingFilesAcknowledgesOnlyTheOpenedNotice() {
+        NoticeModel notices;
+        notices.collect({{}, u"done"_s, {}, u"7 files skipped"_s, 7}, {u"Scan"_s, {}, u"scan"_s},
+                        {});
+        const auto id = notices.current().value("noticeId").toULongLong();
+        notices.openFiles(id, {});
+        QVERIFY(!notices.filesOpen());
+        QCOMPARE(notices.count(), 1);
+        notices.openFiles(id, {QVariantMap{{"path", "/song.flac"}, {"reason", "Invalid file"}}});
+        QVERIFY(notices.filesOpen());
+        QCOMPARE(notices.count(), 1);
+        notices.filesShown();
+        QCOMPARE(notices.count(), 0);
+        QCOMPARE(notices.files().size(), 1);
+        notices.closeFiles();
+        QVERIFY(!notices.filesOpen());
+    }
+
+    void undoRepresentsItsOwnSuccessWithoutAnExtraNotice() {
+        NoticeModel notices;
+        const IPut::Client::NoticeSource trash{u"Move to Trash"_s, {}, {}, true};
+        notices.collect({{}, u"failed"_s, {}, u"Could not delete"_s}, trash, {});
+        notices.collect({{}, u"done"_s, {}, u"7 files skipped"_s, 7}, {u"Scan"_s, {}, u"scan"_s},
+                        {});
+        notices.collect({u"/delete/job"_s, u"done"_s, {}, u"1 file"_s, 0, u"undo-token"_s}, trash,
+                        {});
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.current().value("text").toString(), u"7 files skipped"_s);
+    }
+
+    void anEmptySurfaceHasNoControlsToHold() {
+        NoticeModel notices;
+        notices.setInteracting(true);
+        notices.collect({{}, u"failed"_s, {}, u"Reason"_s}, {u"Sync"_s}, {});
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.current().value("text").toString(), u"Reason"_s);
+    }
 };
 
 QTEST_GUILESS_MAIN(AppStatusTest)

@@ -31,6 +31,7 @@
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QtQuickTest/quicktest.h>
 #include <QScopeGuard>
 #include <QtTest>
 #include <algorithm>
@@ -482,6 +483,7 @@ struct App {
 };
 
 void click(QQuickWindow &window, QQuickItem *target) {
+    QVERIFY(QQuickTest::qWaitForPolish(&window));
     const auto center = target->mapToScene(target->boundingRect().center()).toPoint();
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center);
 }
@@ -904,6 +906,182 @@ private:
 
 private slots:
     void ignoreUrl(const QUrl &) {}
+
+    void noticeArea() {
+        run(u"idle"_s, [this](App &app, Sweep &sweep) {
+            auto &window = *app.window;
+            window.setProperty("page", 1);
+            auto *browser = window.findChild<BrowserModel *>(u"libraryItems"_s);
+            QVERIFY(browser);
+            browser->selectViewChoice(u"songs"_s);
+            QVERIFY(waitLoaded(browser));
+            auto *notices = app.session.notices();
+            notices->setWindowActive(true);
+            QList<std::function<void()>> timers;
+            notices->setSchedule([&](int, std::function<void()> done) { timers.append(done); });
+            const auto cleanTimers =
+                qScopeGuard([&] { notices->setSchedule([](int, std::function<void()>) {}); });
+            const auto clear = [&] {
+                while (notices->count())
+                    notices->dismiss(notices->current().value("noticeId").toULongLong());
+            };
+            clear();
+            QQuickItem *area = nullptr;
+            walk(window.contentItem(), [&](QQuickItem *item) {
+                if (item->objectName() == u"operationNotices"_s)
+                    area = item;
+            });
+            // The empty area is hidden and skipped by walk.
+            if (!area)
+                area = window.findChild<QQuickItem *>(u"operationNotices"_s);
+            QVERIFY(area);
+            const auto capture = [&](const QString &name) {
+                const auto directory = qEnvironmentVariable("IPUT_NOTICE_CAPTURE_DIR");
+                if (directory.isEmpty() || sweep.minimum)
+                    return;
+                QVERIFY(QDir().mkpath(directory));
+                QTest::qWait(250);
+                const auto image = window.grabWindow();
+                QCOMPARE(image.size(), QSize(1280, 800));
+                QVERIFY(image.save(QDir(directory).filePath(name + u".png"_s)));
+            };
+            const auto shownNoticeTexts = [&] {
+                QList<QQuickItem *> texts;
+                walk(window.contentItem(), [&](QQuickItem *item) {
+                    if (item->objectName() == u"noticeText"_s && shown(item, window))
+                        texts.append(item);
+                });
+                return texts;
+            };
+            const auto noticeButton = [&](const QString &text) {
+                return buttonWithText(window.contentItem(), text);
+            };
+            const auto checkSurface = [&] {
+                QVERIFY(area->isVisible());
+                QVERIFY(area->width() <= 520);
+                const auto rect = area->mapRectToScene(area->boundingRect());
+                QVERIFY(qAbs(rect.center().x() - (window.width() + 76) / 2.0) < 1);
+                QCOMPARE(itemsOfType(window.contentItem(), "NoticeStrip").size(), 0);
+                for (auto *text : shownNoticeTexts()) {
+                    QVERIFY(!text->property("truncated").toBool());
+                    QVERIFY(text->property("contentHeight").toReal() <= text->height() + 1);
+                }
+            };
+            const IPut::Client::NoticeSource partial{u"Library scan"_s, {}, u"scan"_s};
+            const auto owner = QString::number(window.width());
+            notices->collect({u"/notice/partial"_s, u"done"_s, {}, u"7 files skipped"_s, 7},
+                             partial, owner);
+            QTRY_COMPARE(shownNoticeTexts().size(), 1);
+            sweepScreen(app, sweep, u"Notices > partial"_s);
+            checkSurface();
+            capture(u"frame-2-skipped-files"_s);
+            notices->collect({{}, u"done"_s, {}, u"12 songs added to Library"_s},
+                             {u"Add"_s, {}, {}, true}, {});
+            notices->collect(
+                {{}, u"failed"_s, {}, u"Could not sync Blue iPod: not enough space on the iPod."_s},
+                {u"Sync"_s}, {});
+            QTRY_COMPARE(notices->count(), 3);
+            QTRY_COMPARE(shownNoticeTexts().size(), 1);
+            auto *count = noticeButton(u"Show all 3 notices"_s);
+            QVERIFY(count);
+            click(window, count);
+            QTRY_VERIFY(notices->expanded());
+            QTRY_COMPARE(shownNoticeTexts().size(), 3);
+            sweepScreen(app, sweep, u"Notices > expanded mixed list"_s);
+            checkSurface();
+            QTest::keyClick(&window, Qt::Key_Escape);
+            QTRY_VERIFY(!notices->expanded());
+            QTRY_COMPARE(shownNoticeTexts().size(), 1);
+            // Dismiss the error by its actual icon control. Other entries survive.
+            auto *dismiss = noticeButton(notices->current().value("dismissText").toString());
+            QVERIFY(dismiss);
+            click(window, dismiss);
+            QTRY_COMPARE(notices->count(), 2);
+            clear();
+            QTest::mouseMove(&window, QPoint(1, 1));
+            browser->setCurrentRow(0);
+            window.contentItem()->forceActiveFocus();
+            notices->setInteracting(false);
+            notices->collect({{}, u"done"_s, {}, u"12 songs added to Library"_s},
+                             {u"Add"_s, {}, {}, true}, {});
+            QTRY_COMPARE(shownNoticeTexts().size(), 1);
+            sweepScreen(app, sweep, u"Notices > success"_s);
+            QVERIFY(!timers.isEmpty());
+            timers.last()();
+            QTRY_COMPARE(notices->count(), 0);
+            notices->collect({{}, u"failed"_s, {}, u"Could not sync Blue iPod"_s}, {u"Sync"_s}, {});
+            const auto scheduled = timers.size();
+            QCoreApplication::processEvents();
+            QCOMPARE(timers.size(), scheduled);
+            QTRY_COMPARE(shownNoticeTexts().size(), 1);
+            sweepScreen(app, sweep, u"Notices > persistent error"_s);
+            clear();
+            // Real per-job filter from the snapshot, not a QML-side text match.
+            const Rows problems{QVariantMap{{"job", "/notice/files"},
+                                            {"code", "LibraryScanSkipped"},
+                                            {"path", "/Music/skipped.flac"},
+                                            {"reason", "Invalid file"}},
+                                QVariantMap{{"job", "/other/job"},
+                                            {"code", "LibraryScanSkipped"},
+                                            {"path", "/Music/unrelated.flac"},
+                                            {"reason", "Other job"}}};
+            app.daemon.setLibraryProblems(problems);
+            QTRY_COMPARE(app.connection.snapshot().root.value("LibraryProblems").toList().size(),
+                         2);
+            notices->collect({u"/notice/files"_s, u"done"_s, {}, u"1 file skipped"_s, 1}, partial,
+                             owner);
+            auto *show = noticeButton(u"Show 1 skipped file"_s);
+            QTRY_VERIFY(show = noticeButton(u"Show 1 skipped file"_s));
+            QCOMPARE(
+                app.session.noticeFiles(notices->current().value("noticeId").toULongLong()).size(),
+                1);
+            QSignalSpy requested(notices, &NoticeModel::filesRequested);
+            click(window, show);
+            QTRY_COMPARE(requested.size(), 1);
+            QTRY_VERIFY(notices->filesOpen());
+            QTRY_COMPARE(notices->count(), 0);
+            QCOMPARE(notices->files().size(), 1);
+            QCOMPARE(notices->files().first().toMap().value("path").toString(),
+                     u"/Music/skipped.flac"_s);
+            auto *back = noticeButton(u"Back"_s);
+            QVERIFY(back);
+            click(window, back);
+            QTRY_VERIFY(!notices->filesOpen());
+            QCOMPARE(window.property("page").toInt(), 1);
+            // Real Library delete/undo flow; the toast must yield its main position.
+            notices->collect({{}, u"done"_s, {}, u"7 files skipped"_s, 7}, partial, {});
+            QVERIFY(waitLoaded(browser));
+            const auto rows = browser->browser().rows();
+            const auto pick = std::find_if(rows.begin(), rows.end(),
+                                           [](const auto &row) { return row.canTrash; });
+            QVERIFY(pick != rows.end());
+            browser->act(BrowserModel::Trash, int(pick - rows.begin()), pick->id);
+            QTRY_VERIFY(!browser->trashPath().isEmpty());
+            browser->confirmTrash();
+            QTRY_VERIFY(!notices->undoMessage().isEmpty());
+            QTRY_COMPARE(notices->count(), 1); // Undo does not add its own success to the count.
+            QTRY_COMPARE(shownNoticeTexts().size(), 1);
+            QTRY_COMPARE(shownNoticeTexts().first()->property("text").toString(),
+                         notices->undoMessage());
+            sweepScreen(app, sweep, u"Notices > Undo priority"_s);
+            checkSurface();
+            capture(u"frame-8-undo"_s);
+            count = noticeButton(notices->count() == 1
+                                     ? u"Show 1 notice"_s
+                                     : u"Show all %1 notices"_s.arg(notices->count()));
+            QVERIFY(count);
+            click(window, count);
+            QTRY_VERIFY(browser->undoPaused());
+            QTest::keyClick(&window, Qt::Key_Escape);
+            QTRY_VERIFY(!browser->undoPaused());
+            auto *undo = noticeButton(u"Undo deletion"_s);
+            QVERIFY(undo);
+            click(window, undo);
+            QTRY_VERIFY(notices->undoMessage().isEmpty());
+            QTRY_COMPARE(shownNoticeTexts().size(), 1);
+            clear();
+        });
+    }
 
     void idle() {
         run(u"idle"_s, [this](App &app, Sweep &sweep) {

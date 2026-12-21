@@ -13,7 +13,8 @@ set(qml_files
     qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml qml/BrowserListView.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/DevicePicker.qml
     qml/OperationNotices.qml qml/DeviceProblems.qml
-    qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml qml/NoticeStrip.qml
+    qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml
+    qml/NoticeRow.qml qml/NoticeCount.qml qml/NoticeProblems.qml
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
     qml/FolderAction.qml qml/FolderKindMenu.qml qml/LibraryFolderList.qml
     qml/BackgroundProgressStrip.qml qml/NullStateView.qml qml/DeviceWizard.qml

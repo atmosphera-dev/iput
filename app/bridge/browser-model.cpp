@@ -153,8 +153,11 @@ BrowserModel::BrowserModel(QObject *parent)
                 if (m_libraryUndo.complete(id, outcome)) {
                     if (m_libraryUndo.token().isEmpty())
                         m_libraryUndoTimeout.stop();
-                    else
-                        m_libraryUndoTimeout.start();
+                    else {
+                        m_undoRemaining = 10000;
+                        if (!m_undoPaused)
+                            m_libraryUndoTimeout.start(m_undoRemaining);
+                    }
                     emit undoMessageChanged();
                 }
             });
@@ -742,6 +745,19 @@ void BrowserModel::dismissUndo() {
         m_undo.dismiss(library(), m_device->undoToken());
         emit undoMessageChanged();
     }
+}
+
+void BrowserModel::setUndoPaused(bool paused) {
+    if (m_undoPaused == paused)
+        return;
+    m_undoPaused = paused;
+    if (paused && m_libraryUndoTimeout.isActive()) {
+        m_undoRemaining = m_libraryUndoTimeout.remainingTime();
+        m_libraryUndoTimeout.stop();
+    } else if (!paused && !m_libraryUndo.token().isEmpty()) {
+        m_libraryUndoTimeout.start(m_undoRemaining);
+    }
+    emit undoMessageChanged();
 }
 
 void BrowserModel::cleanUpAll() {

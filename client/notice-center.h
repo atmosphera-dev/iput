@@ -21,6 +21,9 @@ struct Notice {
     // Errors and partial results stay until dismissed; successes dismiss themselves.
     bool persistent = true;
     QString action, jobPath, problemCode;
+    enum Severity { Success, Partial, Error };
+    Severity severity = Error;
+    uint skippedCount = 0;
 };
 
 struct NoticeSource {
