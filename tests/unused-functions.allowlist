@@ -1,0 +1,20 @@
+# Exact file:function entries only. No blanket paths or generated baseline.
+# Cppcheck sees production app/CLI callers, but intentionally not tests.
+daemon/bus-object.cpp:GetManagedObjects # D-Bus ObjectManager public method, invoked by generated adaptors.
+client/service-connection.cpp:listLibrary # Public client API (legacy ListLibrary D-Bus operation); TODO audit external users before retiring.
+client/service-connection.cpp:listStaging # Public client API (legacy ListStaging D-Bus operation); TODO audit external users before retiring.
+client/service-connection.cpp:rescanLibrary # Public client API; TODO audit CLI/UI exposure before retiring.
+client/service-connection.cpp:forget # Public client API; TODO audit intended device-forgetting UI before retiring.
+core/device/device_look.cpp:centerButtonColor # Public device-look API; TODO reconcile with app's body-color binding.
+core/files/trash.cpp:restoreTrashedFile # Public trash API; TODO audit legacy callers versus token-based restore.
+core/io/one-pass-io.cpp:bytes # Public writeback telemetry accessor; TODO connect a production diagnostic consumer.
+core/library/library_index.cpp:items # Public library snapshot convenience API; TODO audit external users versus snapshot().
+core/media/converter.cpp:runConversion # Public conversion convenience API; TODO audit external users versus process-aware conversion.
+core/media/frame_art.cpp:buildSignalStatsArgs # Public frame-art recipe API; TODO reconcile with inline sample stats filter.
+core/media/frame_art.cpp:pickBestFrame # Public frame-selection API; TODO unify with streaming best-frame retention without dropping tests.
+core/media/probe.cpp:measureFrameRate # Public probe measurement API; TODO audit external users versus cached probing.
+core/media/probe.cpp:measurePacketFrameRate # Public packet measurement API; TODO audit external users versus cached probing.
+core/media/probe.cpp:runProbe # Public probe convenience API; TODO audit external users versus process-aware cached probing.
+core/media/probe_cache.cpp:cachedProbe # Public injectable probe cache API; TODO audit external users versus default cache.
+core/media/tag_writer.cpp:writeTags # Public tag-writing convenience API; TODO audit external users versus explicit ArtworkIntent.
+core/staging/staging_folder.cpp:canUndoUnstage # Public staging API; TODO audit intended undo-state consumer.

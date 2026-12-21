@@ -113,6 +113,7 @@ private:
     void showOfflineStaging();
     bool startPrepareIfReady();
     void refreshStaging();
+    void artworkReady(bool pending, bool changed);
     void checkSession();
     void refreshBattery();
     void clearBattery();
