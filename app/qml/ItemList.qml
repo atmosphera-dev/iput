@@ -122,6 +122,7 @@ ColumnLayout {
             }
             ItemRow {
                 id: itemRow
+                objectName: "browserItemRow"
                 visible: !browser.items.filesView
                 Layout.fillWidth: true
                 entry: listRow.rowInfo

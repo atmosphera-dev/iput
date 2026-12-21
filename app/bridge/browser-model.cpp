@@ -110,7 +110,24 @@ QString BrowserModel::locationKey() const {
 
 BrowserModel::BrowserModel(QObject *parent)
     : QAbstractListModel(parent), m_session(AppSession::current()),
-      m_browser(m_session.connection()), m_edit(*this), m_save(*this) {
+      m_browser(m_session.connection()), m_edit(*this), m_save(*this),
+      m_playlist({[this](const QString &device, const QString &view) {
+                      return m_session.connection().browse(
+                          {BrowseTarget::Surface::Staging, QDBusObjectPath(device)}, view);
+                  },
+                  [this](const QString &device, const QString &id) {
+                      return m_session.connection().getPlaylist(device, id);
+                  },
+                  [this](const QString &device, const QString &id, const QString &revision,
+                         const QString &name, const QStringList &entries) {
+                      return m_session.connection().savePlaylist(device, id, revision, name,
+                                                                 entries);
+                  }},
+                 this) {
+    connect(&m_session.connection(), &ServiceConnection::intentFinished, &m_playlist,
+            &PlaylistDraft::completeRead);
+    connect(&m_session.connection(), &ServiceConnection::operationFinished, &m_playlist,
+            &PlaylistDraft::completeSave);
     connect(&m_session, &AppSession::changed, this, &BrowserModel::syncDevice);
     connect(&m_session, &AppSession::generationChanged, this, &BrowserModel::syncDevice);
     connect(&m_reveal, &iput::app::FileManagerReveal::finished, this,
@@ -120,6 +137,7 @@ BrowserModel::BrowserModel(QObject *parent)
                                      u"Could not open %1 in the file manager."_s.arg(path));
             });
     connect(&m_session, &AppSession::listsInvalidated, &m_browser, &Browser::invalidateLists);
+    connect(&m_session, &AppSession::listsInvalidated, &m_playlist, &PlaylistDraft::refreshStaging);
     connect(&m_session, &AppSession::foldersInvalidated, &m_browser, &Browser::invalidateFolders);
     connect(&m_browser, &Browser::rowsAboutToChange, this, [this] {
         const auto &rows = m_browser.rows();
@@ -215,7 +233,7 @@ QVariant BrowserModel::data(const QModelIndex &index, int role) const {
         return QVariant::fromValue(
             BrowserRow(row, presentRowMarker(row, m_syncing), libraryPath(row.path)));
     if (role == Actions)
-        return QVariant::fromValue(BrowserActions(describe(row)));
+        return QVariant::fromValue(BrowserActions(describe(row), canAddToPlaylist(row)));
     return {};
 }
 
@@ -288,6 +306,15 @@ void BrowserModel::syncDevice() {
     m_browser.setContext(m_library ? BrowseTarget::Surface::Library
                                    : BrowseTarget::Surface::Staging,
                          m_session.generation(), m_session.ready(), std::move(target));
+    m_playlist.revalidate(device ? device->objectPath() : QString(), m_session.generation(),
+                          m_session.ready() && device && device->ready(),
+                          device && device->stagingBusy());
+    const bool playlistActionsAvailable = canNewPlaylist();
+    if (m_playlistActionsAvailable != playlistActionsAvailable) {
+        m_playlistActionsAvailable = playlistActionsAvailable;
+        updateActions();
+        emit changed();
+    }
     if (switched)
         emit deviceChanged();
     const bool syncing = !m_library && device && device->syncing();
@@ -307,7 +334,32 @@ void BrowserModel::updateActions() {
 
 RowActions BrowserModel::describe(const Item &row) const {
     // The draft can explain why there are no eligible destinations.
-    return describeRow(row, library(), ready(), m_browser.hasTarget(), true);
+    auto result = describeRow(row, library(), ready(), m_browser.hasTarget(), true);
+    if (!library() && row.kind == u"playlist"_s && row.state != u"will-be-removed"_s) {
+        result.edit = {true, canNewPlaylist()};
+        result.remove = {row.remove, row.remove && canNewPlaylist()};
+    }
+    return result;
+}
+
+bool BrowserModel::canNewPlaylist() const {
+    return !library() && ready() && m_device && m_device->ready() &&
+           !m_device->stagingPath().isEmpty() && !m_device->stagingBusy();
+}
+
+bool BrowserModel::canAddToPlaylist(const Item &row) const {
+    return canNewPlaylist() && (row.kind == u"song"_s || row.kind == u"music-video"_s) &&
+           row.available && row.state != u"will-be-removed"_s;
+}
+
+void BrowserModel::beginPlaylist(const QString &id, const QString &add) {
+    if (canNewPlaylist())
+        m_playlist.begin(m_device->objectPath(), m_session.generation(), m_device->name(),
+                         m_device->stagingPath(), id, add);
+}
+
+void BrowserModel::newPlaylist() {
+    beginPlaylist({});
 }
 
 QString BrowserModel::readError() const {
@@ -638,7 +690,15 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         return;
     }
     if (action == Edit) {
-        m_edit.begin(index, id);
+        if (!library() && row->kind == u"playlist"_s && describe(*row).edit.enabled)
+            beginPlaylist(id);
+        else
+            m_edit.begin(index, id);
+        return;
+    }
+    if (action == AddToPlaylist) {
+        if (canAddToPlaylist(*row))
+            beginPlaylist({}, id);
         return;
     }
     if (action == Save) {
@@ -672,6 +732,10 @@ void BrowserModel::act(Action action, int index, const QString &id) {
     }
     if (!m_device)
         return;
+    if (action == Remove && row->kind == u"playlist"_s && describe(*row).remove.enabled) {
+        m_device->unstage({row->id});
+        return;
+    }
     const auto intent = rowIntent(RowAction(action), *row, describe(*row));
     if (!intent)
         return;

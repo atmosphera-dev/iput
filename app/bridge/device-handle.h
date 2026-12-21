@@ -82,6 +82,8 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(bool, canRetry)
     IPUT_DEVICE_ROLE(bool, settingsReady)
     IPUT_DEVICE_ROLE(QString, settingsError)
+    IPUT_DEVICE_ROLE(QString, stagingPath)
+    IPUT_DEVICE_ROLE(bool, stagingBusy)
 #undef IPUT_DEVICE_ROLE
 
 public:
@@ -110,6 +112,11 @@ public:
     bool settingsReady() const { return ready() && m_settings.ready(); }
     bool hasPendingSettings() const { return m_settings.pending(); }
     QString settingsError() const { return m_settings.error(); }
+    QString stagingPath() const { return string("StagingPath"); }
+    bool stagingBusy() const {
+        return m_job.value("State") == QStringLiteral("running") ||
+               m_job.value("State") == QStringLiteral("queued");
+    }
     const IPut::Client::SetupProgress &setupProgress() const { return m_setupProgress; }
     IPut::Client::SettingsContext settingsContext() const;
     QVariantMap appearanceLabels() const { return m_device.value("AppearanceLabels").toMap(); }

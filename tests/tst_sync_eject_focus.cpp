@@ -244,8 +244,9 @@ private:
         qmlRegisterTypesAndRevisions<
             AccentBridge, iput::app::AppIcon, AppSession, BrowserModel, BrowserActions, BrowserRow,
             ChooserBridge, ChooserControl, ChoiceCatalog, ColorRowModel, ColorSelection,
-            DeviceArtwork, DeviceHandle, DeviceListModel, EditDraft, SaveDraft, PreviewPlayer,
-            SettingsPanel, SetupWizard, StatusModel, iput::preview::VideoSurface>("IPut.App", 1);
+            DeviceArtwork, DeviceHandle, DeviceListModel, EditDraft, SaveDraft, PlaylistDraft,
+            PreviewPlayer, SettingsPanel, SetupWizard, StatusModel, iput::preview::VideoSurface>(
+            "IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
     }
 

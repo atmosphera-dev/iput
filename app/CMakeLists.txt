@@ -13,7 +13,7 @@ set(qml_files
     qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml qml/BrowserListView.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/DevicePicker.qml
     qml/OperationNotices.qml qml/DeviceProblems.qml
-    qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml
+    qml/OverlayDialog.qml qml/EditItemDialog.qml qml/PlaylistEditor.qml qml/ArtworkTile.qml
     qml/NoticeRow.qml qml/NoticeCount.qml qml/NoticeProblems.qml
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
     qml/FolderAction.qml qml/FolderKindMenu.qml qml/LibraryFolderList.qml
@@ -41,6 +41,7 @@ qt_add_qml_module(iput-app URI IPut.App VERSION 1.0 RESOURCE_PREFIX /qt/qml
     SOURCES app-icon.h app-icon.cpp portal-chooser.h portal-chooser.cpp
             bridge/app-session.h bridge/app-session.cpp bridge/device-handle.h bridge/device-handle.cpp
             bridge/browser-model.h bridge/browser-model.cpp bridge/draft-bridge.h bridge/draft-bridge.cpp
+            bridge/playlist-draft.h bridge/playlist-draft.cpp
             bridge/chooser-bridge.h bridge/chooser-bridge.cpp bridge/settings-bridge.h bridge/settings-bridge.cpp
             bridge/accent-bridge.h bridge/accent-bridge.cpp
             bridge/device-artwork.h bridge/device-artwork.cpp
