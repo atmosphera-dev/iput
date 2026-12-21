@@ -10,6 +10,7 @@ CONTROLS = {
     'AbstractButton', 'ActionButton', 'Button', 'CheckBox', 'ChoiceBox',
     'ChoiceDelegate', 'ChoiceRadio', 'ItemDelegate', 'RadioButton', 'Switch',
     'AppSwitch', 'TabButton', 'ToolButton', 'SourceButton', 'Swatch', 'Section',
+    'FolderAction',
 }
 CAPTIONS = {'Text', 'Label', 'BodyText', 'PlainText', 'LabelText'}
 STOCK_CONTROLS = {'Button', 'ToolButton', 'Switch', 'CheckBox', 'RadioButton', 'TabButton'}
@@ -21,6 +22,7 @@ CUSTOM_CAPTIONS = {'ChoiceDelegate.qml', 'ColorPicker.qml'}
 # Whitelist the specific bindings so unrelated captions in these components
 # still fail.
 READOUTS = {'BreadcrumbBar.qml': ('crumb.label',),
+            'FolderKindPicker.qml': ('picker.value',),
             'ChoiceBox.qml': ('box.text',),
             'DevicePicker.qml': ('picker.selectedDevice', '?', '.', 'sidebarName', '?', '?', '""')}
 TOKENS = re.compile(r'(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|'

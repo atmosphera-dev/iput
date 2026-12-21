@@ -1,0 +1,46 @@
+<!--
+Tabler "movie" behind "music": film at (12, 0), note at (0, 8). The film is
+masked by the note's filled paths stroked at 4.75 so the row background shows
+1.5 units around the note.
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="36"
+  height="32"
+  viewBox="0 0 36 32"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.75"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <defs>
+    <mask id="note-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="36" height="32">
+      <rect x="0" y="0" width="36" height="32" fill="#fff" stroke="none" />
+      <g transform="translate(0 8)" fill="#000" stroke="#000" stroke-width="4.75">
+        <path d="M3 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+        <path d="M13 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+        <path d="M9 17v-13h10v13" />
+        <path d="M9 8h10" />
+      </g>
+    </mask>
+  </defs>
+  <g mask="url(#note-gap)">
+    <g transform="translate(12 0)">
+      <path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" />
+      <path d="M8 4l0 16" />
+      <path d="M16 4l0 16" />
+      <path d="M4 8l4 0" />
+      <path d="M4 16l4 0" />
+      <path d="M4 12l16 0" />
+      <path d="M16 8l4 0" />
+      <path d="M16 16l4 0" />
+    </g>
+  </g>
+  <g transform="translate(0 8)">
+    <path d="M3 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+    <path d="M13 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+    <path d="M9 17v-13h10v13" />
+    <path d="M9 8h10" />
+  </g>
+</svg>

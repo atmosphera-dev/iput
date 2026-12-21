@@ -136,6 +136,11 @@ QString Browser::folderToOpen(const QString &id, const Browser *folders) const {
     return row && row->available ? row->id : QString();
 }
 
+QString Browser::libraryFolderToOpen(const QString &id) const {
+    const auto *row = catalogFolder(this, id);
+    return row && row->available ? row->id : QString();
+}
+
 qsizetype Browser::scopeSize() const {
     return folderScope().isEmpty() ? 1 : 2;
 }

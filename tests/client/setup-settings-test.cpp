@@ -301,6 +301,11 @@ private slots:
               {u"playlists"_s, u"artists"_s, u"albums"_s, u"songs"_s, u"music-videos"_s});
         QCOMPARE(defaultFolderKind(), u"music"_s);
         QCOMPARE(choiceIndex(ChoiceKind::Folder, u"movies"_s), -1);
+        QCOMPARE(folderKindIcon(u"music"_s), u"music"_s);
+        QCOMPARE(folderKindIcon(u"music-videos"_s), u"movie"_s);
+        QCOMPARE(folderKindIcon(u"all"_s), u"music-movie"_s);
+        QCOMPARE(folderKindIcon(u"movies"_s), u"movie"_s);
+        QVERIFY(folderKindIcon(u"invalid"_s).isEmpty());
 
         const auto a = first.path, b = second.path, c = u"/device/three"_s;
         QCOMPARE(stableDeviceOrder({b, a}, {a, b, c}), (QStringList{b, a, c}));

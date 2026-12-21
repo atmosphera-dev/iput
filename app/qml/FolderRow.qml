@@ -3,73 +3,110 @@ import QtQuick
 import QtQuick.Layouts
 import IPut.App
 
-ColumnLayout {
+// One Library folder: Open (or offline status), name and path, kind, Remove.
+Item {
     id: folder
     required property browserRow entry
-    property bool showKindBadge: true
-    property alias actions: tools.data
-    spacing: Theme.zero
-    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+    property bool divider: false
+    readonly property bool offline: !entry.available
+    readonly property string path: entry.displayPath || entry.id
+    readonly property string offlineName: (entry.detail || "Offline") + ": " + path
+    signal openRequested()
+    signal kindPicked(string key)
+    signal removeRequested()
+    function focusKind() { kind.forceActiveFocus(Qt.OtherFocusReason) }
+    function focusRemove() { remove.forceActiveFocus(Qt.OtherFocusReason) }
+
+    implicitHeight: Theme.folderRowHeight
+
+    Rectangle {
+        visible: folder.divider
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: Theme.ruleWidth
+        color: Theme.rule
+    }
+
     RowLayout {
-        Layout.fillWidth: true
-        Layout.topMargin: Theme.gap
-        Layout.bottomMargin: Theme.gap
-        spacing: Theme.rowPadding
-        SvgImage {
-            Layout.preferredWidth: Theme.icon
-            Layout.preferredHeight: Theme.icon
-            color: folder.entry.available ? Theme.ink : Theme.muted
-            source: Theme.assets + "i-folder.svg"
+        id: columns
+        anchors.fill: parent
+        spacing: Theme.folderGap
+
+        FolderAction {
+            id: open
+            objectName: "folderOpen"
+            visible: !folder.offline
+            Layout.alignment: Qt.AlignVCenter
+            text: "Open " + folder.path + " in file manager"
+            glyph: Theme.assets + "i-folder-open.svg"
+            icon.width: Theme.folderOpenIcon
+            icon.height: Theme.folderOpenIcon
+            foreground: AccentColors.mark(palette.highlight, Theme.page)
+            onClicked: folder.openRequested()
         }
-        ColumnLayout {
+        Item {
+            id: status
+            objectName: "folderOffline"
+            visible: folder.offline
+            Layout.alignment: Qt.AlignVCenter
+            implicitWidth: Theme.folderTarget
+            implicitHeight: Theme.folderTarget
+            Accessible.role: Accessible.StaticText
+            Accessible.name: folder.offlineName
+            SvgImage {
+                anchors.centerIn: parent
+                width: Theme.folderOpenIcon
+                height: Theme.folderOpenIcon
+                source: Theme.assets + "i-folder-off.svg"
+                color: Theme.muted
+            }
+            HoverHandler { id: statusHover }
+            AppToolTip { visible: statusHover.hovered; text: folder.offlineName }
+        }
+        RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            spacing: Theme.hairGap
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.gap
-                Text {
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: Math.ceil(implicitWidth)
-                    text: folder.entry.title ?? ""
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: Theme.ink
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.bodySize
-                    font.bold: true
-                }
-                MetadataBadge {
-                    visible: folder.showKindBadge && text !== ""
-                    text: folder.entry.kindLabel ?? ""
-                }
-                Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
+            Layout.alignment: Qt.AlignVCenter
+            spacing: Theme.folderNamePathGap
+            Text {
+                objectName: "folderName"
+                Layout.preferredWidth: Theme.folderNameWidth
+                Layout.alignment: Qt.AlignBaseline
+                text: folder.entry.title || folder.path
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: folder.offline ? Theme.muted : Theme.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.folderNameSize
+                font.bold: true
             }
             Text {
+                objectName: "folderPath"
                 Layout.fillWidth: true
-                text: folder.entry.displayPath
+                Layout.minimumWidth: 0
+                Layout.alignment: Qt.AlignBaseline
+                text: folder.path
                 textFormat: Text.PlainText
                 elide: Text.ElideMiddle
                 color: Theme.muted
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.labelSize
+                font.pixelSize: Theme.folderPathSize
             }
         }
-        Text {
-            id: status
-            text: folder.entry.detail === "Library folder is offline" ? "Offline" : folder.entry.detail ?? ""
-            textFormat: Text.PlainText
-            Layout.maximumWidth: Theme.folderTitleWidth
-            elide: Text.ElideRight
-            color: folder.entry.available ? Theme.muted : Theme.ink
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.labelSize
-            HoverHandler { id: statusHover }
-            AppToolTip {
-                text: folder.entry.detail ?? ""
-                visible: statusHover.hovered && (status.truncated || text !== status.text)
-            }
+        FolderKindPicker {
+            id: kind
+            objectName: "folderKind"
+            Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+            committedKind: folder.entry.folderKind
+            folderPath: folder.path
+            onPicked: key => folder.kindPicked(key)
         }
-        RowLayout { id: tools; spacing: Theme.gap; visible: children.length > 0 }
+        FolderAction {
+            id: remove
+            objectName: "folderRemove"
+            Layout.alignment: Qt.AlignVCenter
+            text: "Remove " + folder.path + " from Library"
+            glyph: Theme.assets + "i-circle-minus.svg"
+            onClicked: folder.removeRequested()
+        }
     }
 }

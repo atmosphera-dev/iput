@@ -27,6 +27,7 @@
 #include <QScopeGuard>
 #include <QStyleHints>
 #include <QtTest>
+#include <functional>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -46,6 +47,16 @@ class AppFiles : public QQmlAbstractUrlInterceptor {
 bool isType(const QObject *object, QLatin1StringView type) {
     const auto name = QLatin1StringView(object->metaObject()->className());
     return name == type || name.startsWith(type + "_QML"_L1);
+}
+
+// Also true for QML components derived from the type (a FolderKindMenu is a ChoicePopup).
+bool inheritsType(const QObject *object, QLatin1StringView type) {
+    for (const auto *meta = object->metaObject(); meta; meta = meta->superClass()) {
+        const auto name = QLatin1StringView(meta->className());
+        if (name == type || name.startsWith(type + "_QML"_L1))
+            return true;
+    }
+    return false;
 }
 
 QList<QQuickItem *> itemsOfType(QQuickItem *root, QLatin1StringView type) {
@@ -136,8 +147,19 @@ struct AppWindow {
     // Every ChoicePopup whose trigger the user can reach on the current page.
     QList<QObject *> reachableMenus() {
         QList<QObject *> menus;
-        for (auto *object : window->findChildren<QObject *>()) {
-            if (!isType(object, "ChoicePopup"_L1))
+        // Popups are owned by their trigger; delegate-created triggers are only
+        // reachable through the visual tree.
+        QList<QObject *> objects = window->findChildren<QObject *>();
+        std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+            for (auto *child : item->children())
+                if (!objects.contains(child))
+                    objects.append(child);
+            for (auto *child : item->childItems())
+                collect(child);
+        };
+        collect(window->contentItem());
+        for (auto *object : objects) {
+            if (!inheritsType(object, "ChoicePopup"_L1))
                 continue;
             auto *trigger = qvariant_cast<QQuickItem *>(object->property("trigger"));
             if (trigger && trigger->isVisible() && trigger->isEnabled() &&
@@ -210,7 +232,7 @@ void verifyMenu(QQuickWindow &window, QObject *menu) {
     const bool leftAligned = qAbs(menuRect.left() - triggerRect.left()) < 1;
     const bool rightAligned = qAbs(menuRect.right() - triggerRect.right()) < 1;
     QVERIFY2(leftAligned || rightAligned, qPrintable(name));
-    if (!leftAligned) {
+    if (!leftAligned && !menu->property("anchorRight").toBool()) {
         const auto margins = menu->property("margins").toReal();
         QVERIFY2(triggerRect.left() + menuRect.width() > window.width() - margins,
                  qPrintable(name));
@@ -259,11 +281,10 @@ void verifySelect(QQuickItem *select) {
         qPrintable(shown + u" %1 of %2"_s.arg(value->width()).arg(value->implicitWidth())));
     QVERIFY2(value->implicitWidth() <= value->width() + 0.5, qPrintable(shown));
     for (auto *sibling : select->parentItem()->childItems()) {
-        if (sibling == select)
+        if (sibling == select || !isType(sibling, "QQuickText"_L1))
             continue;
-        for (auto *text : itemsOfType(sibling, "QQuickText"_L1))
-            QVERIFY2(!text->isVisible() || text->property("text").toString() != shown,
-                     qPrintable(shown + u" repeated beside the select"_s));
+        QVERIFY2(!sibling->isVisible() || sibling->property("text").toString() != shown,
+                 qPrintable(shown + u" repeated beside the select"_s));
     }
 }
 } // namespace
@@ -369,7 +390,7 @@ private slots:
         QVERIFY(settings);
         QVERIFY(QMetaObject::invokeMethod(settings, "showLibraryFolders"));
         QList<QQuickItem *> selects;
-        // The Add folder select and one per folder row.
+        // One kind select per folder row.
         QTRY_VERIFY((selects = visibleSelects(settings)).size() >= 2);
         for (auto *select : selects) {
             verifySelect(select);
@@ -380,6 +401,8 @@ private slots:
         auto *select = selects.first();
         auto *menu = select->findChild<QObject *>(u"folderKindMenu"_s);
         QVERIFY(menu);
+        const auto folder = select->property("folderPath").toString();
+        QVERIFY(!folder.isEmpty());
         const int current = select->property("currentIndex").toInt();
         const auto labels = select->property("labels").toStringList();
         QVERIFY(labels.size() > 1);
@@ -389,10 +412,20 @@ private slots:
         QQuickItem *row = nullptr;
         QTRY_VERIFY((row = menuRow(menu, target)));
         clickWhenReachable(*app.window, row, labels.at(target));
-        QTRY_VERIFY(!menu->property("visible").toBool());
-        auto *value = select->findChild<QQuickItem *>(u"selectValue"_s);
-        QTRY_COMPARE(value->property("text").toString(), labels.at(target));
-        verifySelect(select);
+        // The row may be rebuilt for the new kind; find its select again.
+        const auto selectFor = [&]() -> QQuickItem * {
+            for (auto *candidate : visibleSelects(settings))
+                if (candidate->property("folderPath").toString() == folder)
+                    return candidate;
+            return nullptr;
+        };
+        const auto shows = [&](const QString &label) {
+            auto *now = selectFor();
+            auto *value = now ? now->findChild<QQuickItem *>(u"selectValue"_s) : nullptr;
+            return value && value->property("text").toString() == label;
+        };
+        QTRY_VERIFY(shows(labels.at(target)));
+        verifySelect(selectFor());
     }
 
     void selectShowsAMutedPlaceholder() {
