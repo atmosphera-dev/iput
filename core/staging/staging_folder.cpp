@@ -926,11 +926,11 @@ QByteArray scanFingerprint(int fd, qint64 size, const FingerprintProgress &repor
     return ok ? hash.result() : QByteArray{};
 }
 
-std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportScan &report,
-                                                   ItemOutcomes *outcomes,
-                                                   StagingCoverage *coverage,
-                                                   const MediaProcess &process,
-                                                   const NeedStagingFingerprint &needsHash) const {
+std::optional<StagingSnapshot>
+StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outcomes,
+                    StagingCoverage *coverage, const MediaProcess &process,
+                    const NeedStagingFingerprint &needsHash,
+                    const std::optional<QSet<QString>> &changedPaths) const {
     const auto device = readDevice(error);
     if (!device)
         return std::nullopt;
@@ -963,8 +963,11 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
     for (const auto &[file, relative, kind] : entries) {
         const auto path = file.filePath();
         const OpenMediaGeneration opened(path, true);
-        auto cached =
-            opened.identity ? cache.lookup(path, *opened.identity) : MediaScanCache::Record{};
+        // The watcher's hint can only invalidate cached work. An empty hint
+        // never substitutes for checking identity, and no hint is the full identity pass.
+        const bool dirty = changedPaths && changedPaths->contains(relative);
+        auto cached = opened.identity && !dirty ? cache.lookup(path, *opened.identity)
+                                                : MediaScanCache::Record{};
         auto payload = QJsonDocument::fromJson(cached.inspection).object();
         progress.currentItem = file.fileName();
         const auto title = payload.value(u"tags"_s).toObject().value(u"title"_s).toString();
@@ -979,18 +982,31 @@ std::optional<StagingSnapshot> StagingFolder::scan(QString *error, const ReportS
             if (outcomes)
                 outcomes->skip(relative, path, file.completeBaseName(), reason);
         };
-        ++progress.itemsDone;
         if (!opened.identity) {
             skip(u"Cannot read staging media for fingerprinting"_s);
+            ++progress.itemsDone;
             continue;
         }
         const auto size = opened.identity->size;
         const bool newHash =
             cached.fingerprint.isEmpty() && (!needsHash || needsHash(relative, size));
-        if (newHash)
-            cached.fingerprint = m_media.fingerprint(opened.descriptor(), size,
-                                                     [&](qint64) { return !process.cancelled(); });
-        if (process.cancelled()) {
+        bool keepScanning = true;
+        const auto bytesBeforeHash = progress.bytesRead;
+        if (newHash) {
+            QElapsedTimer reportTimer;
+            reportTimer.start();
+            cached.fingerprint = m_media.fingerprint(opened.descriptor(), size, [&](qint64 bytes) {
+                progress.bytesRead = bytesBeforeHash + quint64(bytes);
+                keepScanning = !process.cancelled();
+                if (keepScanning && report && reportTimer.elapsed() >= 100) {
+                    keepScanning = report(progress);
+                    reportTimer.restart();
+                }
+                return keepScanning;
+            });
+        }
+        ++progress.itemsDone;
+        if (process.cancelled() || !keepScanning) {
             fail(error, userReason(MediaFailure::Cancelled, MediaOperation::StagingScan));
             return std::nullopt;
         }
@@ -1175,17 +1191,26 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
         if (opened.identity) {
             auto record = cache.lookup(key, *opened.identity);
             const bool miss = record.fingerprint.isEmpty();
-            if (miss)
+            if (miss) {
+                QElapsedTimer readTimer;
+                readTimer.start();
+                quint64 bytesRead = 0;
                 record.fingerprint = m_media.fingerprint(
                     opened.descriptor(), opened.identity->size, [&](qint64 bytes) {
+                        bytesRead = qMin(sizes[i], quint64(bytes));
                         if (report && timer.elapsed() >= 100) {
                             auto current = progress;
-                            current.bytesDone += qMin(sizes[i], quint64(bytes));
+                            current.bytesDone += bytesRead;
+                            current.bytesRead += bytesRead;
                             report(current);
                             timer.restart();
                         }
                         return !process.cancelled();
                     });
+                progress.bytesRead += bytesRead;
+                if (bytesRead)
+                    progress.readNsecs += readTimer.nsecsElapsed();
+            }
             if (!record.fingerprint.isEmpty() && opened.unchanged()) {
                 fingerprints.insert(path, record.fingerprint);
                 if (miss)
@@ -1486,6 +1511,12 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         return std::nullopt;
     }
     const auto source = absolute(item.path);
+    const auto byteProgress = [&](const QString &file) -> ReportReadBytes {
+        if (!options.fileProgress)
+            return {};
+        return [&, total = quint64(qMax<qint64>(0, QFileInfo(file).size())), done = quint64(0)](
+                   quint64 chunk) mutable { options.fileProgress(done += chunk, total); };
+    };
     const MediaProcess process{options.conversion.cancel, options.conversion.runner,
                                options.reportDiagnostic};
     std::optional<MediaError> probeError;
@@ -1495,7 +1526,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         return std::nullopt;
     }
     probe.inputPath = source;
-    const auto hash = sha256File(source);
+    const auto hash = sha256FileProgress(source, byteProgress(source));
     if (hash.isEmpty() || hash != item.contentHash) {
         fail(error, u"Source changed since the library scan; rescan before staging"_s);
         return std::nullopt;
@@ -1546,7 +1577,9 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
     }
     const auto path = work.filePath(u"media."_s + QFileInfo(destination).suffix());
     if (action == StageAction::Copy) {
-        if (reflinkOrCopy(source, path) == CopyResult::Failed || sha256File(path) != hash) {
+        if (reflinkOrCopy(source, path, false, nullptr, byteProgress(source)) ==
+                CopyResult::Failed ||
+            sha256FileProgress(path, byteProgress(path)) != hash) {
             fail(error, u"Cannot copy the verified source"_s);
             return std::nullopt;
         }
@@ -1555,12 +1588,14 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
             options.converting(relative->relative);
         if (!convertToWork(probe, hash, path, options, error))
             return std::nullopt;
+        if (options.conversionEnded)
+            options.conversionEnded();
     }
     const ArtworkIntent artwork{cover.isEmpty() ? ArtworkIntent::Remove : ArtworkIntent::Replace,
                                 cover};
     if (!writeAndVerify(path, tags, artwork, m_media, error, process))
         return std::nullopt;
-    if (isCancelled(options) || sha256File(source) != hash) {
+    if (isCancelled(options) || sha256FileProgress(source, byteProgress(source)) != hash) {
         fail(error, u"Staging cancelled or source changed"_s);
         return std::nullopt;
     }
@@ -1575,7 +1610,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         relative->finish(false);
         if (!refreshPublishConflict(names, relative->relative, failure))
             return std::nullopt;
-        if (sha256File(source) != hash) {
+        if (sha256FileProgress(source, byteProgress(source)) != hash) {
             fail(error, u"Source changed since the library scan; rescan before staging"_s);
             return std::nullopt;
         }

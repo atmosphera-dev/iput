@@ -57,6 +57,8 @@ public:
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
     QDBusObjectPath SyncAndEject();
+    QDBusObjectPath ChooseFirstSync(const QString &choice);
+    void SetBackupPolicy(const QString &policy);
     void StopSync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
@@ -160,6 +162,16 @@ private:
     Progress m_progress;
     Attachment m_jobAttachment;
     bool m_syncRunning = false, m_ejectRunning = false;
+    bool m_backupRunning = false, m_connectBackupStarted = false;
+    std::optional<FirstSyncEstimate> m_firstSyncEstimate;
+    FirstSyncDecision m_rememberedFirstSync = FirstSyncDecision::None;
+    QHash<QString, bool> m_firstSyncRequests; // sender -> requested eject after sync
+    void clearFirstSyncChoice();
+    QDBusObjectPath requestSync(bool combined);
+    QDBusObjectPath queueSync(FirstSyncDecision decision, bool combined);
+    bool startConnectBackup();
+    void resetBackupAttachment();
+    void observeFirstSync(const WorkResult &out);
     Rows m_copyRows;
     QString m_removedTitle;
     QString m_undoToken;

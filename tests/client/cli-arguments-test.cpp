@@ -383,6 +383,20 @@ void CliArgumentsTest::syncAndEjectCommands() {
     QCOMPARE(linked.device, QStringLiteral("My iPod"));
     QVERIFY(linked.values.isEmpty());
     QCOMPARE(parseArguments({"sync", "AABB"}).command, Command::Sync);
+    QCOMPARE(parseArguments({"sync", "AABB", "--backup-first"}).firstSyncChoice, "backup-first");
+    const auto syncNow = parseArguments({"sync", "AABB", "--sync-now", "--eject"});
+    QCOMPARE(syncNow.command, Command::SyncAndEject);
+    QCOMPARE(syncNow.firstSyncChoice, "sync-now");
+    QCOMPARE(parseArguments({"sync", "AABB", "--sync-now", "--backup-first"}).command,
+             Command::Invalid);
+    for (const QString policy :
+         {QStringLiteral("off"), QStringLiteral("connect"), QStringLiteral("sync")}) {
+        const auto backup = parseArguments({"AABB", "backup-policy", policy});
+        QCOMPARE(backup.command, Command::BackupPolicy);
+        QCOMPARE(backup.device, "AABB");
+        QCOMPARE(backup.values, QStringList{policy});
+    }
+    QCOMPARE(parseArguments({"AABB", "backup-policy", "never"}).command, Command::Invalid);
     QCOMPARE(parseArguments({"stop", "AABB"}).command, Command::Stop);
     QCOMPARE(parseArguments({"stop", "AABB", "extra"}).command, Command::Invalid);
     for (const auto &value : {QStringLiteral("on"), QStringLiteral("off")}) {

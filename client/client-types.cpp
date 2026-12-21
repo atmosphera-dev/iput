@@ -188,11 +188,14 @@ QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query
 
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties) {
     bool ok = false;
-    const auto percent = properties.value("BatteryPercent").toInt(&ok);
-    if (!ok || percent < 0 || percent > 100)
+    auto percent = properties.value("BatteryPercent").toInt(&ok);
+    if (!ok || percent > 100)
+        percent = -1;
+    const auto state = properties.value("BatteryState", QStringLiteral("unknown")).toString();
+    // Without a charge, only a known charging state still carries meaning.
+    if (percent < 0 && state != QStringLiteral("charging"))
         return {};
-    return {percent, properties.value("BatteryState", QStringLiteral("unknown")).toString(),
-            properties.value("BatteryText").toString(),
+    return {percent, state, percent < 0 ? QString{} : properties.value("BatteryText").toString(),
             properties.value("BatteryDetail").toString(),
             properties.value("BatteryIcon").toString()};
 }
@@ -222,11 +225,22 @@ DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob)
     if (state == u"problem"_s)
         return {u"lit"_s, u"alert-triangle"_s};
 
-    const auto battery = decodeDeviceBattery(properties);
-    auto caption = battery.text;
-    if (caption.isEmpty() && battery.percent >= 0)
-        caption = u"%1%"_s.arg(battery.percent);
-    return {u"lit"_s, u"battery"_s, caption, battery};
+    return batteryLcd(decodeDeviceBattery(properties));
+}
+
+DeviceLcd batteryLcd(const DeviceBattery &battery) {
+    using namespace Qt::StringLiterals;
+    if (battery.percent >= 0) {
+        auto caption = battery.text;
+        if (caption.isEmpty())
+            caption = u"%1%"_s.arg(battery.percent);
+        return {u"lit"_s, u"battery"_s, caption, battery, battery.detail};
+    }
+    if (battery.state == u"charging"_s)
+        return {u"lit"_s, u"battery-charging"_s, {}, battery, battery.detail};
+    // An unknown level must not look like an empty battery.
+    return {
+        u"lit"_s, u"plug-connected"_s, {}, battery, u"Battery level isn't available over USB"_s};
 }
 
 QString restoreHint(const QVariantMap &device) {

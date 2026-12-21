@@ -11,9 +11,11 @@
 #include <QDBusVariant>
 #include <QDBusMetaType>
 #include <QDBusVirtualObject>
+#include <QDBusVariant>
 #include <QDirIterator>
 #include <QFile>
 #include <QPointer>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QTemporaryDir>
@@ -36,6 +38,12 @@ private slots:
     void ejectCancelsPrepare_data();
     void ejectCancelsPrepare();
     void syncAndEjectSharesSyncAdmission();
+    void ejectCancelsBackup_data();
+    void ejectCancelsBackup();
+    void firstSyncChoice_data();
+    void firstSyncChoice();
+    void cliFirstSync_data();
+    void cliFirstSync();
     void syncAndEjectEjectsOnlyAfterSuccessfulSync();
     void syncAndEjectCompletion_data();
     void syncAndEjectCompletion();
@@ -1292,12 +1300,325 @@ void DeviceQueueTest::syncAndEjectSharesSyncAdmission() {
     sameRejection(u"NotConnected"_s);
     device.m_live = std::make_shared<std::atomic_bool>(true);
     device.changeState(DeviceEvent::Attach);
-    sameRejection(u"NeedsInitialBackup"_s);
+    sameRejection(u"NotConnected"_s);
     device.m_busy = true;
     sameRejection(u"Busy"_s);
     device.m_busy = false;
     device.setDiscoveryAvailable(false);
     sameRejection(u"Failed"_s);
+}
+
+void DeviceQueueTest::ejectCancelsBackup_data() {
+    QTest::addColumn<QString>("work");
+    QTest::newRow("connect-backup") << u"connect-backup"_s;
+    QTest::newRow("manual-backup") << u"manual-backup"_s;
+    QTest::newRow("first-sync-prompt") << u"first-sync-prompt"_s;
+}
+
+void DeviceQueueTest::ejectCancelsBackup() {
+    QFETCH(QString, work);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    saveCompletedSetup(paths, guid);
+    const auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    const auto name = u"eject-cancels-backup-test"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+    const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(name); });
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    QSemaphore backupEntered, stopBackup;
+    std::atomic_bool backupDone = false, ejectAfterBackup = false;
+    callbacks.runWork = [&](const DeviceRequest &req, const std::atomic_bool &cancel,
+                            const Report &) {
+        WorkResult out;
+        if (req.operation == Operation::Backup) {
+            backupEntered.release();
+            // A backup only reads the iPod; it stops at the next cancellation check.
+            while (!cancel.load() && !stopBackup.tryAcquire(1, 5)) {
+            }
+            out.result = cancel.load() ? cancelled() : Result{};
+            backupDone = true;
+        } else if (req.operation == Operation::Eject) {
+            ejectAfterBackup = backupDone.load();
+            out.ejectOutcome = EjectOutcome::PoweredOff;
+        }
+        return out;
+    };
+    DeviceObject device(bus, paths, guid, std::move(callbacks), nullptr);
+    const auto release = qScopeGuard([&] { stopBackup.release(); });
+    QVERIFY(device.exportObject());
+    const auto call = [&](const QString &method, const QVariantList &args = {},
+                          const QString &interface = QString::fromLatin1(dbus::DeviceInterface)) {
+        auto request = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
+                                                      interface, method);
+        request.setArguments(args);
+        QDBusPendingCallWatcher reply(client.asyncCall(request));
+        QTest::qWaitFor([&] { return reply.isFinished(); }, 5000);
+        return reply.reply();
+    };
+    const auto policy = work == u"connect-backup"_s ? u"connect"_s : u"sync"_s;
+    QCOMPARE(call(u"SetBackupPolicy"_s, {policy}).type(), QDBusMessage::ReplyMessage);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.changeState(DeviceEvent::Attach);
+    JobObject prepareJob(bus, 100, u"prepare"_s, device.path(), [] {}, nullptr);
+    WorkResult prepare{.mountedIdentity = true,
+                       .databaseReadable = true,
+                       .importComplete = true,
+                       .firstSyncEstimate = FirstSyncEstimate{.backupBytes = 14'600'000'000,
+                                                              .syncBytes = 1'200'000'000,
+                                                              .backupSeconds = 1043,
+                                                              .syncSeconds = 120,
+                                                              .removesOrReplaces = 3},
+                       .active = true};
+    prepare.properties.insert(u"HasInitialBackup"_s, false);
+    device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+    QStringList finished{u"eject"_s};
+    if (work == u"first-sync-prompt"_s) {
+        QCOMPARE(call(u"Sync"_s).errorName(), QString::fromLatin1(dbus::NeedsFirstSyncChoice));
+        QVERIFY(!device.property("FirstSyncChoice").toMap().isEmpty());
+    } else {
+        if (work == u"manual-backup"_s)
+            QCOMPARE(call(u"Backup"_s).type(), QDBusMessage::ReplyMessage);
+        QVERIFY(backupEntered.tryAcquire(1, 5000));
+        finished.prepend(u"backup"_s);
+    }
+    QVERIFY(device.property("CanEject").toBool());
+    const auto eject = call(u"Eject"_s);
+    QCOMPARE(eject.type(), QDBusMessage::ReplyMessage);
+    QVERIFY(device.property("FirstSyncChoice").toMap().isEmpty());
+    QTRY_COMPARE(device.property("State").toString(), u"safe-to-unplug"_s);
+    QCOMPARE(log.finished, finished);
+    if (work != u"first-sync-prompt"_s) {
+        QVERIFY(ejectAfterBackup.load());
+        QCOMPARE(log.jobs.first()->property("State").toString(), u"cancelled"_s);
+    }
+    QCOMPARE(log.jobs.last()->property("State").toString(), u"done"_s);
+    QCOMPARE(call(u"ChooseFirstSync"_s, {u"backup-first"_s}).errorName(),
+             dbus::ErrorPrefix + u"NotFound"_s);
+}
+
+void DeviceQueueTest::firstSyncChoice_data() {
+    QTest::addColumn<QString>("policy");
+    QTest::addColumn<QString>("choice");
+    QTest::addColumn<bool>("verified");
+    QTest::newRow("backup-first-behind-connect-backup")
+        << u"connect"_s << u"backup-first"_s << false;
+    QTest::newRow("sync-now-cancels-connect-backup") << u"connect"_s << u"sync-now"_s << false;
+    QTest::newRow("remember-backup-first") << u"sync"_s << u"backup-first"_s << false;
+    QTest::newRow("verified-sync-needs-no-choice") << u"sync"_s << QString() << true;
+    QTest::newRow("policy-off-needs-no-choice") << u"off"_s << QString() << false;
+}
+
+void DeviceQueueTest::firstSyncChoice() {
+    QFETCH(QString, policy);
+    QFETCH(QString, choice);
+    QFETCH(bool, verified);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    saveCompletedSetup(paths, guid);
+    const auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    const auto name = u"first-sync-choice-test"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+    const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(name); });
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    QSemaphore firstBackupBarrier;
+    bool connectBackup = policy == u"connect";
+    std::atomic_uint backupCount = 0;
+    const bool syncNow = choice == u"sync-now";
+    callbacks.runWork = [&](const DeviceRequest &req, const std::atomic_bool &cancel,
+                            const Report &) {
+        WorkResult out;
+        if (req.operation == Operation::Backup) {
+            if (backupCount.fetch_add(1) == 0 && connectBackup)
+                firstBackupBarrier.acquire();
+            if (cancel.load())
+                out.result = cancelled();
+            out.properties.insert(u"HasInitialBackup"_s, !cancel.load());
+        } else if (req.operation == Operation::Sync) {
+            if (req.argument != choice)
+                out.result = {u"Failed"_s, u"First sync decision did not reach the worker"_s};
+            out.needsPostSyncBackup = syncNow;
+            out.rememberedFirstSync = parseFirstSyncDecision(req.argument);
+        }
+        return out;
+    };
+    DeviceObject device(bus, paths, guid, std::move(callbacks), nullptr);
+    const auto release = qScopeGuard([&] { firstBackupBarrier.release(); });
+    QVERIFY(device.exportObject());
+    const auto call = [&](const QString &method, const QVariantList &args = {},
+                          const QString &interface = QString::fromLatin1(dbus::DeviceInterface)) {
+        auto request = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
+                                                      interface, method);
+        request.setArguments(args);
+        QDBusPendingCallWatcher reply(client.asyncCall(request));
+        QTest::qWaitFor([&] { return reply.isFinished(); }, 5000);
+        return reply.reply();
+    };
+    QCOMPARE(device.property("BackupPolicy").toString(), u"connect"_s);
+    QCOMPARE(call(u"SetBackupPolicy"_s, {u"bogus"_s}).errorName(),
+             dbus::ErrorPrefix + u"InvalidArgument"_s);
+    QCOMPARE(call(u"SetBackupPolicy"_s, {policy}).type(), QDBusMessage::ReplyMessage);
+    QCOMPARE(device.property("BackupPolicy").toString(), policy);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.changeState(DeviceEvent::Attach);
+    JobObject prepareJob(bus, 100, u"prepare"_s, device.path(), [] {}, nullptr);
+    WorkResult prepare{.mountedIdentity = true,
+                       .databaseReadable = true,
+                       .importComplete = true,
+                       .firstSyncEstimate = FirstSyncEstimate{.backupBytes = 14'600'000'000,
+                                                              .syncBytes = 1'200'000'000,
+                                                              .backupSeconds = 1043,
+                                                              .syncSeconds = 120,
+                                                              .removesOrReplaces = 3},
+                       .active = true};
+    prepare.properties.insert(u"HasInitialBackup"_s, verified);
+    device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+    QVERIFY(device.property("CanSync").toBool());
+    QCOMPARE(device.property("CanBackup").toBool(), !connectBackup);
+    const auto sync = call(u"Sync"_s);
+    if (choice.isEmpty()) {
+        QCOMPARE(sync.type(), QDBusMessage::ReplyMessage);
+        QVERIFY(device.property("FirstSyncChoice").toMap().isEmpty());
+    } else {
+        QCOMPARE(sync.errorName(), QString::fromLatin1(dbus::NeedsFirstSyncChoice));
+        QCOMPARE(log.kinds(), connectBackup ? QStringList{u"backup"_s} : QStringList{});
+        const auto offer =
+            call(u"Get"_s, {QString::fromLatin1(dbus::DeviceInterface), u"FirstSyncChoice"_s},
+                 u"org.freedesktop.DBus.Properties"_s);
+        QCOMPARE(offer.type(), QDBusMessage::ReplyMessage);
+        const auto fields =
+            qdbus_cast<QVariantMap>(offer.arguments().first().value<QDBusVariant>().variant());
+        QCOMPARE(fields.size(), 8);
+        QCOMPARE(fields.value("backupSeconds").toUInt(), 1043u);
+        QVERIFY(fields.value("warningText").toString().contains(u"3 tracks"));
+        QCOMPARE(call(u"ChooseFirstSync"_s, {u"bogus"_s}).errorName(),
+                 dbus::ErrorPrefix + u"InvalidArgument"_s);
+        const auto pick = call(u"ChooseFirstSync"_s, {choice});
+        QCOMPARE(pick.type(), QDBusMessage::ReplyMessage);
+        QVERIFY(pick.arguments().first().value<QDBusObjectPath>() != noObject());
+        QVERIFY(device.property("FirstSyncChoice").toMap().isEmpty());
+        if (connectBackup) {
+            QCOMPARE(log.jobs.first()->cancel->load(), syncNow);
+            QVERIFY(device.property("CanEject").toBool());
+            firstBackupBarrier.release();
+        }
+    }
+    QStringList order{u"sync"_s};
+    if (connectBackup)
+        order.prepend(u"backup"_s);
+    if (syncNow)
+        order.append(u"backup"_s);
+    QTRY_COMPARE(log.finished, order);
+    if (connectBackup) {
+        QCOMPARE(log.jobs.first()->property("State").toString(),
+                 syncNow ? u"cancelled"_s : u"done"_s);
+        QVERIFY(device.property("HasInitialBackup").toBool());
+    } else if (!verified && !choice.isEmpty()) {
+        // The simulated worker has not created a backup, but returned its persisted decision.
+        QCOMPARE(call(u"Sync"_s).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(log.finished, QStringList({u"sync"_s, u"sync"_s}));
+    }
+    for (const auto *job : log.jobs) {
+        if (job->property("Kind") == u"sync"_s)
+            QCOMPARE(job->property("State").toString(), u"done"_s);
+    }
+}
+
+void DeviceQueueTest::cliFirstSync_data() {
+    QTest::addColumn<QStringList>("options");
+    QTest::addColumn<bool>("tty");
+    QTest::addColumn<QString>("selected");
+    QTest::newRow("pipe-no-choice") << QStringList{} << false << QString();
+    QTest::newRow("pty-choice") << QStringList{} << true << u"backup-first"_s;
+    QTest::newRow("pipe-backup-first")
+        << QStringList{u"--backup-first"_s} << false << u"backup-first"_s;
+    QTest::newRow("pipe-sync-now") << QStringList{u"--sync-now"_s} << false << u"sync-now"_s;
+}
+
+void DeviceQueueTest::cliFirstSync() {
+    QFETCH(QStringList, options);
+    QFETCH(bool, tty);
+    QFETCH(QString, selected);
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(Settings(paths.deviceSettings(guid))
+                .save({{u"setupCompleted"_s, true},
+                       {u"name"_s, u"Test iPod"_s},
+                       {u"backupPolicy"_s, u"sync"_s}})
+                .ok());
+    auto bus = QDBusConnection::sessionBus();
+    QVERIFY(bus.isConnected());
+    Service service(paths, bus);
+    service.setProperty("ApiVersion", 1u);
+    service.m_attached = 1;
+    QVERIFY(service.exportObject());
+    QVERIFY(bus.registerService(dbus::Service));
+    const auto unregister = qScopeGuard([&] { bus.unregisterService(dbus::Service); });
+    auto *device = service.addDevice(guid);
+    QVERIFY(device);
+    device->setDiscoveryAvailable(true);
+    device->m_callbacks.runWork = [&](const DeviceRequest &req, const auto &, const auto &) {
+        WorkResult out;
+        if (req.operation == Operation::Sync && req.argument != selected)
+            out.result = {u"Failed"_s, u"CLI sent the wrong decision"_s};
+        return out;
+    };
+    device->m_live = std::make_shared<std::atomic_bool>(true);
+    device->changeState(DeviceEvent::Attach);
+    JobObject prepareJob(bus, 100, u"prepare"_s, device->path(), [] {}, nullptr);
+    WorkResult prepare{.mountedIdentity = true,
+                       .databaseReadable = true,
+                       .importComplete = true,
+                       .explicitPrepare = true,
+                       .firstSyncEstimate = FirstSyncEstimate{.backupBytes = 14'600'000'000,
+                                                              .syncBytes = 1'200'000'000,
+                                                              .backupSeconds = 1043,
+                                                              .syncSeconds = 120,
+                                                              .removesOrReplaces = 3},
+                       .active = true};
+    device->jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+    QProcess cli;
+    cli.setProcessChannelMode(QProcess::MergedChannels);
+    QByteArray output;
+    if (tty) {
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"IPUT_TEST_CLI_BINARY"_s, QStringLiteral(IPUT_TEST_CLI));
+        env.insert(u"IPUT_TEST_CLI_DEVICE"_s, guid);
+        cli.setProcessEnvironment(env);
+        cli.start(u"script"_s,
+                  {u"-qefc"_s, uR"(exec "$IPUT_TEST_CLI_BINARY" sync "$IPUT_TEST_CLI_DEVICE")"_s,
+                   u"/dev/null"_s});
+        QTRY_VERIFY(([&] {
+            output += cli.readAll();
+            return output.contains("Choose [1 (default), 2, c=Cancel]: ");
+        })());
+        cli.write("\n");
+    } else {
+        cli.start(QStringLiteral(IPUT_TEST_CLI), QStringList{u"sync"_s, guid} + options);
+        cli.closeWriteChannel();
+    }
+    QTRY_COMPARE(cli.state(), QProcess::NotRunning);
+    output += cli.readAll();
+    QCOMPARE(cli.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(cli.exitCode(), selected.isEmpty() ? 1 : 0);
+    if (tty || selected.isEmpty()) {
+        QVERIFY(output.contains("First sync on Test iPod"));
+        QVERIFY(output.contains("about 17 min"));
+        QVERIFY(output.contains("about 2 min"));
+        QVERIFY(output.contains("3 tracks on the iPod"));
+        if (!tty)
+            QVERIFY(output.contains("--backup-first or --sync-now"));
+        qInfo().noquote() << output.trimmed();
+    }
 }
 
 void DeviceQueueTest::syncAndEjectEjectsOnlyAfterSuccessfulSync() {

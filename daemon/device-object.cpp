@@ -117,6 +117,7 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
     for (const auto &key : {u"CapacityBytes"_s, u"FreeBytes"_s, u"MusicBytes"_s, u"VideoBytes"_s})
         values.insert(key, state.value.value(key).toString().toULongLong());
     values.insert(u"HasInitialBackup"_s, false);
+    values.insert(u"FirstSyncChoice"_s, QVariantMap{});
     values.insert(u"LastSync"_s, state.value.value(u"LastSync"_s).toString().toLongLong());
     publish(values);
     clearBattery();
@@ -140,6 +141,9 @@ void DeviceObject::applySettings() {
     const auto look =
         core::defaultLook(property("ModelNumber").toString(), property("Serial").toString());
     const auto &settings = m_settings.value;
+    const auto policy = settings.value(u"backupPolicy"_s).toString(u"connect"_s);
+    if (policy != property("BackupPolicy").toString())
+        clearFirstSyncChoice();
     publish(deviceSetupProperties(settings, m_guid));
     publish({{u"Name"_s, settings.value(u"name"_s).toString(u"iPod "_s + m_guid)},
              {u"BodyColor"_s, settings.value(u"bodyColor"_s).toString(look.bodyColor)},
@@ -149,6 +153,7 @@ void DeviceObject::applySettings() {
                   .toString(look.accent == core::AccentChoice::Wheel ? u"wheel"_s : u"body"_s)},
              {u"AppearanceLabels"_s, appearanceLabels()},
              {u"PlugAction"_s, settings.value(u"plugAction"_s).toString(u"open"_s)},
+             {u"BackupPolicy"_s, policy},
              {u"VideoFraming"_s, settings.value(u"videoFraming"_s).toString(u"fill"_s)},
              {u"SyncEjectLinked"_s, syncEjectLinked(settings)},
              {u"SettingsRevision"_s, m_settings.revision}});
@@ -175,10 +180,14 @@ DeviceActions DeviceObject::actions(std::optional<bool> backupVerified) const {
     auto readiness = m_readiness;
     readiness.backupVerified = backupVerified.value_or(property("HasInitialBackup").toBool());
     readiness.needsSetup = property("NeedsSetup").toBool();
-    return deviceActions(m_state, m_discoveryAvailable && m_live && m_live->load() && !m_ejected,
-                         readiness, m_busy || ejectInProgress(),
-                         m_syncRunning && m_job && m_job->canStopSync(), m_problems,
-                         m_syncRunning || ejectInProgress());
+    auto result =
+        deviceActions(m_state, m_discoveryAvailable && m_live && m_live->load() && !m_ejected,
+                      readiness, (m_busy && !m_backupRunning) || ejectInProgress(),
+                      m_syncRunning && m_job && m_job->canStopSync(), m_problems,
+                      m_syncRunning || ejectInProgress());
+    if (m_backupRunning)
+        result.canBackup = result.canRestore = result.canPrepare = false;
+    return result;
 }
 
 void DeviceObject::publishActions(QVariantMap values) {
@@ -187,6 +196,7 @@ void DeviceObject::publishActions(QVariantMap values) {
         actions(backup == values.cend() ? std::nullopt : std::optional(backup->toBool()));
     values.insert(u"CanSync"_s, current.canSync);
     values.insert(u"CanEject"_s, current.canEject);
+    values.insert(u"CanBackup"_s, current.canBackup);
     values.insert(u"CanStopSync"_s, current.canStopSync);
     values.insert(u"RecoveryAction"_s, current.recoveryAction);
     publish(values);
@@ -218,7 +228,12 @@ void DeviceObject::publishDisplay() {
                                  : QString();
     const bool onMountedIpod =
         m_job && m_jobAttachment == m_live && m_live && m_live->load() && !m_ejected;
-    publish({{u"StatusText"_s,
+    const bool backingUp = runningKind == u"backup" ||
+                           (m_job && (background.phase == BackgroundPhase::ReadBackupSource ||
+                                      background.phase == BackgroundPhase::CopyBackup ||
+                                      background.phase == BackgroundPhase::VerifyBackup));
+    publish({{u"State"_s, deviceLcdState(state, backingUp)},
+             {u"StatusText"_s,
               deviceStatus(state, done, total, false, formatBackgroundProgress(background))},
              {u"ShortStatusText"_s,
               deviceStatus(state, done, total, true, formatBackgroundProgress(background, true))},
@@ -260,6 +275,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
         clearBattery();
         m_live = std::make_shared<std::atomic_bool>(true);
         m_readiness = {};
+        resetBackupAttachment();
         m_ejected = false;
         m_waitForSeat = true;
         m_seatReady = false;
@@ -274,6 +290,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
     if (hadMount && disk.mounts.value(disk.filesystem).isEmpty() && m_readiness.mountedIdentity &&
         m_state != DeviceState::Ejecting && !m_ejected) {
         m_readiness = {};
+        resetBackupAttachment();
         m_waitForSeat = true;
         m_seatReady = false;
         changeState(DeviceEvent::Attach);
@@ -295,6 +312,7 @@ void DeviceObject::detach(const QString &objectPath) {
     clearBattery();
     m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
     m_readiness = {};
+    resetBackupAttachment();
     publish({{u"HasInitialBackup"_s, false}});
     changeState(DeviceEvent::Detach);
     showOfflineStaging();
@@ -413,6 +431,7 @@ void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
 }
 
 void DeviceObject::updateProgress(const Progress &progress) {
+    const bool phaseChanged = m_progress.phase != progress.phase;
     m_progress = progress;
     if (!progress.observedProperties.isEmpty())
         publish(progress.observedProperties);
@@ -427,6 +446,8 @@ void DeviceObject::updateProgress(const Progress &progress) {
         m_copyRows = progress.copies->rows.values();
     }
     publishDisplay();
+    if (phaseChanged)
+        flushProperties();
     if (conversionChanged || copyChanged)
         emit StagingChanged();
     if (conversionChanged)
@@ -434,6 +455,7 @@ void DeviceObject::updateProgress(const Progress &progress) {
 }
 
 void DeviceObject::apply(WorkResult &out) {
+    observeFirstSync(out);
     if (out.unstageUndoDisplay && out.unstageUndoDisplay->first != m_undoToken) {
         m_undoToken = out.unstageUndoDisplay->first;
         m_removedTitle = out.unstageUndoDisplay->second;
@@ -595,8 +617,6 @@ Result DeviceObject::available(Operation op) const {
         return {u"Busy"_s, u"This iPod already has work in progress"_s};
     if ((mountedOperation(op) || op == Operation::Eject) && (!m_live || m_ejected))
         return {u"NotConnected"_s, u"The iPod is not connected"_s};
-    if (op == Operation::Sync && !property("HasInitialBackup").toBool())
-        return {u"NeedsInitialBackup"_s, u"A verified initial backup is required"_s};
     if ((op == Operation::Sync && !actions().canSync) ||
         (op == Operation::Eject && !actions().canEject))
         return {u"NotConnected"_s, u"The iPod is not ready"_s};
@@ -653,8 +673,12 @@ QString DeviceObject::removalTitle(const QStringList &ids) const {
 
 void DeviceObject::startJob(QueuedJob queued) {
     const auto &[op, ids, argument, object, automatic, edit, combined] = queued;
+    // Only a sync writes to the iPod; combined backups and ejects are not writing syncs.
     m_syncRunning = op == Operation::Sync;
     m_ejectRunning = op == Operation::Eject;
+    m_backupRunning = op == Operation::Backup && !combined;
+    if (!m_backupRunning)
+        clearFirstSyncChoice();
     m_refreshing = op == Operation::Refresh;
     m_busy = true;
     if (const auto category = problemJob(op))
@@ -721,6 +745,7 @@ bool DeviceObject::ejectInProgress() const {
 void DeviceObject::queueEject(QueuedJob eject) {
     m_pendingEject = std::move(eject);
     m_ejectAttachment = m_live;
+    clearFirstSyncChoice(); // A pending first-sync prompt never holds the iPod.
     publishActions();
     if (m_job)
         m_job->requestCancel();
@@ -772,7 +797,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     const bool cancelRequested = object->cancel->load();
     if (m_pendingEject && cancelRequested && out.result.ok())
         out.result = cancelled();
-    const bool combinedSync = combined && op == Operation::Sync;
+    const bool combinedSync = combined && (op == Operation::Sync || op == Operation::Backup);
     const bool eject = ejectsAfterSync(combinedSync, cancelRequested, out.result.ok(), current) &&
                        m_live && m_discoveryAvailable;
     if (combinedSync && out.result.ok() && !eject) {
@@ -784,6 +809,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             out.result = {u"Failed"_s, discoveryText(false)};
     }
     m_syncRunning = m_ejectRunning = false;
+    m_backupRunning = false;
     m_refreshing = false;
     m_busy = false;
     m_job = nullptr;
@@ -865,6 +891,17 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             changeState(out.result.code == u"Cancelled"_s ? DeviceEvent::Prepared
                                                           : DeviceEvent::Fail);
     }
+    if (current && op == Operation::Sync && out.result.ok() && out.needsPostSyncBackup &&
+        m_discoveryAvailable && m_live) {
+        if (eject) {
+            startJob({Operation::Backup, {}, {}, object, false, {}, true});
+            return;
+        }
+        m_callbacks.finishJob(object, out.result);
+        if (job(Operation::Backup) == noObject())
+            startQueuedJob();
+        return;
+    }
     if (eject) {
         startJob({Operation::Eject, {}, {}, object, false, {}, true});
         return;
@@ -872,10 +909,14 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     m_callbacks.finishJob(object, out.result);
     if (startPendingEject())
         return;
-    if (current && out.result.ok() && op == Operation::Prepare && !out.explicitPrepare)
+    if (current && out.result.ok() && op == Operation::Prepare && !out.explicitPrepare) {
+        if (!out.firstSyncEstimate || !startConnectBackup())
+            syncAndEjectAfterPrepare(out);
+    } else if (current && out.result.ok() && op == Operation::Backup && automatic &&
+               m_queue.isEmpty()) {
         syncAndEjectAfterPrepare(out);
-    else if (ejectsAfterSync(automatic && op == Operation::Sync, cancelRequested, out.result.ok(),
-                             current))
+    } else if (ejectsAfterSync(automatic && op == Operation::Sync, cancelRequested, out.result.ok(),
+                               current))
         job(Operation::Eject);
     if (!startPrepareIfReady())
         startQueuedJob();
@@ -887,7 +928,8 @@ void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {
     if (!m_autoSyncOnAttachment || !m_live || m_disk.sequence == 0)
         return;
     if (property("PlugAction").toString() != u"sync-eject"_s ||
-        !property("HasInitialBackup").toBool() || !out.hasPlan())
+        (!property("HasInitialBackup").toBool() && property("BackupPolicy").toString() != u"off") ||
+        (!out.hasPlan() && !m_readiness.firstSyncPlan) || !actions().canSync)
         return;
     const auto behavior = plannedPlugBehavior(core::PlugAction::SyncAndEject, false,
                                               m_problems.plan, out.firstConnect);
@@ -1028,12 +1070,12 @@ QDBusObjectPath DeviceObject::SaveToLibrary(const QStringList &ids, const QStrin
 
 QDBusObjectPath DeviceObject::Sync() {
     m_callbacks.activity();
-    return job(Operation::Sync);
+    return requestSync(false);
 }
 
 QDBusObjectPath DeviceObject::SyncAndEject() {
     m_callbacks.activity();
-    return job(Operation::Sync, {}, {}, false, {}, true);
+    return requestSync(true);
 }
 
 void DeviceObject::StopSync() {
@@ -1049,9 +1091,6 @@ QDBusObjectPath DeviceObject::Eject() {
 
 QDBusObjectPath DeviceObject::Backup() {
     m_callbacks.activity();
-    if (m_live && !m_ejected && m_state == DeviceState::Problem &&
-        !property("HasInitialBackup").toBool())
-        return job(Operation::Prepare);
     return job(Operation::Backup);
 }
 

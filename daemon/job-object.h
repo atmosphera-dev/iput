@@ -49,6 +49,7 @@ private:
     void publishProgressText();
     JobState m_state = JobState::Queued;
     QString m_backgroundText;
+    BackgroundPhase m_phase = BackgroundPhase::None;
     std::function<void()> m_activity;
 };
 

@@ -97,6 +97,7 @@ struct DeviceBattery {
 struct DeviceLcd {
     QString artwork, icon, text;
     DeviceBattery battery{};
+    QString detail = {}; // Tooltip for the LCD content
 };
 
 // Converts the wire types used in property maps to QtCore/QML-friendly values.
@@ -109,6 +110,8 @@ BrowseResult decodeBrowseResult(const DictionaryList &rows, const QString &summa
 QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query);
 DeviceBattery decodeDeviceBattery(const QVariantMap &properties);
 DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob);
+// The LCD for an idle device: charge, charging without a charge, or no battery reading.
+DeviceLcd batteryLcd(const DeviceBattery &battery);
 QString restoreHint(const QVariantMap &device);
 // The device setting that shows Sync and Eject as one Sync + Eject action.
 bool syncEjectLinked(const QVariantMap &device);
