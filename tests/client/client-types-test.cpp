@@ -36,6 +36,7 @@ private slots:
     void decodeJobResultProperties();
     void missingJobIsNotAnError();
     void operationEffects();
+    void recoveryReplyOwnership();
 };
 
 void ClientTypesTest::operationEffects() {
@@ -52,6 +53,16 @@ void ClientTypesTest::operationEffects() {
     QVERIFY(!operationEffectObserved(u"backup"_s, ready));
     QVERIFY(!operationEffectObserved(u"edit"_s, ready));
     QVERIFY(!operationEffectObserved(u"setup"_s, {}));
+}
+
+void ClientTypesTest::recoveryReplyOwnership() {
+    QVERIFY(recoveryReplyMatches({}, u":1.2"_s, u":1.2"_s, 7, 7));
+    QVERIFY(recoveryReplyMatches(u":1.2"_s, u":1.2"_s, u":1.2"_s, 7, 7));
+    QVERIFY(!recoveryReplyMatches(u":1.3"_s, u":1.2"_s, u":1.2"_s, 7, 7));
+    QVERIFY(!recoveryReplyMatches({}, u":1.2"_s, u":1.2"_s, 7, 8));
+    QVERIFY(!recoveryReplyMatches({}, u":1.2"_s, u":1.3"_s, 7, 7));
+    QVERIFY(!recoveryReplyMatches({}, u":1.2"_s, {}, 7, 7));
+    QVERIFY(!recoveryReplyMatches({}, {}, {}, 7, 7));
 }
 
 void ClientTypesTest::unpackWireTypes() {

@@ -566,7 +566,7 @@ void ServiceConnection::scheduleRemovedJobExpiry(const QString &path) {
 void ServiceConnection::reportJobOutcome(const QString &path, const JobResult &result,
                                          const QString &owner) {
     if (isTerminalJobState(result.state)) {
-        // Start the daemon's retention clock only after consuming its result.
+        // Extend the daemon's bounded read window once after consuming the result.
         IPutJOBProxy proxy(owner, path, m_bus);
         proxy.setTimeout(TimeoutMs);
         proxy.AcknowledgeResult();
@@ -581,9 +581,9 @@ void ServiceConnection::reportJobOutcome(const QString &path, const JobResult &r
     outcome.devicePath = context.devicePath;
     outcome.deviceName = context.deviceName;
     if (intents.isEmpty() && first)
-        deliverOperationOutcome(0, outcome, owner);
+        deliverOperationOutcome(0, outcome, owner, context.operationKind);
     for (const auto id : intents)
-        deliverOperationOutcome(id, outcome, owner);
+        deliverOperationOutcome(id, outcome, owner, context.operationKind);
 }
 
 void ServiceConnection::rememberJobContext(const QString &path, const QVariantMap &properties) {
@@ -598,29 +598,39 @@ void ServiceConnection::rememberJobContext(const QString &path, const QVariantMa
 }
 
 void ServiceConnection::deliverOperationOutcome(quint64 id, OperationOutcome outcome,
-                                                const QString &owner) {
-    if (outcome.state != unknownJobResult().state || !outcome.devicePath.startsWith(Devices)) {
+                                                const QString &owner,
+                                                const QString &operationKind) {
+    if (outcome.state != unknownJobResult().state || !outcome.devicePath.startsWith(Devices) ||
+        m_owner.isEmpty()) {
         emit operationFinished(id, outcome, owner);
         return;
     }
     // Subscribe-before-query inventory tracking is independent of this recovery
     // read. Do not publish an error against a stale pre-operation snapshot.
-    auto request = QDBusMessage::createMethodCall(m_owner.isEmpty() ? QString(Service) : m_owner,
-                                                  outcome.devicePath, Properties, "GetAll");
+    const auto epoch = m_generation;
+    const auto recoveryOwner = m_owner;
+    const auto effectKind = operationKind.isEmpty() ? outcome.jobKind : operationKind;
+    auto request =
+        QDBusMessage::createMethodCall(recoveryOwner, outcome.devicePath, Properties, "GetAll");
+    request.setAutoStartService(false);
     request << QString(IPutDEVICEProxy::staticInterfaceName());
-    watch(m_bus.asyncCall(request, TimeoutMs),
-          [this, id, outcome = std::move(outcome), owner](const QDBusMessage &message) mutable {
-              const QDBusPendingReply<QVariantMap> reply(message);
-              if (!reply.isError()) {
-                  const auto device = unpack(reply.value()).toMap();
-                  if (device.value("Guid").toString() == outcome.devicePath.section('/', -1)) {
-                      outcome.effectObserved = operationEffectObserved(outcome.jobKind, device);
-                      if (!device.value("Name").toString().isEmpty())
-                          outcome.deviceName = device.value("Name").toString();
-                  }
-              }
-              emit operationFinished(id, outcome, owner);
-          });
+    watch(m_bus.asyncCall(request, TimeoutMs), [this, id, outcome = std::move(outcome), owner,
+                                                epoch, recoveryOwner,
+                                                effectKind](const QDBusMessage &message) mutable {
+        const QDBusPendingReply<QVariantMap> reply(message);
+        // Qt's matching in-process replies may omit their sender. The pending
+        // call pins the destination; explicit mismatches and stale owners do not match.
+        if (!reply.isError() &&
+            recoveryReplyMatches(message.service(), recoveryOwner, m_owner, epoch, m_generation)) {
+            const auto device = unpack(reply.value()).toMap();
+            if (device.value("Guid").toString() == outcome.devicePath.section('/', -1)) {
+                outcome.effectObserved = operationEffectObserved(effectKind, device);
+                if (!device.value("Name").toString().isEmpty())
+                    outcome.deviceName = device.value("Name").toString();
+            }
+        }
+        emit operationFinished(id, outcome, owner);
+    });
 }
 
 void ServiceConnection::onJobFinished(const QString &state, const QString &errorCode,
@@ -717,15 +727,17 @@ quint64 ServiceConnection::invoke(const QString &path, Call call, const QString 
                 finish(id, {}, iput::dbus::InvalidReply, "No job was returned.");
                 return;
             }
-            watchJob(path);
             const auto context = m_intentContexts.value(id);
             auto &jobContext = m_jobContexts[path];
+            if (!context.jobKind.isEmpty())
+                jobContext.operationKind = context.jobKind;
             if (jobContext.jobKind.isEmpty())
                 jobContext.jobKind = context.jobKind;
             if (jobContext.devicePath.isEmpty())
                 jobContext.devicePath = context.devicePath;
             if (jobContext.deviceName.isEmpty())
                 jobContext.deviceName = context.deviceName;
+            watchJob(path);
             finish(id, path, {}, {}, path);
         } else if constexpr (std::is_same_v<Reply, QDBusPendingReply<QString, QString>>) {
             finish(id, QVariantMap{{"json", reply.template argumentAt<0>()},

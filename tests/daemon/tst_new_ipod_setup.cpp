@@ -41,13 +41,46 @@ private slots:
         QCOMPARE(deviceStatus(u"new"_s, 0, 0), u"New iPod: finish setup to prepare it"_s);
     }
 
+    void managedRetirementResetsOneTimer() {
+        auto bus = QDBusConnection::sessionBus();
+        ManagedRoot root(bus);
+        QPointer<JobObject> object = new JobObject(bus, 424, u"scan"_s, noObject(), [] {}, &root);
+        QVERIFY(object->exportObject());
+        root.addManaged(object);
+        const auto path = object->path();
+        QSignalSpy removed(&root, &ManagedRoot::InterfacesRemoved);
+        int superseded = 0, final = 0;
+        root.retireManaged(object, 0, [&] { ++superseded; });
+        root.retireManaged(object, jobRetentionMs, [&] { ++final; });
+        QCoreApplication::processEvents();
+        QVERIFY(object);
+        QCOMPARE(superseded, 0);
+        QCOMPARE(final, 0);
+        root.retireManaged(object, 0, [&] { ++final; });
+        QTRY_VERIFY(!object);
+        QCOMPARE(final, 1);
+        QCOMPARE(superseded, 0);
+        QCOMPARE(removed.size(), 1);
+        QVERIFY(!root.GetManagedObjects().contains(path));
+        auto request = QDBusMessage::createMethodCall(
+            bus.baseService(), path.path(), u"org.freedesktop.DBus.Properties"_s, u"GetAll"_s);
+        request << QString::fromLatin1(dbus::JobInterface);
+        QDBusPendingCallWatcher pending(bus.asyncCall(request));
+        QTRY_VERIFY(pending.isFinished());
+        const QDBusPendingReply<QVariantMap> reply(pending);
+        QVERIFY(reply.isError());
+        QVERIFY(IPut::Client::isMissingJobReply(reply.error().name(), false));
+        QCoreApplication::processEvents();
+        QCOMPARE(final, 1);
+        QCOMPARE(removed.size(), 1);
+    }
+
     void jobLifetime() {
         const QTemporaryDir profile;
         const Paths paths{profile.filePath(u"config"_s), profile.filePath(u"data"_s),
                           profile.filePath(u"cache"_s), profile.filePath(u"stage"_s)};
         auto bus = QDBusConnection::sessionBus();
         Service service(paths, bus);
-        service.m_jobRetentionMs = 0; // Drain retirement deterministically after acknowledgement.
         QVERIFY(service.exportObject());
         QVERIFY(bus.registerService(dbus::Service));
         const auto unregister = qScopeGuard([&] { bus.unregisterService(dbus::Service); });
@@ -65,7 +98,7 @@ private slots:
         QVERIFY(service.addDevice(guid));
         service.finishJob(job, {});
         QCoreApplication::processEvents();
-        QVERIFY(job); // Device retirement and completion cannot retire an unread result.
+        QVERIFY(job); // Device retirement preserves the terminal result's read window.
         QCOMPARE(acknowledged.size(), 0);
         auto request =
             QDBusMessage::createMethodCall(bus.baseService(), job->path().path(),
@@ -77,11 +110,125 @@ private slots:
         QVERIFY(!result.isError());
         QCOMPARE(result.value().value("State").toString(), u"done"_s);
         QVERIFY(result.value().value("ErrorCode").toString().isEmpty());
+        service.m_jobRetentionMs = 0;
         job->AcknowledgeResult();
         job->AcknowledgeResult();
         QCOMPARE(acknowledged.size(), 1);
         QTRY_VERIFY(!job);
         QVERIFY(service.m_jobs.isEmpty());
+    }
+
+    void terminalReclamation_data() {
+        QTest::addColumn<QString>("reader");
+        QTest::newRow("no-ack") << u"absent"_s;
+        QTest::newRow("ack") << u"ack"_s;
+        QTest::newRow("client-exit") << u"exited"_s;
+    }
+
+    void terminalReclamation() {
+        QFETCH(QString, reader);
+        const QTemporaryDir profile;
+        const Paths paths{profile.filePath(u"config"_s), profile.filePath(u"data"_s),
+                          profile.filePath(u"cache"_s), profile.filePath(u"stage"_s)};
+        auto bus = QDBusConnection::sessionBus();
+        Service service(paths, bus);
+        service.m_attached = 1;
+        service.m_jobRetentionMs = 0;
+        service.setProperty("ApiVersion", 1u);
+        service.publishSummary();
+        QVERIFY(service.exportObject());
+        QVERIFY(bus.registerService(dbus::Service));
+        const auto unregister = qScopeGuard([&] { bus.unregisterService(dbus::Service); });
+        std::unique_ptr<IPut::Client::ServiceConnection> client;
+        if (reader == u"exited") {
+            client = std::make_unique<IPut::Client::ServiceConnection>();
+            client->start();
+            QTRY_VERIFY(client->ready());
+        }
+        QPointer<JobObject> job = service.addJob(u"scan"_s, noObject());
+        QVERIFY(job);
+        const auto path = job->path();
+        job->start();
+        if (client) {
+            QTRY_VERIFY(client->snapshot().jobs.contains(path.path()));
+            client.reset(); // No terminal result reader remains to acknowledge this job.
+        }
+        QSignalSpy finished(job, &JobObject::Finished);
+        QSignalSpy acknowledged(job, &JobObject::resultAcknowledged);
+        QSignalSpy removed(&service, &ManagedRoot::InterfacesRemoved);
+        service.finishJob(job, {});
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(job->property("State").toString(), u"done"_s);
+        if (reader == u"ack") {
+            job->AcknowledgeResult();
+            job->AcknowledgeResult();
+            QCOMPARE(acknowledged.size(), 1);
+        }
+        QTRY_VERIFY(!job);
+        QCOMPARE(removed.size(), 1);
+        QCOMPARE(removed.first().first().value<QDBusObjectPath>(), path);
+        QVERIFY(service.m_jobs.isEmpty());
+        QVERIFY(!service.GetManagedObjects().contains(path));
+        QCoreApplication::processEvents();
+        QCOMPARE(removed.size(), 1);
+    }
+
+    void acknowledgementExtendsOnlyOnce() {
+        const QTemporaryDir profile;
+        const Paths paths{profile.filePath(u"config"_s), profile.filePath(u"data"_s),
+                          profile.filePath(u"cache"_s), profile.filePath(u"stage"_s)};
+        Service service(paths, QDBusConnection::sessionBus());
+        service.m_attached = 1;
+        service.m_jobRetentionMs = 0;
+        QPointer<JobObject> job = service.addJob(u"scan"_s, noObject());
+        QVERIFY(job);
+        QSignalSpy acknowledged(job, &JobObject::resultAcknowledged);
+        job->start();
+        service.finishJob(job, {});
+        QCOMPARE(job->property("State").toString(), u"done"_s);
+        service.m_jobRetentionMs = jobRetentionMs;
+        job->AcknowledgeResult(); // Replace the already-scheduled zero-window expiry.
+        QCoreApplication::processEvents();
+        QVERIFY(job);
+        service.m_jobRetentionMs = 0;
+        job->AcknowledgeResult(); // Must not shorten or extend the window a second time.
+        QCoreApplication::processEvents();
+        QVERIFY(job);
+        QCOMPARE(acknowledged.size(), 1);
+    }
+
+    void cachedResultSurvivesReclamationAndOwnerLoss() {
+        const QTemporaryDir profile;
+        const Paths paths{profile.filePath(u"config"_s), profile.filePath(u"data"_s),
+                          profile.filePath(u"cache"_s), profile.filePath(u"stage"_s)};
+        auto bus = QDBusConnection::sessionBus();
+        Service service(paths, bus);
+        service.m_attached = 1;
+        service.m_jobRetentionMs = 0;
+        service.setProperty("ApiVersion", 1u);
+        service.publishSummary();
+        QVERIFY(service.exportObject());
+        QVERIFY(bus.registerService(dbus::Service));
+        const auto unregister = qScopeGuard([&] { bus.unregisterService(dbus::Service); });
+        IPut::Client::ServiceConnection client;
+        QSignalSpy outcomes(&client, &IPut::Client::ServiceConnection::operationFinished);
+        client.start();
+        QTRY_VERIFY(client.ready());
+        const auto owner = client.owner();
+        QPointer<JobObject> job = service.addJob(u"scan"_s, noObject());
+        QVERIFY(job);
+        const auto path = job->path().path();
+        job->start();
+        QTRY_VERIFY(client.snapshot().jobs.contains(path));
+        service.finishJob(job, {{}, u"Actual success"_s});
+        QTRY_VERIFY(!job);
+        QTRY_COMPARE(client.jobResult(path, owner).state, u"done"_s);
+        QCOMPARE(client.jobResult(path, owner).message, u"Actual success"_s);
+        QVERIFY(bus.unregisterService(dbus::Service));
+        QTRY_VERIFY(client.owner().isEmpty());
+        QCOMPARE(client.jobResult(path, owner).state, u"done"_s);
+        QCOMPARE(client.jobResult(path, owner).message, u"Actual success"_s);
+        QCOMPARE(outcomes.size(), 1);
     }
 
     void runningJobSurvivesDeviceReplacement() {
@@ -112,6 +259,79 @@ private slots:
         QVERIFY(job);
         QCOMPARE(job->property("State").toString(), u"done"_s);
         QVERIFY(job->property("ErrorCode").toString().isEmpty());
+    }
+
+    void setupAdvancesQueue_data() {
+        QTest::addColumn<bool>("eject");
+        QTest::newRow("metadata-after-setup") << false;
+        QTest::newRow("eject-cancels-queued-metadata") << true;
+    }
+
+    void setupAdvancesQueue() {
+        QFETCH(bool, eject);
+        const QTemporaryDir profile;
+        const Paths paths{profile.filePath(u"config"_s), profile.filePath(u"data"_s),
+                          profile.filePath(u"cache"_s), profile.filePath(u"stage"_s)};
+        Service service(paths, QDBusConnection::sessionBus());
+        service.m_attached = 1;
+        auto *device = service.addDevice(u"000A27000000F00D"_s);
+        QVERIFY(device);
+        device->setDiscoveryAvailable(true);
+        device->m_live = std::make_shared<std::atomic_bool>(true);
+        device->m_state = DeviceState::Ready;
+        device->m_databaseState = DeviceDatabaseState::New;
+        device->m_readiness.mountedIdentity = true;
+        const auto entered = std::make_shared<QSemaphore>();
+        const auto release = std::make_shared<QSemaphore>();
+        const auto cleanups = std::make_shared<std::atomic_int>(0);
+        const auto ejects = std::make_shared<std::atomic_int>(0);
+        device->m_callbacks.runWork = [entered, release, cleanups,
+                                       ejects](const DeviceRequest &request, const auto &,
+                                               const auto &) {
+            WorkResult out;
+            if (request.operation == Operation::FinishSetup) {
+                entered->release();
+                release->acquire();
+                out.databaseState = DeviceDatabaseState::Ok;
+                out.databaseReadable = true;
+                out.importComplete = true;
+            } else if (request.operation == Operation::CleanUp) {
+                ++*cleanups;
+            } else if (request.operation == Operation::Eject) {
+                ++*ejects;
+                out.ejectOutcome = EjectOutcome::PoweredOff;
+            }
+            return out;
+        };
+        const auto unblock = qScopeGuard([release] { release->release(); });
+        QString revision;
+        device->GetSettings(revision);
+        device->UpdateSettings(revision, uR"({"name":"Queue Test","setupCompleted":true})"_s);
+        QTRY_VERIFY(entered->available() != 0);
+        QPointer<JobObject> setup = device->m_job;
+        QVERIFY(setup);
+        const auto path = device->CleanUp(u"all"_s, {});
+        QVERIFY(path != noObject());
+        QPointer<JobObject> metadata = service.m_jobs.value(path.path());
+        QVERIFY(metadata);
+        QCOMPARE(metadata->property("State").toString(), u"queued"_s);
+        QPointer<JobObject> ejectJob;
+        if (eject) {
+            const auto path = device->Eject();
+            QVERIFY(path != noObject());
+            ejectJob = service.m_jobs.value(path.path());
+            QVERIFY(ejectJob);
+        }
+        release->release();
+        QTRY_COMPARE(metadata->property("State").toString(), eject ? u"cancelled"_s : u"done"_s);
+        QCOMPARE(cleanups->load(), eject ? 0 : 1);
+        QCOMPARE(setup->property("State").toString(), u"done"_s);
+        if (eject) {
+            QTRY_COMPARE(ejectJob->property("State").toString(), u"done"_s);
+            QCOMPARE(ejects->load(), 1);
+        }
+        QTRY_VERIFY(!device->m_busy);
+        QVERIFY(device->m_queue.isEmpty());
     }
 
     void scratchSetupAndFirstSync() {

@@ -402,4 +402,12 @@ bool operationEffectObserved(const QString &kind, const QVariantMap &device) {
     return false;
 }
 
+bool recoveryReplyMatches(const QString &sender, const QString &requestedOwner,
+                          const QString &currentOwner, quint64 requestedGeneration,
+                          quint64 currentGeneration) {
+    return !requestedOwner.isEmpty() && requestedOwner == currentOwner &&
+           requestedGeneration == currentGeneration &&
+           (sender.isEmpty() || sender == requestedOwner);
+}
+
 } // namespace IPut::Client

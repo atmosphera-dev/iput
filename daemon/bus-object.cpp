@@ -109,13 +109,27 @@ void ManagedRoot::removeManaged(BusObject *object) {
 
 void ManagedRoot::retireManaged(BusObject *object, int milliseconds,
                                 std::function<void()> beforeRemoval) {
-    QTimer::singleShot(milliseconds, Qt::PreciseTimer, object, [this, object, beforeRemoval] {
-        if (beforeRemoval)
-            beforeRemoval();
-        object->unexportObject();
-        removeManaged(object);
-        object->deleteLater();
-    });
+    auto it = m_retirements.find(object);
+    if (it == m_retirements.end()) {
+        auto *timer = new QTimer(object);
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+        it = m_retirements.insert(object, {timer, {}});
+        connect(timer, &QTimer::timeout, this, [this, object] {
+            const auto retirement = m_retirements.take(object);
+            if (!retirement.timer)
+                return;
+            if (retirement.beforeRemoval)
+                retirement.beforeRemoval();
+            object->unexportObject();
+            removeManaged(object);
+            object->deleteLater();
+        });
+        connect(object, &QObject::destroyed, this,
+                [this, object] { m_retirements.remove(object); });
+    }
+    it->beforeRemoval = std::move(beforeRemoval);
+    it->timer->start(milliseconds);
 }
 
 } // namespace iput::daemon

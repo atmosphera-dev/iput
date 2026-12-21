@@ -311,9 +311,11 @@ JobObject *Service::addJob(const QString &kind, const QDBusObjectPath &device) {
         return nullptr;
     }
     m_jobs.insert(job->path().path(), job);
-    connect(job, &JobObject::resultAcknowledged, this, [this, job] {
+    const auto retain = [this, job] {
         retireManaged(job, m_jobRetentionMs, [this, job] { m_jobs.remove(job->path().path()); });
-    });
+    };
+    connect(job, &JobObject::Finished, this, retain);
+    connect(job, &JobObject::resultAcknowledged, this, retain);
     addManaged(job);
     publishSummary();
     activity();

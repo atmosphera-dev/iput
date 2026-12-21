@@ -6,8 +6,11 @@
 
 #include <QDBusArgument>
 #include <QDBusError>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDBusVirtualObject>
 #include <QtTest>
+#include <utility>
 
 using namespace IPut::Client;
 using namespace Qt::StringLiterals;
@@ -35,6 +38,10 @@ public:
                           {"Jobs", QVariant::fromValue(rootJob ? QList{QDBusObjectPath(job)}
                                                                : QList<QDBusObjectPath>{})}};
             } else if (path == device) {
+                if (deferDevice) {
+                    pendingDevices.append(request);
+                    return true;
+                }
                 values = {
                     {"Guid", "000A270001020304"},
                     {"Name", "Blue iPod"},
@@ -50,7 +57,7 @@ public:
                     return true;
                 }
                 values = {{"State", jobRunning ? "running" : "done"},
-                          {"Kind", "setup"},
+                          {"Kind", jobKind},
                           {"Device", QVariant::fromValue(QDBusObjectPath(device))},
                           {"ErrorCode", ""},
                           {"Message", "Skipped a file"},
@@ -90,7 +97,7 @@ public:
             const DictionaryList rows{song, {{"id", "between"}, {"kind", "music-video"}}, song};
             return bus.send(request.createReply({QVariant::fromValue(rows), summary}));
         }
-        if (method == "Prepare")
+        if (method == "Prepare" || method == "Backup")
             return bus.send(request.createReply(QVariant::fromValue(QDBusObjectPath(job))));
         if (method == "UpdateSettings") {
             requestPaths.append(path);
@@ -116,12 +123,14 @@ public:
 
     QString revision = u"initial"_s;
     QString deviceState = u"new"_s;
+    QString jobKind = u"setup"_s;
     QStringList requestPaths, snapshotPaths, recoveryPaths, expectedRevisions, patches;
     QString browseEndpoint, browseView;
     QVariantMap browseQuery;
     bool rootJob = false, deviceJob = false, failWrite = false, failRecovery = false;
-    bool deferJob = false, jobRunning = false, missingJob = false;
+    bool deferJob = false, jobRunning = false, missingJob = false, deferDevice = false;
     QDBusMessage pendingJob;
+    QList<QDBusMessage> pendingDevices;
 };
 } // namespace
 
@@ -186,6 +195,58 @@ private slots:
         QCOMPARE(replies.first()[1].value<BrowseResult>().summary, summary);
         QCOMPARE(m_stub->browseEndpoint, device);
         QVERIFY(m_stub->browseQuery.isEmpty());
+    }
+
+    void matchingQtReplySender() {
+        auto request = QDBusMessage::createMethodCall(
+            m_server.baseService(), device, u"org.freedesktop.DBus.Properties"_s, u"GetAll"_s);
+        request.setAutoStartService(false);
+        request << QString::fromLatin1(contract::DeviceInterface);
+        QDBusPendingCallWatcher pending(QDBusConnection::sessionBus().asyncCall(request));
+        QTRY_VERIFY(pending.isFinished());
+        const auto message = pending.reply();
+        const QDBusPendingReply<QVariantMap> reply(message);
+        QVERIFY(!reply.isError());
+        QCOMPARE(message.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(reply.value().value("Guid").toString(), u"000A270001020304"_s);
+        qInfo().noquote() << QStringLiteral("Matching Qt reply sender='%1', requested owner='%2'")
+                                 .arg(message.service(), m_server.baseService());
+        QVERIFY(message.service().isEmpty() || message.service() == m_server.baseService());
+    }
+
+    void prepareIntentSurvivesWireKind_data() {
+        QTest::addColumn<bool>("prepare");
+        QTest::newRow("prepare") << true;
+        QTest::newRow("backup-is-not-prepare") << false;
+    }
+
+    void prepareIntentSurvivesWireKind() {
+        QFETCH(bool, prepare);
+        m_stub->jobRunning = true;
+        m_stub->jobKind = u"backup"_s;
+        ServiceConnection client;
+        QSignalSpy outcomes(&client, &ServiceConnection::operationFinished);
+        client.start();
+        QTRY_VERIFY(client.ready());
+        const auto id = prepare ? client.prepare(device) : client.backup(device);
+        QTRY_VERIFY(client.snapshot().jobs.contains(job));
+        QCOMPARE(client.snapshot().jobs.value(job).value("Kind").toString(), u"backup"_s);
+        m_stub->deviceState = u"ready"_s;
+        auto removed = QDBusMessage::createSignal(root, u"org.freedesktop.DBus.ObjectManager"_s,
+                                                  u"InterfacesRemoved"_s);
+        removed << QVariant::fromValue(QDBusObjectPath(job))
+                << QStringList{QString::fromLatin1(contract::JobInterface)};
+        QVERIFY(m_server.send(removed));
+        QTRY_COMPARE(outcomes.size(), 1);
+        QCOMPARE(outcomes.first()[0].toULongLong(), id);
+        const auto outcome = outcomes.first()[1].value<OperationOutcome>();
+        QCOMPARE(outcome.jobKind,
+                 u"backup"_s); // Wire kind still drives progress/skipped-file policy.
+        QCOMPARE(outcome.effectObserved, prepare);
+        NoticeCenter notices;
+        notices.collect(outcome, {prepare ? u"Prepare iPod"_s : u"Backup"_s, device, u"backup"_s},
+                        client.owner());
+        QCOMPARE(notices.notices().isEmpty(), prepare);
     }
 
     void operationOutcomes_data() {
@@ -392,6 +453,11 @@ private slots:
                 [&](quint64, const OperationOutcome &outcome, const QString &owner) {
                     notices.collect(outcome, {u"Set up iPod"_s, device, u"setup"_s}, owner);
                 });
+        bool uncertaintyAtOwnerLoss = false;
+        connect(&client, &ServiceConnection::changed, &client, [&] {
+            if (client.owner().isEmpty())
+                uncertaintyAtOwnerLoss = outcomes.size() == 1;
+        });
         client.start();
         QTRY_VERIFY(client.ready());
         QCOMPARE(client.snapshot().devices.value(device).value("State"), u"new"_s);
@@ -409,7 +475,9 @@ private slots:
             QVERIFY(m_server.send(removed));
         }
         QTRY_COMPARE(outcomes.size(), 1);
-        if (effect) {
+        if (ownerLost)
+            QVERIFY(uncertaintyAtOwnerLoss);
+        if (effect && !ownerLost) {
             QVERIFY(notices.notices().isEmpty());
         } else {
             QCOMPARE(notices.notices().size(), 1);
@@ -417,6 +485,51 @@ private slots:
                      u"Couldn't confirm that Blue iPod was set up. Check it and try again."_s);
             QCOMPARE(notices.notices().first().severity, Notice::Error);
         }
+    }
+
+    void recoveryRejectsReplyFromRetiredOwner_data() {
+        QTest::addColumn<bool>("reacquire");
+        QTest::newRow("owner-lost") << false;
+        QTest::newRow("same-unique-owner-new-generation") << true;
+    }
+
+    void recoveryRejectsReplyFromRetiredOwner() {
+        QFETCH(bool, reacquire);
+        m_stub->rootJob = true;
+        m_stub->jobRunning = true;
+        ServiceConnection client;
+        QSignalSpy outcomes(&client, &ServiceConnection::operationFinished);
+        client.start();
+        QTRY_VERIFY(client.ready());
+        const auto owner = client.owner();
+        m_stub->deferDevice = true;
+        auto removed = QDBusMessage::createSignal(root, u"org.freedesktop.DBus.ObjectManager"_s,
+                                                  u"InterfacesRemoved"_s);
+        removed << QVariant::fromValue(QDBusObjectPath(job))
+                << QStringList{QString::fromLatin1(contract::JobInterface)};
+        QVERIFY(m_server.send(removed));
+        QTRY_VERIFY(!m_stub->pendingDevices.isEmpty());
+        QCOMPARE(outcomes.size(), 0);
+        QVERIFY(m_server.unregisterService(name));
+        QTRY_VERIFY(client.owner().isEmpty());
+        if (reacquire) {
+            QVERIFY(m_server.registerService(name));
+            QTRY_COMPARE(client.owner(), owner);
+        }
+        const QVariantMap stale{{"Guid", "000A270001020304"},
+                                {"Name", "Stale iPod"},
+                                {"State", "ready"},
+                                {"NeedsSetup", false}};
+        for (const auto &request : std::as_const(m_stub->pendingDevices))
+            QVERIFY(m_server.send(request.createReply(QVariant::fromValue(stale))));
+        QTRY_COMPARE(outcomes.size(), 1);
+        const auto outcome = outcomes.first()[1].value<OperationOutcome>();
+        QCOMPARE(outcomes.first()[2].toString(), owner);
+        QCOMPARE(outcome.state, unknownJobResult().state);
+        QVERIFY(!outcome.effectObserved);
+        QCOMPARE(outcome.deviceName, u"Blue iPod"_s);
+        QCoreApplication::processEvents();
+        QCOMPARE(outcomes.size(), 1);
     }
 
     void noticePolicy() {

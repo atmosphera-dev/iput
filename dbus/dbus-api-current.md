@@ -250,16 +250,21 @@ device state. A choice is remembered until a verified backup exists.
 | Property | `BytesDone` | `t` | - | Bytes completed when available |
 | Property | `BytesTotal` | `t` | - | Total bytes; 0 when unknown |
 | Method | `Cancel` | `-` | `-` | Request cancellation; stops only at safe boundaries |
-| Method | `AcknowledgeResult` | `-` | `-` | Client has consumed a terminal result; starts its retention period. Ignored while running. |
+| Method | `AcknowledgeResult` | `-` | `-` | Client has consumed a terminal result; extends its read window once. Ignored while running. |
 | Signal | `Finished` | `sss` | - | terminal state, unqualified error code, message |
 
 Jobs belong to the service, independently of the device object's lifetime.
-Terminal jobs remain exported until a client consumes their result and calls
-`AcknowledgeResult`, then remain queryable for another 10 minutes while the
-daemon runs. A retained job does not keep the daemon alive. If its owner or job
+Terminal jobs remain exported for a 10-minute read window starting at terminal
+publication, even without a watching client. The first terminal
+`AcknowledgeResult` resets that same retirement deadline to another 10 minutes;
+later acknowledgements cannot extend it again. Unattended jobs and jobs read by
+older or vanished clients therefore expire too. A retained job does not keep
+the daemon alive. If its owner or job
 object disappears before the terminal result is observed, the result is unknown.
-Clients re-read the device before presenting that uncertainty: an observed
-operation effect is silent, otherwise the notice names the operation and device.
+Clients re-read the device through the current unique owner before presenting
+that uncertainty, without activating a replacement daemon. Only a fresh reply
+from that owner and connection generation can confirm an observed effect. That
+effect is silent; otherwise the notice names the operation and device.
 Setup of a new iPod publishes a `setup` job; `UpdateSettings` still replies
 with the saved revision when initialization has completed.
 

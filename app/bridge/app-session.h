@@ -246,6 +246,5 @@ private:
     int m_generation = 0;
     bool m_foldersLoaded = false, m_selectedPageLoaded = false, m_nullPageVisible = false;
     bool m_devicePageVisible = false;
-    bool m_reactivate = false;
     QSet<QString> m_noticeDevices;
 };

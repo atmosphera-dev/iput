@@ -142,6 +142,9 @@ JobResult unknownJobResult();
 OperationOutcome jobOutcome(const QString &path, const JobResult &result);
 OperationOutcome intentOutcome(const QString &errorName, const QString &message, bool sent);
 bool operationEffectObserved(const QString &kind, const QVariantMap &device);
+bool recoveryReplyMatches(const QString &sender, const QString &requestedOwner,
+                          const QString &currentOwner, quint64 requestedGeneration,
+                          quint64 currentGeneration);
 
 } // namespace IPut::Client
 

@@ -1266,7 +1266,8 @@ QString DeviceObject::UpdateSettings(const QString &expected, const QString &pat
             m_callbacks.finishJob(object, out.result);
             sendReply(call, out.result, {out.result.ok() ? m_settings.revision : QString()});
             m_callbacks.pendingCalls(-1);
-            startPendingEject();
+            if (!startPendingEject())
+                startQueuedJob();
         });
         return {};
     }

@@ -86,6 +86,19 @@ private slots:
         QCOMPARE(notices.count(), 0);
     }
 
+    void unknownOutcomeDoesNotReactivateTheService() {
+        ServiceConnection service(QDBusConnection(u"app-status-unit"_s));
+        AppSession session(service);
+        QSignalSpy generations(&session, &AppSession::generationChanged);
+        session.watchIntent(1, u"Set up iPod"_s, u"/devices/blue"_s);
+        service.operationFinished(1, jobOutcome(u"/jobs/setup"_s, unknownJobResult()), u":1.2"_s);
+        service.changed();
+        QCoreApplication::processEvents();
+        QCOMPARE(generations.size(), 0); // No outcome-driven reconnect or service activation.
+        session.reconnect();             // The explicit user action still initiates a connection.
+        QCOMPARE(generations.size(), 1);
+    }
+
     void successNoticeDismissesItself() {
         NoticeModel notices;
         QList<std::pair<int, std::function<void()>>> scheduled;

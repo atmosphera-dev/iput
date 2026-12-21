@@ -754,8 +754,6 @@ void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
     if (!m_service.owner().isEmpty()) {
         m_service.refresh();
         emit listsInvalidated(QString());
-    } else if (outcome.state == unknownJobResult().state) {
-        m_reactivate = true;
     }
 }
 
@@ -784,12 +782,6 @@ void AppSession::update() {
     if (m_settingsRevision != revision) {
         m_settingsRevision = revision;
         emit foldersInvalidated();
-    }
-    if (std::exchange(m_reactivate, false) && m_owner.isEmpty()) {
-        QTimer::singleShot(0, this, [this] {
-            if (!available())
-                reconnect();
-        });
     }
     emit changed();
     emit loadedChanged();

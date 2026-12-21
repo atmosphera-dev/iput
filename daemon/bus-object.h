@@ -10,6 +10,7 @@
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
+#include <QHash>
 #include <QTimer>
 
 namespace iput::daemon {
@@ -66,7 +67,12 @@ signals:
     void InterfacesRemoved(const QDBusObjectPath &objectPath, const QStringList &interfaces);
 
 private:
+    struct Retirement {
+        QTimer *timer = nullptr;
+        std::function<void()> beforeRemoval;
+    };
     QMap<QDBusObjectPath, BusObject *> m_objects;
+    QHash<BusObject *, Retirement> m_retirements;
 };
 
 } // namespace iput::daemon
