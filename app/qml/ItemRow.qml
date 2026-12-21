@@ -152,6 +152,8 @@ FocusScope {
                 visible: row.actions.cleanUpVisible
                 enabled: row.actions.cleanUpEnabled
                 text: row.entry.cleanUpLabel ?? ""
+                tooltip: row.actions.cleanUpReason || text
+                Accessible.description: row.actions.cleanUpReason
                 display: AbstractButton.IconOnly
                 glyph: Theme.assets + "i-wand.svg"
                 quiet: true
@@ -229,6 +231,8 @@ FocusScope {
                     visible: row.actions.cleanUpVisible
                     enabled: row.actions.cleanUpEnabled
                     text: "Fix metadata"
+                    tooltip: row.actions.cleanUpReason || text
+                    Accessible.description: row.actions.cleanUpReason
                     glyph: Theme.assets + "i-wand.svg"
                     quiet: true
                     edge: Theme.clear

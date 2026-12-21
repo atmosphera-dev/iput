@@ -60,7 +60,8 @@ RowActions describeRow(const Item &row, bool library, bool ready, bool target, b
     const bool showEdit = row.canEdit;
     const bool showSave = !library && row.save;
     const bool showRemove = library ? row.canRemove : row.remove;
-    const bool showCleanup = library ? row.canFix && row.needsFix : row.canCleanUp;
+    const bool showCleanup = library ? row.canFix : row.canCleanUp;
+    const bool needsCleanup = row.kind == u"directory"_s ? row.needsFixCount > 0 : row.needsFix;
     result.add = {showAdd, showAdd && !row.stageIds.isEmpty()};
     result.undo = {showUndo, showUndo && target && !row.undoToken.isEmpty()};
     result.edit = {showEdit, showEdit && (library ? ready : target)};
@@ -68,7 +69,8 @@ RowActions describeRow(const Item &row, bool library, bool ready, bool target, b
     result.remove = {showRemove, showRemove && (library ? ready : target) &&
                                      row.kind != u"folder"_s &&
                                      (row.root || !opensGroup(row) || !row.memberIds.isEmpty())};
-    result.cleanUp = {showCleanup, showCleanup && (library ? ready : target)};
+    result.cleanUp = {showCleanup, showCleanup && needsCleanup && (library ? ready : target),
+                      showCleanup && !needsCleanup ? u"Nothing to fix"_s : QString{}};
     result.trash = {library && row.canTrash, library && row.canTrash && ready};
     return result;
 }

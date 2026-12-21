@@ -166,6 +166,9 @@ QString cleanArtist(const QString &rawArtist, const ArtistAliases &aliases, QStr
 
 QString cleanTitle(const QString &rawTitle, const QString &artist) {
     auto title = stripTransportChars(rawTitle);
+    // Download suffixes are transport metadata, not a version or performance qualifier.
+    static const QRegularExpression downloadId(u" +\\[[A-Za-z0-9_-]{11}\\]$"_s);
+    title.remove(downloadId);
     static const QRegularExpression clutter(
         u"(?<![\\p{L}\\p{N}])#[\\p{L}\\p{N}_]+"
         u"|[\\[(] *(?:4K|Official (?:Music )?Video) *[\\])]"

@@ -480,6 +480,7 @@ Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool
                                             previewPath.isEmpty() ? row.value(u"id"_s).toString()
                                                                   : previewPath));
         row.insert(u"canCleanUp"_s, actual);
+        row.insert(u"needsFix"_s, actual && !assessment.changedFields.isEmpty());
         row.insert(u"canEdit"_s, actual);
         row.insert(u"needsInfo"_s, assessment.needsInfo);
         row.insert(u"needsInfoReason"_s, assessment.needsInfoReason);

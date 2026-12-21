@@ -10,6 +10,7 @@ enum class RowAction { None, Open, Add, Undo, Edit, Save, Remove, CleanUp, Trash
 struct ActionState {
     bool visible = false;
     bool enabled = false;
+    QString reason = {};
 };
 
 struct RowActions {

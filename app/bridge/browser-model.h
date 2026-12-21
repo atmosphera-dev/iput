@@ -120,6 +120,8 @@ class BrowserActions {
     IPUT_ACTION_ROLE(cleanUp)
     IPUT_ACTION_ROLE(trash)
 #undef IPUT_ACTION_ROLE
+    Q_PROPERTY(QString cleanUpReason READ cleanUpReason CONSTANT)
+    QString cleanUpReason() const { return m_actions.cleanUp.reason; }
 
 public:
     BrowserActions() = default;

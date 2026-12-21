@@ -12,6 +12,7 @@
 #include "video-surface.h"
 
 #include <QDBusMetaType>
+#include <QAccessible>
 #include <QDBusVirtualObject>
 #include <QGuiApplication>
 #include <QQmlAbstractUrlInterceptor>
@@ -194,6 +195,37 @@ private slots:
         item.video = true;
         QCOMPARE(BrowserRow(item, {}).fileSystemGlyph(), u"movie"_s);
     }
+    void cleanFixActionExplainsWhyItIsDisabled() {
+        App app;
+        app.show({1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        app.focus(5); // An empty folder still supports Fix.
+        auto *fix = named(app.row(5), u"fileSystemFix"_s);
+        QVERIFY(fix);
+        QVERIFY(!fix->isEnabled());
+        QCOMPARE(fix->property("tooltip").toString(), u"Nothing to fix"_s);
+        auto *accessible = QAccessible::queryAccessibleInterface(fix);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->text(QAccessible::Description), u"Nothing to fix"_s);
+        QTest::mouseMove(app.window.get(), scene(fix).center().toPoint());
+        auto *tip = fix->findChild<QObject *>(u"appToolTip"_s);
+        QVERIFY(tip);
+        QTRY_VERIFY(tip->property("visible").toBool());
+        QCOMPARE(tip->property("text").toString(), u"Nothing to fix"_s);
+        app.mixed();
+        QVERIFY(!QTest::currentTestFailed());
+        app.focus(3); // A clean music video follows the same policy.
+        fix = named(app.row(3), u"fileSystemFix"_s);
+        QVERIFY(fix && !fix->isEnabled());
+        QCOMPARE(fix->property("tooltip").toString(), u"Nothing to fix"_s);
+        app.focus(4);
+        fix = named(app.row(4), u"fileSystemFix"_s);
+        QVERIFY(fix && fix->isEnabled());
+        accessible = QAccessible::queryAccessibleInterface(fix);
+        QVERIFY(accessible);
+        QVERIFY(accessible->text(QAccessible::Description).isEmpty());
+    }
+
     void browser_data() {
         QTest::addColumn<QSize>("size");
         QTest::newRow("1280x800") << QSize(1280, 800);
