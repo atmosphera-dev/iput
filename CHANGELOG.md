@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.17] - 2026-12-21
+
+- **Add folder finds new nested songs and videos**, refreshes the current totals, and keeps folder playlists from adding tracks outside that folder (`59d863f`, `81c3299`, `7ab4a2d`).
+- Show in folder falls back to the desktop opener when the file-manager service is unavailable, and reports the actual result (`dc78624`, `7ab4a2d`).
+- iPod setup keeps its result when the device is replaced or retired. The app and CLI distinguish an unknown result from success, and messages name the operation (`a4fd15e`, `b797549`).
+- Completed jobs are retained long enough for clients to read their results, then reclaimed without losing acknowledged results or setup recovery context (`b797549`).
+
 ## [0.1.16] - 2026-12-21
 
 - Fix stays visible where it applies, disabled with "Nothing to fix" when no changes are needed. It also removes trailing YouTube IDs from titles (`169a62b`).
