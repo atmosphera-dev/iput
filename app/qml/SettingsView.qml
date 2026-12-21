@@ -100,9 +100,8 @@ ColumnLayout {
             bottomPadding: topPadding
             contentItem: RowLayout {
                 spacing: Theme.gap
-                IpodDrawing {
+                DeviceMiniature {
                     visible: section.sourceDevice !== null
-                    mini: true
                     Layout.preferredWidth: Theme.tabMiniWidth
                     Layout.preferredHeight: Theme.tabMiniHeight
                     bodyColor: section.sourceDevice && section.sourceDevice.bodyColor ? section.sourceDevice.bodyColor : Theme.defaultBody
@@ -253,6 +252,7 @@ ColumnLayout {
                 bodyColor: screen.bodyColor
                 wheelColor: screen.wheelColor
                 accentColor: screen.device?.accentColor || screen.bodyColor
+                accentInk: screen.device?.lightAccentText ? Theme.podMenuHighlightInk : Theme.ink
             }
         }
     }

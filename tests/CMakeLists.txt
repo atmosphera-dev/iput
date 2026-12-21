@@ -293,6 +293,10 @@ if(IPUT_BUILD_APP)
         "${CMAKE_CURRENT_SOURCE_DIR}/qml-svg-images.py" "${PROJECT_SOURCE_DIR}/app/qml")
     iput_add_isolated_test(NAME qml-svg-images-checker COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/qml-svg-images.py" --self-test)
+    iput_add_isolated_test(NAME qml-ipod-art COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml-ipod-art.py" "${PROJECT_SOURCE_DIR}/app/qml")
+    iput_add_isolated_test(NAME qml-ipod-art-checker COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml-ipod-art.py" --self-test)
     add_test(NAME qml-is-ui-only-checker COMMAND "${CMAKE_COMMAND}"
         "-DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/qml-checker-fixtures"
         "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/qml-is-ui-only.cmake"

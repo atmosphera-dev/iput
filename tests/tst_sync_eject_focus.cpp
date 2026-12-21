@@ -950,6 +950,45 @@ private slots:
         QCOMPARE(tip->property("text").toString(), tile->property("sourceDescription").toString());
     }
 
+    void settingsPreviewDrawsUserArtWithAccentMenu() {
+        DeviceViewFixture fixture;
+        fixture.window.resize(1280, 800);
+        const QColor body(u"#79C6EE"_s), wheel(u"#F7F9FB"_s), accent(u"#E0457B"_s);
+        const QColor screen(u"#E3EBF1"_s);
+        fixture.show(u"DevicePreviewColumn"_s, {{u"bodyColor"_s, body},
+                                                {u"wheelColor"_s, wheel},
+                                                {u"accentColor"_s, accent},
+                                                {u"accentInk"_s, QColor(Qt::white)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *art = imageWithSource(fixture.page, DeviceArtwork().miniature(body, wheel, screen));
+        verifyReadyImage(art);
+        QVERIFY(!QTest::currentTestFailed());
+        QList<QQuickItem *> rows;
+        const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+            if (item->property("highlighted").isValid())
+                rows.append(item);
+            for (auto *child : item->childItems())
+                collect(child);
+        };
+        collect(fixture.page);
+        QCOMPARE(rows.size(), 4);
+        int highlighted = 0;
+        for (auto *row : rows) {
+            if (row->property("highlighted").toBool()) {
+                ++highlighted;
+                QCOMPARE(row->property("color").value<QColor>(), accent);
+            }
+            // The menu sits on the artwork's screen.
+            QVERIFY(art->mapRectToScene(art->boundingRect())
+                        .contains(row->mapRectToScene(row->boundingRect())));
+        }
+        QCOMPARE(highlighted, 1);
+        const QColor black(u"#26272B"_s);
+        QVERIFY(fixture.page->setProperty("bodyColor", black));
+        verifyReadyImage(
+            imageWithSource(fixture.page, DeviceArtwork().miniature(black, wheel, screen)));
+    }
+
     void storageUsesEffectiveMusicColor() {
         auto *hints = QGuiApplication::styleHints();
         hints->setColorScheme(Qt::ColorScheme::Light);

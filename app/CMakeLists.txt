@@ -5,7 +5,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS QuickControls2)
 set(CMAKE_AUTOMOC ON)
 qt_add_executable(iput-app main.cpp)
 set(qml_files
-    qml/Main.qml qml/Sidebar.qml qml/DeviceView.qml qml/IpodDrawing.qml
+    qml/Main.qml qml/Sidebar.qml qml/DeviceView.qml
     qml/DeviceHeaderArt.qml qml/DeviceMiniature.qml qml/LcdContent.qml
     qml/ItemList.qml qml/ListFooterBar.qml qml/ItemRow.qml qml/LibraryView.qml qml/SettingsView.qml
     qml/ContentTypeBar.qml qml/BreadcrumbBar.qml qml/LibraryTrashDialog.qml
@@ -19,7 +19,7 @@ set(qml_files
     qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/VolumePopup.qml qml/MetadataBadge.qml
     qml/ChoiceBox.qml qml/ChoicePopup.qml qml/ChoiceDelegate.qml qml/AppToolTip.qml qml/AppTextField.qml
     qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml qml/AppSwitch.qml
-    qml/FormRow.qml qml/DevicePreviewColumn.qml qml/SyncEjectLink.qml qml/SvgImage.qml)
+    qml/FormRow.qml qml/DevicePreviewColumn.qml qml/LcdMenu.qml qml/SyncEjectLink.qml qml/SvgImage.qml)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/eoe-colors.json)
 file(READ data/eoe-colors.json iput_palette_json)
 configure_file(qml/Palette.qml.in Palette.qml @ONLY)

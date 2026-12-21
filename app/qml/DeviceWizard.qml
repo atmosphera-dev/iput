@@ -202,6 +202,7 @@ ColumnLayout {
                 bodyColor: wizard.bodyColor
                 wheelColor: wizard.wheelColor
                 accentColor: wizard.device?.accentColor || wizard.bodyColor
+                accentInk: wizard.device?.lightAccentText ? Theme.podMenuHighlightInk : Theme.ink
             }
         }
     }
@@ -307,11 +308,10 @@ ColumnLayout {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.largeGap
-                        IpodDrawing {
-                            mini: true
+                        DeviceMiniature {
+                            implicitHeight: Theme.railMiniHeight
                             bodyColor: wizard.bodyColor
                             wheelColor: wizard.wheelColor
-                            accentColor: wizard.device?.accentColor || wizard.bodyColor
                         }
                         ColumnLayout {
                             Layout.fillWidth: true

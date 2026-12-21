@@ -11,7 +11,6 @@ QtObject {
     readonly property color railInk: "#F2F4F7" // --rail-ink
     readonly property color railRule: "#343A46" // --rail-rule
     readonly property color railEdge: "#2E333D" // .dark .rail
-    readonly property color brandOrange: "#FF5000" // iPod cable artwork
     readonly property color lcdInk: "#202B3D" // supplied lit LCD artwork
     readonly property color appSelected: "#2C313B" // .src.app.sel
     readonly property color deviceSelected: "#2A3B4A" // --acc-rail
@@ -23,7 +22,6 @@ QtObject {
     readonly property color ruleStrong: dark ? "#3E444F" : "#ADB5BE" // --rule2
     readonly property color hover: dark ? "#1C1F27" : "#EBEEF1" // --hover
     readonly property color field: dark ? "#191C23" : "#FFFFFF" // --field
-    readonly property color off: dark ? "#5B626D" : "#9199A3" // --off
     readonly property color buttonLine: dark ? "#3E444F" : "#B8C1CA" // --btn-line
     readonly property color disabledSurface: dark ? "#1C2028" : "#E6EAEE"
     readonly property color disabledInk: dark ? "#A9B1BD" : "#5F6B77"
@@ -43,19 +41,9 @@ QtObject {
     readonly property real linkIdleOpacity: 0.76 // unlinked icon at rest
     readonly property real linkArmsIdleOpacity: 0.34 // bracket, unlinked
     readonly property real linkArmsActiveOpacity: 0.58 // bracket, linked
-    readonly property color podEdge: "#4C8DB1" // --ipod-edge
-    readonly property color podDarkEdge: "#6A6E77" // .test --ipod-edge
-    readonly property color podGlyph: "#9AA3AC" // --ipod-glyph
     readonly property color podScreen: "#E3EBF1" // --ipod-screen
-    readonly property color podOff: "#2A2F37" // disconnected --ipod-screen
-    readonly property color podBezel: "#15171B" // #ipod screen surround
     readonly property color podMiniScreen: "#1C1F25" // #ipod-mini screen
-    readonly property color podMiniEdge: "#9AA5B1"
-    readonly property color podMiniGlass: "#7C8897"
-    readonly property color menuBar: "#C9D2DA" // #scr-menu title strip
-    readonly property color menuTitle: "#6E7A86" // #scr-menu title
     readonly property color menuGlyph: "#8E99A4" // #scr-menu lines
-    readonly property color syncGlyph: "#56626E" // #scr-sync glyph
     readonly property color undoLine: "#66FFFFFF" // .undo .rbtn
     readonly property real swatchOutlineTint: 0.36 // Distinguish the sample before the selection ring
     readonly property color dialogScrim: dark ? "#B0000000" : "#8C111317"
@@ -93,7 +81,7 @@ QtObject {
     readonly property int contentTypeTarget: 48
     readonly property int libraryViewMenuWidth: 175
     readonly property real libraryMenuTintOpacity: 0.22
-    readonly property int railMiniHeight: 42 // IpodDrawing mini
+    readonly property int railMiniHeight: 42 // wizard summary miniature
     readonly property int brandTop: 26 // .brand
     readonly property int bandTop: 22 // .band
     readonly property int sourceTop: 16 // .src
@@ -115,21 +103,6 @@ QtObject {
     readonly property int lcdRotationDuration: 1800
     readonly property int footerBodyHeight: 34
     readonly property int previewHeight: 262 // .preview .diagram
-    readonly property int diagramWidthUnits: 140 // #dia-plugged viewBox
-    readonly property int diagramHeightUnits: 262 // #dia-plugged viewBox
-    readonly property int miniWidthUnits: 20 // #ipod-mini viewBox
-    readonly property int miniHeightUnits: 32 // #ipod-mini viewBox
-    readonly property int menuFontSize: 6 // #ipod MENU text (rounded)
-    readonly property real menuTracking: 0.4 // #ipod MENU text
-    readonly property int menuWidth: 120 // #ipod viewBox
-    readonly property real menuBaseline: 117.5 // #ipod MENU text baseline
-    readonly property int podInsetX: 10 // #dia-plugged use x
-    readonly property int podInsetY: 2 // #dia-plugged use y
-    readonly property int screenProgressX: 27 // #scr-sync progress x
-    readonly property int screenProgressY: 66 // #scr-sync progress y
-    readonly property int screenProgressWidth: 66 // #scr-sync progress width
-    readonly property int screenProgressHeight: 5 // #scr-sync progress height
-    readonly property real screenProgressRadius: 2.5 // #scr-sync progress rx
     readonly property int dot: 11 // .line.dot::before, .key::before
     readonly property int meterHeight: 12 // .meter
     readonly property int meterTop: 23 // .meter
