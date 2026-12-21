@@ -685,20 +685,31 @@ private:
         auto *wizard = window.findChild<SetupWizard *>();
         QTRY_VERIFY(wizard = window.findChild<SetupWizard *>());
         for (int step = 0; step < 3; ++step) {
-            // Known app bug (unowned): step 3's summary reads the Palette singleton
-            // unqualified and gets QtQuick's Palette type. Remove once fixed.
-            if (step == 2)
-                QTest::ignoreMessage(
-                    QtWarningMsg,
-                    QRegularExpression(u"DeviceWizard\\.qml:\\d+: TypeError: "
-                                       u"Cannot read property 'body' of undefined"_s));
             wizard->selectTab(step);
             if (wizard->step() != step)
                 wizard->advance();
-            QTest::qWaitFor([&] { return wizard->step() == step; }, 3000);
+            QTRY_COMPARE(wizard->step(), step);
             QTest::qWait(300);
-            sweepScreen(app, sweep, u"Wizard step %1"_s.arg(wizard->step() + 1));
+            sweepScreen(app, sweep, u"Wizard step %1"_s.arg(step + 1));
         }
+        // Step 3 sums up the setup, colors by name. The fixture iPod has the default colors.
+        QCOMPARE(summaryValue(window, u"Device color"_s), u"iPut Sky"_s);
+        QCOMPARE(summaryValue(window, u"Click wheel color"_s), u"iPut White"_s);
+    }
+
+    // The value beside a label in the wizard's summary, or "" when the row is missing.
+    static QString summaryValue(QQuickWindow &window, const QString &label) {
+        QString value;
+        walk(window.contentItem(), [&](QQuickItem *item) {
+            if (!value.isEmpty() || !item->inherits("QQuickText") ||
+                item->property("text").toString() != label || !item->parentItem())
+                return;
+            for (auto *sibling : item->parentItem()->childItems()) {
+                if (sibling != item && sibling->inherits("QQuickText"))
+                    value = sibling->property("text").toString();
+            }
+        });
+        return value;
     }
 
     void run(const QString &state, std::function<void(App &, Sweep &)> screens) {
