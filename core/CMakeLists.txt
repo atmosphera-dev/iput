@@ -7,6 +7,7 @@ add_library(iput-core STATIC
     device/device_identity.cpp
     device/device_look.cpp
     device/gpod_database.cpp
+    device/new_ipod.cpp
     device/plug_action.cpp
     device/scsi_sysinfo.cpp
     files/rename.cpp

@@ -907,6 +907,45 @@ private:
 private slots:
     void ignoreUrl(const QUrl &) {}
 
+    void newIpodInfoToast() {
+        App app(u"idle"_s);
+        QVERIFY(app.start(u"idle"_s));
+        app.load();
+        QVERIFY(!QTest::currentTestFailed());
+        app.session.notices()->setSchedule([](int, std::function<void()>) {});
+        FakeDevice *device = nullptr;
+        for (auto *candidate : app.daemon.findChildren<FakeDevice *>()) {
+            if (candidate->property("Guid").toString() == BlueGuid)
+                device = candidate;
+        }
+        QVERIFY(device);
+        const auto text = u"New iPod: finish setup to prepare it"_s;
+        device->setNoticeState(u"new"_s, text);
+        auto *notices = app.session.notices();
+        QTRY_COMPARE(notices->count(), 1);
+        QCOMPARE(notices->current().value("severity").toInt(), int(IPut::Client::Notice::Info));
+        QList<QQuickItem *> messages;
+        QTRY_VERIFY(([&] {
+            messages.clear();
+            walk(app.window->contentItem(), [&](QQuickItem *item) {
+                if (item->objectName() == u"noticeText"_s && shown(item, *app.window))
+                    messages.append(item);
+            });
+            return messages.size() == 1;
+        })());
+        QCOMPARE(messages.first()->property("text").toString(), text);
+        QCOMPARE(itemsOfType(app.window->contentItem(), "NoticeStrip").size(), 0);
+        auto *area = app.window->findChild<QQuickItem *>(u"operationNotices"_s);
+        QVERIFY(area && area->isVisible() && area->width() <= 520);
+        QQuickItem *info = nullptr;
+        walk(area, [&](QQuickItem *item) {
+            if (item->property("source").toUrl().path().endsWith(u"i-info-circle.svg"_s))
+                info = item;
+        });
+        QVERIFY(info);
+        QCOMPARE(info->property("color").value<QColor>(), QColor(u"#79C6EE"_s));
+    }
+
     void noticeArea() {
         run(u"idle"_s, [this](App &app, Sweep &sweep) {
             auto &window = *app.window;

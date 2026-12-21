@@ -41,6 +41,7 @@ public:
     void collect(const IPut::Client::OperationOutcome &outcome,
                  const IPut::Client::NoticeSource &source, const QString &owner);
     void collectSettingsProblem(const QString &text);
+    void observeDeviceStates(const QMap<QString, QVariantMap> &devices);
     QVariantMap current() const;
     bool expanded() const { return m_expanded; }
     void setExpanded(bool value);

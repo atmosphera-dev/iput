@@ -39,7 +39,8 @@ GridLayout {
             Layout.preferredHeight: Theme.noticeIcon
             source: Theme.assets + "i-" + (row.entry.icon ?? "circle-check") + ".svg"
             color: row.entry.severity === 2 ? Theme.noticeError
-                : row.entry.severity === 1 ? Theme.noticePartial : Theme.noticeSuccess
+                : row.entry.severity === 1 ? Theme.noticePartial
+                : row.entry.severity === -1 ? Theme.defaultBody : Theme.noticeSuccess
         }
         ColumnLayout {
             Layout.fillWidth: true

@@ -47,7 +47,8 @@ Rectangle {
             edge: Theme.clear
             foreground: control.severityIcon === "" ? Theme.defaultBody
                 : control.severity === 2 ? Theme.noticeError
-                : control.severity === 1 ? Theme.noticePartial : Theme.noticeSuccess
+                : control.severity === 1 ? Theme.noticePartial
+                : control.severity === -1 ? Theme.defaultBody : Theme.noticeSuccess
             onClicked: control.clicked()
         }
     }

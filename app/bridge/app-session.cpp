@@ -92,6 +92,7 @@ void NoticeModel::updateTimers() {
 QVariantMap NoticeModel::describe(const Notice &entry) const {
     const QString icon = entry.severity == Notice::Error     ? u"alert-circle"_s
                          : entry.severity == Notice::Partial ? u"notice-alert-triangle"_s
+                         : entry.severity == Notice::Info    ? u"info-circle"_s
                                                              : u"notice-circle-check"_s;
     return {{"noticeId", QVariant::fromValue(entry.id)},
             {"text", entry.message},
@@ -321,6 +322,18 @@ void NoticeModel::collectSettingsProblem(const QString &text) {
         return;
     m_center.collectSettingsProblem(text);
     syncRows();
+}
+
+void NoticeModel::observeDeviceStates(const QMap<QString, QVariantMap> &devices) {
+    const auto added = m_center.observeDeviceStates(devices);
+    for (auto id : added)
+        m_recency[id] = ++m_sequence;
+    syncRows();
+    for (auto id : added) {
+        scheduleDismiss(id);
+        if (const auto *entry = notice(id))
+            emit announced(entry->message);
+    }
 }
 
 DeviceListModel::DeviceListModel(AppSession &session) : m_session(session) {}
@@ -656,6 +669,8 @@ void AppSession::update() {
         advanceGeneration();
     }
     m_devices.update(ready() ? m_service.snapshot() : Snapshot{}, switched);
+    m_notices.observeDeviceStates(ready() ? m_service.snapshot().devices
+                                          : QMap<QString, QVariantMap>{});
     if (ready())
         m_notices.collectSettingsProblem(
             m_service.snapshot().root.value("SettingsProblem").toString());

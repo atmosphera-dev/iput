@@ -172,7 +172,8 @@ QDBusObjectPath DeviceObject::requestSync(bool combined) {
         sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
         return noObject();
     }
-    if (property("BackupPolicy").toString() == u"off" || property("HasInitialBackup").toBool())
+    if (property("BackupPolicy").toString() == u"off" || property("HasInitialBackup").toBool() ||
+        m_readiness.initialBackupSkipped)
         return queueSync(FirstSyncDecision::None, combined);
     if (m_rememberedFirstSync != FirstSyncDecision::None)
         return queueSync(m_rememberedFirstSync, combined);
@@ -231,8 +232,9 @@ QDBusObjectPath DeviceObject::queueSync(FirstSyncDecision decision, bool combine
 }
 
 bool DeviceObject::startConnectBackup() {
-    if (m_connectBackupStarted || m_busy || !actions().canBackup ||
-        property("BackupPolicy").toString() != u"connect" || !m_callbacks.addJob)
+    if (m_connectBackupStarted || m_busy || m_readiness.initialBackupSkipped ||
+        !actions().canBackup || property("BackupPolicy").toString() != u"connect" ||
+        !m_callbacks.addJob)
         return false;
     return m_connectBackupStarted = job(Operation::Backup, {}, {}, true) != noObject();
 }
@@ -271,6 +273,7 @@ Result DeviceWork::fullBackup(const DeviceRequest &request, const std::atomic_bo
             return result;
         auto state = m_state.value;
         state.insert(u"InitialBackup"_s, id);
+        state.remove(u"InitialBackupSkipped"_s);
         state.remove(u"FirstSyncDecision"_s);
         return m_state.save(state);
     }
@@ -282,6 +285,10 @@ Result DeviceWork::requireSyncBackup(const DeviceRequest &request, WorkResult &o
     const auto policy = backupPolicy(request.settings);
     if (policy == BackupPolicy::Off)
         return {};
+    if (m_state.value.value(u"InitialBackupSkipped"_s).toBool()) {
+        out.needsPostSyncBackup = true;
+        return {};
+    }
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
     const auto progress = [&report](const core::BackupProgress &p) {
         if (report)
@@ -313,7 +320,8 @@ Result DeviceWork::requireSyncBackup(const DeviceRequest &request, WorkResult &o
 
 Result DeviceWork::checkSyncBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
                                    const Report &report) {
-    if (backupPolicy(request.settings) == BackupPolicy::Off)
+    if (backupPolicy(request.settings) == BackupPolicy::Off ||
+        m_state.value.value(u"InitialBackupSkipped"_s).toBool())
         return {};
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
     const auto verified =

@@ -19,6 +19,15 @@ foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outco
     endif()
 endforeach()
 
+add_executable(tst_new_ipod_setup tst_new_ipod_setup.cpp)
+set_target_properties(tst_new_ipod_setup PROPERTIES AUTOMOC ON)
+target_link_libraries(tst_new_ipod_setup PRIVATE iput-daemon iput-client Qt6::Test)
+target_compile_definitions(tst_new_ipod_setup PRIVATE IPUT_NEW_IPOD_CLI="$<TARGET_FILE:iput>")
+add_dependencies(tst_new_ipod_setup iput)
+iput_add_isolated_test(NAME iput-new-ipod-setup COMMAND $<TARGET_FILE:tst_new_ipod_setup> typedStates)
+add_test(NAME iput-new-ipod-scratch COMMAND tst_new_ipod_setup scratchSetupAndFirstSync)
+set_tests_properties(iput-new-ipod-scratch PROPERTIES LABELS real-device RUN_SERIAL TRUE)
+
 add_executable(tst_daemon_library_staging tst_library_staging.cpp)
 set_target_properties(tst_daemon_library_staging PROPERTIES AUTOMOC ON)
 target_link_libraries(tst_daemon_library_staging PRIVATE iput-daemon Qt6::Test PkgConfig::SQLITE3)
