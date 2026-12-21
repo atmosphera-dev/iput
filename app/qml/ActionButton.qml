@@ -21,6 +21,10 @@ T.Button {
     readonly property bool usesNormalFaceColors: enabled || dimAccentWhenDisabled
     readonly property real faceOpacity: !enabled && dimAccentWhenDisabled ? Theme.disabledAccentOpacity : 1
     readonly property color displayInk: usesNormalFaceColors ? foreground : Theme.disabledInk
+    readonly property color glyphFace: Qt.tint(Qt.tint(Theme.page, (background as Rectangle).color),
+        enabled && (down || hovered) ? AccentColors.tint(Theme.ink, Theme.accentTintOpacity) : Theme.clear)
+    readonly property color glyphInk: checkable && checked
+        ? (enabled ? AccentColors.checkedGlyphColor(palette.highlight, glyphFace) : Theme.disabledInk) : displayInk
     // Icon-only content wider than one glyph (a swatch and a glyph, a miniature and a
     // name) is padded evenly on both sides; the button sizes itself around it.
     readonly property bool composite: display === T.AbstractButton.IconOnly && !square
@@ -74,7 +78,7 @@ T.Button {
             spacing: Theme.gap
             SvgImage {
                 source: control.glyph
-                color: control.displayInk
+                color: control.glyphInk
                 Layout.preferredWidth: control.icon.width
                 Layout.preferredHeight: control.icon.height
                 visible: control.glyph.toString() !== "" && control.display !== T.AbstractButton.TextOnly

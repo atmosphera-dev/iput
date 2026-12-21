@@ -14,6 +14,19 @@ class AccentBridgeTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
 private slots:
+    void checkedGlyphUsesContrastMark() {
+        const AccentBridge bridge;
+        for (const auto &accent : {QColor(121, 198, 238), QColor(247, 249, 251),
+                                   QColor(193, 189, 192), QColor(209, 209, 212), QColor(20, 19, 22),
+                                   QColor(22, 20, 53), QColor(255, 255, 170), QColor(0, 0, 34)}) {
+            for (const auto &face : {QColor(247, 248, 250), QColor(20, 22, 28)}) {
+                const auto glyph = bridge.checkedGlyphColor(accent, face);
+                QCOMPARE(glyph, bridge.mark(accent, face));
+                QVERIFY(bridge.contrast(glyph, face) >= 3);
+            }
+        }
+    }
+
     void secondaryMarkWorksOnTrackAndHeader() {
         const AccentBridge bridge;
         const QColor track(220, 226, 231);

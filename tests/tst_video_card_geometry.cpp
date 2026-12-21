@@ -26,12 +26,78 @@ CardRects cardRects(QObject *dialog) {
 class VideoCardGeometryTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
+private:
+    void setUpTestCase() override { PreviewWindow::registerTypes(); }
+
 private slots:
+    void checkedVideoGlyph();
     void keepsSlotsAcrossMedia();
 };
 
+void VideoCardGeometryTest::checkedVideoGlyph() {
+    PreviewWindow fixture(R"qml(
+        import QtQuick
+        import QtQuick.Controls.Basic
+        import IPut.App
+        ApplicationWindow {
+            id: parentWindow
+            required property PreviewPlayer player
+            property alias card: card
+            width: 1280
+            height: 800
+            color: Theme.page
+            palette.highlight: "#79C6EE"
+            palette.inactive.highlight: "#79C6EE"
+            VideoPreviewDialog { id: card; player: parentWindow.player }
+        }
+    )qml");
+    auto *window = fixture.window();
+    QVERIFY2(window, qPrintable(fixture.component.errorString()));
+    auto *card = window->property("card").value<QObject *>();
+    QVERIFY(card);
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto video = scratch.filePath(u"checked-toggle.mp4"_s);
+    QByteArray error;
+    QVERIFY2(ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"smptebars=s=320x180:r=5"_s, u"-t"_s, u"5"_s,
+                     u"-c:v"_s, u"mpeg4"_s, video},
+                    error),
+             error.constData());
+    fixture.player.setAutoplay(true);
+    fixture.player.session().playFrom(u"checked-toggle"_s,
+                                      {{.id = u"clip"_s,
+                                        .path = video,
+                                        .title = u"Live"_s,
+                                        .artist = u"Live sessions"_s,
+                                        .durationMs = 5000,
+                                        .video = true,
+                                        .playable = true}},
+                                      0);
+    window->show();
+    card->setProperty("active", true);
+    QTRY_VERIFY(card->property("opened").toBool());
+    QTRY_VERIFY(!fixture.player.session().frame().isNull());
+    fixture.player.session().pause();
+    auto *glyph = card->property("contentItem")
+                      .value<QQuickItem *>()
+                      ->findChild<QQuickItem *>(u"switchGlyph"_s);
+    QVERIFY(glyph && glyph->isVisible());
+    auto *control = glyph->parentItem()->parentItem();
+    QVERIFY(control->property("checked").toBool());
+    const AccentBridge colors;
+    const auto face = control->property("glyphFace").value<QColor>();
+    const auto expected = colors.mark(QColor(121, 198, 238), face);
+    QCOMPARE(glyph->property("color").value<QColor>(), expected);
+    QVERIFY(colors.contrast(expected, face) >= 3);
+    const auto captureDir = qEnvironmentVariable("IPUT_CARD_CAPTURE_DIR");
+    if (!captureDir.isEmpty()) {
+        QTRY_VERIFY(!window->grabWindow().isNull());
+        QCOMPARE(window->size(), QSize(1280, 800));
+        QVERIFY(window->grabWindow().save(captureDir + u"/checked-video-glyph.png"_s));
+    }
+}
+
 void VideoCardGeometryTest::keepsSlotsAcrossMedia() {
-    PreviewWindow::registerTypes();
     PreviewWindow fixture(R"qml(
             import QtQuick
             import QtQuick.Controls.Basic

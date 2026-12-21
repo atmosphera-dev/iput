@@ -41,6 +41,10 @@ QColor AccentBridge::mark(const QVariant &accent, QColor surface) const {
     return QColor::fromRgba(Colors::mark(resolve(accent).rgba(), surface.rgba()));
 }
 
+QColor AccentBridge::checkedGlyphColor(const QVariant &accent, QColor face) const {
+    return mark(accent, face);
+}
+
 QColor AccentBridge::sharedMark(const QVariant &accent, QColor firstSurface,
                                 QColor secondSurface) const {
     return QColor::fromRgba(

@@ -14,7 +14,9 @@ Item {
 
     function focusToggle(): void { toggle.forceActiveFocus(Qt.TabFocusReason) }
 
-    property color ink: linked ? AccentColors.mark(palette.highlight, Theme.page) : Theme.linkIdle // Animated by its Behavior.
+    property color ink: !enabled ? Theme.disabledInk
+        : linked ? AccentColors.checkedGlyphColor(palette.highlight, toggle.hovered ? Theme.linkHover : Theme.page)
+        : Theme.linkIdle // Animated by its Behavior.
     // Arms start below each button's center and turn toward the icon on its center line.
     readonly property real armX: Theme.largeButton / 2 + Theme.ruleWidth / 2
     readonly property real bendY: height / 2 - Theme.ruleWidth / 2

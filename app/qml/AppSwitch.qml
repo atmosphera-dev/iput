@@ -7,6 +7,8 @@ T.Switch {
     id: control
     property color surface: Theme.previewBand
     property url glyph
+    readonly property color glyphFace: Qt.tint(Qt.tint(surface, (background as Rectangle).color),
+        enabled && (down || hovered) ? AccentColors.tint(Theme.ink, Theme.accentTintOpacity) : Theme.clear)
     readonly property string tooltip: text + (checked ? ": On" : ": Off")
 
     implicitWidth: Theme.buttonHeight
@@ -44,7 +46,9 @@ T.Switch {
             width: Theme.icon
             height: width
             source: control.glyph
-            color: control.enabled ? Theme.ink : Theme.disabledInk
+            color: !control.enabled ? Theme.disabledInk
+                : control.checkable && control.checked
+                    ? AccentColors.checkedGlyphColor(control.palette.highlight, control.glyphFace) : Theme.ink
         }
     }
 
