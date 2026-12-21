@@ -24,7 +24,6 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -705,9 +704,6 @@ private:
     }
 
     void run(const QString &state, std::function<void(App &, Sweep &)> screens) {
-        // Widths are measured in the app's font; other fonts give other results.
-        QVERIFY2(QFontDatabase::hasFamily(u"Liberation Sans"_s),
-                 "Liberation Sans is missing (Arch: ttf-liberation; CJK text: noto-fonts-cjk)");
         App app(state);
         QVERIFY(app.start(state));
         app.load();

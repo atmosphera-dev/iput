@@ -80,8 +80,20 @@ add_test(NAME test-bus-special-paths COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check-
     "${PROJECT_BINARY_DIR}" "${DBUS_RUN_SESSION}")
 
 if(IPUT_BUILD_APP)
-    add_library(iput-qml-warnings STATIC support/qml-warnings.cpp)
-    target_link_libraries(iput-qml-warnings PUBLIC Qt6::Core)
+    # Theme.qml is the single source of the app font family; tests read it from there.
+    set(theme_qml "${PROJECT_SOURCE_DIR}/app/qml/Theme.qml")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${theme_qml}")
+    file(STRINGS "${theme_qml}" font_line REGEX "property string fontFamily:")
+    if(NOT font_line MATCHES "fontFamily: \"([^\"]+)\"")
+        message(FATAL_ERROR "Theme.qml does not name fontFamily")
+    endif()
+    set(IPUT_APP_FONT_FAMILY "${CMAKE_MATCH_1}")
+    set(IPUT_APP_FONT_PACKAGE ttf-liberation) # Arch package; packaging/arch/PKGBUILD depends on it
+    add_library(iput-qml-warnings STATIC support/qml-warnings.cpp support/app-font.cpp)
+    target_compile_definitions(iput-qml-warnings PRIVATE
+        IPUT_APP_FONT_FAMILY="${IPUT_APP_FONT_FAMILY}" IPUT_APP_FONT_PACKAGE="${IPUT_APP_FONT_PACKAGE}")
+    # Gui stays private: QTEST_MAIN would otherwise start a GUI app in non-GUI tests.
+    target_link_libraries(iput-qml-warnings PUBLIC Qt6::Core PRIVATE Qt6::Gui)
     target_include_directories(iput-qml-warnings PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_library(iput-qml-warning-test STATIC support/qml-warning-test.h)
     set_target_properties(iput-qml-warning-test PROPERTIES AUTOMOC ON)

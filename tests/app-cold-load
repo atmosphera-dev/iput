@@ -34,7 +34,7 @@ export QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 IPUT_TEST_QML_WARNING
 load_status=0
 "$app" --quit-after-load 2>"$log" || load_status=$?
 test_qml_warning_log "$log"
-(( load_status == 0 ))
+(( load_status == 0 )) || { cat "$log" >&2; exit 1; }
 if grep -Fq 'Binding loop detected' "$log"; then
     exit 1
 fi
