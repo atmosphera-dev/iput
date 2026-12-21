@@ -389,10 +389,28 @@ bool isCancelled(const StageOptions &options) {
     return options.conversion.cancel && options.conversion.cancel->load();
 }
 
-bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QString &workPath,
-                   const StageOptions &options, QString *error) {
+struct ConversionChoice {
+    Framing framing = Framing::Pad;
+    std::optional<PictureArea> picture;
+};
+
+// The picture comes from the per-content cache, so an unchanged source is not sampled again.
+std::optional<ConversionChoice> chooseConversion(const ProbeResult &probe, const QByteArray &hash,
+                                                 FramingPreference preference,
+                                                 const MediaProcess &process) {
     const auto video = selectPrimaryStream(probe, StreamType::Video);
     if (!video)
+        return std::nullopt;
+    // Bars baked into the source; iPut's own pad is added later and never measured.
+    const auto picture = pictureAreaWithDefaultCache(hash, probe, process);
+    if (process.cancelled())
+        return std::nullopt;
+    return ConversionChoice{chooseFraming(*video, preference, picture), picture};
+}
+
+bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QString &workPath,
+                   const StageOptions &options, QString *error, QString *recipe = nullptr) {
+    if (!selectPrimaryStream(probe, StreamType::Video))
         return fail(error, u"No primary video stream"_s);
     const auto cacheBase = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
     if (options.cacheDirectory.isEmpty() && cacheBase.isEmpty())
@@ -405,12 +423,14 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
     QString diagnosis;
     const MediaProcess process{options.conversion.cancel, options.conversion.runner,
                                options.reportDiagnostic};
-    // Bars baked into the source; iPut's own pad is added later and never measured.
-    auto conversion = options.conversion;
-    conversion.picture = pictureAreaWithDefaultCache(hash, probe, process);
-    if (isCancelled(options))
+    const auto choice = chooseConversion(probe, hash, options.framing, process);
+    if (!choice)
         return fail(error, u"Conversion cancelled"_s);
-    const auto framing = chooseFraming(*video, options.framing, conversion.picture);
+    auto conversion = options.conversion;
+    conversion.picture = choice->picture;
+    const auto framing = choice->framing;
+    if (recipe)
+        *recipe = derivedRecipe(framing, choice->picture);
     const auto candidates = encoderCandidates(probeVaapi(options.conversion.renderNode, process));
     const auto version = mediaToolVersion(u"ffmpeg"_s, process.cancel);
     for (const auto encoder : candidates) {
@@ -688,6 +708,13 @@ StageAction decideStagingAction(const ProbeResult &probe, MediaKind kind) {
         selectPrimaryStream(probe, StreamType::Video) && probe.ordinaryUnencryptedMp4 != false)
         return StageAction::Convert;
     return StageAction::Reject;
+}
+
+QString derivedRecipe(Framing framing, const std::optional<PictureArea> &picture) {
+    auto recipe = u"classic-h264-v1/"_s + (framing == Framing::Crop ? u"crop"_s : u"pad"_s);
+    if (picture)
+        recipe += u'/' + pictureCropFilter(*picture);
+    return recipe;
 }
 
 QString conversionRecipeId(Framing framing, VideoEncoder encoder) {
@@ -1481,7 +1508,10 @@ bool StagingFolder::containsItem(const QString &relativePath) const {
 
 std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
                                                        const StageOptions &options, QString *error,
-                                                       StagingNameAllocator *batch) const {
+                                                       StagingNameAllocator *batch,
+                                                       QString *recipe) const {
+    if (recipe)
+        recipe->clear();
     if (!readDevice(error))
         return std::nullopt;
     if (!item.available ||
@@ -1558,7 +1588,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
     } else {
         if (options.converting)
             options.converting(relative->relative);
-        if (!convertToWork(probe, hash, path, options, error))
+        if (!convertToWork(probe, hash, path, options, error, recipe))
             return std::nullopt;
     }
     const ArtworkIntent artwork{cover.isEmpty() ? ArtworkIntent::Remove : ArtworkIntent::Replace,
@@ -1587,6 +1617,110 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         relative = targetFor(names, m_root, tags, false, error, probe);
     } while (relative);
     return std::nullopt;
+}
+
+std::optional<DerivedRecipes> StagingFolder::derivedRecipes(const LibraryItem &item,
+                                                            const StageOptions &options,
+                                                            QString *error) const {
+    if (!item.available || item.kind != LibraryKind::MusicVideo || item.contentHash.size() != 32) {
+        fail(error, u"Item is offline or not a music video"_s);
+        return std::nullopt;
+    }
+    const auto source = absolute(item.path);
+    const MediaProcess process{options.conversion.cancel, options.conversion.runner,
+                               options.reportDiagnostic};
+    std::optional<MediaError> probeError;
+    auto probe = readMediaProbe(m_media.readers, source, &probeError, process);
+    if (probeError) {
+        fail(error, userReason(probeError->kind, MediaOperation::Inspect));
+        return std::nullopt;
+    }
+    probe.inputPath = source;
+    if (decideStagingAction(probe, MediaKind::MusicVideo) != StageAction::Convert)
+        return DerivedRecipes{};
+    const auto choice = chooseConversion(probe, item.contentHash, options.framing, process);
+    const auto video = selectPrimaryStream(probe, StreamType::Video);
+    if (!choice || !video) {
+        fail(error, u"Conversion cancelled"_s);
+        return std::nullopt;
+    }
+    return DerivedRecipes{derivedRecipe(choice->framing, choice->picture),
+                          derivedRecipe(chooseFraming(*video, options.framing), std::nullopt)};
+}
+
+std::optional<QByteArray> StagingFolder::reconvertStagedItem(const LibraryItem &item,
+                                                             const QString &relativePath,
+                                                             const QByteArray &fingerprint,
+                                                             const StageOptions &options,
+                                                             QString *error) const {
+    if (!readDevice(error))
+        return std::nullopt;
+    if (!item.available || item.kind != LibraryKind::MusicVideo || isCancelled(options) ||
+        mediaKindForStagingPath(relativePath) != MediaKind::MusicVideo) {
+        fail(error, u"Item is offline, unsupported or staging was cancelled"_s);
+        return std::nullopt;
+    }
+    const auto staged = existingMedia(m_root, relativePath, error);
+    if (staged.isEmpty())
+        return std::nullopt;
+    const auto source = absolute(item.path);
+    const MediaProcess process{options.conversion.cancel, options.conversion.runner,
+                               options.reportDiagnostic};
+    std::optional<MediaError> probeError;
+    auto probe = readMediaProbe(m_media.readers, source, &probeError, process);
+    if (probeError) {
+        fail(error, userReason(probeError->kind, MediaOperation::Inspect));
+        return std::nullopt;
+    }
+    probe.inputPath = source;
+    const auto hash = sha256File(source);
+    if (hash.isEmpty() || hash != item.contentHash) {
+        fail(error, u"Source changed since the library scan; rescan before staging"_s);
+        return std::nullopt;
+    }
+    if (decideStagingAction(probe, MediaKind::MusicVideo) != StageAction::Convert) {
+        fail(error, u"The source is not converted for the iPod"_s);
+        return std::nullopt;
+    }
+    if (sha256File(staged) != fingerprint) {
+        fail(error, u"Staging file changed since it was staged"_s);
+        return std::nullopt;
+    }
+    // The new copy keeps what the staged copy shows: its tags, edits and artwork.
+    auto stagedProbe = readMediaProbe(m_media.readers, staged, &probeError, process);
+    const auto read =
+        probeError ? std::nullopt : m_media.readers.tags(staged, stagedProbe.container);
+    if (!read) {
+        fail(error, u"Cannot read staging media tags"_s);
+        return std::nullopt;
+    }
+    auto tags = read->tags;
+    tags.kind = MediaKind::MusicVideo;
+    QTemporaryDir work(QFileInfo(staged).absoluteDir().filePath(u".iput-stage-XXXXXX"_s));
+    if (!work.isValid()) {
+        fail(error, work.errorString());
+        return std::nullopt;
+    }
+    const auto path = work.filePath(u"media."_s + QFileInfo(staged).suffix());
+    if (!convertToWork(probe, hash, path, options, error))
+        return std::nullopt;
+    const ArtworkIntent artwork{
+        read->cover.isEmpty() ? ArtworkIntent::Remove : ArtworkIntent::Replace, read->cover};
+    if (!writeAndVerify(path, tags, artwork, m_media, error, process))
+        return std::nullopt;
+    const auto updated = sha256File(path);
+    if (isCancelled(options) || updated.isEmpty() || sha256File(source) != hash) {
+        fail(error, u"Staging cancelled or source changed"_s);
+        return std::nullopt;
+    }
+    // Swap in place only if the staged copy is unchanged; the old copy leaves with work.
+    if (sha256File(staged) != fingerprint) {
+        fail(error, u"Staging file changed during the conversion"_s);
+        return std::nullopt;
+    }
+    if (!exchangeFiles(path, staged, error))
+        return std::nullopt;
+    return updated;
 }
 
 std::optional<StagedItemChange>

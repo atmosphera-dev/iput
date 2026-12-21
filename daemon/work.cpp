@@ -225,18 +225,25 @@ uint summaryRemovals(uint trackRemovals, const PlaylistIds &ids, const StagedPla
     return count;
 }
 
-QJsonObject stagingLink(const QString &path, const QByteArray &fingerprint) {
-    return {{u"path"_s, path}, {u"fingerprint"_s, QString::fromLatin1(fingerprint.toHex())}};
+// The recipe names the conversion that made a derived copy; copies as-is have none.
+QJsonObject stagingLink(const QString &path, const QByteArray &fingerprint,
+                        const QString &recipe = {}) {
+    QJsonObject link{{u"path"_s, path},
+                     {u"fingerprint"_s, QString::fromLatin1(fingerprint.toHex())}};
+    if (!recipe.isEmpty())
+        link.insert(u"recipe"_s, recipe);
+    return link;
 }
 
 Result rememberLibraryLink(Settings &settings, const QString &root, const QString &id,
-                           const QString &path, bool savedToLibrary = false) {
+                           const QString &path, bool savedToLibrary = false,
+                           const QString &recipe = {}) {
     const auto fingerprint = sha256File(QDir(root).filePath(path));
     if (fingerprint.isEmpty())
         return failed(u"Cannot fingerprint staged item: "_s + path);
     auto state = settings.value;
     auto links = state.value(u"LibraryLinks"_s).toObject();
-    links.insert(id, stagingLink(path, fingerprint));
+    links.insert(id, stagingLink(path, fingerprint, recipe));
     state.insert(u"LibraryLinks"_s, links);
     if (savedToLibrary) {
         auto imported = state.value(u"Imported"_s).toArray();
@@ -297,7 +304,8 @@ Result migrateRewriteState(Settings &settings, const QDir &root, const QString &
         const auto hash = sha256File(root.filePath(target));
         if (hash.isEmpty())
             return failed(u"Cannot fingerprint edited staging item: "_s + target);
-        links.insert(it.key(), stagingLink(target, hash));
+        // An edit changes tags, not the picture: the link keeps its recipe.
+        links.insert(it.key(), stagingLink(target, hash, link.value(u"recipe"_s).toString()));
     }
     state.insert(u"LibraryLinks"_s, links);
     auto imported = state.value(u"Imported"_s).toArray();
@@ -1140,6 +1148,28 @@ std::optional<StageSelection> resolveStageSelection(const LibrarySnapshot &snaps
         }
     }
     return result;
+}
+
+StagedRecipeState stagedRecipeState(const QString &recorded, const DerivedRecipes &now) {
+    if (now.current.isEmpty())
+        return StagedRecipeState::Current;
+    if (recorded.isEmpty())
+        return now.current == now.legacy ? StagedRecipeState::Record : StagedRecipeState::Stale;
+    return recorded == now.current ? StagedRecipeState::Current : StagedRecipeState::Stale;
+}
+
+static StageOptions stageOptions(const DeviceRequest &request, const Paths &paths,
+                                 const std::atomic_bool &cancel) {
+    StageOptions options;
+    options.artistAliases = artistAliases(request.appSettings);
+    options.cacheDirectory = paths.cache + u"/converted"_s;
+    if (request.settings.value(u"videoFraming"_s).toString() == u"whole"_s)
+        options.framing = FramingPreference::ShowWholePicture;
+    const auto conversion = request.appSettings.value(u"conversion"_s).toObject();
+    options.conversion.renderNode =
+        conversion.value(u"renderNode"_s).toString(options.conversion.renderNode);
+    options.conversion.cancel = &cancel;
+    return options;
 }
 
 QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint) {
@@ -2389,15 +2419,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
     if (!chosen)
         return {request.operation == Operation::StagePaths ? u"InvalidArgument"_s : u"NotFound"_s,
                 u"Select available, supported files indexed in a library folder"_s};
-    StageOptions options;
-    options.artistAliases = artistAliases(request.appSettings);
-    options.cacheDirectory = m_paths.cache + u"/converted"_s;
-    if (request.settings.value(u"videoFraming"_s).toString() == u"whole"_s)
-        options.framing = FramingPreference::ShowWholePicture;
-    const auto conversion = request.appSettings.value(u"conversion"_s).toObject();
-    options.conversion.renderNode =
-        conversion.value(u"renderNode"_s).toString(options.conversion.renderNode);
-    options.conversion.cancel = &cancel;
+    auto options = stageOptions(request, m_paths, cancel);
     const auto stageOperation =
         request.operation == Operation::StagePaths ? u"StagePaths"_s : u"Stage"_s;
     const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
@@ -2436,14 +2458,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         report(progress);
         QVariantMap row;
         options.converting = [&](const QString &relative) {
-            auto tags = item.tags;
-            tags.title = title;
-            tags.kind = MediaKind::MusicVideo;
-            const auto art = trackThumbnail(m_paths, item.path, tags.kind,
-                                            readTags(item.path).value_or(ReadTagsResult{}).cover,
-                                            deviceMedia(cancel, stageOperation, item.id));
-            row = trackRow(relative, tags, quint64(item.sizeBytes), quint64(item.durationMs), art);
-            row.insert(u"libraryId"_s, item.id);
+            row = libraryConversionRow(item, title, relative, cancel, stageOperation);
             report(conversionProgress(progress, row, 0.0));
         };
         options.conversion.progress = [&](const auto &event) {
@@ -2451,7 +2466,8 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                 !row.isEmpty() && fraction)
                 report(conversionProgress(progress, row, *fraction));
         };
-        const auto relative = m_staging->stageFromLibrary(item, options, &error, &names);
+        QString recipe;
+        const auto relative = m_staging->stageFromLibrary(item, options, &error, &names, &recipe);
         if (!relative) {
             if (cancel.load())
                 return cancelled();
@@ -2459,7 +2475,8 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
             report({title, ++done, total});
             continue;
         }
-        if (const auto result = rememberLibraryLink(m_state, staging.path(), item.id, *relative);
+        if (const auto result =
+                rememberLibraryLink(m_state, staging.path(), item.id, *relative, false, recipe);
             !result.ok())
             return result;
         staged.insert(item.id, *relative);
@@ -2503,6 +2520,98 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
     return {};
 }
 
+QVariantMap DeviceWork::libraryConversionRow(const LibraryItem &item, const QString &title,
+                                             const QString &relative,
+                                             const std::atomic_bool &cancel,
+                                             const QString &operation) const {
+    auto tags = item.tags;
+    tags.title = title;
+    tags.kind = MediaKind::MusicVideo;
+    const auto art = trackThumbnail(m_paths, item.path, tags.kind,
+                                    readTags(item.path).value_or(ReadTagsResult{}).cover,
+                                    deviceMedia(cancel, operation, item.id));
+    auto row = trackRow(relative, tags, quint64(item.sizeBytes), quint64(item.durationMs), art);
+    row.insert(u"libraryId"_s, item.id);
+    return row;
+}
+
+Result DeviceWork::refreshStaleConversions(const DeviceRequest &request,
+                                           const std::atomic_bool &cancel, const Report &report) {
+    const auto links = m_state.value.value(u"LibraryLinks"_s).toObject();
+    QStringList videos;
+    for (auto it = links.begin(); it != links.end(); ++it) {
+        if (mediaKindForStagingPath(it.value().toObject().value(u"path"_s).toString()) ==
+            MediaKind::MusicVideo)
+            videos.append(it.key());
+    }
+    if (videos.isEmpty() || !m_staging)
+        return {};
+    QString error;
+    const auto snapshot =
+        LibraryIndex(m_paths.library(), m_libraryReaders, {}, true).snapshot(&error);
+    if (!snapshot)
+        return failed(error);
+    QHash<QString, LibraryItem> items;
+    for (const auto &item : snapshot->items)
+        items.insert(item.id, item);
+    auto options = stageOptions(request, m_paths, cancel);
+    const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
+    const auto operation = u"Convert again"_s;
+    uint done = 0;
+    for (const auto &id : videos) {
+        if (cancel.load())
+            return cancelled();
+        const auto link = links.value(id).toObject();
+        const auto path = link.value(u"path"_s).toString();
+        const auto item = items.value(id);
+        options.reportDiagnostic = mediaDiagnostics(operation, id);
+        const auto now =
+            item.available ? m_staging->derivedRecipes(item, options, &error) : std::nullopt;
+        if (cancel.load())
+            return cancelled();
+        if (!now)
+            continue; // Offline or unreadable source: keep the staged copy as it is.
+        const auto recorded = link.value(u"recipe"_s).toString();
+        const auto state = stagedRecipeState(recorded, *now);
+        if (state == StagedRecipeState::Current)
+            continue;
+        QByteArray fingerprint =
+            QByteArray::fromHex(link.value(u"fingerprint"_s).toString().toLatin1());
+        if (state == StagedRecipeState::Stale) {
+            const auto title =
+                item.tags.title.isEmpty() ? QFileInfo(item.path).fileName() : item.tags.title;
+            const Progress progress{title, done, uint(videos.size())};
+            const auto row = libraryConversionRow(item, title, path, cancel, operation);
+            if (report)
+                report(conversionProgress(progress, row, 0.0));
+            options.conversion.progress = [&](const EncodeProgress &event) {
+                if (const auto fraction = progressFraction(event, item.durationMs);
+                    report && fraction)
+                    report(conversionProgress(progress, row, *fraction));
+            };
+            const auto updated =
+                m_staging->reconvertStagedItem(item, path, fingerprint, options, &error);
+            options.conversion.progress = {};
+            ++done;
+            if (!updated) {
+                if (cancel.load())
+                    return cancelled();
+                qWarning().noquote() << u"Cannot convert %1 again: %2"_s.arg(path, error);
+                continue;
+            }
+            fingerprint = *updated;
+        }
+        // A converted copy now matches the current recipe; a legacy one only gets it recorded.
+        auto next = m_state.value;
+        auto saved = next.value(u"LibraryLinks"_s).toObject();
+        saved.insert(id, stagingLink(path, fingerprint, now->current));
+        next.insert(u"LibraryLinks"_s, saved);
+        if (const auto result = m_state.save(next); !result.ok())
+            return result;
+    }
+    return {};
+}
+
 Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                          const std::atomic_bool &cancel, const Report &report) {
     if (const auto result = ensureStaging(request); !result.ok())
@@ -2510,6 +2619,10 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     const auto operation = request.operation;
     const auto refresh = operation == Operation::Refresh;
     const Report scanProgress = refresh ? report : Report{};
+    if (refresh) {
+        if (const auto result = refreshStaleConversions(request, cancel, report); !result.ok())
+            return result;
+    }
     QString error;
     Result result;
     const auto process = deviceMedia(cancel, u"Staging scan"_s);
@@ -2876,6 +2989,8 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     const auto bound = mount.path();
     if (bound.isEmpty())
         return {u"NotConnected"_s, u"Cannot bind sync to the iPod mount"_s};
+    if (const auto result = refreshStaleConversions(request, cancel, report); !result.ok())
+        return result;
     if (const auto result = plan(request, out, cancel, true, {}, report); !result.ok())
         return result;
     for (const auto &problem : m_plan.problems) {

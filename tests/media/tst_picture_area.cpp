@@ -23,34 +23,8 @@ bool haveTools() {
            !QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty();
 }
 
-// A 10 fps fixture with silent audio; graph must end in [v].
 bool lavfiVideo(const QString &path, const QString &graph, QByteArray &error) {
-    return iput::test::ffmpeg({u"-f"_s,
-                               u"lavfi"_s,
-                               u"-i"_s,
-                               u"anullsrc=r=44100:cl=stereo"_s,
-                               u"-filter_complex"_s,
-                               graph,
-                               u"-map"_s,
-                               u"[v]"_s,
-                               u"-map"_s,
-                               u"0:a"_s,
-                               u"-t"_s,
-                               QString::number(fixtureSeconds),
-                               u"-c:v"_s,
-                               u"libx264"_s,
-                               u"-preset"_s,
-                               u"ultrafast"_s,
-                               u"-g"_s,
-                               u"10"_s,
-                               u"-pix_fmt"_s,
-                               u"yuv420p"_s,
-                               u"-c:a"_s,
-                               u"aac"_s,
-                               u"-f"_s,
-                               u"mp4"_s,
-                               path},
-                              error);
+    return iput::test::lavfiVideo(path, graph, fixtureSeconds, error);
 }
 
 // enable= expression covering sampled windows, with a margin around each.
