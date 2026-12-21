@@ -165,10 +165,12 @@ bool isClassicVideoDerivative(const ProbeResult &probe) {
 }
 
 QString effectiveEncodeRecipe(const ProbeResult &probe, Framing framing, VideoEncoder encoder,
-                              const QString &renderNode, const QString &toolVersion) {
+                              const QString &renderNode, const QString &toolVersion,
+                              const std::optional<PictureArea> &picture) {
     auto input = probe;
     input.inputPath = u"/<source>"_s;
-    const auto args = buildEncodeArgs(input, framing, {encoder, u"/<output>"_s, renderNode});
+    const auto args =
+        buildEncodeArgs(input, framing, {encoder, u"/<output>"_s, renderNode, picture});
     return args.isEmpty() || toolVersion.isEmpty() ? QString{}
                                                    : toolVersion + u'\n' + args.join(u'\n');
 }
@@ -188,7 +190,8 @@ ConvertResult runConversionWithEncoder(const ProbeResult &probe, Framing framing
         return {false, false, encoder, MediaError{MediaFailure::Io, stage.errorString()}};
     const auto output = stage.filePath(u"output.m4v"_s);
     // M1 already supplies -progress pipe:1 and the no-overwrite option.
-    auto args = buildEncodeArgs(probe, framing, {encoder, output, options.renderNode});
+    auto args =
+        buildEncodeArgs(probe, framing, {encoder, output, options.renderNode, options.picture});
     if (args.isEmpty()) {
         const auto kind =
             !selectPrimaryStream(probe, StreamType::Video)   ? MediaFailure::NoVideoStream

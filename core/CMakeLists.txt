@@ -27,6 +27,7 @@ add_library(iput-core STATIC
     media/framing.cpp
     media/media_failure.cpp
     media/music_video.cpp
+    media/picture_area.cpp
     media/primary_stream.cpp
     media/probe.cpp
     media/probe_cache.cpp

@@ -3,7 +3,20 @@
 
 namespace iput::core {
 
-Framing chooseFraming(const ProbeStream &video, FramingPreference preference) {
+Framing chooseFraming(const ProbeStream &video, FramingPreference preference,
+                      const std::optional<PictureArea> &picture) {
+    if (picture && preference == FramingPreference::Fill && !displayFrameSize(video).isEmpty()) {
+        // The area is measured after rotation, so its sides are already on screen.
+        const bool quarterTurn = (video.rotationDegrees % 180 + 180) % 180 == 90;
+        ProbeStream area = video;
+        area.width = picture->width;
+        area.height = picture->height;
+        area.rotationDegrees = 0;
+        if (quarterTurn)
+            area.sampleAspectRatio = {video.sampleAspectRatio.denominator,
+                                      video.sampleAspectRatio.numerator};
+        return chooseFraming(area, preference);
+    }
     if (preference != FramingPreference::Fill || video.width <= 0 || video.height <= 0)
         return Framing::Pad;
 
