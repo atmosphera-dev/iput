@@ -234,7 +234,7 @@ device state. A choice is remembered until a verified backup exists.
 
 | Member | Name | In/type | Out | Meaning |
 |---|---|---|---|---|
-| Property | `Kind` | `s` | - | `scan`, `stage`, `unstage`, `sync`, `eject`, `backup`, `restore`, `save-to-library`, `cleanup`, `edit` |
+| Property | `Kind` | `s` | - | `setup`, `scan`, `stage`, `unstage`, `sync`, `eject`, `backup`, `restore`, `save-to-library`, `cleanup`, `edit` |
 | Property | `Device` | `o` | - | device path or `/` |
 | Property | `State` | `s` | - | `queued`, `running`, `done`, `failed`, `cancelled` |
 | Property | `ErrorCode` | `s` | - | Unqualified result code, empty on success |
@@ -250,11 +250,23 @@ device state. A choice is remembered until a verified backup exists.
 | Property | `BytesDone` | `t` | - | Bytes completed when available |
 | Property | `BytesTotal` | `t` | - | Total bytes; 0 when unknown |
 | Method | `Cancel` | `-` | `-` | Request cancellation; stops only at safe boundaries |
+| Method | `AcknowledgeResult` | `-` | `-` | Client has consumed a terminal result; extends its read window once. Ignored while running. |
 | Signal | `Finished` | `sss` | - | terminal state, unqualified error code, message |
 
-Terminal job objects remain exported for up to 10 minutes while the daemon
-runs. A retained job does not keep the daemon alive. If its owner or job
+Jobs belong to the service, independently of the device object's lifetime.
+Terminal jobs remain exported for a 10-minute read window starting at terminal
+publication, even without a watching client. The first terminal
+`AcknowledgeResult` resets that same retirement deadline to another 10 minutes;
+later acknowledgements cannot extend it again. Unattended jobs and jobs read by
+older or vanished clients therefore expire too. A retained job does not keep
+the daemon alive. If its owner or job
 object disappears before the terminal result is observed, the result is unknown.
+Clients re-read the device through the current unique owner before presenting
+that uncertainty, without activating a replacement daemon. Only a fresh reply
+from that owner and connection generation can confirm an observed effect. That
+effect is silent; otherwise the notice names the operation and device.
+Setup of a new iPod publishes a `setup` job; `UpdateSettings` still replies
+with the saved revision when initialization has completed.
 
 Device preparation is a `backup` job; staging refreshes are device `scan`
 jobs. During preparation and backup, progress counts describe the current

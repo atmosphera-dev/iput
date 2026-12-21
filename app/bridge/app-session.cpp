@@ -35,12 +35,28 @@ QString noticeText(const Notice &notice) {
 }
 
 QString operationLabel(const QString &kind) {
+    if (kind == u"setup"_s)
+        return u"Set up iPod"_s;
     if (kind == u"backup"_s || kind == u"prepare"_s)
         return u"Prepare iPod"_s;
     if (kind == u"sync"_s)
         return u"Sync"_s;
     if (kind == u"scan"_s)
         return u"Scan"_s;
+    if (kind == u"restore"_s)
+        return u"Restore iPod"_s;
+    if (kind == u"stage"_s)
+        return u"Add to iPod"_s;
+    if (kind == u"unstage"_s)
+        return u"Remove from iPod"_s;
+    if (kind == u"save-to-library"_s)
+        return u"Save to Library"_s;
+    if (kind == u"cleanup"_s)
+        return u"Clean up"_s;
+    if (kind == u"edit"_s)
+        return u"Edit item"_s;
+    if (kind == u"eject"_s)
+        return u"Eject"_s;
     return u"iPut"_s;
 }
 } // namespace
@@ -329,6 +345,12 @@ void NoticeModel::collect(const OperationOutcome &outcome, const NoticeSource &s
 void NoticeModel::collectDevice(const OperationOutcome &outcome, NoticeSource source,
                                 const QString &owner, const QString &name, bool visible,
                                 bool attached) {
+    if (outcome.state == unknownJobResult().state) {
+        auto contextual = outcome;
+        contextual.deviceName = name;
+        collect(contextual, source, owner);
+        return;
+    }
     const bool headerOutcome = source.jobKind == u"eject" || source.jobKind == u"prepare" ||
                                source.jobKind == u"backup" || source.jobKind == u"sync";
     if (!attached && (headerOutcome || source.jobKind == u"restore")) {
@@ -705,11 +727,13 @@ void AppSession::watchIntent(quint64 id, const QString &label, const QString &ta
 void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
                                    const QString &owner) {
     const auto job = m_service.snapshot().jobs.value(outcome.jobPath);
-    const auto kind = job.value("Kind").toString();
+    const auto kind = outcome.jobKind.isEmpty() ? job.value("Kind").toString() : outcome.jobKind;
     if (id != 0 && !m_intents.contains(id))
         return;
-    const auto intent =
-        id == 0 ? Intent{operationLabel(kind), job.value("Device").toString()} : m_intents.take(id);
+    const auto intent = id == 0 ? Intent{operationLabel(kind), outcome.devicePath.isEmpty()
+                                                                   ? job.value("Device").toString()
+                                                                   : outcome.devicePath}
+                                : m_intents.take(id);
     if (IPut::Client::offersFirstSyncChoice(outcome)) {
         if (auto *device = deviceAt(intent.target))
             device->offerFirstSync();
@@ -730,8 +754,6 @@ void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
     if (!m_service.owner().isEmpty()) {
         m_service.refresh();
         emit listsInvalidated(QString());
-    } else if (outcome.state == unknownJobResult().state) {
-        m_reactivate = true;
     }
 }
 
@@ -760,12 +782,6 @@ void AppSession::update() {
     if (m_settingsRevision != revision) {
         m_settingsRevision = revision;
         emit foldersInvalidated();
-    }
-    if (std::exchange(m_reactivate, false) && m_owner.isEmpty()) {
-        QTimer::singleShot(0, this, [this] {
-            if (!available())
-                reconnect();
-        });
     }
     emit changed();
     emit loadedChanged();

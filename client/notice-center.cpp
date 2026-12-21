@@ -9,9 +9,27 @@ QString deviceProblemNoticeMessage() {
     return QStringLiteral("This iPod needs attention. See its device page.");
 }
 
-QString noticeMessage(const OperationOutcome &outcome) {
+QString unconfirmedOperationMessage(const OperationOutcome &outcome, const NoticeSource &source) {
+    const auto kind = outcome.jobKind.isEmpty() ? source.jobKind : outcome.jobKind;
+    const auto name =
+        outcome.deviceName.isEmpty() ? QStringLiteral("this iPod") : outcome.deviceName;
+    const auto effect = kind == "setup"     ? QStringLiteral("set up")
+                        : kind == "prepare" ? QStringLiteral("prepared")
+                        : kind == "eject"   ? QStringLiteral("ejected")
+                                            : QString{};
+    if (!effect.isEmpty())
+        return QStringLiteral("Couldn't confirm that %1 was %2. Check it and try again.")
+            .arg(name, effect);
+    const auto operation = source.label.isEmpty() ? QStringLiteral("the operation") : source.label;
+    return outcome.deviceName.isEmpty()
+               ? QStringLiteral("Couldn't confirm %1. Check it and try again.").arg(operation)
+               : QStringLiteral("Couldn't confirm %1 for %2. Check it and try again.")
+                     .arg(operation, name);
+}
+
+QString noticeMessage(const OperationOutcome &outcome, const NoticeSource &source) {
     if (outcome.state == unknownJobResult().state)
-        return QStringLiteral("Finished, result unknown.");
+        return outcome.effectObserved ? QString{} : unconfirmedOperationMessage(outcome, source);
     if (outcome.state == "failed")
         return outcome.message.isEmpty() ? QStringLiteral("Could not make that change. Try again.")
                                          : outcome.message;
@@ -72,7 +90,7 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
     const auto entry = std::find_if(m_notices.begin(), m_notices.end(),
                                     [&](const auto &notice) { return sameSource(notice, source); });
     const bool success = outcome.state == "done" && outcome.skippedCount == 0;
-    auto message = noticeMessage(outcome);
+    auto message = noticeMessage(outcome, source);
     if (success && source.announceSuccess)
         message = outcome.message.isEmpty() ? source.label + QStringLiteral(" finished.")
                                             : outcome.message;

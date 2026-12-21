@@ -124,6 +124,9 @@ private:
         bool again = false;
         QList<quint64> settingsRefreshes;
     };
+    struct JobContext {
+        QString jobKind, devicePath, deviceName, operationKind;
+    };
 
     using Completion = std::function<void(const QDBusMessage &)>;
     void watch(const QDBusPendingCall &call, Completion complete);
@@ -139,10 +142,14 @@ private:
     void rememberTerminal(const QString &path);
     void scheduleRemovedJobExpiry(const QString &path);
     void reportJobOutcome(const QString &path, const JobResult &result, const QString &owner);
+    void rememberJobContext(const QString &path, const QVariantMap &properties);
+    void deliverOperationOutcome(quint64 id, OperationOutcome outcome, const QString &owner,
+                                 const QString &operationKind = {});
     void abandonSettingsRefreshes(const QString &path);
     void finish(quint64 id, const QVariant &value, const QString &error = {},
                 const QString &text = {}, const QString &job = {});
-    template <typename Proxy, typename Call> quint64 invoke(const QString &path, Call call);
+    template <typename Proxy, typename Call>
+    quint64 invoke(const QString &path, Call call, const QString &kind = {});
 
     QDBusConnection m_bus;
     const int m_retiredJobRetentionMs;
@@ -156,9 +163,11 @@ private:
     QSet<QString> m_reportedJobs;
     QHash<QString, QList<quint64>> m_jobIntents, m_settingsRefreshes;
     QHash<QString, JobTracker> m_jobs;
+    QHash<QString, JobContext> m_jobContexts;
     QHash<QString, QHash<QString, JobResult>> m_retiredResults;
     QString m_lastOwner;
     QHash<quint64, bool> m_intents;
+    QHash<quint64, OperationOutcome> m_intentContexts;
     quint64 m_generation = 0, m_nextIntent = 0, m_nextRead = 0;
     bool m_started = false, m_discovering = false;
 };

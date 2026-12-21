@@ -374,20 +374,36 @@ void DeviceObject::showOfflineStaging() {
 void DeviceObject::retire() {
     if (m_live)
         m_live->store(false);
+    m_live.reset();
+    m_waitForSeat = m_waitForGui = m_loadStaging = m_autoSyncOnAttachment = false;
+    if (m_workCancel)
+        m_workCancel->store(true);
+    while (!m_queue.isEmpty())
+        m_callbacks.finishJob(m_queue.dequeue().object, cancelled());
     m_batteryTimer.stop();
     m_batteryPending.reset();
     m_stagingLoadEnabled = false;
     if (auto eject = std::exchange(m_pendingEject, std::nullopt))
         m_callbacks.finishJob(eject->object, {u"NotConnected"_s, u"The iPod connection changed"_s});
-    if (!m_deviceProbeWorker) {
+    const auto workers = {m_worker.get(), m_deviceProbeWorker.get()};
+    const auto pending = std::make_shared<int>(std::count_if(
+        workers.begin(), workers.end(), [](auto *worker) { return worker != nullptr; }));
+    if (*pending == 0) {
         deleteLater();
         return;
     }
-    // Keep the completion context alive until the probe queue (including battery
-    // reads) has drained. Its callbacks can no longer apply a result.
-    m_deviceProbeWorker->submit(
-        this, [](const auto &, const auto &) { return WorkResult{}; },
-        [this](WorkResult) { deleteLater(); }, std::make_shared<std::atomic_bool>(false));
+    // Jobs are service-owned, but their completion runs here. Drain both queues
+    // before deleting this context so every admitted job publishes its result.
+    for (auto *worker : workers) {
+        if (worker)
+            worker->submit(
+                this, [](const auto &, const auto &) { return WorkResult{}; },
+                [this, pending](WorkResult) {
+                    if (--*pending == 0)
+                        deleteLater();
+                },
+                std::make_shared<std::atomic_bool>(false));
+    }
 }
 
 void DeviceObject::clearBattery() {
@@ -1222,10 +1238,19 @@ QString DeviceObject::UpdateSettings(const QString &expected, const QString &pat
         auto req = request(Operation::FinishSetup, {}, expected);
         req.settings = normalizedDeviceSetup(*next);
         const auto live = m_live;
+        auto *object = m_callbacks.addJob(u"setup"_s, path());
+        if (!object) {
+            sendError({u"Failed"_s, u"Cannot export setup job"_s});
+            return {};
+        }
+        m_job = object;
+        m_jobAttachment = live;
+        publish({{u"ActiveJob"_s, QVariant::fromValue(object->path())}});
+        object->start();
         setBusy(true);
         const auto call = deferReply();
         m_callbacks.pendingCalls(1);
-        submit(req, nullptr, [this, call, live](WorkResult out) {
+        submit(req, object, [this, call, live, object](WorkResult out) {
             if (live == m_live) {
                 if (out.databaseReadable)
                     m_readiness.databaseReadable = *out.databaseReadable;
@@ -1233,10 +1258,16 @@ QString DeviceObject::UpdateSettings(const QString &expected, const QString &pat
                 m_settings.load();
                 apply(out);
             }
-            sendReply(call, out.result, {out.result.ok() ? m_settings.revision : QString()});
+            m_job = nullptr;
+            m_jobAttachment.reset();
+            updateProgress({});
+            publish({{u"ActiveJob"_s, QVariant::fromValue(noObject())}});
             setBusy(false);
+            m_callbacks.finishJob(object, out.result);
+            sendReply(call, out.result, {out.result.ok() ? m_settings.revision : QString()});
             m_callbacks.pendingCalls(-1);
-            startPendingEject();
+            if (!startPendingEject())
+                startQueuedJob();
         });
         return {};
     }

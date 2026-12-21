@@ -111,6 +111,7 @@ private:
     QMap<QString, DeviceObject *> m_devices;
     QSet<DeviceObject *> m_sessionProbes;
     QMap<QString, JobObject *> m_jobs;
+    int m_jobRetentionMs = jobRetentionMs;
     QMap<QString, quint64> m_forgotten;
     Rows m_tracks, m_playlists, m_folders;
     quint64 m_libraryVersion = 0;

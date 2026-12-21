@@ -86,6 +86,19 @@ private slots:
         QCOMPARE(notices.count(), 0);
     }
 
+    void unknownOutcomeDoesNotReactivateTheService() {
+        ServiceConnection service(QDBusConnection(u"app-status-unit"_s));
+        AppSession session(service);
+        QSignalSpy generations(&session, &AppSession::generationChanged);
+        session.watchIntent(1, u"Set up iPod"_s, u"/devices/blue"_s);
+        service.operationFinished(1, jobOutcome(u"/jobs/setup"_s, unknownJobResult()), u":1.2"_s);
+        service.changed();
+        QCoreApplication::processEvents();
+        QCOMPARE(generations.size(), 0); // No outcome-driven reconnect or service activation.
+        session.reconnect();             // The explicit user action still initiates a connection.
+        QCOMPARE(generations.size(), 1);
+    }
+
     void successNoticeDismissesItself() {
         NoticeModel notices;
         QList<std::pair<int, std::function<void()>>> scheduled;
@@ -241,6 +254,23 @@ private slots:
                  u"Blue iPod synced."_s);
         notices.clearDevice(device);
         QCOMPARE(notices.count(), 1); // A completion elsewhere keeps its own timer.
+    }
+
+    void unknownDeviceOutcomeIsContextualEvenAfterDeparture() {
+        NoticeModel notices;
+        OperationOutcome unknown = jobOutcome(u"/jobs/setup"_s, unknownJobResult());
+        unknown.jobKind = u"setup"_s;
+        unknown.deviceName = u"Blue iPod"_s;
+        unknown.effectObserved = true;
+        const NoticeSource source{u"Set up iPod"_s, u"/devices/blue"_s, u"setup"_s};
+        notices.collectDevice(unknown, source, u":1.2"_s, u"Blue iPod"_s, true, true);
+        QCOMPARE(notices.count(), 0);
+        unknown.effectObserved = false;
+        notices.collectDevice(unknown, source, u":1.2"_s, u"Blue iPod"_s, true, false);
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.current().value("text").toString(),
+                 u"Couldn't confirm that Blue iPod was set up. Check it and try again."_s);
+        QCOMPARE(notices.current().value("severity").toInt(), int(Notice::Error));
     }
 
     void noticeActionsDispatchByKind() {
