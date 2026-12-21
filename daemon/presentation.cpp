@@ -20,6 +20,69 @@
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
 
+QString deviceReason(core::DeviceFailure failure) {
+    using enum core::DeviceFailure;
+    switch (failure) {
+    case DatabaseMissing:
+        return u"This iPod's music database wasn't found. Your music isn't affected; eject and reconnect, or restore from a backup."_s;
+    case DatabaseUnreadable:
+        return u"iPut couldn't read this iPod's music database. Eject and reconnect, or restore from a backup."_s;
+    case UnsupportedLayout:
+        return u"This iPod's database format isn't supported by iPut."_s;
+    case WriteFailed:
+        return u"iPut couldn't save changes to this iPod. Keep it connected and try again."_s;
+    case MountNotReady:
+        return u"This iPod isn't ready. Eject and reconnect, then try again."_s;
+    case PermissionDenied:
+        return u"iPut doesn't have permission to access these files. Check their access permissions and try again."_s;
+    case IdentityUnavailable:
+        return u"iPut couldn't identify this iPod safely. Eject and reconnect before trying again."_s;
+    case UnsafePath:
+        return u"iPut couldn't safely access this iPod's files. Nothing was overwritten."_s;
+    case InvalidMedia:
+        return u"Some media isn't ready for this iPod. Check the files before syncing again."_s;
+    case InvalidRequest:
+        return u"This iPod's tracks or playlists changed. Refresh and try again."_s;
+    case VerificationFailed:
+        return u"iPut couldn't confirm the changes on this iPod. Keep it connected and restore from a backup if needed."_s;
+    case BackupFailed:
+        return u"iPut couldn't finish the backup. Check available storage and try again."_s;
+    case RestoreFailed:
+        return u"iPut couldn't finish restoring this iPod. Keep it connected and try restoring again."_s;
+    case RecordsUnreadable:
+        return u"iPut couldn't read its saved settings or device records."_s;
+    case RecordsWriteFailed:
+        return u"iPut couldn't save its settings or device records. Check available storage and access permissions, then try again."_s;
+    case EjectFailed:
+        return u"iPut couldn't eject this iPod. Keep it connected and try again."_s;
+    case PowerOffFailed:
+        return u"This iPod was unmounted, but iPut couldn't power it off. Keep it connected and try ejecting again."_s;
+    case FileUnavailable:
+        return u"iPut couldn't access this file. Check that it's available and that you have permission to use it."_s;
+    case BackupMediaMissing:
+        return u"This backup's music files are missing or changed on the iPod. Restore a full backup instead."_s;
+    }
+    Q_UNREACHABLE();
+}
+
+Result deviceFailureResult(const QString &error, core::DeviceFailure fallback,
+                           const QString &path) {
+    const auto reason = core::deviceFailureFromKey(error.section(u';', 0, 0));
+    if (!reason)
+        core::deviceFailure(fallback, error, path);
+    const auto failure = reason.value_or(fallback);
+    return {core::deviceFailureKey(failure),
+            reason ? deviceReasonText(error) : deviceReason(failure)};
+}
+
+QString deviceReasonText(const QString &text) {
+    const auto separator = text.indexOf(u';');
+    const auto key = separator < 0 ? text : text.left(separator);
+    const auto failure = core::deviceFailureFromKey(key);
+    return failure ? deviceReason(*failure) + (separator < 0 ? QString{} : text.mid(separator))
+                   : text;
+}
+
 core::MediaProcess::DiagnosticSink mediaDiagnostics(const QString &operation,
                                                     const QString &itemId) {
     return [operation, itemId](const QString &path, const core::MediaError &error) {
@@ -32,9 +95,9 @@ Rows uncertainStagingRows(const QList<core::SyncProblem> &problems) {
     for (const auto &problem : problems) {
         rows.append({{u"code"_s, problemCode(problem.kind)},
                      {u"path"_s, problem.path},
-                     {u"reason"_s, problem.detail},
+                     {u"reason"_s, deviceReasonText(problem.detail)},
                      {u"items"_s, QStringList{problem.path}},
-                     {u"detail"_s, problem.detail},
+                     {u"detail"_s, deviceReasonText(problem.detail)},
                      {u"count"_s, uint(problem.protectedTracks)}});
     }
     return rows;
@@ -44,13 +107,14 @@ Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code) {
     Rows rows;
     for (const auto &item : outcomes.skipped) {
         const auto name = item.artist.isEmpty() ? item.title : item.title + u" / "_s + item.artist;
+        const auto reason = deviceReasonText(item.reason);
         rows.append({{u"code"_s, code},
                      {u"count"_s, 1u},
                      {u"items"_s, QStringList{item.id.isEmpty() ? item.path : item.id}},
                      {u"title"_s, name},
                      {u"path"_s, item.path},
-                     {u"reason"_s, item.reason},
-                     {u"detail"_s, name.isEmpty() ? item.reason : name + u": "_s + item.reason}});
+                     {u"reason"_s, reason},
+                     {u"detail"_s, name.isEmpty() ? reason : name + u": "_s + reason}});
     }
     return rows;
 }
@@ -130,9 +194,9 @@ QString databaseStateText(core::DeviceDatabaseState state) {
     case New:
         return u"New iPod: finish setup to prepare it"_s;
     case DatabaseMissing:
-        return u"The iPod's database is missing, but its media is still there. Restore a backup to recover it."_s;
+        return deviceReason(core::DeviceFailure::DatabaseMissing);
     case DatabaseUnreadable:
-        return u"The iPod's database cannot be read. Restore a backup to recover it."_s;
+        return deviceReason(core::DeviceFailure::DatabaseUnreadable);
     case Ok:
         return u"Ready"_s;
     }
@@ -530,6 +594,10 @@ bool useLightAccentText(const QString &accent) {
 
 QVariantMap presentRow(const QVariantMap &row, RowSurface surface) {
     auto result = row;
+    for (const auto &key : {u"reason"_s, u"detail"_s}) {
+        if (result.contains(key))
+            result[key] = deviceReasonText(result.value(key).toString());
+    }
     const auto kind = row.value(u"kind"_s).toString();
     const auto state = row.value(u"state"_s).toString();
     const auto count = row.value(u"count"_s).toUInt();

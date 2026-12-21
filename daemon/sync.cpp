@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sync.h"
+#include "presentation.h"
 #include "media/artwork.h"
 #include "media/cleanup.h"
 #include "library/m3u8.h"
@@ -248,7 +249,7 @@ Result applyPlaylists(DeviceDatabase &db, const SyncOperations &ops, const Stagi
         if (!id || former.name != it->name || former.trackIds != tracks) {
             const auto changed = db.setPlaylist(id, it->name, tracks);
             if (!changed.error.isEmpty() || !changed.id)
-                return {u"Failed"_s, changed.error};
+                return deviceFailureResult(changed.error, DeviceFailure::WriteFailed);
             id = changed.id;
         }
         current.insert(it.key(), id);
@@ -259,7 +260,7 @@ Result applyPlaylists(DeviceDatabase &db, const SyncOperations &ops, const Stagi
         if (current.contains(it.key()) || !device.contains(it.value()))
             continue;
         if (const auto error = db.removePlaylist(it.value()); !error.isEmpty())
-            return {u"Failed"_s, error};
+            return deviceFailureResult(error, DeviceFailure::WriteFailed);
         removed.insert(it.value());
     }
     return ops.journalPlaylists ? ops.journalPlaylists(journal) : Result{};
@@ -301,7 +302,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
     if (auto result = ops.guard(); !result.ok())
         return result;
     if (const auto error = db.open(mount, DatabaseMode::ReadWrite, guid); !error.isEmpty())
-        return {u"Failed"_s, error};
+        return deviceFailureResult(error, DeviceFailure::DatabaseUnreadable, mount);
     auto uncertain = ops.uncertainPlaylists;
     for (auto it = ops.playlists.cbegin(); it != ops.playlists.cend(); ++it) {
         if (!uncertainPlaylistMembers(it.value(), staging, plan.uncertainRegions).isEmpty())
@@ -324,7 +325,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         const auto change =
             dbid ? db.updateTrack(dbid, inputs.value(path)) : db.addTrack(inputs.value(path));
         if (!change.error.isEmpty() || change.dbid == 0)
-            return {u"Failed"_s, change.error};
+            return deviceFailureResult(change.error, DeviceFailure::WriteFailed, mount);
         if (auto result = ops.journalRetired(change.retiredMediaPath); !result.ok())
             return result;
         record.insert(path, {change.dbid, staging.value(path).fingerprint});
@@ -348,7 +349,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
                  QString::number(id));
         const auto change = db.removeTrack(id); // Removes DB refs, not files.
         if (!change.error.isEmpty())
-            return {u"Failed"_s, change.error};
+            return deviceFailureResult(change.error, DeviceFailure::WriteFailed, mount);
         if (auto result = ops.journalRetired(change.retiredMediaPath); !result.ok())
             return result;
     }
@@ -368,7 +369,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         return {u"Cancelled"_s, u"Cancelled"_s};
     activity(SyncActivity::PublishDatabase);
     if (const auto error = db.write(); !error.isEmpty()) // 4. Publish the database.
-        return {u"Failed"_s, error};
+        return deviceFailureResult(error, DeviceFailure::WriteFailed, mount);
     db.close();
     ops.progress(4);
 
@@ -380,7 +381,7 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
             return result;
     }
     if (const auto error = db.open(mount, DatabaseMode::ReadOnly); !error.isEmpty())
-        return {u"VerifyFailed"_s, error};
+        return deviceFailureResult(error, DeviceFailure::DatabaseUnreadable, mount);
     const auto published = db.tracks();
     QSet<QString> referenced;
     if (published.size() != expected)

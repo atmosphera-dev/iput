@@ -61,7 +61,7 @@ FocusScope {
             showCount: notices.hasUndo ? notices.modelSource.count > 0 : notices.modelSource.count > 1
             noticeCount: notices.modelSource.count
             onDismissed: notices.modelSource.dismiss(entry.noticeId)
-            onActed: undo ? notices.modelSource.undo() : notices.modelSource.requestFiles(entry.noticeId)
+            onActed: undo ? notices.modelSource.undo() : notices.modelSource.requestAction(entry.noticeId)
             onToggled: notices.toggle()
         }
     }
@@ -114,7 +114,7 @@ FocusScope {
                 showCount: index === 0
                 noticeCount: notices.modelSource.count
                 onDismissed: notices.modelSource.dismiss(entry.noticeId)
-                onActed: notices.modelSource.requestFiles(entry.noticeId)
+                onActed: notices.modelSource.requestAction(entry.noticeId)
                 onToggled: expandedList.close()
             }
         }

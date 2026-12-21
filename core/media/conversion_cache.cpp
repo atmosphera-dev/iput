@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/conversion_cache.h"
+#include "device/device_failure.h"
 #include "io/bounded-read.h"
 #include "io/one-pass-io.h"
 
@@ -160,7 +161,8 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
             return fail(u"Cannot quarantine invalid conversion cache entry"_s);
         QTemporaryDir pending(cache.filePath(u".iput-cache-XXXXXX"_s));
         if (!pending.isValid())
-            return fail(pending.errorString());
+            return fail(
+                deviceFailure(DeviceFailure::FileUnavailable, pending.errorString(), directory));
         const auto output = pending.filePath(u"media.m4v"_s);
         if (!build(output, error))
             return false;
@@ -179,10 +181,12 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
         QSaveFile file(record);
         if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
             !file.commit()) {
-            const auto problem = file.errorString();
-            return fail(QFile::remove(media)
-                            ? problem
-                            : problem + u"; cannot remove unpublished cache media"_s);
+            const auto problem =
+                deviceFailure(DeviceFailure::FileUnavailable, file.errorString(), record);
+            if (!QFile::remove(media))
+                deviceFailure(DeviceFailure::FileUnavailable,
+                              u"Cannot remove unpublished cache media"_s, media);
+            return fail(problem);
         }
     }
     if (cancelled())

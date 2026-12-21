@@ -30,6 +30,7 @@ struct NoticeSource {
     QString label, subject, jobKind;
     // Show a success briefly; otherwise a success only clears the entry it supersedes.
     bool announceSuccess = false;
+    bool failureHasDeviceProblem = false;
 };
 
 // Problems category whose rows record the job of this kind that skipped them, or empty.
@@ -37,6 +38,7 @@ QString skippedProblemCode(const QString &jobKind);
 
 // The Problems rows that the notice's job skipped; empty without a "show files" action.
 QVariantList noticeProblemRows(const Notice &notice, const QVariantList &problems);
+bool hasDeviceFailureProblem(const OperationOutcome &outcome, const QVariantList &problems);
 
 class NoticeCenter final : public QObject {
     Q_OBJECT
@@ -51,6 +53,7 @@ public:
     // Device-state notices last only for the current attachment/state, not job history.
     QList<quint64> observeDeviceStates(const QMap<QString, QVariantMap> &devices);
     void dismiss(quint64 id);
+    void clearSubject(const QString &subject);
 
 signals:
     void changed();

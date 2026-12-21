@@ -5,6 +5,10 @@
 
 namespace IPut::Client {
 namespace {
+QString deviceProblemNoticeMessage() {
+    return QStringLiteral("This iPod needs attention. See its device page.");
+}
+
 QString noticeMessage(const OperationOutcome &outcome) {
     if (outcome.state == unknownJobResult().state)
         return QStringLiteral("Finished, result unknown.");
@@ -50,6 +54,15 @@ QVariantList noticeProblemRows(const Notice &notice, const QVariantList &problem
     return rows;
 }
 
+bool hasDeviceFailureProblem(const OperationOutcome &outcome, const QVariantList &problems) {
+    return outcome.state == QStringLiteral("failed") && !outcome.jobPath.isEmpty() &&
+           std::any_of(problems.cbegin(), problems.cend(), [&](const auto &problem) {
+               const auto row = problem.toMap();
+               return row.value(QStringLiteral("job")).toString() == outcome.jobPath &&
+                      row.value(QStringLiteral("code")).toString() == outcome.errorCode;
+           });
+}
+
 std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
                                              const NoticeSource &source, const QString &owner) {
     // These failures are presented once from the device state, with attachment lifetime.
@@ -61,7 +74,10 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
     const bool success = outcome.state == "done" && outcome.skippedCount == 0;
     auto message = noticeMessage(outcome);
     if (success && source.announceSuccess)
-        message = outcome.message.isEmpty() ? QStringLiteral("Done.") : outcome.message;
+        message = outcome.message.isEmpty() ? source.label + QStringLiteral(" finished.")
+                                            : outcome.message;
+    if (outcome.state == "failed" && source.failureHasDeviceProblem)
+        message = deviceProblemNoticeMessage();
     if (message.isEmpty()) {
         // A later success of the same operation clears what an earlier attempt left.
         if (success && entry != m_notices.end()) {
@@ -83,6 +99,8 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
                     : outcome.state == "done" && outcome.skippedCount ? Notice::Partial
                                                                       : Notice::Error;
     next.jobPath = outcome.jobPath;
+    if (outcome.state == "failed" && source.failureHasDeviceProblem)
+        next.action = QStringLiteral("show-device");
     if (outcome.state == "done" && outcome.skippedCount != 0)
         next.problemCode = skippedProblemCode(source.jobKind);
     if (!next.problemCode.isEmpty())
@@ -105,6 +123,13 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
 
 void NoticeCenter::dismiss(quint64 id) {
     if (m_notices.removeIf([id](const auto &entry) { return entry.id == id; }) != 0)
+        emit changed();
+}
+
+void NoticeCenter::clearSubject(const QString &subject) {
+    if (!subject.isEmpty() && m_notices.removeIf([&](const auto &entry) {
+            return entry.subject == subject && entry.persistent && entry.skippedCount == 0;
+        }))
         emit changed();
 }
 
@@ -131,8 +156,14 @@ QList<quint64> NoticeCenter::observeDeviceStates(const QMap<QString, QVariantMap
         m_deviceNoticeStates.insert(it.key(), key);
         if (key.isEmpty())
             continue;
-        Notice notice{++m_nextId, {}, it.value().value("StatusText").toString(), it.key()};
+        Notice notice{++m_nextId,
+                      {},
+                      error ? deviceProblemNoticeMessage()
+                            : it.value().value("StatusText").toString(),
+                      it.key()};
         notice.persistent = error;
+        if (error)
+            notice.action = QStringLiteral("show-device");
         notice.severity = info ? Notice::Info : Notice::Error;
         m_deviceNoticeIds.insert(it.key(), notice.id);
         added.append(notice.id);

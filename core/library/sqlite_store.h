@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "device/device_failure.h"
 
 #include <QByteArray>
 #include <QString>
@@ -12,7 +13,8 @@ class SqliteStore {
 public:
     using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
 
-    explicit SqliteStore(const QString &path, bool readOnly = false) {
+    explicit SqliteStore(const QString &path, bool readOnly = false)
+        : m_path(path), m_readOnly(readOnly) {
         sqlite3 *raw = nullptr;
         const int rc = sqlite3_open_v2(
             path.toUtf8().constData(), &raw,
@@ -37,7 +39,13 @@ public:
         return Statement(stmt, sqlite3_finalize);
     }
     QString error() const {
-        return db ? QString::fromUtf8(sqlite3_errmsg(db.get())) : QStringLiteral("No database");
+        const auto code = db ? sqlite3_errcode(db.get()) : SQLITE_CANTOPEN;
+        return deviceFailure(
+            m_readOnly || code == SQLITE_CORRUPT || code == SQLITE_NOTADB || code == SQLITE_CANTOPEN
+                ? DeviceFailure::RecordsUnreadable
+                : DeviceFailure::RecordsWriteFailed,
+            db ? QString::fromUtf8(sqlite3_errmsg(db.get())) : QStringLiteral("No database"),
+            m_path);
     }
     static bool bind(sqlite3_stmt *stmt, int index, const QString &value) {
         const auto bytes = value.toUtf8();
@@ -62,6 +70,8 @@ public:
     }
 
 private:
+    QString m_path;
+    bool m_readOnly;
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db{nullptr, sqlite3_close};
     bool ready = false;
 };

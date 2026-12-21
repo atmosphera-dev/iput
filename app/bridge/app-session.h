@@ -41,6 +41,10 @@ public:
     void collect(const IPut::Client::OperationOutcome &outcome,
                  const IPut::Client::NoticeSource &source, const QString &owner);
     void collectSettingsProblem(const QString &text);
+    void collectDevice(const IPut::Client::OperationOutcome &outcome,
+                       IPut::Client::NoticeSource source, const QString &owner, const QString &name,
+                       bool visible, bool attached);
+    void clearDevice(const QString &path);
     void observeDeviceStates(const QMap<QString, QVariantMap> &devices);
     QVariantMap current() const;
     bool expanded() const { return m_expanded; }
@@ -55,6 +59,7 @@ public:
     bool undoEnabled() const;
     Q_INVOKABLE void undo();
     Q_INVOKABLE void requestFiles(quint64 id);
+    Q_INVOKABLE void requestAction(quint64 id);
     void openFiles(quint64 id, const QVariantList &rows);
     Q_INVOKABLE void filesShown();
     Q_INVOKABLE void closeFiles();
@@ -71,6 +76,7 @@ signals:
     void changed();
     void filesChanged();
     void filesRequested(quint64 id);
+    void deviceRequested(quint64 id);
     void announced(const QString &text);
 
 private:
@@ -88,6 +94,7 @@ private:
     };
     QHash<quint64, Countdown> m_countdowns;
     QHash<quint64, quint64> m_dismissals;
+    QHash<QString, QSet<QString>> m_visibleDeviceJobs;
     quint64 m_nextDismissal = 0;
     Schedule m_schedule;
     QElapsedTimer m_elapsed;
@@ -176,6 +183,7 @@ class AppSession final : public QObject {
     Q_PROPERTY(bool foldersLoaded MEMBER m_foldersLoaded NOTIFY startupInputsChanged)
     Q_PROPERTY(bool selectedPageLoaded MEMBER m_selectedPageLoaded NOTIFY startupInputsChanged)
     Q_PROPERTY(bool nullPageVisible MEMBER m_nullPageVisible NOTIFY startupInputsChanged)
+    Q_PROPERTY(bool devicePageVisible MEMBER m_devicePageVisible)
     Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
 public:
     explicit AppSession(IPut::Client::ServiceConnection &service,
@@ -202,6 +210,7 @@ public:
     Q_INVOKABLE DeviceHandle *selectedDevice(const QString &guid) const;
     // Library and iPod Problems rows behind a notice's "show files" action.
     Q_INVOKABLE QVariantList noticeFiles(quint64 noticeId) const;
+    Q_INVOKABLE void showNoticeDevice(quint64 noticeId);
     Q_INVOKABLE void reconnect();
     Q_INVOKABLE void setAppIconStyle(const QString &style);
     void notify(const QString &label, const QString &message);
@@ -236,5 +245,7 @@ private:
     QString m_owner, m_settingsRevision;
     int m_generation = 0;
     bool m_foldersLoaded = false, m_selectedPageLoaded = false, m_nullPageVisible = false;
+    bool m_devicePageVisible = false;
     bool m_reactivate = false;
+    QSet<QString> m_noticeDevices;
 };

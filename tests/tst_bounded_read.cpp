@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "io/bounded-read.h"
+#include "device/device_failure.h"
 #include "library/m3u8.h"
 
 #include <QFile>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -10,6 +12,18 @@ using namespace iput::core;
 using namespace Qt::StringLiterals;
 
 namespace {
+
+class UnreadableInput final : public QIODevice {
+public:
+    bool isSequential() const override { return true; }
+
+protected:
+    qint64 readData(char *, qint64) override {
+        setErrorString(u"RAW-FILE-MARKER"_s);
+        return -1;
+    }
+    qint64 writeData(const char *, qint64) override { return -1; }
+};
 
 class GrowingFile final : public QFile {
 public:
@@ -34,6 +48,18 @@ class BoundedReadTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void rawFileErrorIsOnlyLogged() {
+        UnreadableInput input;
+        input.setObjectName(u"/private/file"_s);
+        QVERIFY(input.open(QIODevice::ReadOnly | QIODevice::Unbuffered));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(u".*/private/file.*RAW-FILE-MARKER.*"_s));
+        const auto error = readBounded(input, 1);
+        QCOMPARE(error.error, BoundedReadError::Io);
+        QCOMPARE(error.message, deviceFailureKey(DeviceFailure::FileUnavailable));
+        QVERIFY(!error.message.contains(u"RAW-FILE-MARKER"));
+        QVERIFY(!error.message.contains(input.objectName()));
+    }
     void exactLimitAndOneOver_data() {
         using namespace InputBudget;
         QTest::addColumn<qint64>("limit");

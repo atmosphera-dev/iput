@@ -158,6 +158,7 @@ private:
     DeviceReadiness m_readiness;
     std::optional<core::DeviceDatabaseState> m_databaseState;
     DeviceProblems m_problems;
+    void clearAttachmentProblems();
     QHash<QString, QString> m_problemJobs; // Skipped item path -> the job that skipped it.
     DeviceState m_beforeEject = DeviceState::Disconnected;
     bool m_autoSyncOnAttachment = false;

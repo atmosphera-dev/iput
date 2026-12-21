@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "device/device_failure.h"
 
 #include "model/item_outcome.h"
 #include "media/process_runner.h"
@@ -16,6 +17,10 @@ struct BatteryReading;
 } // namespace iput::core
 
 namespace iput::daemon {
+QString deviceReason(core::DeviceFailure failure);
+QString deviceReasonText(const QString &text);
+Result deviceFailureResult(const QString &error, core::DeviceFailure fallback,
+                           const QString &path = {});
 
 core::MediaProcess::DiagnosticSink mediaDiagnostics(const QString &operation,
                                                     const QString &itemId = {});

@@ -61,15 +61,18 @@ std::optional<ProblemJob> problemJob(Operation op) {
         return ProblemJob::Sync;
     case Operation::Restore:
         return ProblemJob::Restore;
+    case Operation::Backup:
+        return ProblemJob::Backup;
     default:
         return std::nullopt;
     }
 }
 
-Rows jobFailureRows(const Result &result) {
+Rows jobFailureRows(const Result &result, const QString &job) {
     if (result.ok() || result.code == u"Cancelled"_s || result.code == u"ImportSkipped"_s)
         return {};
     return {{{u"code"_s, result.code},
+             {u"job"_s, job},
              {u"count"_s, 1u},
              {u"items"_s, QStringList{}},
              {u"detail"_s, result.message}}};
@@ -90,7 +93,6 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
     new DeviceAdaptor(this);
     Settings state(paths.deviceState(guid), SettingsFile::DeviceState);
     state.load();
-    m_problems.imports = importSkipRows(loadImportSkips(state.value));
     m_problems.stateRecovery = stateRecoveryRows(state.value);
     if (m_settings.load().ok()) {
         // InitialImport is only committed after the initial backup has been hash-verified.
@@ -307,6 +309,10 @@ void DeviceObject::updateDisk(const Disk &disk) {
         m_waitForGui = property("PlugAction").toString() == u"open"_s;
         publish({{u"HasInitialBackup"_s, false}});
         changeState(DeviceEvent::Attach);
+        clearAttachmentProblems();
+        Settings state(m_paths.deviceState(m_guid), SettingsFile::DeviceState);
+        if (state.load().ok())
+            applyProblems({.imports = importSkipRows(loadImportSkips(state.value))});
     }
     const auto hadMount = !m_disk.mounts.value(m_disk.filesystem).isEmpty();
     m_disk = disk;
@@ -332,6 +338,7 @@ void DeviceObject::detach(const QString &objectPath) {
     m_live->store(false);
     m_live.reset();
     m_disk = {};
+    clearAttachmentProblems();
     clearBattery();
     m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
     m_readiness = {};
@@ -339,6 +346,13 @@ void DeviceObject::detach(const QString &objectPath) {
     publish({{u"HasInitialBackup"_s, false}});
     changeState(DeviceEvent::Detach);
     showOfflineStaging();
+}
+
+void DeviceObject::clearAttachmentProblems() {
+    m_problems.failures.clear();
+    m_problems.plan.clear();
+    m_problems.imports.clear();
+    applyProblems({});
 }
 
 void DeviceObject::showOfflineStaging() {
@@ -874,7 +888,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         if (op == Operation::Restore && out.result.ok())
             m_problems.failures.clear();
         if (const auto category = problemJob(op))
-            out.problems.failure = JobProblemUpdate{*category, jobFailureRows(out.result)};
+            out.problems.failure =
+                JobProblemUpdate{*category, jobFailureRows(out.result, object->path().path())};
         if (op == Operation::Prepare) {
             m_readiness.mountedIdentity = out.mountedIdentity;
             m_readiness.databaseReadable = out.databaseReadable.value_or(false);
@@ -891,9 +906,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         useOfflineStaging(out);
     if (current || (!mountedOperation(op) && op != Operation::Prepare && op != Operation::Eject))
         apply(out);
-    else // A committed import result belongs to this GUID, not just to this attachment.
-        applyProblems(
-            {.imports = out.problems.imports, .stateRecovery = out.problems.stateRecovery});
+    else // Saved records persist, but a past attachment's errors must not reappear.
+        applyProblems({.stateRecovery = out.problems.stateRecovery});
     if (!current && !m_live && op == Operation::Eject && out.result.ok()) {
         // PowerOff normally removes objects before its method reply is delivered.
         changeState(DeviceEvent::PoweredOff);
@@ -912,6 +926,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             publishDisplay();
         } else {
             m_readiness = {};
+            clearAttachmentProblems();
             m_ejected = out.ejectOutcome == EjectOutcome::PoweredOff;
             if (m_ejected) {
                 clearBattery();
@@ -933,6 +948,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             startJob({Operation::Backup, {}, {}, object, false, {}, true});
             return;
         }
+        flushProperties(); // Publish the owning Problems row before the terminal job result.
         m_callbacks.finishJob(object, out.result);
         if (job(Operation::Backup) == noObject())
             startQueuedJob();
@@ -942,6 +958,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         startJob({Operation::Eject, {}, {}, object, false, {}, true});
         return;
     }
+    flushProperties();
     m_callbacks.finishJob(object, out.result);
     if (startPendingEject())
         return;

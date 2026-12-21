@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/device_identity.h"
+#include "device/device_failure.h"
 #include "io/bounded-read.h"
 
 #include <QDir>
@@ -153,7 +154,10 @@ QString classicModel(QString value, const QString &serial) {
 QString ensureIdentityBytes(const QString &path, const QByteArray &bytes) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-        return u"Cannot write %1: %2"_s.arg(path, file.errorString());
+        return deviceFailure(file.error() == QFileDevice::PermissionsError
+                                 ? DeviceFailure::PermissionDenied
+                                 : DeviceFailure::WriteFailed,
+                             file.errorString(), path);
     return {};
 }
 
@@ -192,7 +196,8 @@ QString validateClassicIdentity(const DeviceIdentity &id) {
     static const QRegularExpression serial(u"\\A[0-9a-zA-Z]+\\z"_s);
     if ((id.modelNumber != u"MC293"_s && id.modelNumber != u"MC297"_s) ||
         !serial.match(id.serial).hasMatch() || id.databaseVersion != 3)
-        return u"Incomplete Classic 7G identity (model, serial or DBVersion)"_s;
+        return deviceFailure(DeviceFailure::IdentityUnavailable,
+                             u"Incomplete Classic 7G identity (model, serial or DBVersion)"_s);
     return {};
 }
 
@@ -254,14 +259,23 @@ DeviceIdentity parseIdentity(const QByteArray &rawSysInfoExtended, const QString
 DeviceFileIdentity readDeviceFileIdentity(const QString &mountPoint, const QString &expectedGuid) {
     const QDir device(identityDirectory(mountPoint));
     if (device.path() == u"."_s || !device.exists())
-        return {{}, {}, u"Cannot access the device identity directory"_s};
+        return {{},
+                {},
+                deviceFailure(DeviceFailure::MountNotReady,
+                              u"Cannot access device identity directory"_s, mountPoint)};
     const auto extended = existingBytes(device.filePath(u"SysInfoExtended"_s));
     const auto plain = existingBytes(device.filePath(u"SysInfo"_s));
     if (!extended || !plain)
-        return {{}, {}, u"Cannot read the device identity files"_s};
+        return {{},
+                {},
+                deviceFailure(DeviceFailure::IdentityUnavailable, u"Cannot read identity files"_s,
+                              mountPoint)};
     auto identity = parseIdentity(*extended, expectedGuid);
     if (!identity.hasFireWireGuid() || identity.guid == u"0000000000000000"_s)
-        return {*extended, {}, u"Missing or mismatched FireWire GUID in SysInfoExtended"_s};
+        return {*extended,
+                {},
+                deviceFailure(DeviceFailure::IdentityUnavailable,
+                              u"Missing or mismatched FireWire GUID"_s, mountPoint)};
     if (identity.serial.isEmpty()) {
         identity.serial = sysInfoValue(*plain, "pszSerialNumber");
         if (identity.serial.isEmpty())
@@ -277,13 +291,14 @@ QString prepareDeviceFileIdentity(const QString &mountPoint, const QString &expe
     if (!capture.error.isEmpty())
         return capture.error;
     if (expectedGuid.isEmpty())
-        return u"No expected FireWire GUID at the identity write gate"_s;
+        return deviceFailure(DeviceFailure::IdentityUnavailable,
+                             u"No expected GUID at write gate"_s, mountPoint);
     if (const auto error = validateClassicIdentity(capture.identity); !error.isEmpty())
         return error;
     const auto path = QDir(identityDirectory(mountPoint)).filePath(u"SysInfo"_s);
     const auto plain = existingBytes(path);
     if (!plain)
-        return u"Cannot read SysInfo"_s;
+        return deviceFailure(DeviceFailure::IdentityUnavailable, u"Cannot read SysInfo"_s, path);
     const auto seeded = seedSysInfo(*plain, capture.identity);
     return seeded == *plain ? QString{} : ensureIdentityBytes(path, seeded);
 }
@@ -294,19 +309,22 @@ QString writeIdentityFiles(const QString &mountPoint, const QByteArray &rawSysIn
     const auto parsed = parseIdentity(rawSysInfoExtended, identity.guid);
     if (!identity.hasFireWireGuid() || !parsed.hasFireWireGuid() ||
         parsed.serial != identity.serial || parsed.modelNumber != identity.modelNumber)
-        return u"Missing or mismatched FireWire GUID or device identity"_s;
+        return deviceFailure(DeviceFailure::IdentityUnavailable,
+                             u"Missing or mismatched GUID or identity"_s, mountPoint);
     if (const auto error = validateClassicIdentity(parsed); !error.isEmpty())
         return error;
 
     const QString device = identityDirectory(mountPoint);
     if (device.isEmpty() || !QDir().mkpath(device))
-        return u"Cannot access device identity directory: %1"_s.arg(device);
+        return deviceFailure(DeviceFailure::MountNotReady, u"Cannot access identity directory"_s,
+                             device);
     const QString extendedPath = QDir(device).filePath(u"SysInfoExtended"_s);
     const QString plainPath = QDir(device).filePath(u"SysInfo"_s);
     const auto extended = existingBytes(extendedPath);
     const auto plain = existingBytes(plainPath);
     if (!extended || !plain)
-        return u"Cannot read existing identity files in %1"_s.arg(device);
+        return deviceFailure(DeviceFailure::IdentityUnavailable, u"Cannot read identity files"_s,
+                             device);
 
     if (*extended != rawSysInfoExtended) {
         const QString error = ensureIdentityBytes(extendedPath, rawSysInfoExtended);

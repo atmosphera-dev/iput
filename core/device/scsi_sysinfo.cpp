@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device/scsi_sysinfo.h"
+#include "device/device_failure.h"
 
 #include <QFile>
 #include <QSet>
@@ -126,14 +127,16 @@ SysInfoReadResult readSysInfoExtended(const QString &blockDevice) {
     const int fd =
         ::open(QFile::encodeName(blockDevice).constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0)
-        return {
-            {},
-            u"Cannot open %1: %2"_s.arg(blockDevice, QString::fromLocal8Bit(std::strerror(errno)))};
+        return {{},
+                deviceFailure(deviceErrnoFailure(errno, DeviceFailure::IdentityUnavailable),
+                              QString::fromLocal8Bit(std::strerror(errno)), blockDevice)};
     struct stat node{};
     const auto result = ::fstat(fd, &node) == 0 && S_ISBLK(node.st_mode)
                             ? readVpdPages(fd)
                             : SysInfoReadResult{{}, u"Not a block device: %1"_s.arg(blockDevice)};
     ::close(fd);
+    if (!result.error.isEmpty())
+        return {{}, deviceFailure(DeviceFailure::IdentityUnavailable, result.error, blockDevice)};
     return result;
 }
 

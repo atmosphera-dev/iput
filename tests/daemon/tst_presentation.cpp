@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.h"
 #include "device/battery.h"
+#include "library/sqlite_store.h"
 #include "media/cleanup.h"
 #include "work.h"
 
 #include <QDir>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QtTest>
 #include <tuple>
 
@@ -15,6 +18,74 @@ using namespace Qt::StringLiterals;
 class PresentationTest : public QObject {
     Q_OBJECT
 private slots:
+    void powerOffFailureKeepsUnmountOutcome() {
+        using iput::core::DeviceFailure;
+        const auto result =
+            deviceFailureResult(iput::core::deviceFailureKey(DeviceFailure::PowerOffFailed),
+                                DeviceFailure::EjectFailed);
+        QVERIFY(result.message.contains(u"unmounted"));
+        QVERIFY(result.message.contains(u"power it off"));
+        QCOMPARE(result.code, iput::core::deviceFailureKey(DeviceFailure::PowerOffFailed));
+    }
+    void sqliteDiagnosticsArePrivate() {
+        const QTemporaryDir root;
+        const auto path = root.filePath(u"private-records.db"_s);
+        const iput::core::detail::SqliteStore store(path);
+        QVERIFY(store.isOpen());
+        QVERIFY(!store.exec("SELECT * FROM \"RAW-SQLITE-MARKER\""));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(u".*private-records.db.*RAW-SQLITE-MARKER.*"_s));
+        const auto key = store.error();
+        QCOMPARE(key, iput::core::deviceFailureKey(iput::core::DeviceFailure::RecordsWriteFailed));
+        const auto result = deviceFailureResult(key, iput::core::DeviceFailure::RecordsWriteFailed);
+        QVERIFY(!result.message.contains(u"RAW-SQLITE-MARKER"));
+        QVERIFY(!result.message.contains(path));
+        QCOMPARE(deviceReasonText(key), result.message);
+        const auto retained = key + u"; file remains in Trash: /saved/media.mp3"_s;
+        QCOMPARE(deviceReasonText(retained),
+                 result.message + u"; file remains in Trash: /saved/media.mp3"_s);
+        QCOMPARE(deviceFailureResult(retained, iput::core::DeviceFailure::FileUnavailable).message,
+                 deviceReasonText(retained));
+        QCOMPARE(deviceReasonText(u"A known user reason"_s), u"A known user reason"_s);
+        iput::core::ItemOutcomes outcomes;
+        outcomes.skip({}, {}, {}, key);
+        QCOMPARE(outcomeRows(outcomes, u"Skipped"_s).first().value(u"reason"_s).toString(),
+                 result.message);
+        QCOMPARE(
+            presentRow({{u"reason"_s, key}}, RowSurface::Staging).value(u"reason"_s).toString(),
+            result.message);
+    }
+    void deviceFailures() {
+        using namespace iput::core;
+        for (int i = int(DeviceFailure::DatabaseMissing); i <= int(DeviceFailure::EjectFailed);
+             ++i) {
+            const auto reason = DeviceFailure(i);
+            const auto key = deviceFailureKey(reason);
+            QCOMPARE(deviceFailureFromKey(key), std::optional(reason));
+            const auto result = deviceFailureResult(key, DeviceFailure::WriteFailed);
+            QCOMPARE(result.code, key);
+            QCOMPARE(result.message, deviceReason(reason));
+            QVERIFY(!result.message.isEmpty());
+        }
+        QVERIFY(!deviceFailureFromKey(u"RAW-LIBRARY-MARKER"));
+        QVERIFY(isBlockingProblem(deviceFailureKey(DeviceFailure::IdentityUnavailable)));
+        QCOMPARE(deviceErrnoFailure(EACCES, DeviceFailure::WriteFailed),
+                 DeviceFailure::PermissionDenied);
+        QCOMPARE(deviceErrnoFailure(EPERM, DeviceFailure::WriteFailed),
+                 DeviceFailure::PermissionDenied);
+        QCOMPARE(deviceErrnoFailure(EROFS, DeviceFailure::WriteFailed),
+                 DeviceFailure::PermissionDenied);
+        QCOMPARE(deviceErrnoFailure(ENODEV, DeviceFailure::WriteFailed),
+                 DeviceFailure::MountNotReady);
+        QCOMPARE(deviceErrnoFailure(EIO, DeviceFailure::WriteFailed), DeviceFailure::WriteFailed);
+        const auto fallback = deviceFailureResult(
+            u"RAW-LIBRARY-MARKER"_s, DeviceFailure::DatabaseUnreadable, u"/private/path"_s);
+        QVERIFY(!fallback.message.contains(u"RAW-LIBRARY-MARKER"));
+        QVERIFY(!fallback.message.contains(u"/private/path"));
+        QCOMPARE(
+            deviceReason(DeviceFailure::DatabaseMissing),
+            u"This iPod's music database wasn't found. Your music isn't affected; eject and reconnect, or restore from a backup."_s);
+    }
     void skippedFiles() {
         QCOMPARE(skippedFilesText(1), u"1 file skipped"_s);
         QCOMPARE(skippedFilesText(7), u"7 files skipped"_s);

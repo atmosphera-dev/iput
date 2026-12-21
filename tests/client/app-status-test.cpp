@@ -100,7 +100,7 @@ private slots:
         const auto row = notices.index(0);
         const auto roles = notices.roleNames();
         QCOMPARE(notices.data(row, roles.key("message")).toString(),
-                 u"Change folder kind: Done."_s);
+                 u"Change folder kind finished."_s);
         QVERIFY(!notices.data(row, roles.key("persistent")).toBool());
         QCOMPARE(scheduled.size(), 1);
         QCOMPARE(scheduled.first().first, IPut::Client::successNoticeMs);
@@ -145,6 +145,130 @@ private slots:
         QCOMPARE(notices.data(row, roles.key("jobPath")).toString(), u"/job/1"_s);
         notices.collect({u"/job/2"_s, u"done"_s, {}, {}, 0}, source, {});
         QCOMPARE(notices.count(), 0);
+    }
+
+    void deviceNoticeLifetimeIsScoped() {
+        NoticeModel notices;
+        const auto first = u"/devices/first"_s, second = u"/devices/second"_s;
+        const OperationOutcome error{
+            {}, u"failed"_s, u"DeviceWriteFailed"_s, u"RAW-LIBRARY-MARKER /private/mount"_s};
+        notices.collectDevice(error, {u"Prepare"_s, first, u"prepare"_s, true, true}, {},
+                              u"First iPod"_s, true, true);
+        notices.collectDevice(error, {u"Prepare"_s, second, u"prepare"_s, true, true}, {},
+                              u"Second iPod"_s, false, true);
+        QCOMPARE(notices.count(), 2);
+        QSignalSpy removals(&notices, &QAbstractItemModel::rowsRemoved);
+        notices.clearDevice(u"/devices/unknown"_s);
+        QCOMPARE(removals.size(), 0);
+        notices.clearDevice(first);
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(removals.size(), 1);
+        notices.clearDevice(first);
+        QCOMPARE(removals.size(), 1);
+        notices.collectDevice(error, {u"Prepare"_s, first, u"prepare"_s, true, true}, {},
+                              u"First iPod"_s, true, false);
+        QCOMPARE(notices.count(), 1); // Late work cannot revive a detached device's error.
+        const auto id =
+            notices.data(notices.index(0), notices.roleNames().key("noticeId")).toULongLong();
+        QCOMPARE(notices.notice(id)->subject, second);
+        QVERIFY(!notices.notice(id)->message.contains(u"RAW-LIBRARY-MARKER"));
+        notices.collectDevice({{}, u"done"_s, {}, {}},
+                              {u"Retry prepare"_s, second, u"prepare"_s, true}, {},
+                              u"Second iPod"_s, true, true);
+        QCOMPARE(notices.count(), 0); // A successful retry clears the earlier error.
+    }
+
+    void offlineStagingOutcomesStillNotify() {
+        NoticeModel notices;
+        const auto device = u"/devices/offline"_s;
+        notices.collectDevice(
+            {u"/jobs/offline-stage"_s, u"failed"_s, {}, u"Could not read this file"_s},
+            {u"Add to iPod"_s, device, u"stage"_s, true}, {}, u"Blue iPod"_s, true, false);
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.data(notices.index(0), notices.roleNames().key("text")).toString(),
+                 u"Could not read this file"_s);
+        notices.collectDevice({u"/jobs/late-prepare"_s, u"failed"_s, {}, u"Old attachment error"_s},
+                              {u"Prepare"_s, device, u"prepare"_s, true, true}, {}, u"Blue iPod"_s,
+                              true, false);
+        QCOMPARE(notices.count(),
+                 1); // Late device work cannot erase a new offline operation's result.
+        notices.collectDevice({u"/jobs/late-eject"_s, u"done"_s, {}, {}},
+                              {u"Eject"_s, device, u"eject"_s, true}, {}, u"Blue iPod"_s, true,
+                              false);
+        QCOMPARE(notices.count(), 1); // Departure cleanup belongs to the attachment transition.
+    }
+
+    void deviceNoticeOwnership() {
+        NoticeModel notices;
+        const auto owner = u":1.2"_s;
+        const auto device = u"/devices/1"_s;
+        for (const auto &kind : {u"eject"_s, u"prepare"_s, u"sync"_s}) {
+            notices.collectDevice({u"/jobs/"_s + kind, u"done"_s, {}, {}},
+                                  {kind, device, kind, true}, owner, u"Blue iPod"_s, true, true);
+            QCOMPARE(notices.count(), 0);
+            notices.collectDevice({u"/jobs/"_s + kind, u"done"_s, {}, {}},
+                                  {kind, device, kind, true}, owner, u"Blue iPod"_s, false, true);
+            QCOMPARE(notices.count(), 0); // Moving away cannot replay a visible outcome.
+        }
+        const auto reason = u"This iPod's music database wasn't found."_s;
+        notices.collectDevice({u"/jobs/error"_s, u"failed"_s, u"DeviceWriteFailed"_s, reason},
+                              {u"Prepare"_s, device, u"prepare"_s, true, true}, owner,
+                              u"Blue iPod"_s, true, true);
+        QCOMPARE(notices.count(), 1);
+        const auto *notice = notices.notice(
+            notices.data(notices.index(0), notices.roleNames().key("noticeId")).toULongLong());
+        QVERIFY(notice);
+        QVERIFY(!notice->message.contains(reason));
+        QCOMPARE(notice->action, u"show-device"_s);
+        QCOMPARE(notice->subject, device);
+        notices.clearDevice(device); // The attachment transition precedes its eject result.
+        notices.collectDevice({u"/jobs/eject2"_s, u"done"_s, {}, {}},
+                              {u"Eject"_s, device, u"eject"_s, true}, owner, u"Blue iPod"_s, true,
+                              false);
+        QCOMPARE(notices.count(), 0);
+        notices.collectDevice({u"/jobs/partial"_s, u"done"_s, {}, u"2 songs skipped"_s, 2},
+                              {u"Sync"_s, device, u"sync"_s, true}, owner, u"Blue iPod"_s, true,
+                              true);
+        QCOMPARE(notices.count(), 1);
+        notices.clearDevice(device);
+        QCOMPARE(notices.count(), 1); // Partial results survive attachment departure.
+        notices.dismiss(notices.current().value("noticeId").toULongLong());
+        notices.collectDevice({u"/jobs/elsewhere"_s, u"done"_s, {}, {}},
+                              {u"Sync"_s, device, u"sync"_s, true}, owner, u"Blue iPod"_s, false,
+                              true);
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.data(notices.index(0), notices.roleNames().key("message")).toString(),
+                 u"Blue iPod synced."_s);
+        notices.clearDevice(device);
+        QCOMPARE(notices.count(), 1); // A completion elsewhere keeps its own timer.
+    }
+
+    void noticeActionsDispatchByKind() {
+        NoticeModel notices;
+        QSignalSpy devices(&notices, &NoticeModel::deviceRequested);
+        QSignalSpy files(&notices, &NoticeModel::filesRequested);
+        notices.observeDeviceStates({{u"/devices/1"_s, {{"State", "database-missing"}}}});
+        const auto deviceId = notices.current().value("noticeId").toULongLong();
+        QCOMPARE(notices.current().value("actionText").toString(), u"Show iPod"_s);
+        notices.requestAction(deviceId);
+        QCOMPARE(devices.size(), 1);
+        QCOMPARE(devices.first().first().toULongLong(), deviceId);
+        QCOMPARE(files.size(), 0);
+        notices.clearDevice(u"/devices/1"_s);
+        notices.requestAction(deviceId);
+        QCOMPARE(devices.size(), 1);
+        notices.collect({{}, u"done"_s, {}, u"7 files skipped"_s, 7}, {u"Scan"_s, {}, u"scan"_s},
+                        {});
+        const auto filesId = notices.current().value("noticeId").toULongLong();
+        notices.requestAction(filesId);
+        QCOMPARE(files.size(), 1);
+        QCOMPARE(files.first().first().toULongLong(), filesId);
+        QCOMPARE(devices.size(), 1);
+        notices.dismiss(filesId);
+        notices.collect({{}, u"failed"_s, {}, u"No action"_s}, {u"Edit"_s}, {});
+        notices.requestAction(notices.current().value("noticeId").toULongLong());
+        QCOMPARE(files.size(), 1);
+        QCOMPARE(devices.size(), 1);
     }
 
     void noticePriorityAndStableControls() {
