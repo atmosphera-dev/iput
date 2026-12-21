@@ -226,6 +226,42 @@ private slots:
         QVERIFY2(*after <= *before / 20, qPrintable(QString::number(*after)));
         QCOMPARE(sha256File(target), sha256File(source));
     }
+
+    void copyKeepsDestinationCacheBoundedWhileCopying() {
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(QStringLiteral("source"));
+        QVERIFY(writeFixture(source));
+        QFile support(source);
+        QVERIFY(support.open(QIODevice::ReadOnly));
+        const auto before = residentPages(support);
+        QVERIFY(before);
+        if (::posix_fadvise(support.handle(), 0, 0, POSIX_FADV_DONTNEED) != 0)
+            QSKIP("The fixture filesystem rejects POSIX_FADV_DONTNEED");
+        const auto advised = residentPages(support);
+        QVERIFY(advised);
+        if (*advised > *before / 20)
+            QSKIP("The fixture filesystem does not discard clean pages after the cache hint");
+
+        QFile out(dir.filePath(QStringLiteral("target")));
+        QVERIFY(out.open(QIODevice::ReadWrite | QIODevice::NewOnly));
+        const auto page = ::sysconf(_SC_PAGESIZE);
+        qint64 copiedBytes = 0;
+        qsizetype mostBehind = 0;
+        QVERIFY(copyFile(source, out, [&](QByteArrayView bytes) {
+            copiedBytes += bytes.size();
+            // Everything but the chunk still in flight has already been dropped.
+            if (const auto behind = copiedBytes - chunkBytes; behind > 0) {
+                const auto resident = residentPages(out, 0, behind);
+                if (!resident)
+                    return false;
+                mostBehind = std::max(mostBehind, *resident);
+            }
+            return true;
+        }));
+        QCOMPARE(copiedBytes, fixtureBytes);
+        QVERIFY2(mostBehind <= chunkBytes / page, qPrintable(QString::number(mostBehind)));
+        QCOMPARE(sha256File(out.fileName()), sha256File(source));
+    }
 };
 
 QTEST_GUILESS_MAIN(OnePassIoTest)
