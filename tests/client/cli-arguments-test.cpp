@@ -9,6 +9,7 @@
 #include <QtTest>
 
 using namespace IPut::Cli;
+using namespace Qt::StringLiterals;
 
 class CliArgumentsTest : public QObject {
     Q_OBJECT
@@ -31,6 +32,7 @@ private slots:
     void renderBackups();
     void debugMemory();
     void waitsForBrowsePublication();
+    void folderTargets();
 };
 
 void CliArgumentsTest::debugMemory() {
@@ -366,7 +368,7 @@ void CliArgumentsTest::parseSetupAndChoices() {
     for (const auto &view : choices(ChoiceKind::MediaView)) {
         QCOMPARE(parseArguments({"browse", "library", view.key}).command, Command::Browse);
         QCOMPARE(parseArguments({"browse", "iPod", view.key, "--in", "id"}).command,
-                 Command::Browse);
+                 IPut::Client::libraryOnlyView(view.key) ? Command::Invalid : Command::Browse);
     }
     for (const auto &choice : choices(ChoiceKind::Accent))
         QCOMPARE(parseArguments({"accent", "iPod", choice.key}).command, Command::Accent);
@@ -528,6 +530,74 @@ void CliArgumentsTest::waitsForBrowsePublication() {
             QVERIFY(err.contains(loading.message));
         }
     }
+}
+
+void CliArgumentsTest::folderTargets() {
+    const struct {
+        QStringList args;
+        Command command;
+    } cases[] = {
+        {{"library", "add", "--folder", "Rock", "My iPod"}, Command::StageLibraryFolder},
+        {{"library", "fix-metadata", "--folder", "Rock"}, Command::FixLibraryMetadata},
+        {{"library", "remove", "--folder", "/music/Rock"}, Command::RemoveLibraryItems},
+        {{"library", "trash", "--folder", "directory:/music/Rock"}, Command::TrashLibraryItems},
+        {{"library", "browse", "--view", "files"}, Command::Browse},
+        {{"library", "browse", "--view", "files", "--path", "Rock"}, Command::Browse},
+        {{"library", "browse", "--view", "albums"}, Command::Browse},
+        {{"browse", "library", "files", "--path", "/music"}, Command::Browse}};
+    for (const auto &entry : cases)
+        QVERIFY2(parseArguments(entry.args).command == entry.command,
+                 qPrintable(entry.args.join(' ')));
+    for (const auto &args :
+         {QStringList{"library", "add", "--folder", "Rock"},
+          QStringList{"library", "add", "--folder", "Rock", "iPod", "extra"},
+          QStringList{"library", "remove", "--folder"},
+          QStringList{"library", "remove", "--folder", "--all"},
+          QStringList{"library", "trash", "--folder", "Rock", "extra"},
+          QStringList{"library", "edit", "--folder", "Rock"},
+          QStringList{"library", "browse", "--view", "files", "--path"},
+          QStringList{"library", "browse", "--view", "files", "--type", "music"},
+          QStringList{"library", "browse", "files"},
+          QStringList{"browse", "library", "songs", "--path", "/music"},
+          QStringList{"browse", "library", "files", "--path", "/a", "--path", "/b"},
+          QStringList{"browse", "iPod", "files"}})
+        QVERIFY2(parseArguments(args).command == Command::Invalid, qPrintable(args.join(' ')));
+
+    const auto add = parseArguments({"library", "add", "--folder", "Rock", "My iPod"});
+    QCOMPARE(add.device, u"My iPod"_s);
+    QCOMPARE(add.values, QStringList{u"Rock"_s});
+    QVERIFY(add.folderTarget);
+    const auto fix = parseArguments({"library", "fix-metadata", "--folder", "Rock"});
+    QCOMPARE(fix.cleanupScope, u"items"_s);
+    QVERIFY(fix.folderTarget);
+    QVERIFY(!parseArguments({"library", "remove", "song:x"}).folderTarget);
+    const auto browse = parseArguments({"library", "browse", "--view", "files", "--path", "Rock"});
+    QCOMPARE(browse.browse.view, u"files"_s);
+    QCOMPARE(browse.browse.query.path, u"Rock"_s);
+
+    QCOMPARE(libraryDirectoryTarget(u"Rock/../Pop"_s, u"/home/u"_s), u"/home/u/Pop"_s);
+    QCOMPARE(libraryDirectoryTarget(u"/music/Rock/"_s, u"/home/u"_s), u"/music/Rock"_s);
+    QCOMPARE(libraryDirectoryTarget(u"directory:/music/Rock/"_s, u"/home/u"_s), u"/music/Rock"_s);
+    QCOMPARE(libraryDirectoryTarget(u"folder:/music"_s, u"/home/u"_s), u"/music"_s);
+
+    IPut::Client::BrowseResult result;
+    result.rows.append({.id = u"/music/Rock"_s,
+                        .kind = u"directory"_s,
+                        .title = u"Rock"_s,
+                        .state = u"none"_s,
+                        .subtitle = u"2 songs"_s});
+    result.rows.append({.id = u"song-id"_s,
+                        .kind = u"song"_s,
+                        .title = u"Title"_s,
+                        .state = u"none"_s,
+                        .fileName = u"01 Title.mp3"_s});
+    QString text, errors;
+    QTextStream out(&text), err(&errors);
+    QCOMPARE(writeBrowseReply({QVariant::fromValue(result), {}, {}}, u"files"_s, out, err), 0);
+    out.flush();
+    QCOMPARE(text, u"HANDLE\tNAME\tDETAIL\tSTATE\n"
+                   "directory:/music/Rock\tRock\t2 songs\tnone\n"
+                   "song:song-id\t01 Title.mp3\tTitle\tnone\n"_s);
 }
 
 QTEST_APPLESS_MAIN(CliArgumentsTest)

@@ -51,9 +51,13 @@ void printUsage(FILE *stream) {
         << "           [--in <id> | --group <kind:id>]\n"
         << "       iput library remove <kind:id>... | restore <path>...\n"
         << "       iput library trash <kind:id>... | undo <undo-token>\n"
+        << "       iput library add --folder <dir> <dev>\n"
+        << "       iput library fix-metadata|remove|trash --folder <dir>\n"
+        << "       iput library browse --view <view> [--path <dir>]\n"
         << "       iput browse library <view> [--type music|music-videos] [--folder <id>] "
            "[--in <id> | --group <kind:id>] "
            "[--paths]\n"
+        << "       iput browse library files [--path <dir>]\n"
         << "       iput browse <dev> <view> [--in <id> | --group <kind:id>]\n"
         << "       iput stage <dev> <kind:id|absolute-file-path>...\n"
         << "       iput remove <dev> <kind:id>... | undo <dev> <undo-token>\n"
@@ -557,7 +561,14 @@ void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool
     }
 }
 
-int runCommand(const Arguments &args, ServiceConnection &service) {
+int runCommand(const Arguments &original, ServiceConnection &service) {
+    // Folder operands are paths relative to the working directory, or directory: handles.
+    auto args = original;
+    if (args.folderTarget)
+        args.values = {libraryDirectoryTarget(args.values.first(), QDir::currentPath())};
+    if (!args.browse.query.path.isEmpty())
+        args.browse.query.path =
+            libraryDirectoryTarget(args.browse.query.path, QDir::currentPath());
     const auto &snapshot = service.snapshot();
     const auto owner = service.owner();
     QString path;
@@ -709,6 +720,8 @@ int runCommand(const Arguments &args, ServiceConnection &service) {
     case Command::TrashLibraryItems:
         return jobExitCode(
             followJob(service, [&] { return service.trashLibraryItems(args.values); }, true));
+    case Command::StageLibraryFolder:
+        return jobExitCode(followJob(service, [&] { return service.stage(path, args.values); }));
     case Command::UndoLibraryTrash:
         return jobExitCode(
             followJob(service, [&] { return service.undoLibraryTrash(args.values.first()); }));
