@@ -2,6 +2,7 @@
 #pragma once
 
 #include "model/probe_result.h"
+#include "model/track_tags.h"
 
 #include <QByteArray>
 #include <QList>
@@ -20,6 +21,13 @@ struct StagingItem {
     bool uncertain = false;   // Observed but not readable; not evidence of removal.
     QString admissionReason;
     Container container = Container::Unknown;
+    ProbeResult probe;
+    QString generation;
+    TrackTags tags;
+    QString embeddedThumbnail;
+    bool hasUsableCover = false;
+
+    bool operator==(const StagingItem &) const = default;
 };
 
 struct LastSyncEntry {

@@ -5,6 +5,7 @@
 
 #include "model/probe_result.h"
 
+#include <QJsonObject>
 #include <functional>
 
 namespace iput::core {
@@ -16,5 +17,13 @@ ProbeResult probeWithDefaultCache(const QString &filePath,
                                   const MediaProcess &media = {});
 ProbeResult probeWithDefaultCache(const QString &filePath, const QString &descriptorPath,
                                   std::optional<MediaError> *error, const MediaProcess &media);
+
+namespace detail {
+// Shared probe payload for caches which verify a file generation separately.
+QJsonObject encodeProbeResult(const ProbeResult &probe);
+std::optional<ProbeResult> decodeProbeResult(const QJsonObject &object, const QString &path,
+                                             qint64 size);
+bool reusableProbe(const ProbeResult &probe);
+} // namespace detail
 
 } // namespace iput::core

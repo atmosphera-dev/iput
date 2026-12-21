@@ -143,6 +143,7 @@ QtObject {
     readonly property int linkBracketRadius: 5 // bracket corner
     readonly property int linkMotion: reducedMotion ? 0 : 140 // ms, face crossfade and link colors
     readonly property var linkEasing: [0.22, 0.75, 0.25, 1, 1, 1] // cubic-bezier(.22,.75,.25,1)
+    readonly property int toolTipDelay: 1000 // ms the pointer (or focus) rests before a tooltip shows
     readonly property int buttonHeight: 35 // .rbtn, .input
     readonly property int buttonRadius: 7 // .hbtn, .rbtn
     readonly property int buttonPadding: 13 // .rbtn

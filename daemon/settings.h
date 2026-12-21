@@ -68,6 +68,10 @@ bool claimPlugAction(Settings &journal, const QString &boot, quint64 attachment,
 Rows stateRecoveryRows(const QJsonObject &state);
 void clearStateRecovery(QJsonObject &state);
 bool absolutePath(const QString &path);
+// Settings after a JSON merge patch, or nothing when the patch is not a JSON object patch.
+std::optional<QJsonObject> patchedSettings(const QJsonObject &settings, const QString &patch);
+// True when the JSON merge patch would change the configured library folders.
+bool patchChangesLibraryFolders(const QJsonObject &settings, const QString &patch);
 bool validDeviceSettings(const QJsonObject &object);
 QJsonObject normalizedDeviceSetup(QJsonObject object);
 QJsonObject migrateDeviceSetup(QJsonObject object, const QString &guid, bool verifiedBackup);
