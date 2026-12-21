@@ -67,7 +67,7 @@ Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, co
                          core::StagingSnapshot &staging, const core::LastSyncRecord &previous,
                          const QMap<quint64, core::DatabaseTrack> &tracks,
                          const std::atomic_bool &cancel, PreparedSync &prepared,
-                         const core::ReportScan &report = {});
+                         const core::ReportScan &report = {}, const QString &artworkCache = {});
 core::LastSyncRecord nextRecord(const core::SyncPlan &plan, const core::StagingSnapshot &staging,
                                 const core::LastSyncRecord &previous);
 QList<quint64> playlistTrackIds(const QStringList &members, const core::LastSyncRecord &record,

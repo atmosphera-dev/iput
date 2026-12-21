@@ -92,6 +92,15 @@ the full Browse scope, not paging, and deduplicates track IDs. Edit accepts
 and `discNumber` (u). Omitted fields are preserved. Library rows expose
 `canEdit`, `canFix`, `canRemove`, `canTrash`, and `needsFix` (b).
 
+`needsFix` means a writable, supported file has a concrete metadata or artwork
+patch that Fix can apply. Missing embedded artwork sets `needsInfo` and the
+`needsInfoLabel` "Missing cover", even if a fallback thumbnail is displayed.
+Fix embeds the resolver's sidecar, or a cached/extracted video frame, through
+the preserving MP4 `covr` / ID3 `APIC` writer. Songs never request frames: a
+song with no sidecar is not counted for missing-cover alone. View/all Fix
+counts and execution use this same patch assessment. Background frame work
+can turn a placeholder into an available artwork patch through LibraryChanged.
+
 ## io.github.alexindigo.IPut.Device
 
 | Member | Name | In/type | Out | Meaning |
@@ -104,7 +113,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `ModelNumber` | `s` | - | e.g. `MC297` |
 | Property | `ModelName` | `s` | - | Model display name |
 | Property | `Serial` | `s` | - | Hardware serial |
-| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `backup`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
+| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `new`, `database-missing`, `database-unreadable`, `ready`, `backup`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
 | Property | `CanSync` | `b` | - | Daemon permits Sync; false until setup is complete |
 | Property | `CanStopSync` | `b` | - | A running Sync or SyncAndEject can still be cancelled before publication |
 | Property | `RecoveryAction` | `s` | - | Empty, `retry-prepare` (call Prepare), or `restore` (choose a backup and call Restore) |
@@ -200,6 +209,8 @@ and `setupStep` (integer, clamped to 0 through 2). Older settings without
 `setupCompleted` are migrated as complete if the device has a custom name or
 its last initial import recorded a verified backup. Finish setup with
 `UpdateSettings`; the plug-in action applies on the next attachment.
+Completing setup on a new, empty iPod initializes its database before saving this flag.
+An iPod with media but no database, or an unreadable database, cannot be initialized by setup.
 `linkSyncEject` (boolean, default false) is published as `SyncEjectLinked`;
 other value types are rejected. It only changes how clients offer Sync and
 Eject; `SyncAndEject` is available whether or not it is set.

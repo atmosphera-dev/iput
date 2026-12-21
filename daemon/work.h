@@ -8,6 +8,7 @@
 #include "udisks-watcher.h"
 #include "device/device_database.h"
 #include "device/device_identity.h"
+#include "device/new_ipod.h"
 #include "staging/staging_folder.h"
 #include "sync.h"
 
@@ -119,6 +120,8 @@ struct WorkResult {
     ProblemUpdate problems;
     core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips, syncSkips;
     bool mountedIdentity = false;
+    std::optional<core::DeviceDatabaseState> databaseState;
+    bool initialBackupSkipped = false;
     bool requiresRestore = false;
     bool recoveredStateCheckFailed = false;
     std::optional<bool> databaseReadable;
@@ -172,6 +175,7 @@ enum class Operation {
     Backup,
     Restore,
     Backups,
+    FinishSetup,
     CheckSession
 };
 inline const auto explicitPrepareArgument = QStringLiteral("mounted-only");
@@ -221,7 +225,8 @@ using Done = std::function<void(WorkResult)>;
 
 class Worker {
 public:
-    explicit Worker(std::shared_ptr<MediaWorkGate> gate = {});
+    using ArtworkChanged = std::function<void(bool pending, bool changed)>;
+    explicit Worker(std::shared_ptr<MediaWorkGate> gate = {}, ArtworkChanged artworkChanged = {});
     ~Worker();
     bool invoke(const std::function<bool()> &work);
     void submit(QObject *context, Work work, Done done, std::shared_ptr<std::atomic_bool> cancel,
@@ -229,6 +234,7 @@ public:
 
 private:
     std::shared_ptr<MediaWorkGate> m_mediaGate;
+    ArtworkChanged m_artworkChanged;
     QThread m_thread;
     QObject *m_runner;
 };
@@ -244,10 +250,16 @@ private:
     friend class ::LogicTest;
     Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
+    Result finishSetup(const DeviceRequest &request, WorkResult &out,
+                       const std::atomic_bool &cancel, const Report &report);
     Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
     Result stage(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
+    std::optional<QString> refreshLinkedArtwork(const core::LibraryItem &item,
+                                                const QString &relative,
+                                                const core::StageOptions &options,
+                                                const std::atomic_bool &cancel, QString *error);
     // Converts staged videos again whose recipe (framing, cropped picture) has changed.
     Result refreshStaleConversions(const DeviceRequest &request, const std::atomic_bool &cancel,
                                    const Report &report);

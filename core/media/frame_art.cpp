@@ -210,9 +210,12 @@ std::optional<FrameSample> readFrameArt(const ProbeResult &source, const QString
 }
 
 std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir,
-                                           const MediaProcess &media, QString *error) {
+                                           const MediaProcess &media, QString *error,
+                                           std::optional<MediaError> *reportedFailure) {
     std::optional<MediaError> failure;
     auto frame = readFrameArt(source, workDir, media, failure);
+    if (reportedFailure)
+        *reportedFailure = failure;
     if (error && failure)
         *error = userReason(failure->kind, MediaOperation::Artwork);
     return frame;

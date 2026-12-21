@@ -4,6 +4,7 @@
 #include "work.h"
 #include "../media/ffmpeg_fixture.h"
 #include "files/trash.h"
+#include "media/conversion_cache.h"
 
 #include <QJsonArray>
 #include <QStandardPaths>
@@ -354,7 +355,14 @@ private slots:
         QTest::newRow("files-view") << u"view"_s;
     }
 
+    void fixesDownloadedTitlesForSongsAndMusicVideos_data() {
+        QTest::addColumn<bool>("embeddedCover");
+        QTest::newRow("title-and-cover") << false;
+        QTest::newRow("title-only") << true;
+    }
+
     void fixesDownloadedTitlesForSongsAndMusicVideos() {
+        QFETCH(bool, embeddedCover);
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const auto paths = pathsFor(dir);
@@ -371,6 +379,21 @@ private slots:
                                      u"title="_s + raw, u"-metadata"_s, u"artist=Band"_s, video},
                                     error),
                  error.constData());
+        if (embeddedCover) {
+            const auto image = dir.filePath(u"embedded.jpg"_s);
+            QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"color=red:s=40x40"_s,
+                                         u"-frames:v"_s, u"1"_s, image},
+                                        error),
+                     error.constData());
+            QFile cover(image);
+            QVERIFY(cover.open(QIODevice::ReadOnly));
+            const auto bytes = cover.readAll();
+            for (const auto &path : {audio, video}) {
+                const auto failure = patchMediaTags(path, sha256File(path),
+                                                    {.artwork = {ArtworkIntent::Replace, bytes}});
+                QVERIFY2(!failure, qPrintable(path));
+            }
+        }
         QVERIFY(LibraryIndex(paths.library()).scanFolder(music, FolderKind::All));
         const auto settings = librarySettings({music});
         const std::atomic_bool cancel{false};
@@ -381,21 +404,37 @@ private slots:
             QVERIFY(row.value(u"needsFix"_s).toBool());
             QCOMPARE(row.value(u"title"_s).toString(), raw);
         }
+        const auto selection =
+            libraryFixSelection(before.tracks, before.playlists, before.folders, u"all"_s, {}, {});
+        QVERIFY(selection);
+        QCOMPARE(selection->size(), 2);
+        QCOMPARE(directoryView(before.tracks, before.playlists, before.folders, {})
+                     .first()
+                     .value(u"needsFixCount"_s)
+                     .toUInt(),
+                 2u);
         const auto fixed = runLibraryMetadataAction(paths, settings, {}, {}, {.scope = u"all"_s},
                                                     cancel, [](const Progress &) {});
         QVERIFY2(fixed.result.ok(), qPrintable(fixed.result.message));
         QVERIFY2(fixed.result.skippedCount == 0, qPrintable(fixed.result.message));
+        QCOMPARE(fixed.processedCount, 2);
         for (const auto &path : {audio, video}) {
             const auto tags = readTags(path);
             QVERIFY(tags);
             QCOMPARE(tags->tags.title, clean);
             QCOMPARE(tags->tags.artist(), u"Band"_s);
+            QCOMPARE(tags->cover.isEmpty(), path == audio && !embeddedCover);
         }
         const auto after = refreshLibrary(paths, settings, false, cancel, {});
         for (const auto &row : after.tracks) {
             QVERIFY(row.value(u"canFix"_s).toBool());
             QVERIFY(!row.value(u"needsFix"_s).toBool());
         }
+        QCOMPARE(directoryView(after.tracks, after.playlists, after.folders, {})
+                     .first()
+                     .value(u"needsFixCount"_s)
+                     .toUInt(),
+                 0u);
     }
 
     void removeAndFixCountTheFilesInside() {

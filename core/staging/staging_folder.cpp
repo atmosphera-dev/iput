@@ -10,7 +10,6 @@
 #include "media/compatibility.h"
 #include "media/conversion_cache.h"
 #include "media/device_admission.h"
-#include "media/frame_art.h"
 #include "media/music_video.h"
 #include "media/primary_stream.h"
 #include "media/probe.h"
@@ -380,7 +379,7 @@ QByteArray normalizedCover(const QByteArray &bytes, MediaKind kind, const QStrin
 QByteArray chooseCover(const ProbeResult &probe, MediaKind kind, const QString &workDir,
                        const QByteArray &embedded, const CoverNormalizer &normalizer,
                        const MediaProcess &process, std::optional<MediaError> &error,
-                       bool *normalizationFailed = nullptr) {
+                       bool *normalizationFailed = nullptr, const QString &artworkCache = {}) {
     const auto normal = [&](const QByteArray &bytes) {
         const auto cover =
             normalizedCover(bytes, kind, workDir, normalizer, process, probe.inputPath, error);
@@ -388,18 +387,8 @@ QByteArray chooseCover(const ProbeResult &probe, MediaKind kind, const QString &
             *normalizationFailed = true;
         return cover;
     };
-    auto cover = normal(embedded);
-    if (!cover.isEmpty() || (normalizationFailed && *normalizationFailed))
-        return cover;
-    cover = normal(readArtworkCover(probe.inputPath, kind, {}));
-    if (!cover.isEmpty() || (normalizationFailed && *normalizationFailed))
-        return cover;
-    if (kind == MediaKind::MusicVideo) {
-        const auto frame = readFrameArt(probe, workDir, process, error);
-        if (frame)
-            return normal(frame->jpeg);
-    }
-    return {};
+    return normal(readArtworkCover(probe.inputPath, kind, embedded, process, artworkCache, &probe,
+                                   false, &error));
 }
 
 bool isCancelled(const StageOptions &options) {
@@ -1085,9 +1074,12 @@ StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outc
         if (reusedInspection) {
             compatibility = payload.value(u"compatibility"_s).toString();
             admission = payload.value(u"admission"_s).toString();
-            if (!hasCover && payload.value(u"sidecars"_s).toString() != sidecars) {
-                thumbnail = cacheArtworkThumbnail(m_media.artworkCache,
-                                                  readArtworkCover(path, kind, {}), process, path);
+            if (!hasCover &&
+                (thumbnail.isEmpty() || payload.value(u"sidecars"_s).toString() != sidecars)) {
+                thumbnail = cacheArtworkThumbnail(
+                    m_media.artworkCache,
+                    readArtworkCover(path, kind, {}, process, m_media.artworkCache, &*probe),
+                    process, path);
                 if (artworkSidecarGeneration(path) == sidecars) {
                     payload.insert(u"sidecars"_s, sidecars);
                     payload.insert(u"thumbnail"_s, thumbnail);
@@ -1122,7 +1114,8 @@ StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outc
                     ? QString{}
                     : cacheArtworkThumbnail(
                           m_media.artworkCache,
-                          readArtworkCover(path, kind, hasCover ? metadata->cover : QByteArray{}),
+                          readArtworkCover(path, kind, hasCover ? metadata->cover : QByteArray{},
+                                           process, m_media.artworkCache, &*probe),
                           process, path);
             if (compatibility.isEmpty() || probeError) {
                 if (!probeError) {
@@ -1158,7 +1151,7 @@ StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outc
         result.insert(relative, {cached.fingerprint, quint64(size), probe->durationMs, true,
                                  admission.isEmpty() ? compatibility : admission, false, admission,
                                  probe->container, std::move(*probe), opened.identity->key(),
-                                 std::move(*tags), thumbnail, hasCover});
+                                 std::move(*tags), thumbnail, hasCover || !thumbnail.isEmpty()});
         if (newHash || changedArtwork || (!reusedInspection && !cached.inspection.isEmpty()))
             cache.remember(path, *opened.identity, std::move(cached));
     }
@@ -1393,14 +1386,15 @@ QString StagingFolder::deviceTrackThumbnail(const QString &mount, const QString 
         QJsonDocument::fromJson(cache.lookup(key, device->key()).inspection).object();
     auto thumbnail = cached.value(u"thumbnail"_s).toString();
     if (cached.value(u"sidecars"_s).toString() == sidecars &&
-        cached.value(u"cache"_s).toString() == m_media.artworkCache &&
-        cached.value(u"thumbnail"_s).isString() &&
+        cached.value(u"cache"_s).toString() == m_media.artworkCache && !thumbnail.isEmpty() &&
         (thumbnail.isEmpty() || QFileInfo(thumbnail).isFile()) && opened.unchanged())
         return thumbnail;
     const auto metadata = readTags(path);
-    thumbnail = cacheArtworkThumbnail(
-        m_media.artworkCache,
-        readArtworkCover(path, kind, metadata ? metadata->cover : QByteArray{}), process, path);
+    thumbnail = cacheArtworkThumbnail(m_media.artworkCache,
+                                      readArtworkCover(path, kind,
+                                                       metadata ? metadata->cover : QByteArray{},
+                                                       process, m_media.artworkCache),
+                                      process, path);
     if (!process.cancelled() && opened.unchanged() &&
         artworkSidecarGeneration(path, mount) == sidecars) {
         const QJsonObject payload{{u"thumbnail"_s, thumbnail},
@@ -1612,7 +1606,7 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
     std::optional<MediaError> artworkError;
     const auto cover =
         chooseCover(probe, kind, artWork.path(), embedded ? embedded->cover : QByteArray(),
-                    options.coverNormalizer, process, artworkError);
+                    options.coverNormalizer, process, artworkError, nullptr, m_media.artworkCache);
     if (kind == MediaKind::MusicVideo && cover.isEmpty()) {
         fail(error, userReason(artworkError ? artworkError->kind : MediaFailure::ArtworkFailed,
                                MediaOperation::Inspect));
@@ -1760,8 +1754,14 @@ std::optional<QByteArray> StagingFolder::reconvertStagedItem(const LibraryItem &
     const auto path = work.filePath(u"media."_s + QFileInfo(staged).suffix());
     if (!convertToWork(probe, hash, path, options, error))
         return std::nullopt;
-    const ArtworkIntent artwork{
-        read->cover.isEmpty() ? ArtworkIntent::Remove : ArtworkIntent::Replace, read->cover};
+    std::optional<MediaError> artworkError;
+    const auto cover = read->cover.isEmpty()
+                           ? chooseCover(stagedProbe, MediaKind::MusicVideo, work.path(), {},
+                                         options.coverNormalizer, process, artworkError, nullptr,
+                                         m_media.artworkCache)
+                           : read->cover;
+    const ArtworkIntent artwork{cover.isEmpty() ? ArtworkIntent::Remove : ArtworkIntent::Replace,
+                                cover};
     if (!writeAndVerify(path, tags, artwork, m_media, error, process))
         return std::nullopt;
     const auto updated = sha256File(path);
@@ -1858,8 +1858,9 @@ StagingFolder::rewriteStagedItem(const QString &relativePath, const ArtistAliase
         const auto proposal = DeterministicCleanup().propose({tags, source, aliases, read->cover});
         tags = proposal.tags;
         bool normalizationFailed = false;
-        const auto cover = chooseCover(probe, kind, work.path(), proposal.cover, normalizer,
-                                       process, artworkError, &normalizationFailed);
+        const auto cover =
+            chooseCover(probe, kind, work.path(), proposal.cover, normalizer, process, artworkError,
+                        &normalizationFailed, m_media.artworkCache);
         if (process.cancelled() ||
             (artworkError && artworkError->kind == MediaFailure::MissingTool)) {
             fail(error, userReason(process.cancelled() ? MediaFailure::Cancelled

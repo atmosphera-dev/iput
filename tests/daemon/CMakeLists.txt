@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outcomes media_work_gate progress_mailbox memory_report staging_watcher background_progress stale_conversions library_files)
+foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outcomes media_work_gate progress_mailbox memory_report staging_watcher background_progress stale_conversions library_files video_artwork library_artwork_fix)
     add_executable(tst_daemon_${unit} tst_${unit}.cpp)
     set_target_properties(tst_daemon_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_daemon_${unit} PRIVATE iput-daemon Qt6::Test)
@@ -18,6 +18,15 @@ foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outco
         iput_add_isolated_test(NAME iput-daemon-${unit} COMMAND $<TARGET_FILE:tst_daemon_${unit}>)
     endif()
 endforeach()
+
+add_executable(tst_new_ipod_setup tst_new_ipod_setup.cpp)
+set_target_properties(tst_new_ipod_setup PROPERTIES AUTOMOC ON)
+target_link_libraries(tst_new_ipod_setup PRIVATE iput-daemon iput-client Qt6::Test)
+target_compile_definitions(tst_new_ipod_setup PRIVATE IPUT_NEW_IPOD_CLI="$<TARGET_FILE:iput>")
+add_dependencies(tst_new_ipod_setup iput)
+iput_add_isolated_test(NAME iput-new-ipod-setup COMMAND $<TARGET_FILE:tst_new_ipod_setup> typedStates)
+add_test(NAME iput-new-ipod-scratch COMMAND tst_new_ipod_setup scratchSetupAndFirstSync)
+set_tests_properties(iput-new-ipod-scratch PROPERTIES LABELS real-device RUN_SERIAL TRUE)
 
 add_executable(tst_daemon_library_staging tst_library_staging.cpp)
 set_target_properties(tst_daemon_library_staging PROPERTIES AUTOMOC ON)

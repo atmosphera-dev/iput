@@ -32,6 +32,7 @@ class DeviceQueueTest : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase() { qDBusRegisterMetaType<Rows>(); }
+    void cachedArtworkInvalidatesTheStagingView();
     void keepsFilesUntilSyncFinishes();
     void rejectsExcessQueuedJobsWithBusy();
     void suppressesDuplicateOpenAfterRestart();
@@ -74,6 +75,23 @@ private slots:
 private:
     static void makeReady(DeviceObject &device, JobObject &prepareJob);
 };
+
+void DeviceQueueTest::cachedArtworkInvalidatesTheStagingView() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    int pending = 0;
+    DeviceCallbacks callbacks;
+    callbacks.pendingCalls = [&](int change) { pending += change; };
+    const QDBusConnection bus(u"artwork-stamp"_s);
+    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+    device.m_stagingStamp = "unchanged media";
+    device.artworkReady(true, false);
+    QCOMPARE(pending, 1);
+    QCOMPARE(device.m_stagingStamp, QByteArray("unchanged media"));
+    device.artworkReady(false, true);
+    QCOMPARE(pending, 0);
+    QVERIFY(device.m_stagingStamp.isEmpty());
+}
 
 void DeviceQueueTest::problemsSurviveUnrelatedJobs() {
     const QTemporaryDir dir;

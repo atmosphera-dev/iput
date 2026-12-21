@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+find_program(IPUT_CPPCHECK cppcheck REQUIRED)
 
 function(iput_add_isolated_test)
     cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME;SESSION_CONFIG" "COMMAND")
@@ -43,6 +44,7 @@ add_iput_core_test(device_identity)
 add_iput_core_test(media_generation)
 add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
+add_iput_core_test(new_ipod)
 
 add_executable(tst_accent_colors colors/tst_accent_colors.cpp)
 set_target_properties(tst_accent_colors PROPERTIES AUTOMOC ON)
@@ -72,6 +74,14 @@ iput_add_isolated_test(NAME check-one-pass-io COMMAND $<TARGET_FILE:Python3::Int
     "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}")
 iput_add_isolated_test(NAME check-one-pass-io-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
     "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}" --self-test)
+foreach(check IN ITEMS unused-functions unused-functions-self-test)
+    set(args)
+    if(check STREQUAL "unused-functions-self-test")
+        list(APPEND args --self-test)
+    endif()
+    iput_add_isolated_test(NAME "${check}" COMMAND $<TARGET_FILE:Python3::Interpreter>
+        "${CMAKE_CURRENT_SOURCE_DIR}/check-unused-functions.py" "${PROJECT_SOURCE_DIR}" ${args})
+endforeach()
 iput_add_isolated_test(NAME test-bus-activation COMMAND
     "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check-test-bus-activation.cmake")
 add_test(NAME test-bus-long-paths COMMAND "${CMAKE_COMMAND}"

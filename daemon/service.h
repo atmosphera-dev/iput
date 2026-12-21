@@ -74,6 +74,7 @@ private:
     void applyFolderSettings(const QString &patch, const QDBusMessage &call);
     void startScan(const QString &path, JobObject *job);
     void refreshLibraryViews();
+    void artworkReady(bool pending, bool changed);
     void checkLibraryAvailability();
     void finishLibraryRefresh();
     Rows browseLibrary(const QString &view, const QVariantMap &query, QString *summary);

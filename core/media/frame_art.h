@@ -31,7 +31,7 @@ std::optional<FrameSample> readFrameArt(const ProbeResult &source, const QString
                                         const MediaProcess &media,
                                         std::optional<MediaError> &error);
 std::optional<FrameSample> extractFrameArt(const ProbeResult &source, const QString &workDir,
-                                           const MediaProcess &media = {},
-                                           QString *error = nullptr);
+                                           const MediaProcess &media = {}, QString *error = nullptr,
+                                           std::optional<MediaError> *failure = nullptr);
 
 } // namespace iput::core
