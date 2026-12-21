@@ -197,6 +197,8 @@ private slots:
         QTRY_VERIFY(!library.calls.isEmpty() && library.calls.last().view == u"files"_s);
         auto rock = item(u"/Music/Rock"_s, u"directory"_s);
         rock.path = rock.id;
+        rock.subtitle = u"Empty folder"_s;
+        QCOMPARE(rock.count, 0u);
         auto gone = item(u"/Offline/Gone"_s, u"directory"_s, false);
         gone.path = gone.id;
         auto song = item(u"song-id"_s);
