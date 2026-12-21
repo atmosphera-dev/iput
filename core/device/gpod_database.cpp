@@ -278,7 +278,8 @@ QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &mus
             return deviceFailure(DeviceFailure::InvalidMedia, u"Cannot fingerprint media"_s,
                                  source);
         if (const auto error = journal.journalCopy(final, partial, fingerprint); !error.isEmpty())
-            return deviceFailure(DeviceFailure::WriteFailed, error, final);
+            return deviceFailure(deviceFailureFromKey(error).value_or(DeviceFailure::WriteFailed),
+                                 error, final);
     }
     const int fd = ::open(QFile::encodeName(partial).constData(),
                           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
@@ -287,7 +288,9 @@ QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &mus
         if (failure == EEXIST) {
             if (journal.rejectedPartial) {
                 if (const auto rejected = journal.rejectedPartial(final); !rejected.isEmpty())
-                    return deviceFailure(DeviceFailure::WriteFailed, rejected, final);
+                    return deviceFailure(
+                        deviceFailureFromKey(rejected).value_or(DeviceFailure::WriteFailed),
+                        rejected, final);
             }
             return deviceFailure(DeviceFailure::UnsafePath, u"Partial path already exists"_s,
                                  partial);
@@ -306,7 +309,8 @@ QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &mus
     moved = true;
     if (journal.publishedCopy) {
         if (const auto error = journal.publishedCopy(final); !error.isEmpty())
-            return deviceFailure(DeviceFailure::WriteFailed, error, final);
+            return deviceFailure(deviceFailureFromKey(error).value_or(DeviceFailure::WriteFailed),
+                                 error, final);
     }
 
     if (QFileInfo(output.filePath()).size() == expectedSize && expectedSize > 0 &&

@@ -133,6 +133,8 @@ private slots:
     void refusesWritesWithoutNativeArtwork();
     void refusesUnsafeArtworkPath();
     void journalsCopiesBeforeAnyMediaWrite();
+    void journalFailuresKeepTheirReason_data();
+    void journalFailuresKeepTheirReason();
     void databaseBackupRequiresItsMedia();
     void descriptorPathSurvivesMountNameReplacement();
 };
@@ -162,6 +164,37 @@ void GpodRoundtripTest::databaseBackupRequiresItsMedia() {
     QCOMPARE(wrongSize, deviceFailureKey(DeviceFailure::BackupMediaMissing));
     QVERIFY(QFile::remove(media));
     QCOMPARE(databaseBackupMediaError(backup, mount.path()), wrongSize);
+}
+
+void GpodRoundtripTest::journalFailuresKeepTheirReason_data() {
+    QTest::addColumn<int>("boundary");
+    QTest::newRow("intent") << 0;
+    QTest::newRow("rejected-partial") << 1;
+    QTest::newRow("publication") << 2;
+}
+
+void GpodRoundtripTest::journalFailuresKeepTheirReason() {
+    QFETCH(int, boundary);
+    const QTemporaryDir mount, source;
+    QCOMPARE(seedFakeIPod(QDir(mount.path()), QFINDTESTDATA("fixtures/SysInfoExtended")),
+             QString());
+    const auto input =
+        trackInput(QDir(source.path()), u"New"_s, u"song.mp3"_s, u"red.png"_s, MediaKind::Music);
+    QVERIFY(putFile(input.mediaFile, "prepared bytes"));
+    QVERIFY(makeCover(input.artworkFile, 99));
+    GpodDatabase db;
+    QCOMPARE(db.open(mount.path(), DatabaseMode::CreateNew, guid), QString());
+    const auto reason = deviceFailureKey(DeviceFailure::RecordsWriteFailed);
+    db.setCopyJournal({u"reason-test"_s,
+                       [&](const QString &, const QString &partial, const QByteArray &) {
+                           if (boundary == 1)
+                               putFile(partial, "collision");
+                           return boundary == 0 ? reason : QString{};
+                       },
+                       [&](const QString &) { return boundary == 2 ? reason : QString{}; },
+                       [&](const QString &) { return reason; }});
+    QCOMPARE(db.addTrack(input).error, reason);
+    QVERIFY(db.tracks().isEmpty());
 }
 
 void GpodRoundtripTest::journalsCopiesBeforeAnyMediaWrite() {

@@ -217,6 +217,11 @@ void DeviceQueueTest::attachmentProblemsClear() {
                             core::DeviceFailure::DatabaseMissing);
     device.jobFinished(Operation::Prepare, prepare, &job, true, false);
     QVERIFY(!device.property("Problems").value<Rows>().isEmpty());
+    QCOMPARE(device.property("Problems").value<Rows>().first().value(u"job"_s).toString(),
+             job.path().path());
+    const QVariantMap partial{{u"code"_s, u"StageSkipped"_s}, {u"path"_s, u"/host/song"_s}};
+    device.m_problems.jobSkips.insert(u"StageSkipped"_s, Rows{partial});
+    device.m_problemJobs.insert(u"/host/song"_s, u"/jobs/stage"_s);
     if (eject) {
         device.changeState(DeviceEvent::Eject);
         WorkResult ejected;
@@ -227,7 +232,10 @@ void DeviceQueueTest::attachmentProblemsClear() {
     } else {
         device.detach();
     }
-    QVERIFY(device.property("Problems").value<Rows>().isEmpty());
+    const auto retained = device.property("Problems").value<Rows>();
+    QCOMPARE(retained.size(), 1);
+    QCOMPARE(retained.first().value(u"code"_s).toString(), u"StageSkipped"_s);
+    QCOMPARE(retained.first().value(u"job"_s).toString(), u"/jobs/stage"_s);
 }
 
 void DeviceQueueTest::cachedArtworkInvalidatesTheStagingView() {
@@ -261,6 +269,7 @@ void DeviceQueueTest::problemsSurviveUnrelatedJobs() {
     failedPrepare.result = {u"Failed"_s, u"Prepare failed"_s};
     device.jobFinished(Operation::Prepare, failedPrepare, &job, true, false);
     const Rows failure{{{u"code"_s, u"Failed"_s},
+                        {u"job"_s, job.path().path()},
                         {u"count"_s, 1u},
                         {u"items"_s, QStringList{}},
                         {u"detail"_s, u"Prepare failed"_s}}};

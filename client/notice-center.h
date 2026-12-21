@@ -38,6 +38,7 @@ QString skippedProblemCode(const QString &jobKind);
 
 // The Problems rows that the notice's job skipped; empty without a "show files" action.
 QVariantList noticeProblemRows(const Notice &notice, const QVariantList &problems);
+bool hasDeviceFailureProblem(const OperationOutcome &outcome, const QVariantList &problems);
 
 class NoticeCenter final : public QObject {
     Q_OBJECT

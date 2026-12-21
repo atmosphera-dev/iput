@@ -277,6 +277,17 @@ private slots:
     }
 
     void noticesDeduplicateAndDismissById() {
+        const OperationOutcome outcome{u"/jobs/failure"_s, u"failed"_s, u"DeviceWriteFailed"_s,
+                                       u"Safe reason"_s};
+        const QVariantMap problem{{"job", outcome.jobPath}, {"code", outcome.errorCode}};
+        QVERIFY(hasDeviceFailureProblem(outcome, {problem}));
+        QVERIFY(!hasDeviceFailureProblem(outcome, {}));
+        auto other = problem;
+        other["job"] = u"/jobs/earlier"_s;
+        QVERIFY(!hasDeviceFailureProblem(outcome, {other}));
+        other = problem;
+        other["code"] = u"DeviceEjectFailed"_s;
+        QVERIFY(!hasDeviceFailureProblem(outcome, {other}));
         NoticeCenter notices;
         notices.collect(jobOutcome(job, {u"done"_s, {}, {}, 0}), {u"Prepare"_s}, u":1.2"_s);
         QVERIFY(notices.notices().isEmpty());

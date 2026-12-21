@@ -24,6 +24,7 @@ enum class DeviceFailure {
     RecordsWriteFailed,
     FileUnavailable,
     BackupMediaMissing,
+    PowerOffFailed,
     EjectFailed
 };
 

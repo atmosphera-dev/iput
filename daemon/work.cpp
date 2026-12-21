@@ -824,7 +824,7 @@ std::optional<MediaError> restoreLibraryTrashDirectory(const LibraryTrashEntry &
     for (const auto &file : entry.files) {
         QString error;
         if (!index.restoreItem(file, &error) && !index.indexFile(entry.folder, file, &error))
-            errors.append(u"%1: %2"_s.arg(file, error));
+            errors.append(u"%1: %2"_s.arg(file, deviceReasonText(error)));
     }
     if (!errors.isEmpty())
         return MediaError{MediaFailure::Io, errors.join(u"; "_s)};
@@ -3148,7 +3148,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             if (out.processedCount) {
                 QString rollback;
                 if (!m_staging->undoUnstage(batch, &rollback)) {
-                    result.message += u"; file remains in Trash: "_s + rollback;
+                    result.message += u"; file remains in Trash: "_s + deviceReasonText(rollback);
                     out.undo = batch.toString(QUuid::WithoutBraces);
                 }
             }
@@ -3157,7 +3157,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         }
     } else if (operation == Operation::Undo) {
         if (!m_staging->undoUnstage(QUuid::fromString(request.argument), &error))
-            result = {u"NotFound"_s, error};
+            result = {u"NotFound"_s, deviceReasonText(error)};
     } else if (operation == Operation::Save) {
         uint done = 0;
         const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
@@ -3332,7 +3332,7 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
         if (!change) {
             if (cancel.load())
                 return cancelled();
-            problems.append(path + u": "_s + error);
+            problems.append(path + u": "_s + deviceReasonText(error));
         } else {
             if (request.edit && request.edit->rememberArtistAlias &&
                 change->oldArtist != change->artist)
@@ -3623,7 +3623,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
             const auto next =
                 updatePublicationCopy(m_state.value, mode, retiredRelative(bound, path),
                                       retiredRelative(bound, partial), hash);
-            return next ? m_state.saveDurable(*next).message
+            return next ? m_state.saveDurable(*next).code
                         : u"Invalid created media journal update"_s;
         };
         db.setCopyJournal(

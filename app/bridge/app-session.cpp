@@ -336,8 +336,6 @@ void NoticeModel::collectDevice(const OperationOutcome &outcome, NoticeSource so
         // elsewhere is still useful, but no error outlives its attachment.
         if (outcome.state != u"done" || outcome.skippedCount)
             return;
-        if (source.jobKind == u"eject")
-            clearDevice(source.subject);
     }
     auto presented = outcome;
     if (headerOutcome) {
@@ -719,15 +717,9 @@ void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
     }
     NoticeSource source{intent.label, intent.target, kind, id != 0};
     if (auto *device = deviceAt(intent.target)) {
-        source.failureHasDeviceProblem =
-            outcome.state == u"failed" && outcome.skippedCount == 0 &&
-            outcome.errorCode != u"Cancelled" &&
-            (kind == u"prepare" || kind == u"backup" || kind == u"sync" || kind == u"restore");
         const auto values = m_service.snapshot().devices.value(intent.target);
-        for (const auto &problem : values.value("Problems").toList()) {
-            if (problem.toMap().value("code").toString() == outcome.errorCode)
-                source.failureHasDeviceProblem = true;
-        }
+        source.failureHasDeviceProblem =
+            hasDeviceFailureProblem(outcome, values.value("Problems").toList());
         const auto state = values.value("State").toString();
         m_notices.collectDevice(outcome, source, owner, device->name(),
                                 m_devicePageVisible && m_status.pageDevice() == device,

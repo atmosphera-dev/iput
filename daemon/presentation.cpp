@@ -55,6 +55,8 @@ QString deviceReason(core::DeviceFailure failure) {
         return u"iPut couldn't save its settings or device records. Check available storage and access permissions, then try again."_s;
     case EjectFailed:
         return u"iPut couldn't eject this iPod. Keep it connected and try again."_s;
+    case PowerOffFailed:
+        return u"This iPod was unmounted, but iPut couldn't power it off. Keep it connected and try ejecting again."_s;
     case FileUnavailable:
         return u"iPut couldn't access this file. Check that it's available and that you have permission to use it."_s;
     case BackupMediaMissing:

@@ -68,10 +68,11 @@ std::optional<ProblemJob> problemJob(Operation op) {
     }
 }
 
-Rows jobFailureRows(const Result &result) {
+Rows jobFailureRows(const Result &result, const QString &job) {
     if (result.ok() || result.code == u"Cancelled"_s || result.code == u"ImportSkipped"_s)
         return {};
     return {{{u"code"_s, result.code},
+             {u"job"_s, job},
              {u"count"_s, 1u},
              {u"items"_s, QStringList{}},
              {u"detail"_s, result.message}}};
@@ -351,8 +352,6 @@ void DeviceObject::clearAttachmentProblems() {
     m_problems.failures.clear();
     m_problems.plan.clear();
     m_problems.imports.clear();
-    m_problems.jobSkips.clear();
-    m_problemJobs.clear();
     applyProblems({});
 }
 
@@ -889,7 +888,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         if (op == Operation::Restore && out.result.ok())
             m_problems.failures.clear();
         if (const auto category = problemJob(op))
-            out.problems.failure = JobProblemUpdate{*category, jobFailureRows(out.result)};
+            out.problems.failure =
+                JobProblemUpdate{*category, jobFailureRows(out.result, object->path().path())};
         if (op == Operation::Prepare) {
             m_readiness.mountedIdentity = out.mountedIdentity;
             m_readiness.databaseReadable = out.databaseReadable.value_or(false);
@@ -948,6 +948,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             startJob({Operation::Backup, {}, {}, object, false, {}, true});
             return;
         }
+        flushProperties(); // Publish the owning Problems row before the terminal job result.
         m_callbacks.finishJob(object, out.result);
         if (job(Operation::Backup) == noObject())
             startQueuedJob();
@@ -957,6 +958,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         startJob({Operation::Eject, {}, {}, object, false, {}, true});
         return;
     }
+    flushProperties();
     m_callbacks.finishJob(object, out.result);
     if (startPendingEject())
         return;

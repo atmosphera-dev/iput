@@ -396,7 +396,7 @@ EjectResult ejectDevice(const Disk &disk, const Attachment &live, const ReportEj
     return reply.type() == QDBusMessage::ReplyMessage
                ? EjectResult{{}, EjectOutcome::PoweredOff}
                : EjectResult{deviceFailureResult(reply.errorMessage(),
-                                                 core::DeviceFailure::EjectFailed, disk.node),
+                                                 core::DeviceFailure::PowerOffFailed, disk.node),
                              EjectOutcome::Unmounted};
 }
 

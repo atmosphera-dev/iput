@@ -54,6 +54,15 @@ QVariantList noticeProblemRows(const Notice &notice, const QVariantList &problem
     return rows;
 }
 
+bool hasDeviceFailureProblem(const OperationOutcome &outcome, const QVariantList &problems) {
+    return outcome.state == QStringLiteral("failed") && !outcome.jobPath.isEmpty() &&
+           std::any_of(problems.cbegin(), problems.cend(), [&](const auto &problem) {
+               const auto row = problem.toMap();
+               return row.value(QStringLiteral("job")).toString() == outcome.jobPath &&
+                      row.value(QStringLiteral("code")).toString() == outcome.errorCode;
+           });
+}
+
 std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
                                              const NoticeSource &source, const QString &owner) {
     // These failures are presented once from the device state, with attachment lifetime.
@@ -118,8 +127,9 @@ void NoticeCenter::dismiss(quint64 id) {
 }
 
 void NoticeCenter::clearSubject(const QString &subject) {
-    if (!subject.isEmpty() &&
-        m_notices.removeIf([&](const auto &entry) { return entry.subject == subject; }))
+    if (!subject.isEmpty() && m_notices.removeIf([&](const auto &entry) {
+            return entry.subject == subject && entry.persistent && entry.skippedCount == 0;
+        }))
         emit changed();
 }
 

@@ -192,6 +192,10 @@ private slots:
                               true, false);
         QCOMPARE(notices.count(),
                  1); // Late device work cannot erase a new offline operation's result.
+        notices.collectDevice({u"/jobs/late-eject"_s, u"done"_s, {}, {}},
+                              {u"Eject"_s, device, u"eject"_s, true}, {}, u"Blue iPod"_s, true,
+                              false);
+        QCOMPARE(notices.count(), 1); // Departure cleanup belongs to the attachment transition.
     }
 
     void deviceNoticeOwnership() {
@@ -217,6 +221,7 @@ private slots:
         QVERIFY(!notice->message.contains(reason));
         QCOMPARE(notice->action, u"show-device"_s);
         QCOMPARE(notice->subject, device);
+        notices.clearDevice(device); // The attachment transition precedes its eject result.
         notices.collectDevice({u"/jobs/eject2"_s, u"done"_s, {}, {}},
                               {u"Eject"_s, device, u"eject"_s, true}, owner, u"Blue iPod"_s, true,
                               false);
@@ -226,13 +231,16 @@ private slots:
                               true);
         QCOMPARE(notices.count(), 1);
         notices.clearDevice(device);
-        QCOMPARE(notices.count(), 0);
+        QCOMPARE(notices.count(), 1); // Partial results survive attachment departure.
+        notices.dismiss(notices.current().value("noticeId").toULongLong());
         notices.collectDevice({u"/jobs/elsewhere"_s, u"done"_s, {}, {}},
                               {u"Sync"_s, device, u"sync"_s, true}, owner, u"Blue iPod"_s, false,
                               true);
         QCOMPARE(notices.count(), 1);
         QCOMPARE(notices.data(notices.index(0), notices.roleNames().key("message")).toString(),
                  u"Blue iPod synced."_s);
+        notices.clearDevice(device);
+        QCOMPARE(notices.count(), 1); // A completion elsewhere keeps its own timer.
     }
 
     void noticeActionsDispatchByKind() {

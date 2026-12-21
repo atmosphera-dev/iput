@@ -18,6 +18,15 @@ using namespace Qt::StringLiterals;
 class PresentationTest : public QObject {
     Q_OBJECT
 private slots:
+    void powerOffFailureKeepsUnmountOutcome() {
+        using iput::core::DeviceFailure;
+        const auto result =
+            deviceFailureResult(iput::core::deviceFailureKey(DeviceFailure::PowerOffFailed),
+                                DeviceFailure::EjectFailed);
+        QVERIFY(result.message.contains(u"unmounted"));
+        QVERIFY(result.message.contains(u"power it off"));
+        QCOMPARE(result.code, iput::core::deviceFailureKey(DeviceFailure::PowerOffFailed));
+    }
     void sqliteDiagnosticsArePrivate() {
         const QTemporaryDir root;
         const auto path = root.filePath(u"private-records.db"_s);
