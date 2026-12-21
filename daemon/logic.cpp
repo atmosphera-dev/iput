@@ -3,9 +3,11 @@
 #include "iput-dbus-contract.h"
 #include "io/bounded-read.h"
 
+#include <QCollator>
 #include <QDBusObjectPath>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -460,8 +462,9 @@ IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCall
 }
 
 bool validView(const QString &view, bool library) {
-    return (library && view == u"folders"_s) || view == u"playlists"_s || view == u"artists"_s ||
-           view == u"albums"_s || view == u"songs"_s || view == u"music-videos"_s;
+    return (library && (view == u"folders"_s || view == u"files"_s)) || view == u"playlists"_s ||
+           view == u"artists"_s || view == u"albums"_s || view == u"songs"_s ||
+           view == u"music-videos"_s;
 }
 
 bool validCleanupRequest(const QString &scope, const QStringList &ids) {
@@ -519,7 +522,10 @@ bool validQuery(const QVariantMap &query, bool library) {
             continue;
         if (library && it.key() == u"device"_s && !queryDeviceGuid(it.value()).isEmpty())
             continue;
-        if ((library && it.key() == u"folder"_s && nonemptyString(it.value())) ||
+        if ((library && it.key() == u"path"_s && nonemptyString(it.value()) &&
+             it.value().toString().startsWith(u'/') &&
+             QDir::cleanPath(it.value().toString()) == it.value().toString()) ||
+            (library && it.key() == u"folder"_s && nonemptyString(it.value())) ||
             (library && it.key() == u"contentType"_s && nonemptyString(it.value()) &&
              !mediaKindForContentType(it.value().toString()).isEmpty()) ||
             (it.key() == u"groupKind"_s && validGroupKind(it.value())) ||
@@ -533,8 +539,10 @@ bool validQuery(const QVariantMap &query, bool library) {
 bool validItemRequest(const QString &view, const QVariantMap &query, bool library, bool browse) {
     const bool folder = query.contains(u"folder"_s), group = query.contains(u"groupKind"_s);
     const bool type = query.contains(u"contentType"_s);
+    const bool files = view == u"files"_s;
     if (!validQuery(query, library) || ((folder || type) && (!browse || view == u"folders"_s)) ||
-        (group && (!browse || view != u"members"_s)))
+        (group && (!browse || view != u"members"_s)) || (query.contains(u"path"_s) && !files) ||
+        (files && (folder || type || query.contains(u"parent"_s))))
         return false;
     if (view == u"members"_s)
         return browse &&
@@ -945,6 +953,8 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
             }
             rows.append(row);
         }
+    } else if (view == u"files"_s) {
+        rows = directoryView(tracks, playlists, folders, query.value(u"path"_s).toString());
     } else if (view == u"artists"_s || view == u"albums"_s)
         rows = groups(selected, view == u"artists"_s, library);
     else if (view == u"members"_s)
@@ -988,6 +998,155 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
     return rows.mid(first, count);
 }
 
+bool insideDirectory(const QString &dir, const QString &path) {
+    return !dir.isEmpty() && path.size() > dir.size() &&
+           path.startsWith(dir.endsWith(u'/') ? dir : dir + u'/');
+}
+
+bool naturalLess(const QString &a, const QString &b) {
+    static thread_local const auto collator = [] {
+        QCollator result(QLocale(QLocale::English));
+        result.setNumericMode(true);
+        result.setCaseSensitivity(Qt::CaseInsensitive);
+        return result;
+    }();
+    const auto order = collator.compare(a, b);
+    return order != 0 ? order < 0 : a < b;
+}
+
+namespace {
+struct DirectoryTotals {
+    uint songs = 0, videos = 0, playlists = 0, needsFix = 0, tracks = 0, staged = 0, synced = 0;
+    uint addable = 0;
+    quint64 size = 0, duration = 0;
+    bool available = false, converting = false;
+
+    void add(const QVariantMap &row) {
+        const auto kind = row.value(u"kind"_s).toString();
+        const bool online = row.value(u"available"_s, true).toBool();
+        available |= online;
+        const auto state = row.value(u"state"_s).toString();
+        if (online && (state.isEmpty() || state == u"none"_s))
+            ++addable;
+        if (kind == u"playlist"_s) {
+            ++playlists;
+            return;
+        }
+        ++(kind == u"music-video"_s ? videos : songs);
+        ++tracks;
+        size += row.value(u"sizeBytes"_s).toULongLong();
+        duration += row.value(u"durationMs"_s).toULongLong();
+        needsFix += row.value(u"needsFix"_s).toBool() ? 1 : 0;
+        staged += state == u"on-device"_s || state == u"will-be-added"_s ? 1 : 0;
+        synced += state == u"on-device"_s ? 1 : 0;
+        converting |= state == u"converting"_s;
+    }
+};
+
+QVariantMap directoryRow(const QString &path, bool root, bool rootAvailable,
+                         const DirectoryTotals &totals) {
+    const uint count = totals.songs + totals.videos + totals.playlists;
+    const bool available = rootAvailable && (root || totals.available);
+    QString state = u"none"_s;
+    if (!available)
+        state = u"offline"_s;
+    else if (totals.converting)
+        state = u"converting"_s;
+    else if (totals.tracks && totals.synced == totals.tracks)
+        state = u"on-device"_s;
+    else if (totals.tracks && totals.staged == totals.tracks)
+        state = u"will-be-added"_s;
+    const auto name = QFileInfo(path).fileName();
+    QVariantMap row{{u"id"_s, path},
+                    {u"kind"_s, u"directory"_s},
+                    {u"title"_s, name.isEmpty() ? path : name},
+                    {u"path"_s, path},
+                    {u"root"_s, root},
+                    {u"available"_s, available},
+                    {u"state"_s, state},
+                    {u"count"_s, count},
+                    {u"musicCount"_s, totals.songs},
+                    {u"videoCount"_s, totals.videos},
+                    {u"playlistCount"_s, totals.playlists},
+                    {u"sizeBytes"_s, totals.size},
+                    {u"durationMs"_s, totals.duration},
+                    {u"needsFixCount"_s, totals.needsFix},
+                    {u"needsFix"_s, totals.needsFix > 0},
+                    {u"canFix"_s, available && totals.needsFix > 0},
+                    {u"canRemove"_s, count > 0},
+                    // A library folder itself leaves through Remove folder, not Trash.
+                    {u"canTrash"_s, !root && available && count > 0},
+                    {u"memberIds"_s, count > 0 ? QStringList{path} : QStringList{}}};
+    // Folder actions name the folder; the daemon applies them to the files inside.
+    if (available && totals.addable > 0)
+        row.insert(u"stageIds"_s, QStringList{path});
+    return row;
+}
+} // namespace
+
+Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folders,
+                   const QString &path) {
+    QMap<QString, bool> roots;
+    for (const auto &folder : folders) {
+        const auto id = folder.value(u"id"_s).toString();
+        if (!id.isEmpty())
+            roots.insert(id, folder.value(u"available"_s, true).toBool());
+    }
+    const auto files = tracks + playlists;
+    Rows rows;
+    if (path.isEmpty()) {
+        for (auto root = roots.cbegin(); root != roots.cend(); ++root) {
+            DirectoryTotals totals;
+            for (const auto &file : files)
+                if (insideDirectory(root.key(), file.value(u"path"_s).toString()))
+                    totals.add(file);
+            rows.append(directoryRow(root.key(), true, root.value(), totals));
+        }
+        std::stable_sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) {
+            return naturalLess(a.value(u"title"_s).toString(), b.value(u"title"_s).toString());
+        });
+        return rows;
+    }
+    // The innermost library folder holding the path decides its availability.
+    QString root;
+    for (auto it = roots.cbegin(); it != roots.cend(); ++it)
+        if ((it.key() == path || insideDirectory(it.key(), path)) && it.key().size() > root.size())
+            root = it.key();
+    if (root.isEmpty())
+        return {};
+    const auto prefix = path.endsWith(u'/') ? path : path + u'/';
+    QMap<QString, DirectoryTotals> subfolders;
+    Rows leaves;
+    for (const auto &file : files) {
+        const auto filePath = file.value(u"path"_s).toString();
+        if (!insideDirectory(path, filePath))
+            continue;
+        const auto relative = filePath.mid(prefix.size());
+        const auto slash = relative.indexOf(u'/');
+        if (slash < 0) {
+            auto row = file;
+            row.insert(u"fileName"_s, relative);
+            leaves.append(row);
+        } else {
+            subfolders[prefix + relative.left(slash)].add(file);
+        }
+    }
+    for (auto it = subfolders.cbegin(); it != subfolders.cend(); ++it) {
+        // A nested library folder keeps its own availability.
+        const bool nestedRoot = roots.contains(it.key());
+        rows.append(directoryRow(it.key(), nestedRoot, roots.value(nestedRoot ? it.key() : root),
+                                 it.value()));
+    }
+    const auto byName = [](const QString &key) {
+        return [key](const QVariantMap &a, const QVariantMap &b) {
+            return naturalLess(a.value(key).toString(), b.value(key).toString());
+        };
+    };
+    std::stable_sort(rows.begin(), rows.end(), byName(u"title"_s));
+    std::stable_sort(leaves.begin(), leaves.end(), byName(u"fileName"_s));
+    return rows + leaves;
+}
+
 std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &playlists,
                                                const Rows &folders, const QString &scope,
                                                const QStringList &ids, QVariantMap context) {
@@ -995,7 +1154,7 @@ std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &p
     if (scope == u"view"_s) {
         const auto view = context.take(u"view"_s);
         if (!ids.isEmpty() || view.metaType().id() != QMetaType::QString || view == u"folders"_s ||
-            !validItemRequest(view.toString(), context, true, true))
+            view == u"files"_s || !validItemRequest(view.toString(), context, true, true))
             return std::nullopt;
         // Select the full current Browse scope, not just a loaded page.
         itemView(tracks, playlists, folders, view.toString(), context, true, &result);

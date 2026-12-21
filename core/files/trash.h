@@ -14,6 +14,16 @@ std::optional<MediaError> restoreTrashedFile(const QString &trashPath, const QSt
 std::optional<MediaError> trashVerifiedFile(const QString &path, const QByteArray &hash,
                                             QString &trashPath, QByteArray &movedHash,
                                             const std::function<void()> &beforeMove = {});
+// A real directory's device and inode, which a rename keeps; empty for anything else.
+QByteArray directoryIdentity(const QString &path);
+// Moves a real directory (never a symlink) to the desktop Trash, confirming that the directory
+// with `identity` is what arrived there.
+std::optional<MediaError> trashVerifiedDirectory(const QString &path, const QByteArray &identity,
+                                                 QString &trashPath);
+// Renames the trashed directory back without replacing anything at `target`.
+std::optional<MediaError> restoreVerifiedTrashDirectory(const QString &trashPath,
+                                                        const QString &target,
+                                                        const QByteArray &identity);
 std::optional<MediaError> restoreVerifiedTrashFile(const QString &trashPath, const QString &target,
                                                    const QByteArray &hash,
                                                    const std::function<void()> &beforeMove = {});

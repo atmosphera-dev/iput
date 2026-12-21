@@ -177,6 +177,16 @@ QString stagingTrackState(bool protectedTrack, bool eligible, const StagingTrack
 bool stagingTrackSynced(bool protectedTrack, bool eligible, const StagingTrackTarget &target);
 Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
               const QVariantMap &query, bool library = false, QStringList *fixIds = nullptr);
+// True when `path` lies below directory `dir` (not `dir` itself).
+bool insideDirectory(const QString &dir, const QString &path);
+// Natural, case-insensitive name order ("Track 2" before "track 10").
+bool naturalLess(const QString &a, const QString &b);
+// The Folders & Files view. Without `path` its rows are the library folders; otherwise the
+// subfolders of `path` (with counts by type, size and needs-fix count of the files inside them),
+// then its indexed files of every type, each group in natural name order. A path outside every
+// library folder has no rows.
+Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folders,
+                   const QString &path);
 std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &playlists,
                                                const Rows &folders, const QString &scope,
                                                const QStringList &ids, QVariantMap context);

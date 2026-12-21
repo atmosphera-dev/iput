@@ -35,13 +35,13 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Method | `ListLibrary` | `sa{sv}` | `aa{sv}` | view, query -> rows |
 | Method | `BrowseLibrary` | `sa{sv}` | `aa{sv}s` | view, query -> rows, daemon summary of returned rows |
 | Method | `RescanLibrary` | `-` | `o` | scan job |
-| Method | `RemoveLibraryItems` | `as` | `o` | Track IDs or indexed playlist paths -> remove-library-items job; hide without deleting |
+| Method | `RemoveLibraryItems` | `as` | `o` | Track IDs, indexed playlist paths or folder paths -> remove-library-items job; hide without deleting |
 | Method | `RestoreLibraryItems` | `as` | `o` | Absolute paths -> restore-library-items job; restore excluded matching files |
-| Method | `TrashLibraryItems` | `as` | `o` | Track IDs -> trash-library-items job; `UndoToken` covers successfully moved files |
-| Method | `TrashLibraryItemChecked` | `ss` | `o` | Indexed track ID and exact confirmed path -> trash-library-items job. Rejects stale ID/path pairs; otherwise uses the same checked move and undo journal. |
+| Method | `TrashLibraryItems` | `as` | `o` | Track IDs or folder paths -> trash-library-items job; `UndoToken` covers successfully moved files and folders |
+| Method | `TrashLibraryItemChecked` | `ss` | `o` | Indexed track ID and exact confirmed path, or a folder path twice -> trash-library-items job. Rejects stale ID/path pairs; otherwise uses the same checked move and undo journal. |
 | Method | `UndoLibraryTrash` | `s` | `o` | Persistent undo token -> undo-library-trash job; never overwrites |
 | Method | `EditLibraryItem` | `sa{sv}` | `o` | Track ID and patch -> edit-library-item job |
-| Method | `FixLibraryMetadata` | `sasa{sv}` | `o` | `items` with track or group IDs, `view` with Browse context, or `all` -> fix-library-metadata job |
+| Method | `FixLibraryMetadata` | `sasa{sv}` | `o` | `items` with track, group or folder IDs, `view` with Browse context, or `all` -> fix-library-metadata job |
 | Method | `GetLibraryFixCounts` | `a{sv}` | `a{sv}` | Browse context -> `view` and `all` unsigned counts |
 | Signal | `SettingsChanged` | `s` | - | new settings revision |
 | Signal | `LibraryChanged` | `-` | - | Invalidate both neutral and target-specific library views |
@@ -164,7 +164,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Method | `BrowseStaging` | `sa{sv}` | `aa{sv}s` | view, query -> cached rows, daemon summary of returned rows |
 | Method | `CleanUp` | `sas` | `o` | scope, ids -> Fix Metadata job (`cleanup` kind) |
 | Method | `EditItem` | `sa{sv}` | `o` | stagingId, fields -> edit job |
-| Method | `Stage` | `as` | `o` | library IDs (media or playlists) -> stage job; use a library group's `stageIds` |
+| Method | `Stage` | `as` | `o` | library IDs (media, playlists or folders) -> stage job; use a library group's `stageIds` |
 | Method | `StagePaths` | `as` | `o` | absolute indexed media paths -> stage job |
 | Method | `Unstage` | `as` | `o` | staging-relative paths -> Trash job; read its UndoToken |
 | Method | `UndoUnstage` | `s` | `-` | undo token |
@@ -267,7 +267,7 @@ interfaces are installed for consumers.
 ## View queries and item dictionaries
 
 Views: `playlists`, `artists`, `albums`, `songs`, `music-videos`; library also
-supports `folders`. Query keys: `parent` (`s`, a playlist, artist, album or
+supports `folders` and `files`. Query keys: `parent` (`s`, a playlist, artist, album or
 library folder ID), `offset` (`u`), `limit` (`u`), and, in the library only,
 `device` (`o` Device path or `s` GUID). Unknown query keys and malformed
 targets are invalid. A syntactically valid but unknown device returns
@@ -388,6 +388,37 @@ added rows are transient, not a claim of database publication. For staging
 groups: any copying wins, otherwise all added wins, otherwise any pending add
 wins; otherwise the base group/playlist state is used.
 
+### Folders & Files
+
+The library `files` view browses the directory tree of the library folders from
+the index. Its only selector is `path` (`s`, a clean absolute path); without it
+the rows are the library folders. With it, the rows are the subfolders of
+`path` that hold indexed files, then the indexed songs, music videos and
+playlists directly in it; each group is in natural, case-insensitive name order.
+A path outside every library folder returns no rows. The view ignores content
+types and rejects `folder`, `contentType`, `parent` and group selectors; it has
+no Fix context (`view` scope).
+
+Folder rows have `kind` `directory`, `id` and `path` (the absolute folder path),
+`title` (its name), `root` (b, a library folder), `count`, `musicCount`,
+`videoCount`, `playlistCount` and `needsFixCount` (u) for all files below it,
+`sizeBytes` and `durationMs` (t) of its tracks, `countText` (s, e.g. `3 songs,
+1 playlist`), `needsFix`, `canFix`, `canRemove`, `canTrash` (b), and the usual
+`state` (`offline`, `converting`, `on-device`, `will-be-added` or `none`). File
+rows are the songs, music-videos and playlists rows of the other views plus
+`fileName` (s). An offline library folder stays browsable; its rows are
+unavailable.
+
+A folder's ID is its path. `memberIds` and, when something inside can be
+added, `stageIds` hold just that ID; Stage, RemoveLibraryItems and Fix (`items`)
+apply to the indexed files below it (Stage and Remove include its playlists;
+Fix covers only its tracks, not tracks its playlists name elsewhere). Their
+item counts are the files. TrashLibraryItems moves the folder itself, with every
+file in it, to the desktop Trash as one undo journal entry; its indexed files
+leave the Library. A library folder itself has `canTrash` false and is refused.
+UndoLibraryTrash renames the folder back only if nothing is at its path (else
+`RestoreConflict`, keeping the token) and returns its files to the Library.
+
 ## Backup rows, problems and errors
 
 Backup keys: `id` (s), `created` (x, Unix seconds), `initial` (b), `bytes` (t),
@@ -436,7 +467,10 @@ the unqualified result code `Cancelled`. Standard D-Bus transport/object
 errors are independent of iPut errors.
 
 The build-tree fake uses this same wire surface. Except for retrying the backup
-preview, its unsimulated StagePaths, Backup, ListBackups, Restore and Forget calls return `Error.Failed` with
-message `not simulated`. It operates on in-memory fixtures. Optional
+preview, its unsimulated StagePaths, Backup, ListBackups, Restore, Forget,
+RestoreLibraryItems, EditLibraryItem and non-`items` FixLibraryMetadata calls
+return `Error.Failed` with message `not simulated`. Its other library item jobs
+finish `done`, count the files they name (a folder counts the files inside) and
+change no rows. It operates on in-memory fixtures. Optional
 `--preview-audio` and `--preview-video` arguments expose real files for preview;
 the fake does not edit or delete these files.

@@ -69,6 +69,8 @@ QString fixAllLabel(uint count);
 uint needsInfoCount(const QList<QVariantMap> &rows);
 QList<QVariantMap> presentStagingRows(const QList<QVariantMap> &rows, const QString &view);
 QString librarySummary(qsizetype folders);
+// A Folders & Files folder row's counts by type, e.g. "12 songs, 1 playlist".
+QString directoryCountText(uint songs, uint videos, uint playlists);
 QString addText(const QString &device);
 QString progressText(const QVariantMap &job);
 QString undoText(const QString &title, const QString &device);
