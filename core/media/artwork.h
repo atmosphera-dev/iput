@@ -22,7 +22,8 @@ struct ArtworkSource {
 ArtworkSource resolveArtworkSource(const QString &trackPath, MediaKind kind, bool hasEmbeddedArt,
                                    const QSet<QString> &sidecars = {});
 QByteArray readArtworkCover(const QString &trackPath, MediaKind kind, const QByteArray &embedded);
-QString artworkSidecarGeneration(const QString &trackPath);
+// A non-empty deviceMount identifies sidecars by their reconnect-stable device identity.
+QString artworkSidecarGeneration(const QString &trackPath, const QString &deviceMount = {});
 QString cacheArtworkThumbnail(const QString &cacheDirectory, const QByteArray &cover,
                               const MediaProcess &media = {}, const QString &source = {});
 

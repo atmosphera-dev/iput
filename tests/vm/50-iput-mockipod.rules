@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Project VM only: let the test user mount the MOCKIPOD0001 emulator from SSH sessions,
+// so real-device tests can unmount and remount it through UDisks like a reconnect.
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.udisks2.filesystem-mount" ||
+         action.id == "org.freedesktop.udisks2.filesystem-mount-other-seat") &&
+        action.lookup("drive.serial") == "MOCKIPOD0001" && subject.user != "root") {
+        return polkit.Result.YES;
+    }
+});

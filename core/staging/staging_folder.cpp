@@ -132,11 +132,20 @@ public:
     };
 
     Record lookup(const QString &path, const FileGeneration &identity) const {
+        return lookup(path, identity.key());
+    }
+
+    // Device files are keyed by their reconnect-stable identity, never inode or device.
+    Record lookup(const MountedFileGeneration &identity) const {
+        return lookup(identity.path, identity.key());
+    }
+
+    Record lookup(const QString &path, const QString &generation) const {
         auto *stmt = m_read.get();
         if (!stmt)
             return {};
         const auto reset = qScopeGuard([stmt] { sqlite3_reset(stmt); });
-        if (!bindFile(stmt, path, identity.key()) || sqlite3_step(stmt) != SQLITE_ROW)
+        if (!bindFile(stmt, path, generation) || sqlite3_step(stmt) != SQLITE_ROW)
             return {};
         auto hash = SqliteStore::blob(stmt, 0);
         if (!hash.isEmpty() && hash.size() != 32)
@@ -145,8 +154,16 @@ public:
     }
 
     void remember(const QString &path, const FileGeneration &identity, Record record) {
+        remember(path, identity.key(), std::move(record));
+    }
+
+    void remember(const MountedFileGeneration &identity, Record record) {
+        remember(identity.path, identity.key(), std::move(record));
+    }
+
+    void remember(const QString &path, const QString &generation, Record record) {
         if (m_read && (record.fingerprint.size() == 32 || !record.inspection.isEmpty()))
-            m_pending.append({path, identity.key(), std::move(record)});
+            m_pending.append({path, generation, std::move(record)});
     }
 
     void save() {
@@ -1196,7 +1213,6 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
     if (paths.isEmpty())
         return fingerprints;
     MediaScanCache cache(m_root, u"device"_s);
-    const QDir root(mount);
     DeviceScanProgress progress{{0, quint32(paths.size()), {}}};
     if (report)
         report(progress);
@@ -1215,13 +1231,12 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
         if (process.cancelled())
             return std::nullopt;
         const auto &path = paths[i];
-        const auto key = root.relativeFilePath(path);
         progress.files.currentItem = path;
         if (report)
             report(progress);
         const OpenMediaGeneration opened(path, true);
-        if (opened.identity) {
-            auto record = cache.lookup(key, *opened.identity);
+        if (const auto device = opened.deviceIdentity(mount)) {
+            auto record = cache.lookup(*device);
             const bool miss = record.fingerprint.isEmpty();
             if (miss) {
                 QElapsedTimer readTimer;
@@ -1246,7 +1261,7 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
             if (!record.fingerprint.isEmpty() && opened.unchanged()) {
                 fingerprints.insert(path, record.fingerprint);
                 if (miss)
-                    cache.remember(key, *opened.identity, std::move(record));
+                    cache.remember(*device, std::move(record));
             }
         }
         ++progress.files.itemsDone;
@@ -1261,24 +1276,27 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
     return fingerprints;
 }
 
-static QString verifiedDeviceMediaGeneration(const QString &path) {
+static QString verifiedDeviceMediaGeneration(const QString &mount, const QString &path) {
     const QFileInfo file(path);
     if (path.isEmpty() || file.canonicalFilePath() != path)
         return {};
     const OpenMediaGeneration opened(path, true);
-    return opened.identity && opened.unchanged() ? opened.identity->key() : QString{};
+    const auto device = opened.deviceIdentity(mount);
+    return device && opened.unchanged() ? device->key() : QString{};
 }
 
 std::optional<DeviceCatalog> StagingFolder::readDeviceCatalog(const QString &mount) const {
     const OpenMediaGeneration database(classicDatabasePath(mount), true);
-    if (!database.identity)
+    const auto databaseIdentity = database.deviceIdentity(mount);
+    if (!databaseIdentity)
         return std::nullopt;
     MediaScanCache cache(m_root, u"itunes"_s);
     const auto payload =
-        QJsonDocument::fromJson(cache.lookup(u"catalog"_s, *database.identity).inspection).object();
+        QJsonDocument::fromJson(cache.lookup(u"catalog"_s, databaseIdentity->key()).inspection)
+            .object();
     if (!payload.value(u"tracks"_s).isArray() || !payload.value(u"playlists"_s).isArray())
         return std::nullopt;
-    DeviceCatalog out{database.identity->key()};
+    DeviceCatalog out{databaseIdentity->key()};
     out.dirty = false;
     const QDir root(mount);
     for (const auto &entry : payload.value(u"tracks"_s).toArray()) {
@@ -1290,7 +1308,7 @@ std::optional<DeviceCatalog> StagingFolder::readDeviceCatalog(const QString &mou
             rel != QDir::cleanPath(rel) || rel.contains(u'\0'))
             return std::nullopt;
         const auto path = root.filePath(rel);
-        auto generation = verifiedDeviceMediaGeneration(path);
+        auto generation = verifiedDeviceMediaGeneration(mount, path);
         const bool present = !generation.isEmpty();
         if (!present)
             return std::nullopt; // Resolve missing tracks again using libgpod's path rules.
@@ -1320,14 +1338,15 @@ void StagingFolder::saveDeviceCatalog(const QString &mount, const DeviceCatalog 
     if (!catalog.dirty)
         return;
     const OpenMediaGeneration database(classicDatabasePath(mount), true);
-    if (!database.identity || database.identity->key() != catalog.generation)
+    const auto databaseIdentity = database.deviceIdentity(mount);
+    if (!databaseIdentity || databaseIdentity->key() != catalog.generation)
         return;
     const QDir root(mount);
     QJsonArray tracks, playlists;
     for (const auto &track : catalog.tracks) {
         if (!track.filePresent)
             return; // A subsequent scan must be able to resolve a missing path from iTunesDB.
-        const auto generation = verifiedDeviceMediaGeneration(track.mediaPath);
+        const auto generation = verifiedDeviceMediaGeneration(mount, track.mediaPath);
         if (generation.isEmpty())
             return;
         tracks.append(QJsonObject{{u"id"_s, QString::number(track.dbid)},
@@ -1352,25 +1371,26 @@ void StagingFolder::saveDeviceCatalog(const QString &mount, const DeviceCatalog 
     if (!database.unchanged())
         return;
     MediaScanCache cache(m_root, u"itunes"_s);
-    cache.remember(u"catalog"_s, *database.identity,
+    cache.remember(u"catalog"_s, databaseIdentity->key(),
                    {{},
                     QJsonDocument(QJsonObject{{u"tracks"_s, tracks}, {u"playlists"_s, playlists}})
                         .toJson(QJsonDocument::Compact)});
     cache.save();
 }
 
-QString StagingFolder::deviceTrackThumbnail(const QString &path, MediaKind kind,
-                                            const MediaProcess &process) const {
+QString StagingFolder::deviceTrackThumbnail(const QString &mount, const QString &path,
+                                            MediaKind kind, const MediaProcess &process) const {
     if (path.isEmpty() || m_media.artworkCache.isEmpty() || process.cancelled())
         return {};
     const OpenMediaGeneration opened(path, true);
-    if (!opened.identity)
+    const auto device = opened.deviceIdentity(mount);
+    if (!device)
         return {};
-    const auto sidecars = artworkSidecarGeneration(path);
+    const auto sidecars = artworkSidecarGeneration(path, mount);
     MediaScanCache cache(m_root, u"device-artwork"_s);
-    const auto key = QString::number(int(kind)) + u':' + path;
+    const auto key = QString::number(int(kind)) + u':' + device->path;
     const auto cached =
-        QJsonDocument::fromJson(cache.lookup(key, *opened.identity).inspection).object();
+        QJsonDocument::fromJson(cache.lookup(key, device->key()).inspection).object();
     auto thumbnail = cached.value(u"thumbnail"_s).toString();
     if (cached.value(u"sidecars"_s).toString() == sidecars &&
         cached.value(u"cache"_s).toString() == m_media.artworkCache &&
@@ -1381,11 +1401,12 @@ QString StagingFolder::deviceTrackThumbnail(const QString &path, MediaKind kind,
     thumbnail = cacheArtworkThumbnail(
         m_media.artworkCache,
         readArtworkCover(path, kind, metadata ? metadata->cover : QByteArray{}), process, path);
-    if (!process.cancelled() && opened.unchanged() && artworkSidecarGeneration(path) == sidecars) {
+    if (!process.cancelled() && opened.unchanged() &&
+        artworkSidecarGeneration(path, mount) == sidecars) {
         const QJsonObject payload{{u"thumbnail"_s, thumbnail},
                                   {u"sidecars"_s, sidecars},
                                   {u"cache"_s, m_media.artworkCache}};
-        cache.remember(key, *opened.identity,
+        cache.remember(key, device->key(),
                        {{}, QJsonDocument(payload).toJson(QJsonDocument::Compact)});
         cache.save();
     }

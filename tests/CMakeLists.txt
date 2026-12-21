@@ -40,6 +40,7 @@ add_iput_core_test(m3u8)
 add_iput_core_test(bounded_read)
 add_iput_core_test(scsi_sysinfo)
 add_iput_core_test(device_identity)
+add_iput_core_test(media_generation)
 add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
 

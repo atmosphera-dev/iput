@@ -1785,12 +1785,12 @@ static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, cons
     if (!error.isEmpty())
         return std::nullopt;
     DeviceCatalog catalog{{}, db.tracks(), db.playlists()};
-    if (opened.identity) {
+    if (const auto device = opened.deviceIdentity(mount)) {
         if (!opened.unchanged()) {
             error = u"The iPod database changed while being read"_s;
             return std::nullopt;
         }
-        catalog.generation = opened.identity->key();
+        catalog.generation = device->key();
         read.bytes += quint64(opened.identity->size);
         read.elapsed += std::chrono::nanoseconds(timer.nsecsElapsed());
     }
@@ -2357,9 +2357,10 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         auto track = m_tracks.value(it->dbid);
         track.tags.kind = *kind;
         track.tags.title = stagingTitle(track.tags.title, it.key());
-        const auto artwork = out.hasPlan() && !track.mediaPath.isEmpty()
-                                 ? m_staging->deviceTrackThumbnail(track.mediaPath, *kind, process)
-                                 : QString();
+        const auto artwork =
+            out.hasPlan() && !track.mediaPath.isEmpty()
+                ? m_staging->deviceTrackThumbnail(m_mount, track.mediaPath, *kind, process)
+                : QString();
         auto row = trackRow(it.key(), track.tags, quint64(std::max<qint64>(0, track.sizeBytes)),
                             quint64(std::max<qint64>(0, track.durationMs)), artwork);
         row.insert(u"state"_s, protectedTrack ? u"added"_s : u"will-be-removed"_s);
