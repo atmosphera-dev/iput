@@ -156,6 +156,15 @@ QUrl DeviceArtwork::syncArrows(const QColor &ink) const {
     return svgImage(u"ipod_top_screen_sync"_s, colors, {}, u"screen-sync"_s, u"761 541 526 526"_s);
 }
 
+// The lit frame's upload arrow, flipped about its own center line: iPod to computer.
+QUrl DeviceArtwork::backupArrow(const QColor &ink) const {
+    Attributes colors;
+    recolor(colors, u"screen-arrow"_s, ink);
+    colors[u"screen-arrow"_s].insert(u"transform"_s, u"matrix(1 0 0 -1 0 1594)"_s);
+    return svgImage(u"ipod_top_screen_arrow"_s, colors, {}, u"screen-arrow"_s,
+                    u"770 489 508 616"_s);
+}
+
 QUrl DeviceArtwork::miniature(const QColor &body, const QColor &wheel, const QColor &screen) const {
     Attributes colors;
     recolor(colors, u"ipod-body"_s, body);

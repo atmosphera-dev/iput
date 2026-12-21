@@ -8,14 +8,14 @@ set(qml_files
     qml/Main.qml qml/Sidebar.qml qml/DeviceView.qml qml/IpodDrawing.qml
     qml/DeviceHeaderArt.qml qml/DeviceMiniature.qml qml/LcdContent.qml
     qml/ItemList.qml qml/ListFooterBar.qml qml/ItemRow.qml qml/LibraryView.qml qml/SettingsView.qml
-    qml/ContentTypeBar.qml qml/BreadcrumbBar.qml qml/LibraryTrashDialog.qml
+    qml/ContentTypeBar.qml qml/BreadcrumbBar.qml qml/LibraryTrashDialog.qml qml/FirstSyncDialog.qml
     qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml qml/BrowserListView.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/DevicePicker.qml
     qml/OperationNotices.qml qml/DeviceProblems.qml
     qml/OverlayDialog.qml qml/EditItemDialog.qml qml/ArtworkTile.qml qml/NoticeStrip.qml
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
     qml/BackgroundProgressStrip.qml qml/NullStateView.qml qml/DeviceWizard.qml
-    qml/ChoiceRadio.qml qml/VideoFramingCards.qml qml/PlugActionPicker.qml qml/AccentPicker.qml
+    qml/ChoiceRadio.qml qml/VideoFramingCards.qml qml/PlugActionPicker.qml qml/BackupPolicyPicker.qml qml/AccentPicker.qml
     qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/VolumePopup.qml qml/MetadataBadge.qml
     qml/ChoiceBox.qml qml/ChoicePopup.qml qml/ChoiceDelegate.qml qml/AppToolTip.qml qml/AppTextField.qml
     qml/AppScrollBar.qml qml/AppScrollView.qml qml/DialogActions.qml qml/SeekSlider.qml qml/AppSwitch.qml

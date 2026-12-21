@@ -183,6 +183,9 @@ QVariantList ChoiceCatalog::appIcons() const {
 QVariantList ChoiceCatalog::plugActions() const {
     return choiceRows(ChoiceKind::PlugAction);
 }
+QVariantList ChoiceCatalog::backupPolicies() const {
+    return choiceRows(ChoiceKind::BackupPolicy);
+}
 QVariantList ChoiceCatalog::framing() const {
     return choiceRows(ChoiceKind::Framing);
 }

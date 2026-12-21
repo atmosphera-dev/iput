@@ -210,6 +210,7 @@ QtObject {
     readonly property int libraryTrashPathLineHeight: 26
     readonly property int libraryTrashButtonSize: 36
     readonly property int libraryUndoGap: 32
+    readonly property int firstSyncDialogWidth: 560
     readonly property int undoInset: 18 // .undo
     readonly property int undoPadding: 7 // .undo
     readonly property int folderTitleWidth: 130 // .frow

@@ -112,6 +112,12 @@ DeviceBattery decodeDeviceBattery(const QVariantMap &properties);
 DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob);
 // The LCD for an idle device: charge, charging without a charge, or no battery reading.
 DeviceLcd batteryLcd(const DeviceBattery &battery);
+// The LCD state is `backup` while a backup job runs on an attached iPod.
+bool deviceBackingUp(const QVariantMap &device, const QVariantMap &activeJob);
+// The daemon's first-sync choice with its dialog text; empty when no choice is offered.
+QVariantMap firstSyncDialog(const QVariantMap &device);
+// Sync was answered with the first-sync choice rather than a failure.
+bool offersFirstSyncChoice(const OperationOutcome &outcome);
 QString restoreHint(const QVariantMap &device);
 // The device setting that shows Sync and Eject as one Sync + Eject action.
 bool syncEjectLinked(const QVariantMap &device);
