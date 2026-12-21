@@ -1,0 +1,858 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Regression guard: no text is cut off when there is room for it. The whole app runs against
+// the in-process fake daemon with long multilingual content at the default 1280x800 window and
+// at the 1100x600 minimum; every screen, state, menu and dialog is walked.
+#include "accent-bridge.h"
+#include "app-icon.h"
+#include "app-session.h"
+#include "browser-model.h"
+#include "chooser-bridge.h"
+#include "device-artwork.h"
+#include "device-handle.h"
+#include "draft-bridge.h"
+#include "fixture.h"
+#include "iput-dbus-contract.h"
+#include "preview-player.h"
+#include "qml-warning-test.h"
+#include "settings-bridge.h"
+#include "video-surface.h"
+
+#include <private/qqmlcontextdata_p.h>
+#include <private/qqmldata_p.h>
+
+#include <QDBusMetaType>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QQmlAbstractUrlInterceptor>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQmlProperty>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QScopeGuard>
+#include <QtTest>
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <set>
+#include <vector>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+const auto BlueGuid = u"000A270021000001"_s;
+const auto TestGuid = u"000A270021000002"_s;
+const auto BlueName = u"Плеер Александры (iPod Classic 160 ГБ)"_s;
+const auto TestName = u"健二の真っ黒な iPod Classic"_s;
+
+class AppFiles : public QQmlAbstractUrlInterceptor {
+    QUrl intercept(const QUrl &url, DataType) override {
+        constexpr QLatin1StringView modulePath("/qt/qml/IPut/App/");
+        if (url.scheme() == u"qrc" && url.path().startsWith(modulePath))
+            return QUrl::fromLocalFile(
+                u"%1/IPut/App/%2"_s.arg(IPUT_QML_BUILD, url.path().mid(modulePath.size())));
+        return url;
+    }
+};
+
+// Where an item is declared: "ItemRow.qml:120". The QML engine keeps this per object.
+QString declaredAt(const QObject *object) {
+    const auto *data = QQmlData::get(object);
+    if (!data || !data->outerContext)
+        return {};
+    return u"%1:%2"_s.arg(QFileInfo(data->outerContext->url().path()).fileName())
+        .arg(data->lineNumber);
+}
+
+// The layer an item belongs to: the window content (null) or one open popup.
+const QQuickItem *layerOf(const QQuickItem *item) {
+    for (auto *at = item; at; at = at->parentItem()) {
+        if (at->inherits("QQuickPopupItem"))
+            return at;
+    }
+    return nullptr;
+}
+
+// ChoicePopup or a component built on it, such as FolderKindMenu.
+bool isChoicePopup(const QObject *object) {
+    for (auto *meta = object->metaObject(); meta; meta = meta->superClass()) {
+        if (QByteArray(meta->className()).startsWith("ChoicePopup"))
+            return true;
+    }
+    return false;
+}
+
+QString popupName(const QObject *popup) {
+    return popup->objectName().isEmpty() ? declaredAt(popup) : popup->objectName();
+}
+
+// The declaration plus the use site of the reusable component it belongs to, for example
+// "ActionButton.qml:80 in BreadcrumbBar.qml:68", and the popup it is shown in.
+QString itemKey(const QQuickItem *item) {
+    auto own = declaredAt(item);
+    const auto file = own.section(u':', 0, 0);
+    for (auto *parent = item->parentItem(); parent; parent = parent->parentItem()) {
+        const auto at = declaredAt(parent);
+        if (!at.isEmpty() && at.section(u':', 0, 0) != file) {
+            own += u" in "_s + at;
+            break;
+        }
+    }
+    if (const auto *layer = layerOf(item); layer && layer->parent())
+        own += u" @ "_s + popupName(layer->parent());
+    return own;
+}
+
+QString typeName(const QObject *object) {
+    QString name = QString::fromLatin1(object->metaObject()->className());
+    name = name.section(u"_QML"_s, 0, 0);
+    if (name.startsWith(u"QQuick"_s))
+        name = name.mid(6);
+    return name;
+}
+
+QString itemPath(const QQuickItem *item) {
+    QStringList parts;
+    for (auto *at = item; at && at->parentItem(); at = at->parentItem()) {
+        if (!at->objectName().isEmpty()) {
+            parts.prepend(at->objectName());
+            break;
+        }
+        parts.prepend(typeName(at));
+    }
+    while (parts.size() > 6)
+        parts.removeAt(1);
+    return parts.join(u'/');
+}
+
+qreal effectiveOpacity(const QQuickItem *item) {
+    qreal opacity = 1;
+    for (; item; item = item->parentItem())
+        opacity *= item->opacity();
+    return opacity;
+}
+
+// The part of an item a user can see: inside the window and every clipping ancestor. A text
+// squeezed to zero width still counts: it is where its value should be.
+QRectF shownRect(const QQuickItem *item, const QQuickWindow &window) {
+    auto rect = item->mapRectToScene(
+        QRectF(0, 0, std::max<qreal>(item->width(), 1), std::max<qreal>(item->height(), 1)));
+    rect &= QRectF(QPointF(), window.size());
+    for (auto *parent = item->parentItem(); parent && !rect.isEmpty();
+         parent = parent->parentItem()) {
+        if (parent->clip())
+            rect &= parent->mapRectToScene(parent->boundingRect());
+    }
+    return rect;
+}
+
+bool shown(const QQuickItem *item, const QQuickWindow &window) {
+    return item->isVisible() && effectiveOpacity(item) > 0.01 && !shownRect(item, window).isEmpty();
+}
+
+bool interactive(const QQuickItem *item) {
+    return item->inherits("QQuickAbstractButton") || item->inherits("QQuickTextInput") ||
+           item->inherits("QQuickTextEdit") || item->inherits("QQuickSlider");
+}
+
+bool contains(const QQuickItem *ancestor, const QQuickItem *item) {
+    for (auto *at = item; at; at = at->parentItem()) {
+        if (at == ancestor)
+            return true;
+    }
+    return false;
+}
+
+template <typename Visit> void walk(QQuickItem *item, Visit visit) {
+    if (!item->isVisible())
+        return;
+    visit(item);
+    for (auto *child : item->childItems())
+        walk(child, visit);
+}
+
+// Every popup of the window. View delegates are not QObject children of the window, so
+// the visual tree is searched as well.
+QList<QObject *> popups(QQuickWindow &window) {
+    QList<QObject *> found;
+    const auto collect = [&found](const QObject *root) {
+        for (auto *object : root->findChildren<QObject *>()) {
+            if (object->inherits("QQuickPopup") && !found.contains(object))
+                found.append(object);
+        }
+    };
+    collect(&window);
+    walk(window.contentItem(), [&](QQuickItem *item) { collect(item); });
+    return found;
+}
+
+QList<QQuickItem *> itemsOfType(QQuickItem *root, const char *type) {
+    QList<QQuickItem *> found;
+    walk(root, [&](QQuickItem *item) {
+        if (QByteArray(item->metaObject()->className()).startsWith(type))
+            found.append(item);
+    });
+    return found;
+}
+
+QQuickItem *buttonWithText(QQuickItem *root, const QString &text) {
+    QQuickItem *found = nullptr;
+    walk(root, [&](QQuickItem *item) {
+        if (!found && item->inherits("QQuickAbstractButton") &&
+            item->property("text").toString() == text)
+            found = item;
+    });
+    return found;
+}
+
+// Theme columns: the widest a column can be at the minimum window. A text may be cut off at
+// 1100x600 only when its natural width exceeds the column it lives in.
+struct Column {
+    const char *where; // itemKey prefix
+    std::function<qreal(const QObject &theme)> width;
+};
+
+qreal themeValue(const QObject &theme, const char *name) {
+    return theme.property(name).toReal();
+}
+
+// The content lane at the minimum window: window minus rail and list insets.
+qreal minimumLane(const QObject &theme) {
+    return themeValue(theme, "minimumWidth") - themeValue(theme, "railWidth") -
+           2 * themeValue(theme, "listInset");
+}
+
+const Column columns[] = {
+    {"ChoiceDelegate.qml", [](const QObject &t) { return themeValue(t, "pickerMaxWidth"); }},
+    {"DevicePicker.qml", [](const QObject &t) { return themeValue(t, "pickerMaxWidth"); }},
+    {"BreadcrumbBar.qml:", [](const QObject &t) { return themeValue(t, "pickerMaxWidth"); }},
+    {"FolderRow.qml", [](const QObject &t) { return minimumLane(t) / 2; }},
+    {"DeviceView.qml", [](const QObject &t) { return minimumLane(t) / 2; }},
+    {"Sidebar.qml", [](const QObject &t) { return themeValue(t, "railWidth"); }},
+    {"SourceButton.qml", [](const QObject &t) { return themeValue(t, "railWidth"); }},
+};
+
+// An ItemRow's text column at the minimum window, from Theme: the row minus padding, artwork,
+// gaps and the fixed lanes of its kind. A revealed device row also gives way to its actions,
+// which are sized by their buttons.
+qreal itemRowColumn(const QQuickItem *text, const QObject &t) {
+    const QQuickItem *column = text;
+    const QQuickItem *row = nullptr;
+    for (; column && column->parentItem(); column = column->parentItem()) {
+        auto *candidate = column->parentItem()->parentItem();
+        if (candidate && QByteArray(candidate->metaObject()->className()).startsWith("ItemRow")) {
+            row = candidate;
+            break;
+        }
+    }
+    if (!row)
+        return -1;
+    const auto lanes = column->parentItem()->childItems();
+    const bool video = lanes.value(0) && lanes.value(0)->property("video").toBool();
+    auto width = minimumLane(t) - 2 * themeValue(t, "rowPadding") -
+                 themeValue(t, video ? "thumbWidth" : "coverSize") - themeValue(t, "measureWidth");
+    if (row->property("library").toBool())
+        return width - 5 * themeValue(t, "rowGap") - themeValue(t, "libraryRowActionsWidth") -
+               themeValue(t, "libraryRowStatusWidth") - themeValue(t, "sizeMeasure");
+    width -= 3 * themeValue(t, "rowGap") + themeValue(t, "rowStatusWidth");
+    const auto *actions = lanes.value(lanes.indexOf(const_cast<QQuickItem *>(column)) + 1);
+    if (actions && actions->isVisible())
+        width -= themeValue(t, "rowGap") + actions->width();
+    return width;
+}
+
+qreal columnWidth(const QString &key, const QQuickItem *item, const QObject &theme) {
+    if (key.startsWith(u"ItemRow.qml"_s))
+        return itemRowColumn(item, theme);
+    for (const auto &column : columns) {
+        if (key.startsWith(QLatin1StringView(column.where)))
+            return column.width(theme);
+    }
+    return -1;
+}
+
+// The one allowance for long content, used only for paths: a middle-elided path keeps its folder
+// and file name visible and carries the full absolute path in its accessible name or tooltip.
+bool middleElidedPathWithFullPath(const QQuickItem *text) {
+    constexpr int elideMiddle = 2; // Text.ElideMiddle
+    if (text->property("elide").toInt() != elideMiddle)
+        return false;
+    const auto tail = text->property("text").toString().section(u'/', 1);
+    if (tail.isEmpty())
+        return false;
+    QStringList full{QQmlProperty::read(text, u"Accessible.name"_s, qmlContext(text)).toString()};
+    for (auto *child : text->findChildren<QObject *>()) {
+        if (child->inherits("QQuickToolTip"))
+            full.append(child->property("text").toString());
+    }
+    return std::any_of(full.cbegin(), full.cend(), [&](const QString &path) {
+        return path.startsWith(u'/') && path.endsWith(u'/' + tail);
+    });
+}
+
+struct Finding {
+    QStringList messages;
+};
+
+class Sweep {
+public:
+    Sweep(QQuickWindow &window, const QObject &theme) : m_window(window), m_theme(theme) {}
+
+    bool minimum = false;
+    bool popupsOnly = false; // While a menu is open, check only the popup layer.
+    QString screen;
+    std::map<QString, Finding> findings;
+
+    void check() {
+        QTest::qWait(150);
+        QCoreApplication::processEvents();
+        checkTexts();
+        checkPopups();
+        checkOverlaps();
+    }
+
+private:
+    void add(const QString &check, const QString &key, const QString &detail) {
+        auto &finding = findings[check + u" "_s + key];
+        const auto message = u"%1 > %2"_s.arg(screen, detail);
+        if (!finding.messages.contains(message))
+            finding.messages.append(message);
+    }
+
+    void checkTexts() {
+        walk(m_window.contentItem(), [&](QQuickItem *item) {
+            if (!item->inherits("QQuickText") || !shown(item, m_window) ||
+                (popupsOnly && !layerOf(item)))
+                return;
+            const auto elide = item->property("elide").toInt();
+            if (elide == 3 /* Text.ElideNone */ || !item->property("truncated").toBool() ||
+                middleElidedPathWithFullPath(item))
+                return;
+            const auto key = itemKey(item);
+            const auto text = item->property("text").toString();
+            const auto natural = item->implicitWidth();
+            const auto detail = u"%1 > \"%2\" (natural %3, shown %4)"_s.arg(itemPath(item), text)
+                                    .arg(natural, 0, 'f', 1)
+                                    .arg(item->width(), 0, 'f', 1);
+            if (!minimum) {
+                add(u"truncated-1280"_s, key, detail);
+                return;
+            }
+            const auto column = columnWidth(key, item, m_theme);
+            if (column < 0)
+                add(u"truncated-1100"_s, key, detail + u" (no Theme column)"_s);
+            else if (natural <= column)
+                add(u"truncated-1100"_s, key,
+                    detail + u" (fits the %1 px Theme column)"_s.arg(column, 0, 'f', 0));
+        });
+    }
+
+    void checkPopups() {
+        const QRectF bounds(QPointF(), m_window.size());
+        for (auto *popup : popups(m_window)) {
+            if (!popup->property("opened").toBool())
+                continue;
+            auto *parent = popup->property("parent").value<QQuickItem *>();
+            if (!parent)
+                continue;
+            const QRectF local(popup->property("x").toReal(), popup->property("y").toReal(),
+                               popup->property("width").toReal(),
+                               popup->property("height").toReal());
+            const auto rect = parent->mapRectToScene(local);
+            if (!bounds.adjusted(-0.5, -0.5, 0.5, 0.5).contains(rect))
+                add(u"popup-outside"_s, declaredAt(popup),
+                    u"%1 at %2,%3 %4x%5"_s.arg(typeName(popup))
+                        .arg(rect.x())
+                        .arg(rect.y())
+                        .arg(rect.width())
+                        .arg(rect.height()));
+        }
+    }
+
+    void checkOverlaps() {
+        QList<QQuickItem *> controls;
+        walk(m_window.contentItem(), [&](QQuickItem *item) {
+            if (interactive(item) && item->isEnabled() && shown(item, m_window) &&
+                (!popupsOnly || layerOf(item)))
+                controls.append(item);
+        });
+        for (qsizetype i = 0; i < controls.size(); ++i) {
+            for (qsizetype j = i + 1; j < controls.size(); ++j) {
+                auto *a = controls.at(i), *b = controls.at(j);
+                if (layerOf(a) != layerOf(b) || contains(a, b) || contains(b, a))
+                    continue;
+                const auto overlap = shownRect(a, m_window) & shownRect(b, m_window);
+                if (overlap.width() <= 1 || overlap.height() <= 1)
+                    continue;
+                auto keys = QStringList{itemKey(a), itemKey(b)};
+                keys.sort();
+                add(u"overlap"_s, keys.join(u" & "_s),
+                    u"%1 \"%2\" & %3 \"%4\""_s.arg(itemPath(a), a->property("text").toString(),
+                                                   itemPath(b), b->property("text").toString()));
+            }
+        }
+    }
+
+    QQuickWindow &m_window;
+    const QObject &m_theme;
+};
+
+// Known failures on main. Each fixing branch removes its rows; the guard then proves the fix.
+struct Known {
+    const char *test;
+    const char *key;
+    const char *owner;
+};
+
+const std::vector<Known> known = {};
+
+struct App {
+    explicit App(const QString &state)
+        : bus(QDBusConnection::connectToBus(QDBusConnection::SessionBus, busName(state))),
+          daemon(bus) {
+        engine.addImportPath(IPUT_QML_BUILD);
+        engine.addUrlInterceptor(&files);
+    }
+    ~App() {
+        window.reset();
+        bus.unregisterService(iput::dbus::Service);
+        QDBusConnection::disconnectFromBus(busName(m_state));
+    }
+
+    static QString busName(const QString &state) { return u"no-truncation-"_s + state; }
+
+    // "syncing" starts idle, stages the long items, then holds a sync on its first item so the
+    // sweep sees the same syncing screen throughout.
+    bool start(const QString &state) {
+        m_state = state;
+        const bool syncing = state == u"syncing"_s;
+        if (!daemon.start(syncing ? u"idle"_s : state) || !bus.registerService(iput::dbus::Service))
+            return false;
+        if (state != u"wizard"_s)
+            longIds = daemon.addLongTextContent();
+        for (const auto &[guid, name] : {std::pair{BlueGuid, BlueName}, {TestGuid, TestName}}) {
+            for (auto *device : daemon.findChildren<FakeDevice *>()) {
+                if (!device->path().path().endsWith(guid) || state == u"wizard"_s)
+                    continue;
+                QString revision;
+                device->GetSettings(revision);
+                device->UpdateSettings(revision, u"{\"name\":\"%1\"}"_s.arg(name));
+                if (guid != BlueGuid || longIds.isEmpty())
+                    continue;
+                device->Stage(longIds);
+                if (!syncing)
+                    continue;
+                const auto staged = [device] {
+                    for (const auto &row : device->ListStaging(u"songs"_s, {})) {
+                        if (row.value(u"title"_s).toString().contains(u"Поворот"_s))
+                            return device->property("CanSync").toBool();
+                    }
+                    return false;
+                };
+                if (!QTest::qWaitFor(staged, 5000))
+                    return false;
+                daemon.holdSync(true);
+                device->Sync();
+            }
+        }
+        return true;
+    }
+
+    void load() {
+        QQmlComponent component(&engine, u"IPut.App"_s, u"Main"_s);
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        window.reset(qobject_cast<QQuickWindow *>(component.create()));
+        QVERIFY2(window, qPrintable(component.errorString()));
+        connection.start();
+        QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 15000);
+        window->requestActivate();
+    }
+
+    QDBusConnection bus;
+    FakeService daemon;
+    QStringList longIds;
+    IPut::Client::ServiceConnection connection{QDBusConnection::sessionBus()};
+    AppSession session{connection};
+    AppFiles files;
+    QQmlEngine engine;
+    std::unique_ptr<QQuickWindow> window;
+    QString m_state;
+};
+
+void click(QQuickWindow &window, QQuickItem *target) {
+    const auto center = target->mapToScene(target->boundingRect().center()).toPoint();
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center);
+}
+
+bool waitLoaded(BrowserModel *model) {
+    return QTest::qWaitFor([model] { return model->loaded(); }, 5000);
+}
+} // namespace
+
+class NoTruncationTest : public iput::test::QmlWarningTest {
+    Q_OBJECT
+    QSet<QString> m_openedMenus;
+
+private:
+    void setUpTestCase() override {
+        qDBusRegisterMetaType<Rows>();
+        qDBusRegisterMetaType<QList<QDBusObjectPath>>();
+        qmlRegisterTypesAndRevisions<
+            AccentBridge, iput::app::AppIcon, AppSession, BrowserModel, BrowserActions, BrowserRow,
+            ChooserBridge, ChooserControl, ChoiceCatalog, ColorSelection, DeviceArtwork,
+            DeviceHandle, DeviceListModel, EditDraft, NoticeModel, SaveDraft, SettingsPanel,
+            PreviewPlayer, SetupWizard, StatusModel, iput::preview::VideoSurface>("IPut.App", 1);
+        qmlRegisterModule("IPut.App", 1, 0);
+        QDesktopServices::setUrlHandler(u"file"_s, this, "ignoreUrl");
+    }
+
+    // Open every menu whose trigger is on screen, check it, and close it again.
+    void sweepMenus(App &app, Sweep &sweep) {
+        auto &window = *app.window;
+        const auto base = sweep.screen;
+        for (auto *popup : popups(window)) {
+            if (!isChoicePopup(popup))
+                continue;
+            auto *trigger = popup->property("trigger").value<QQuickItem *>();
+            if (!trigger || !trigger->isEnabled() || !shown(trigger, window))
+                continue;
+            click(window, trigger);
+            if (!QTest::qWaitFor([popup] { return popup->property("opened").toBool(); }, 1000))
+                continue;
+            const auto menu = popupName(popup);
+            m_openedMenus.insert(menu);
+            sweep.screen = base + u" > menu "_s + menu;
+            sweep.popupsOnly = true;
+            sweep.check();
+            sweep.popupsOnly = false;
+            QMetaObject::invokeMethod(popup, "close");
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        }
+        sweep.screen = base;
+    }
+
+    void sweepScreen(App &app, Sweep &sweep, const QString &screen) {
+        sweep.screen = screen;
+        sweep.check();
+        sweepMenus(app, sweep);
+    }
+
+    void sweepLibrary(App &app, Sweep &sweep) {
+        auto &window = *app.window;
+        window.setProperty("page", 1);
+        auto *items = window.findChild<BrowserModel *>(u"libraryItems"_s);
+        QVERIFY(items);
+        QVERIFY(waitLoaded(items));
+        for (const auto &typeValue : items->contentTypes()) {
+            const auto type = typeValue.toMap().value(u"id"_s).toString();
+            items->selectContentType(type);
+            QVERIFY(waitLoaded(items));
+            for (const auto &viewValue : items->viewChoices()) {
+                const auto view = viewValue.toMap().value(u"id"_s).toString();
+                items->selectViewChoice(view);
+                QVERIFY(waitLoaded(items));
+                const auto screen = u"Library %1/%2"_s.arg(type, view);
+                sweepScreen(app, sweep, screen);
+                sweepGroup(app, sweep, items, screen);
+            }
+        }
+        // A scope on the long folder, and a revealed row with its actions.
+        items->selectContentType(u"music"_s);
+        items->selectViewChoice(u"songs"_s);
+        QVERIFY(waitLoaded(items));
+        for (const auto &choice : items->folderChoices()) {
+            const auto id = choice.toMap().value(u"id"_s).toString();
+            if (id.contains(u"シティポップ"_s))
+                items->selectFolder(id);
+        }
+        QVERIFY(waitLoaded(items));
+        sweepScreen(app, sweep, u"Library scoped to the long folder"_s);
+        sweepRevealedRow(app, sweep, u"Library revealed row"_s);
+        // The revealed path is relative to its library folder; the full path is its name.
+        QList<QQuickItem *> paths;
+        walk(app.window->contentItem(), [&](QQuickItem *item) {
+            if (item->objectName() == u"libraryRowPath"_s && shown(item, *app.window))
+                paths.append(item);
+        });
+        QVERIFY(!paths.isEmpty());
+        QVERIFY2(
+            paths.first()->property("text").toString().startsWith(u"東京の夜 シティポップ選集/"_s),
+            qPrintable(paths.first()->property("text").toString()));
+        QVERIFY(middleElidedPathWithFullPath(paths.first()));
+        sweepDialogs(app, sweep, items, u"Library"_s);
+        items->selectFolder({});
+        QVERIFY(waitLoaded(items));
+    }
+
+    void sweepGroup(App &app, Sweep &sweep, BrowserModel *items, const QString &screen) {
+        const auto &rows = items->browser().rows();
+        qsizetype pick = -1;
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            const auto &row = rows.at(i);
+            if (row.kind == u"song"_s || row.kind == u"music-video"_s || row.kind == u"track"_s)
+                continue;
+            if (pick < 0 || row.title.size() > rows.at(pick).title.size())
+                pick = i;
+        }
+        if (pick < 0)
+            return;
+        const auto view = items->view();
+        items->act(BrowserModel::Open, int(pick), rows.at(pick).id);
+        if (!QTest::qWaitFor([&] { return items->canBack() && items->loaded(); }, 3000))
+            return;
+        sweepScreen(app, sweep, screen + u" > group"_s);
+        items->back();
+        QTest::qWaitFor([&] { return items->view() == view && items->loaded(); }, 3000);
+    }
+
+    void sweepRevealedRow(App &app, Sweep &sweep, const QString &screen) {
+        auto &window = *app.window;
+        const auto rows = itemsOfType(window.contentItem(), "ItemRow");
+        QQuickItem *row = nullptr;
+        for (auto *candidate : rows) {
+            if (shown(candidate, window) && (!row || candidate->y() < row->y()))
+                row = candidate;
+        }
+        if (!row)
+            return;
+        row->forceActiveFocus(Qt::TabFocusReason);
+        QTest::qWait(300);
+        sweep.screen = screen;
+        sweep.check();
+    }
+
+    void sweepDialogs(App &app, Sweep &sweep, BrowserModel *items, const QString &screen) {
+        const auto &rows = items->browser().rows();
+        qsizetype pick = -1;
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            if (rows.at(i).canEdit &&
+                (pick < 0 || rows.at(i).title.size() > rows.at(pick).title.size()))
+                pick = i;
+        }
+        if (pick < 0)
+            return;
+        const auto id = rows.at(pick).id;
+        items->act(BrowserModel::Edit, int(pick), id);
+        if (QTest::qWaitFor([&] { return items->editDraft()->active(); }, 3000)) {
+            QTest::qWait(300);
+            sweep.screen = screen + u" > Edit dialog"_s;
+            sweep.check();
+            items->editDraft()->cancel();
+            QTest::qWaitFor([&] { return !items->editDraft()->active(); }, 3000);
+        }
+        if (items->library() && rows.at(pick).canTrash) {
+            items->act(BrowserModel::Trash, int(pick), id);
+            if (QTest::qWaitFor([&] { return !items->trashPath().isEmpty(); }, 3000)) {
+                QTest::qWait(300);
+                sweep.screen = screen + u" > Delete dialog"_s;
+                sweep.check();
+                items->cancelTrash();
+                QTest::qWaitFor([&] { return items->trashPath().isEmpty(); }, 3000);
+            }
+        }
+        QTest::qWait(300);
+    }
+
+    BrowserModel *stagingModel(QQuickWindow &window) {
+        for (auto *model : window.findChildren<BrowserModel *>()) {
+            if (!model->library())
+                return model;
+        }
+        return nullptr;
+    }
+
+    void sweepDevice(App &app, Sweep &sweep, const QString &state) {
+        auto &window = *app.window;
+        window.setProperty("page", 0);
+        window.setProperty("selectedGuid", BlueGuid);
+        auto *staging = stagingModel(window);
+        QVERIFY(staging);
+        QVERIFY(waitLoaded(staging));
+        for (const auto &tab : ChoiceCatalog().mediaTabs()) {
+            const auto id = tab.toMap().value(u"key"_s).toString();
+            staging->selectTab(id);
+            QVERIFY(waitLoaded(staging));
+            const auto screen = u"Device %1, staging %2"_s.arg(state, id);
+            sweepScreen(app, sweep, screen);
+            sweepGroup(app, sweep, staging, screen);
+        }
+        staging->selectTab(u"songs"_s);
+        QVERIFY(waitLoaded(staging));
+        sweepRevealedRow(app, sweep, u"Device %1, revealed row"_s.arg(state));
+        sweepDialogs(app, sweep, staging, u"Device %1"_s.arg(state));
+        const auto &rows = staging->browser().rows();
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            if (!rows.at(i).save)
+                continue;
+            staging->act(BrowserModel::Save, int(i), rows.at(i).id);
+            auto *draft = staging->saveDraft();
+            if (QTest::qWaitFor([draft] { return draft->active(); }, 3000)) {
+                QTest::qWait(300);
+                sweep.screen = u"Device %1 > Save dialog"_s.arg(state);
+                sweep.check();
+                draft->cancel();
+                QTest::qWaitFor([draft] { return !draft->active(); }, 3000);
+            }
+            break;
+        }
+    }
+
+    void sweepSettings(App &app, Sweep &sweep) {
+        auto &window = *app.window;
+        window.setProperty("page", 2);
+        auto *panel = window.findChild<SettingsPanel *>();
+        QVERIFY(panel);
+        panel->selectDevice(nullptr);
+        sweepScreen(app, sweep, u"Settings > Library folders"_s);
+        for (const auto &guid : {BlueGuid, TestGuid}) {
+            auto *device = app.session.selectedDevice(guid);
+            if (!device || !device->ready())
+                continue;
+            panel->selectDevice(device);
+            QTest::qWaitFor([device] { return device->settingsReady(); }, 3000);
+            const auto screen = u"Settings > %1"_s.arg(device->name());
+            sweepScreen(app, sweep, screen);
+            for (auto *more : {buttonWithText(window.contentItem(), u"More colors..."_s)}) {
+                if (!more || !more->isEnabled())
+                    continue;
+                click(window, more);
+                QTest::qWait(300);
+                m_openedMenus.insert(u"color palette"_s);
+                sweep.screen = screen + u" > color palette"_s;
+                sweep.popupsOnly = true;
+                sweep.check();
+                sweep.popupsOnly = false;
+                QTest::keyClick(&window, Qt::Key_Escape);
+                QTest::qWait(200);
+            }
+        }
+        panel->selectDevice(nullptr);
+    }
+
+    void sweepWizard(App &app, Sweep &sweep) {
+        auto &window = *app.window;
+        window.setProperty("page", 0);
+        auto *wizard = window.findChild<SetupWizard *>();
+        QTRY_VERIFY(wizard = window.findChild<SetupWizard *>());
+        for (int step = 0; step < 3; ++step) {
+            wizard->selectTab(step);
+            if (wizard->step() != step)
+                wizard->advance();
+            QTRY_COMPARE(wizard->step(), step);
+            QTest::qWait(300);
+            sweepScreen(app, sweep, u"Wizard step %1"_s.arg(step + 1));
+        }
+        // Step 3 sums up the setup, colors by name. The fixture iPod has the default colors.
+        QCOMPARE(summaryValue(window, u"Device color"_s), u"iPut Sky"_s);
+        QCOMPARE(summaryValue(window, u"Click wheel color"_s), u"iPut White"_s);
+    }
+
+    // The value beside a label in the wizard's summary, or "" when the row is missing.
+    static QString summaryValue(QQuickWindow &window, const QString &label) {
+        QString value;
+        walk(window.contentItem(), [&](QQuickItem *item) {
+            if (!value.isEmpty() || !item->inherits("QQuickText") ||
+                item->property("text").toString() != label || !item->parentItem())
+                return;
+            for (auto *sibling : item->parentItem()->childItems()) {
+                if (sibling != item && sibling->inherits("QQuickText"))
+                    value = sibling->property("text").toString();
+            }
+        });
+        return value;
+    }
+
+    void run(const QString &state, std::function<void(App &, Sweep &)> screens) {
+        App app(state);
+        QVERIFY(app.start(state));
+        app.load();
+        QVERIFY(!QTest::currentTestFailed());
+        const auto *theme = app.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        Sweep sweep(*app.window, *theme);
+        for (const bool minimum : {false, true}) {
+            sweep.minimum = minimum;
+            app.window->resize(minimum ? theme->property("minimumWidth").toInt()
+                                       : theme->property("windowWidth").toInt(),
+                               minimum ? theme->property("minimumHeight").toInt()
+                                       : theme->property("windowHeight").toInt());
+            QTest::qWait(200);
+            screens(app, sweep);
+            if (QTest::currentTestFailed())
+                return;
+        }
+        report(sweep.findings);
+    }
+
+    static QString summary(const Finding &finding) {
+        constexpr qsizetype shownMessages = 4;
+        auto lines = finding.messages.mid(0, shownMessages);
+        if (finding.messages.size() > shownMessages)
+            lines.append(u"... and %1 more"_s.arg(finding.messages.size() - shownMessages));
+        return lines.join(u"\n    "_s);
+    }
+
+    void report(const std::map<QString, Finding> &findings) {
+        const auto test = QByteArray(QTest::currentTestFunction());
+        std::set<QString> expected;
+        for (const auto &entry : known) {
+            if (test != entry.test)
+                continue;
+            const auto key = QString::fromUtf8(entry.key);
+            expected.insert(key);
+            const auto found = findings.find(key);
+            const auto detail = found == findings.end() ? u"not found"_s : summary(found->second);
+            qInfo().noquote() << u"KNOWN %1 [%2]\n    %3"_s.arg(key, QString::fromUtf8(entry.owner),
+                                                                detail);
+            QEXPECT_FAIL("", qPrintable(u"%1: %2"_s.arg(QString::fromUtf8(entry.owner), key)),
+                         Continue);
+            QVERIFY2(found == findings.end(), qPrintable(key));
+        }
+        QStringList unexpected;
+        for (const auto &[key, finding] : findings) {
+            if (expected.contains(key))
+                continue;
+            qInfo().noquote() << u"NEW %1\n    %2"_s.arg(key, summary(finding));
+            unexpected.append(key);
+        }
+        QVERIFY2(unexpected.isEmpty(), qPrintable(unexpected.join(u"; "_s)));
+    }
+
+private slots:
+    void ignoreUrl(const QUrl &) {}
+
+    void idle() {
+        run(u"idle"_s, [this](App &app, Sweep &sweep) {
+            sweepDevice(app, sweep, u"idle"_s);
+            if (QTest::currentTestFailed())
+                return;
+            sweepLibrary(app, sweep);
+            if (QTest::currentTestFailed())
+                return;
+            sweepSettings(app, sweep);
+        });
+        // Every menu of the screens above was opened at least once.
+        for (const auto &menu :
+             {u"libraryScopeMenu"_s, u"libraryViewMenu"_s, u"libraryDeviceMenu"_s,
+              u"libraryOpenFolderMenu"_s, u"folderKindMenu"_s, u"color palette"_s})
+            QVERIFY2(m_openedMenus.contains(menu), qPrintable(menu));
+    }
+
+    void syncing() {
+        run(u"syncing"_s,
+            [this](App &app, Sweep &sweep) { sweepDevice(app, sweep, u"syncing"_s); });
+    }
+
+    void needsAttention() {
+        run(u"failed-import"_s,
+            [this](App &app, Sweep &sweep) { sweepDevice(app, sweep, u"needs attention"_s); });
+    }
+
+    void wizard() {
+        run(u"wizard"_s, [this](App &app, Sweep &sweep) { sweepWizard(app, sweep); });
+    }
+};
+
+QTEST_MAIN(NoTruncationTest)
+#include "tst_no_truncation.moc"

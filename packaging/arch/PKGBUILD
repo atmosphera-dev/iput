@@ -11,7 +11,7 @@ pkgdesc='iPod sync tool for music and music videos'
 url='https://github.com/atmosphera-dev/iput'
 arch=('x86_64')
 license=('GPL-3.0-or-later')
-depends=('qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-svg' 'libgpod' 'taglib>=2.0' 'sqlite' 'ffmpeg' 'glib2' 'udisks2' 'noto-fonts-cjk')
+depends=('qt6-base>=6.8' 'qt6-declarative>=6.8' 'qt6-svg' 'libgpod' 'taglib>=2.0' 'sqlite' 'ffmpeg' 'glib2' 'udisks2' 'ttf-liberation' 'noto-fonts-cjk')
 optdepends=(
     'xdg-desktop-portal: choose folders and cover images in the app'
     'xdg-desktop-portal-gtk: file chooser for GTK-based desktops'

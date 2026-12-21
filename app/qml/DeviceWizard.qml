@@ -4,6 +4,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import IPut.App
+// QtQuick also has a Palette type, so app types used here are named through App.
+import IPut.App as App
 
 ColumnLayout {
     id: wizard
@@ -46,7 +48,7 @@ ColumnLayout {
         color: Theme.rule
     }
 
-    DeviceProblems { Layout.fillWidth: true; device: wizard.device }
+    App.DeviceProblems { Layout.fillWidth: true; device: wizard.device }
 
     RowLayout {
         Layout.fillWidth: true
@@ -66,11 +68,11 @@ ColumnLayout {
                 text: modelData
                 padding: Theme.headerPadding
                 Accessible.name: text
-                AppToolTip { text: tab.text; visible: tab.hovered || tab.visualFocus }
+                App.AppToolTip { text: tab.text; visible: tab.hovered || tab.visualFocus }
                 contentItem: Item {
                     implicitWidth: Theme.tabIcon
                     implicitHeight: Theme.tabIcon
-                    SvgImage {
+                    App.SvgImage {
                         anchors.centerIn: parent
                         width: Theme.tabIcon
                         height: width
@@ -96,7 +98,7 @@ ColumnLayout {
         }
         Item { Layout.fillWidth: true }
         LabelText { text: "Step " + (wizard.step + 1) + " of 3" }
-        AddFolderControl {
+        App.AddFolderControl {
             objectName: "wizardAddFolder"
             Layout.alignment: Qt.AlignVCenter
             visible: wizard.step === 1 && wizard.hasFolders
@@ -106,7 +108,7 @@ ColumnLayout {
     }
     Rule {}
 
-    AppScrollView {
+    App.AppScrollView {
         id: scroll
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -156,7 +158,7 @@ ColumnLayout {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.zero
-                FormRow {
+                App.FormRow {
                     Layout.fillWidth: true
                     label: "Friendly name"
                     controls: AppTextField {
@@ -169,7 +171,7 @@ ColumnLayout {
                         onEditingFinished: setup.finishNameEditing()
                     }
                 }
-                FormRow {
+                App.FormRow {
                     Layout.fillWidth: true
                     label: "Device color"
                     verticalPadding: Theme.gap
@@ -182,7 +184,7 @@ ColumnLayout {
                         value: wizard.bodyColor
                     }
                 }
-                FormRow {
+                App.FormRow {
                     Layout.fillWidth: true
                     label: "Click wheel color"
                     verticalPadding: Theme.gap
@@ -195,7 +197,7 @@ ColumnLayout {
                         value: wizard.wheelColor
                     }
                 }
-                FormRow {
+                App.FormRow {
                     Layout.fillWidth: true
                     label: "Use color from"
                     divider: false
@@ -206,7 +208,7 @@ ColumnLayout {
                     }
                 }
             }
-            DevicePreviewColumn {
+            App.DevicePreviewColumn {
                 bodyColor: wizard.bodyColor
                 wheelColor: wizard.wheelColor
                 accentColor: wizard.device?.accentColor || wizard.bodyColor
@@ -220,7 +222,7 @@ ColumnLayout {
         ColumnLayout {
             id: libraryForm
             spacing: Theme.settingsGap
-            LibraryFolderList {
+            App.LibraryFolderList {
                 id: wizardFolders
                 objectName: "wizardFolders"
                 Connections {
@@ -237,7 +239,7 @@ ColumnLayout {
                 Layout.maximumWidth: Theme.wizardFramingWidth
                 spacing: Theme.largeGap
                 LabelText { text: "Video framing"; font.pixelSize: Theme.statusSize }
-                VideoFramingCards {
+                App.VideoFramingCards {
                     Layout.fillWidth: true
                     value: wizard.device?.videoFraming ?? ""
                     enabled: wizard.device?.settingsReady ?? false
@@ -257,7 +259,7 @@ ColumnLayout {
         id: plugIn
         RowLayout {
             spacing: Theme.settingsGap
-            PlugActionPicker {
+            App.PlugActionPicker {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
                 value: setup.plugAction
@@ -283,7 +285,7 @@ ColumnLayout {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.largeGap
-                        DeviceMiniature {
+                        App.DeviceMiniature {
                             implicitHeight: Theme.railMiniHeight
                             bodyColor: wizard.bodyColor
                             wheelColor: wizard.wheelColor
@@ -298,8 +300,8 @@ ColumnLayout {
                     Rule {}
                     Repeater {
                         model: [
-                            { label: "Device color", value: setup.colorName("body", wizard.bodyColor, Theme.defaultBody, Palette.colors.body), sample: wizard.bodyColor },
-                            { label: "Click wheel color", value: setup.colorName("wheel", wizard.wheelColor, Theme.wheel, Palette.colors.wheel), sample: wizard.wheelColor },
+                            { label: "Device color", value: setup.colorName("body", wizard.bodyColor, Theme.defaultBody, App.Palette.colors.body), sample: wizard.bodyColor },
+                            { label: "Click wheel color", value: setup.colorName("wheel", wizard.wheelColor, Theme.wheel, App.Palette.colors.wheel), sample: wizard.wheelColor },
                             { label: "Library folders", value: AppSession.librarySummary },
                             { label: "Video framing", value: setup.framingLabel },
                             { label: "When plugged in", value: setup.plugActionLabel }
@@ -327,12 +329,12 @@ ColumnLayout {
         }
     }
 
-    ListFooterBar {
+    App.ListFooterBar {
         Layout.fillWidth: true
         leadingContent: Component {
             RowLayout {
                 spacing: Theme.largeGap
-                ActionButton {
+                App.ActionButton {
                     text: "Back"
                     glyph: Theme.assets + "i-arrow-left.svg"
                     visible: wizard.step > 0
@@ -344,7 +346,7 @@ ColumnLayout {
                     elide: Text.ElideRight
                     text: (wizard.device?.settingsError || (wizard.step === 2 ? wizard.folders.readError : "")) ?? ""
                 }
-                ActionButton {
+                App.ActionButton {
                     visible: wizard.step === 2 && wizard.folders.readError !== ""
                     text: "Retry"
                     glyph: Theme.assets + "i-refresh.svg"
@@ -353,14 +355,14 @@ ColumnLayout {
             }
         }
         actions: [
-                ActionButton {
+                App.ActionButton {
                     text: "Skip for now"
                     glyph: Theme.assets + "i-player-track-next.svg"
                     visible: wizard.step === 1
                     enabled: setup.skipEnabled
                     onClicked: setup.skip()
                 },
-                ActionButton {
+                App.ActionButton {
                     Layout.minimumWidth: Theme.folderTitleWidth
                     Layout.maximumWidth: Theme.nameWidth
                     text: wizard.step === 2 ? "Start using " + wizard.name : "Next"

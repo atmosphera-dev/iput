@@ -131,14 +131,22 @@ FocusScope {
                     id: pathText
                     objectName: "libraryRowPath"
                     // The subtitle comes first; the path keeps its minimum and takes what is left.
+                    // Relative to its library folder and middle-elided, so the folder and the file
+                    // name stay visible; the full path is in the tooltip and accessible name.
                     Layout.fillWidth: true
                     Layout.minimumWidth: Theme.libraryRowPathMinimum
                     Layout.preferredWidth: Theme.libraryRowPathMinimum
-                    text: row.library ? row.entry.path : ""
+                    text: row.library ? row.entry.libraryPath : ""
                     visible: row.reveal && text !== ""
-                    elide: Text.ElideRight
+                    elide: Text.ElideMiddle
                     color: Theme.muted
                     font: subtitle.font
+                    Accessible.name: row.entry.path
+                    HoverHandler { id: pathHover }
+                    AppToolTip {
+                        text: row.entry.path
+                        visible: pathText.visible && pathHover.hovered
+                    }
                 }
                 MetadataBadge {
                     visible: row.showNeedsInfo

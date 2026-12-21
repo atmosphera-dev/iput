@@ -54,16 +54,21 @@ class BrowserRow {
     IPUT_ROW_ROLE(bool, showSize)
     IPUT_ROW_ROLE(double, progress)
 #undef IPUT_ROW_ROLE
+    // A library file's path relative to its library folder, for display; path stays absolute.
+    Q_PROPERTY(QString libraryPath MEMBER m_libraryPath CONSTANT)
 
 public:
     BrowserRow() = default;
-    BrowserRow(const IPut::Client::Item &row, const IPut::Client::RowMarker &marker)
-        : m_row(row), m_marker(marker) {}
+    BrowserRow(const IPut::Client::Item &row, const IPut::Client::RowMarker &marker,
+               QString libraryPath = {})
+        : m_row(row), m_marker(marker),
+          m_libraryPath(libraryPath.isEmpty() ? row.path : std::move(libraryPath)) {}
 
 private:
     friend class BrowserModel;
     IPut::Client::Item m_row;
     IPut::Client::RowMarker m_marker;
+    QString m_libraryPath;
 };
 
 class BrowserActions {
@@ -283,6 +288,8 @@ signals:
 private:
     QPointer<BrowserModel> m_folderSource;
     QMetaObject::Connection m_folderDestroyed;
+    QString libraryPath(const QString &path) const;
+    void refreshLibraryPaths();
     void pickTarget(const QString &path);
     void syncDevice();
     void updateActions();

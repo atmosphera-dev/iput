@@ -63,6 +63,10 @@ ColumnLayout {
                             Layout.alignment: Qt.AlignVCenter
                             text: screen.onboarding ? screen.device.suggestedName : screen.device?.name ?? "On this iPod"
                             textFormat: Text.PlainText
+                            // A long name takes a second line beside the sync progress; it elides
+                            // only when two lines are not enough.
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                             color: Theme.ink
                             font.family: Theme.fontFamily
