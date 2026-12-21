@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.16] - 2026-12-21
+
+- Fix stays visible where it applies, disabled with "Nothing to fix" when no changes are needed. It also removes trailing YouTube IDs from titles (`169a62b`).
+- iPod and database errors use plain language instead of raw library messages. An iPod's errors clear when it is ejected or unplugged (`705f644`).
+
 ## [0.1.15] - 2026-12-21
 
 - **New iPods are recognized and set up**: plugging in an empty iPod no longer shows an error; finishing setup prepares its database for syncing (`7104912`).
