@@ -250,6 +250,23 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-app-sync-eject-focus PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
 
+    add_executable(tst_choice_menus tst_choice_menus.cpp ../app/app-icon.cpp
+        ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
+    qt_add_resources(tst_choice_menus app-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_choice_menus app-icons PREFIX /iput/icons BASE "${app_dir}/icons"
+        FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_choice_menus PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_choice_menus PRIVATE "${app_dir}/preview" "${PROJECT_BINARY_DIR}/app")
+    target_compile_definitions(tst_choice_menus PRIVATE
+        IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+    target_link_libraries(tst_choice_menus PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-dbus-contract Qt6::Test)
+    add_dependencies(tst_choice_menus iput-app)
+    iput_add_isolated_test(NAME iput-choice-menus COMMAND $<TARGET_FILE:tst_choice_menus>)
+    set_tests_properties(iput-choice-menus PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
+
     add_executable(tst_app_switch tst_app_switch.cpp)
     set_target_properties(tst_app_switch PROPERTIES AUTOMOC ON)
     target_compile_definitions(tst_app_switch PRIVATE
@@ -309,7 +326,7 @@ if(IPUT_BUILD_APP)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
     foreach(unit IN ITEMS accent_bridge app_switch app_tooltip av_buffers av_owners preview_570_autoplay
-            preview_autoplay_soak preview_player scaled_frame_bounds sync_eject_focus
+            choice_menus preview_autoplay_soak preview_player scaled_frame_bounds sync_eject_focus
             video_card_geometry video_surface_handoff volume_popup worker_supervisor)
         target_link_libraries(tst_${unit} PRIVATE iput-qml-warning-test)
     endforeach()
