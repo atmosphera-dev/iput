@@ -7,10 +7,9 @@ ActionButton {
     id: action
     property bool expanded: false
     property real target: Theme.folderTarget
-    property bool readout: false // shows a value instead of a glyph
-    implicitWidth: readout ? implicitContentWidth + leftPadding + rightPadding : target
+    // ActionButton sizes itself: a glyph-only action is as wide as this target;
+    // wider content (a value and chevron) is padded evenly.
     implicitHeight: target
-    padding: Theme.zero
     icon.width: Theme.folderIcon
     icon.height: Theme.folderIcon
     foreground: Theme.muted

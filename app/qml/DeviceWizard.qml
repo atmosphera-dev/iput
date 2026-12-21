@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -71,7 +70,7 @@ ColumnLayout {
                 contentItem: Item {
                     implicitWidth: Theme.tabIcon
                     implicitHeight: Theme.tabIcon
-                    Impl.IconImage {
+                    SvgImage {
                         anchors.centerIn: parent
                         width: Theme.tabIcon
                         height: width
@@ -211,6 +210,7 @@ ColumnLayout {
                 bodyColor: wizard.bodyColor
                 wheelColor: wizard.wheelColor
                 accentColor: wizard.device?.accentColor || wizard.bodyColor
+                accentInk: wizard.device?.lightAccentText ? Theme.podMenuHighlightInk : Theme.ink
             }
         }
     }
@@ -283,11 +283,10 @@ ColumnLayout {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.largeGap
-                        IpodDrawing {
-                            mini: true
+                        DeviceMiniature {
+                            implicitHeight: Theme.railMiniHeight
                             bodyColor: wizard.bodyColor
                             wheelColor: wizard.wheelColor
-                            accentColor: wizard.device?.accentColor || wizard.bodyColor
                         }
                         ColumnLayout {
                             Layout.fillWidth: true

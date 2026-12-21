@@ -117,7 +117,7 @@ struct WorkResult {
     QVariantMap properties;
     Rows tracks, playlists, folders, backups;
     ProblemUpdate problems;
-    core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips;
+    core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips, syncSkips;
     bool mountedIdentity = false;
     bool requiresRestore = false;
     bool recoveredStateCheckFailed = false;
@@ -149,6 +149,8 @@ struct WorkResult {
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
 
+// Paths of the items this device job skipped, matching the `path` of their problem rows.
+QStringList skippedDevicePaths(const WorkResult &out);
 QByteArray stagingStamp(const QString &root, const std::atomic_bool *cancel = nullptr);
 // A scan that outlived its attachment describes staging against the last-sync record.
 void useOfflineStaging(WorkResult &out);
@@ -174,6 +176,8 @@ enum class Operation {
 };
 inline const auto explicitPrepareArgument = QStringLiteral("mounted-only");
 inline const auto fullPrepareArgument = QStringLiteral("retry-full-prepare");
+// Problems rows for the items a Stage, Save or Sync job skipped; nothing for other operations.
+std::optional<JobSkipUpdate> jobSkipUpdate(Operation operation, const WorkResult &out);
 bool queuesBehindSync(Operation operation);
 Progress initialBackgroundProgress(Operation operation);
 WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool checkGui);
@@ -244,6 +248,12 @@ private:
                  const Report &report);
     Result stage(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
+    // Converts staged videos again whose recipe (framing, cropped picture) has changed.
+    Result refreshStaleConversions(const DeviceRequest &request, const std::atomic_bool &cancel,
+                                   const Report &report);
+    QVariantMap libraryConversionRow(const core::LibraryItem &item, const QString &title,
+                                     const QString &relative, const std::atomic_bool &cancel,
+                                     const QString &operation) const;
     Result rewrite(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
@@ -363,6 +373,11 @@ std::optional<StageSelection> resolveStageSelection(const core::LibrarySnapshot 
                                                     const QStringList &ids, bool paths,
                                                     core::ItemOutcomes *outcomes = nullptr);
 QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint);
+
+// Whether a staged derived copy still matches what its source converts to now.
+// Record: made before recipes were kept, and the same as it would be now.
+enum class StagedRecipeState { Current, Record, Stale };
+StagedRecipeState stagedRecipeState(const QString &recorded, const core::DerivedRecipes &now);
 bool validBackupId(const QString &id);
 Result restoreJournalRemovalResult(const DurableSaveResult &saved, const QString &stateFile);
 bool hasVerifiedInitialBackup(const QString &id, const QString &verifiedId);

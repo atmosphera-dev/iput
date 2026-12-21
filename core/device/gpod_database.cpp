@@ -229,8 +229,12 @@ bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize,
             progress(quint64(chunk.size()));
         return true;
     };
-    return out.open(fd, QIODevice::WriteOnly) && copyFile(source, out, report) &&
-           out.size() == expectedSize && ::fsync(fd) == 0;
+    const bool written = out.open(fd, QIODevice::WriteOnly) && copyFile(source, out, report) &&
+                         out.size() == expectedSize && ::fsync(fd) == 0;
+    // Durability point: release the queued cache, and the queue's duplicate of this
+    // iPod descriptor, with it.
+    WritebackQueue::shared().flush();
+    return written;
 }
 
 QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &music,

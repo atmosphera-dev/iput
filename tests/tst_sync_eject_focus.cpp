@@ -29,8 +29,11 @@
 #include <QScopeGuard>
 #include <QStyleHints>
 #include <QtTest>
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -475,6 +478,175 @@ private slots:
         QVERIFY(edge < sceneBounds(size).left());
     }
 
+    void rowSubtitleUsesTheWholeTextColumn_data() {
+        QTest::addColumn<QString>("surface");
+        QTest::addColumn<int>("windowWidth");
+        QTest::addColumn<QString>("subtitle");
+        // 1 elides, 0 fits, -1 depends on the font: compared with the measured space.
+        QTest::addColumn<int>("truncated");
+        const auto artist = u"Машина времени"_s;
+        const auto band = u"Андрей Макаревич и группа «Машина времени»"_s;
+        const auto credits = u"Андрей Макаревич, Евгений Маргулис, Александр Кутиков, Валерий "
+                             u"Ефремов, Пётр Подгородецкий и группа «Машина времени»"_s;
+        for (const auto &surface :
+             {u"device"_s, u"staging"_s, u"library"_s, u"library-revealed"_s}) {
+            for (const int width : {1280, 1100}) {
+                const auto label = u"%1-%2-"_s.arg(surface).arg(width);
+                QTest::addRow("%s", qPrintable(label + u"artist"_s))
+                    << surface << width << artist << 0;
+                QTest::addRow("%s", qPrintable(label + u"band"_s))
+                    << surface << width << band << -1;
+                QTest::addRow("%s", qPrintable(label + u"credits"_s))
+                    << surface << width << credits << 1;
+            }
+        }
+    }
+
+    void rowSubtitleUsesTheWholeTextColumn() {
+        QFETCH(QString, surface);
+        QFETCH(int, windowWidth);
+        QFETCH(QString, subtitle);
+        QFETCH(int, truncated);
+        DeviceViewFixture test;
+        test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+        const bool library = surface.startsWith(u"library"_s);
+        IPut::Client::Item row{.id = u"song:povorot"_s,
+                               .title = u"Поворот"_s,
+                               .state = surface == u"staging"_s ? u"will-be-added"_s
+                                        : library               ? u"on-device"_s
+                                                                : u"none"_s,
+                               .sizeText = u"9.4 MB"_s,
+                               .subtitle = subtitle,
+                               .durationText = u"4:05"_s,
+                               .path = u"/home/user/Music/Машина времени/Поворот.mp3"_s};
+        row.showSize = surface != u"staging"_s;
+        const IPut::Client::RowMarker marker =
+            surface == u"staging"_s ? IPut::Client::RowMarker{u"Will be added"_s, u"plus"_s}
+            : library               ? IPut::Client::RowMarker{u"On iPod"_s, u"check"_s}
+                                    : IPut::Client::RowMarker{};
+        test.show(u"ItemRow"_s, {{u"entry"_s, QVariant::fromValue(BrowserRow(row, marker))},
+                                 {u"actions"_s, QVariant::fromValue(BrowserActions{})},
+                                 {u"highlighted"_s, surface == u"library-revealed"_s},
+                                 {u"library"_s, library}});
+        QVERIFY(test.page);
+        const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        const auto rowWidth = windowWidth - theme->property("railWidth").toInt() -
+                              2 * theme->property("listInset").toInt();
+        test.page->setSize(QSizeF(rowWidth, test.page->implicitHeight()));
+        QQuickItem neutral(test.window.contentItem());
+        if (surface != u"library-revealed"_s) {
+            neutral.forceActiveFocus(Qt::TabFocusReason);
+            // Two distinct moves: QTest drops a move to the position it already reports.
+            QTest::mouseMove(&test.window, {1, test.window.height() - 1});
+            QTest::mouseMove(&test.window, {rowWidth / 2, test.window.height() - 10});
+        }
+        auto *text = test.view->findChild<QQuickItem *>(u"rowSubtitle"_s);
+        auto *path = test.view->findChild<QQuickItem *>(u"libraryRowPath"_s);
+        QVERIFY(text && path);
+        QCOMPARE(text->property("text").toString(), subtitle);
+        QTRY_COMPARE(path->isVisible(), surface == u"library-revealed"_s);
+        const auto bounds = [](QQuickItem *item) {
+            return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        };
+        auto *column = text->parentItem()->parentItem();
+        auto *lane = column->parentItem();
+        const auto siblings = lane->childItems();
+        const auto trailing =
+            std::find_if(siblings.begin() + siblings.indexOf(column) + 1, siblings.end(),
+                         [](QQuickItem *item) { return item->isVisible() && item->width() > 0; });
+        QVERIFY(trailing != siblings.end());
+        const auto trailingLeft = bounds(*trailing).left();
+        const auto space =
+            bounds(column).width() - (path->isVisible()
+                                          ? theme->property("gap").toReal() +
+                                                theme->property("libraryRowPathMinimum").toReal()
+                                          : 0);
+        const bool elides = std::ceil(text->implicitWidth()) > space;
+        if (truncated >= 0)
+            QCOMPARE(elides, truncated == 1);
+        QTRY_COMPARE(text->property("truncated").toBool(), elides);
+        QVERIFY(bounds(column).right() <= trailingLeft);
+        QVERIFY(bounds(text).right() <= trailingLeft);
+        if (path->isVisible()) {
+            QVERIFY(path->width() >= theme->property("libraryRowPathMinimum").toReal());
+            QVERIFY(bounds(text).right() <= bounds(path).left());
+            QVERIFY(bounds(path).right() <= trailingLeft);
+        } else if (elides) {
+            // Elided text runs up to the trailing columns, with only the row's gap between.
+            QCOMPARE(bounds(text).right(), bounds(column).right());
+            QCOMPARE(trailingLeft - bounds(column).right(), theme->property("rowGap").toReal());
+        } else {
+            QVERIFY(text->width() >= text->implicitWidth());
+        }
+    }
+
+    void naturalWidthTextIsNotElided_data() {
+        QTest::addColumn<int>("windowWidth");
+        QTest::newRow("1280") << 1280;
+        QTest::newRow("1100") << 1100;
+    }
+
+    void naturalWidthTextIsNotElided() {
+        QFETCH(int, windowWidth);
+        const auto pageWidth = [&](DeviceViewFixture &test) {
+            const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+            return windowWidth - theme->property("railWidth").toInt();
+        };
+        const auto byText = [](QQuickItem *root, const QString &text) {
+            std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *item) {
+                if (item->property("text").toString() == text)
+                    return item;
+                for (auto *child : item->childItems())
+                    if (auto *found = find(child))
+                        return found;
+                return static_cast<QQuickItem *>(nullptr);
+            };
+            return find(root);
+        };
+        // Realistic labels with different fractional natural widths.
+        for (const auto &label : {u"Missing"_s, u"Offline"_s}) {
+            DeviceViewFixture test;
+            test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+            const IPut::Client::Item row{.id = u"song:missing"_s,
+                                         .title = u"Поворот"_s,
+                                         .state = u"missing"_s,
+                                         .subtitle = u"Машина времени"_s,
+                                         .durationText = u"5:02"_s};
+            test.show(u"ItemRow"_s,
+                      {{u"entry"_s, QVariant::fromValue(BrowserRow(
+                                        row, IPut::Client::RowMarker{label, u"folder-off"_s}))},
+                       {u"actions"_s, QVariant::fromValue(BrowserActions{})},
+                       {u"highlighted"_s, false}});
+            QVERIFY(test.page);
+            const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+            test.page->setSize(QSizeF(pageWidth(test) - 2 * theme->property("listInset").toInt(),
+                                      test.page->implicitHeight()));
+            auto *status = test.view->findChild<QQuickItem *>(u"rowStatusText"_s);
+            QVERIFY(status);
+            QTRY_VERIFY(status->isVisible());
+            QTRY_VERIFY2(!status->property("truncated").toBool(), qPrintable(label));
+        }
+        const std::pair<QString, QString> summaries[] = {
+            {u"7 music videos by 4 artists"_s, u"3 will be added, 1 is converting"_s},
+            {u"1,204 songs by 312 artists"_s, u"12 will be removed"_s},
+            {u"58 albums by 17 artists"_s, u"2 will be updated"_s},
+            {u"9 playlists"_s, u"1 will be added"_s},
+        };
+        for (const auto &[left, right] : summaries) {
+            DeviceViewFixture test;
+            test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+            test.show(u"ListFooterBar"_s, {{u"summary"_s, left}, {u"summaryRight"_s, right}});
+            QVERIFY(test.page);
+            test.page->setSize(QSizeF(pageWidth(test), test.page->implicitHeight()));
+            for (const auto &text : {left, right}) {
+                auto *summary = byText(test.page, text);
+                QVERIFY2(summary, qPrintable(text));
+                QTRY_VERIFY2(!summary->property("truncated").toBool(), qPrintable(text));
+            }
+        }
+    }
+
     void libraryLongSubtitleLeavesRoomForPathAtMinimumWidth() {
         DeviceViewFixture test;
         const IPut::Client::Item row{.id = u"song:fixture"_s,
@@ -682,6 +854,54 @@ private slots:
         QCOMPARE(changes, 2);
         checkHeader();
         QVERIFY(!imageWithSource(lcd, oldSource));
+    }
+
+    // The artwork is rasterized at its painted size, so its rim keeps antialiased
+    // partial-alpha pixels; a 2048 px raster scaled down to 200 px loses most of them.
+    void headerArtEdgesAreAntialiased() {
+        const auto softEdges = [](const QImage &image) {
+            const auto argb = image.convertToFormat(QImage::Format_ARGB32);
+            int count = 0;
+            for (int y = 0; y < argb.height(); ++y) {
+                const auto *row = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+                for (int x = 0; x < argb.width(); ++x)
+                    count += qAlpha(row[x]) > 0 && qAlpha(row[x]) < 255;
+            }
+            return count;
+        };
+        const QColor connector(Qt::black);
+        const auto frame =
+            DeviceArtwork().frame(u"lit"_s, QColor(u"#79C6EE"_s), QColor(u"#F7F9FB"_s), connector);
+        DeviceViewFixture fixture;
+        fixture.device.update(batteryProperties(80), {});
+        fixture.window.resize(200, 200);
+        fixture.window.setColor(Qt::transparent);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, connector}});
+        QVERIFY(!QTest::currentTestFailed());
+        verifyReadyImage(imageWithSource(fixture.page, frame));
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = lcdContent(fixture.page);
+        QVERIFY(lcd);
+        lcd->setVisible(false);
+        const auto sized = softEdges(fixture.window.grabWindow());
+
+        QQmlComponent planted(&fixture.engine);
+        planted.setData("import QtQuick\nImage { anchors.fill: parent; smooth: true; "
+                        "fillMode: Image.PreserveAspectFit }",
+                        QUrl(u"qrc:/planted-unsized-image.qml"_s));
+        std::unique_ptr<QObject> unsized(
+            planted.createWithInitialProperties({{u"source"_s, frame}}));
+        auto *image = qobject_cast<QQuickItem *>(unsized.get());
+        QVERIFY2(image, qPrintable(planted.errorString()));
+        fixture.page->setVisible(false);
+        image->setParentItem(fixture.window.contentItem());
+        verifyReadyImage(image);
+        QVERIFY(!QTest::currentTestFailed());
+        const auto aliased = softEdges(fixture.window.grabWindow());
+        qInfo("partial-alpha pixels at DPR %g: sized %d, unsized %d",
+              fixture.window.effectiveDevicePixelRatio(), sized, aliased);
+        QVERIFY2(sized > 2 * aliased, qPrintable(u"%1 vs %2"_s.arg(sized).arg(aliased)));
     }
 
     void unknownBatteryNeverDrawsBatteryOutline_data() {
@@ -909,7 +1129,11 @@ private slots:
 
     void centersRailArtworkInDeviceTarget() {
         DeviceViewFixture fixture;
-        QQmlComponent component(&fixture.engine, u"IPut.App"_s, u"SourceButton"_s);
+        // The rail delegate's bindings: the name and the connection state as detail.
+        QQmlComponent component(&fixture.engine);
+        component.setData("import IPut.App\nSourceButton { text: device?.sidebarName ?? \"\"; "
+                          "detail: device?.railConnectionLabel ?? \"\" }",
+                          QUrl(u"qrc:/rail-source-button.qml"_s));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         std::unique_ptr<QObject> source(component.createWithInitialProperties(
             {{u"device"_s, QVariant::fromValue(&fixture.device)}, {u"width"_s, 76}}));
@@ -931,13 +1155,88 @@ private slots:
         QCOMPARE(artwork->size(), QSizeF(68, 68));
         QCOMPARE(artwork->mapToItem(tile, QPointF(34, 34)), QPointF(38, 41));
         QCOMPARE(artwork->childItems().constFirst()->size(), artwork->size());
-        auto *cue = imageWithSource(lane, QUrl(u"qrc:/iput/assets/i-device-tablet.svg"_s));
-        verifyReadyImage(cue);
-        QVERIFY(cue->mapToItem(tile, cue->boundingRect().center()).y() > 68);
-        QVERIFY(cue->opacity() < 1);
-        fixture.device.update(batteryProperties(80), {});
+        QVERIFY(!imageWithSource(lane, QUrl(u"qrc:/iput/assets/i-device-tablet.svg"_s)));
+        QCOMPARE(fixture.device.railConnectionLabel(), u"Disconnected"_s);
+        QCOMPARE(artwork->opacity(), 0.45);
+        QVERIFY(tile->property("sourceDescription").toString().endsWith(u" - Disconnected"_s));
+        auto connected = batteryProperties(80);
+        connected.insert(u"Name"_s, u"Blue iPod"_s);
+        fixture.device.update(connected, {});
         QCOMPARE(fixture.device.railConnectionLabel(), u"Connected"_s);
-        QCOMPARE(cue->opacity(), 1);
+        QCOMPARE(artwork->opacity(), 1);
+        QCOMPARE(tile->property("sourceDescription").toString(), u"Blue iPod - Connected"_s);
+        QObject *tip = nullptr;
+        for (auto *child : tile->findChildren<QObject *>()) {
+            if (QByteArray(child->metaObject()->className()).startsWith("AppToolTip"))
+                tip = child;
+        }
+        QVERIFY(tip);
+        QCOMPARE(tip->property("text").toString(), tile->property("sourceDescription").toString());
+    }
+
+    void settingsPreviewDrawsUserArtWithAccentMenu() {
+        DeviceViewFixture fixture;
+        fixture.window.resize(1280, 800);
+        const QColor body(u"#79C6EE"_s), wheel(u"#F7F9FB"_s), accent(u"#E0457B"_s);
+        const QColor screen(u"#E3EBF1"_s);
+        fixture.show(u"DevicePreviewColumn"_s, {{u"bodyColor"_s, body},
+                                                {u"wheelColor"_s, wheel},
+                                                {u"accentColor"_s, accent},
+                                                {u"accentInk"_s, QColor(Qt::white)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *art = imageWithSource(fixture.page, DeviceArtwork().miniature(body, wheel, screen));
+        verifyReadyImage(art);
+        QVERIFY(!QTest::currentTestFailed());
+        QList<QQuickItem *> rows;
+        const std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+            if (item->property("highlighted").isValid())
+                rows.append(item);
+            for (auto *child : item->childItems())
+                collect(child);
+        };
+        collect(fixture.page);
+        QCOMPARE(rows.size(), 4);
+        int highlighted = 0;
+        for (auto *row : rows) {
+            if (row->property("highlighted").toBool()) {
+                ++highlighted;
+                QCOMPARE(row->property("color").value<QColor>(), accent);
+            }
+            // The menu sits on the artwork's screen.
+            QVERIFY(art->mapRectToScene(art->boundingRect())
+                        .contains(row->mapRectToScene(row->boundingRect())));
+        }
+        QCOMPARE(highlighted, 1);
+        const QColor black(u"#26272B"_s);
+        QVERIFY(fixture.page->setProperty("bodyColor", black));
+        verifyReadyImage(
+            imageWithSource(fixture.page, DeviceArtwork().miniature(black, wheel, screen)));
+    }
+
+    void accentPickerPadsContentEvenly() {
+        DeviceViewFixture fixture;
+        fixture.show(u"AccentPicker"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                         {u"bodyColor"_s, QColor(u"#79C6EE"_s)},
+                                         {u"wheelColor"_s, QColor(u"#F7F9FB"_s)}});
+        QVERIFY(!QTest::currentTestFailed());
+        for (const auto &label : {u"Device"_s, u"Click wheel"_s}) {
+            auto *option = button(fixture.page, label);
+            QVERIFY2(option, qPrintable(label));
+            QTRY_VERIFY(!option->size().isEmpty());
+            auto *content = option->property("contentItem").value<QQuickItem *>();
+            QVERIFY(content);
+            QRectF parts;
+            for (auto *part : content->childItems()) {
+                if (part->isVisible())
+                    parts |= part->mapRectToScene(part->boundingRect());
+            }
+            QVERIFY(!parts.isEmpty());
+            const auto face = option->mapRectToScene(option->boundingRect());
+            const auto left = parts.left() - face.left();
+            const auto right = face.right() - parts.right();
+            QVERIFY2(left > 0 && qAbs(left - right) <= 0.5,
+                     qPrintable(u"%1: left %2, right %3"_s.arg(label).arg(left).arg(right)));
+        }
     }
 
     void paletteColorSelectsPaletteButtonWithoutWidening_data() {
@@ -979,6 +1278,24 @@ private slots:
         for (auto *flickable : std::as_const(flickables))
             QVERIFY2(flickable->property("contentWidth").toReal() <= flickable->width(),
                      "Settings must not scroll horizontally");
+    }
+
+    void framingCardsStaySquare() {
+        DeviceViewFixture fixture;
+        fixture.show(u"VideoFramingCards"_s, {{u"value"_s, u"fill"_s}});
+        QVERIFY(!QTest::currentTestFailed());
+        // Settings and the wizard lay the cards out at their own size.
+        fixture.page->setSize(
+            QSizeF(fixture.page->implicitWidth(), fixture.page->implicitHeight()));
+        for (const auto &label : {u"Fill the screen"_s, u"Show the whole picture"_s}) {
+            auto *card = button(fixture.page, label);
+            QVERIFY2(card, qPrintable(label));
+            QTRY_VERIFY(!card->size().isEmpty());
+            QCOMPARE(card->width(), card->height());
+            QCOMPARE(card->property("leftPadding").toReal(), card->property("topPadding").toReal());
+            QCOMPARE(card->property("rightPadding").toReal(),
+                     card->property("leftPadding").toReal());
+        }
     }
 
     void storageUsesEffectiveMusicColor() {

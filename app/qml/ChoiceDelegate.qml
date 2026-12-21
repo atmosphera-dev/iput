@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -57,7 +56,7 @@ ItemDelegate {
             visible: choice.glyph.toString() !== ""
             Layout.preferredWidth: Math.max(choice.glyphColumn, choice.glyphSize.width)
             Layout.preferredHeight: choice.glyphSize.height
-            Impl.IconImage {
+            SvgImage {
                 anchors.centerIn: parent
                 width: choice.glyphSize.width
                 height: choice.glyphSize.height
@@ -76,7 +75,7 @@ ItemDelegate {
             font: choice.font
             color: choice.ink
         }
-        Impl.IconImage {
+        SvgImage {
             visible: !choice.detailed
             Layout.preferredWidth: Theme.markerIcon
             Layout.preferredHeight: Theme.markerIcon

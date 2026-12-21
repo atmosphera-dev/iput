@@ -388,6 +388,9 @@ private slots:
         QCOMPARE(out.result.code, stage ? u"StageSkipped"_s : u"SaveSkipped"_s);
         QCOMPARE(out.result.skippedCount, 2u);
         QVERIFY(out.problems.staging && out.problems.staging->isEmpty());
+        QVERIFY(out.problems.jobSkips);
+        QCOMPARE(out.problems.jobSkips->code, out.result.code);
+        QCOMPARE(out.problems.jobSkips->rows.size(), 2);
         QVERIFY(!out.problems.plan && !out.problems.imports && !out.problems.failure);
 
         QString expected;
@@ -516,8 +519,9 @@ private slots:
         QCOMPARE(out.result.skippedCount, 1u);
         QVERIFY(out.result.message.contains(u"Cancelled"_s));
         QVERIFY(out.result.message.contains(missing));
-        QVERIFY(out.problems.staging && out.problems.staging->size() == 1);
-        const auto row = out.problems.staging->first();
+        QVERIFY(out.problems.jobSkips && out.problems.jobSkips->rows.size() == 1);
+        QCOMPARE(out.problems.jobSkips->code, stage ? u"StageSkipped"_s : u"SaveSkipped"_s);
+        const auto row = out.problems.jobSkips->rows.first();
         QVERIFY(row.value(u"path"_s).toString().endsWith(missing));
         const auto reason = row.value(u"reason"_s).toString();
         QVERIFY(!reason.isEmpty());

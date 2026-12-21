@@ -71,14 +71,21 @@ struct JobProblemUpdate {
     ProblemJob job;
     Rows rows;
 };
+struct JobSkipUpdate {
+    QString code;
+    Rows rows; // Empty clears that operation's earlier skips.
+};
 struct ProblemUpdate {
     // Disengaged means uncomputed; an engaged, empty list clears that category.
     std::optional<Rows> plan, staging, imports;
     std::optional<JobProblemUpdate> failure;
     std::optional<Rows> stateRecovery;
+    // Items a Stage, Save or Sync job skipped, by code; they last until that operation runs again.
+    std::optional<JobSkipUpdate> jobSkips;
 };
 struct DeviceProblems {
     Rows plan, staging, imports;
+    QMap<QString, Rows> jobSkips;
     QMap<ProblemJob, Rows> failures;
     Rows stateRecovery;
     Rows rows() const;

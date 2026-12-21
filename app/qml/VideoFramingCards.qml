@@ -19,6 +19,7 @@ RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: implicitWidth
             text: modelData.name
+            square: true
             checked: cards.value === modelData.key
             topPadding: Theme.frameCardInset
             bottomPadding: Theme.tinyGap
@@ -32,6 +33,8 @@ RowLayout {
                     radius: Theme.artRadius
                     Image {
                         anchors.fill: parent
+                        sourceSize: Qt.size(Math.ceil(width), Math.ceil(height))
+                        smooth: true
                         source: Theme.assets + "scene.svg"
                         fillMode: frame.modelData.key === "fill" ? Image.PreserveAspectCrop : Image.PreserveAspectFit
                         clip: true

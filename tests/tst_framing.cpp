@@ -29,6 +29,26 @@ private slots:
         QCOMPARE(chooseFraming(video, FramingPreference::Fill), Framing::Crop);
     }
 
+    void followsThePictureInsideBakedBars() {
+        ProbeStream video;
+        video.width = 640;
+        video.height = 480;
+        const PictureArea wide{0, 60, 640, 360};
+        const PictureArea windowed{80, 60, 480, 360};
+        QCOMPARE(chooseFraming(video, FramingPreference::Fill), Framing::Pad);
+        QCOMPARE(chooseFraming(video, FramingPreference::Fill, wide), Framing::Crop);
+        QCOMPARE(chooseFraming(video, FramingPreference::Fill, windowed), Framing::Pad);
+        QCOMPARE(chooseFraming(video, FramingPreference::ShowWholePicture, wide), Framing::Pad);
+        QCOMPARE(chooseFraming(video, FramingPreference::Fill, std::nullopt),
+                 chooseFraming(video, FramingPreference::Fill));
+
+        // The area is in the rotated frame: a tall coded frame showing a wide picture.
+        video.width = 480;
+        video.height = 640;
+        video.rotationDegrees = 90;
+        QCOMPARE(chooseFraming(video, FramingPreference::Fill, wide), Framing::Crop);
+    }
+
     void appliesAspectRatioAndRotationBeforeChoosing() {
         ProbeStream video;
         video.width = 720;

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -21,7 +20,6 @@ ColumnLayout {
                 text: modelData.name
                 enabled: picker.device?.settingsReady ?? false
                 checked: picker.device?.accent === modelData.key
-                implicitWidth: implicitContentWidth + 2 * Theme.gap
                 contentItem: RowLayout {
                     spacing: Theme.gap
                     Rectangle {
@@ -32,7 +30,7 @@ ColumnLayout {
                         border.width: Theme.ruleWidth
                         border.color: AccentColors.swatchEdge(color, Theme.swatchOutlineTint)
                     }
-                    Impl.IconImage {
+                    SvgImage {
                         Layout.preferredWidth: Theme.icon
                         Layout.preferredHeight: Theme.icon
                         source: Theme.assets + (option.modelData.key === "body" ? "i-device-mobile.svg" : "i-circle.svg")

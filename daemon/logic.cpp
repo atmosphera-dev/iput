@@ -271,6 +271,8 @@ Rows problemRows(const core::SyncPlan &plan, bool hasIdentity) {
 Rows DeviceProblems::rows() const {
     Rows result = plan;
     result.append(staging);
+    for (const auto &skips : jobSkips)
+        result.append(skips);
     result.append(imports);
     result.append(stateRecovery);
     for (const auto &rows : failures)
@@ -283,6 +285,12 @@ void mergeDeviceProblems(DeviceProblems &current, const ProblemUpdate &update) {
         current.plan = *update.plan;
     if (update.staging)
         current.staging = *update.staging;
+    if (update.jobSkips) {
+        if (update.jobSkips->rows.isEmpty())
+            current.jobSkips.remove(update.jobSkips->code);
+        else
+            current.jobSkips.insert(update.jobSkips->code, update.jobSkips->rows);
+    }
     if (update.imports)
         current.imports = *update.imports;
     if (update.stateRecovery)

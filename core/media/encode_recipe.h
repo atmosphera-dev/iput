@@ -2,6 +2,7 @@
 #pragma once
 
 #include "media/framing.h"
+#include "media/picture_area.h"
 #include "model/probe_result.h"
 
 #include <QStringList>
@@ -14,6 +15,7 @@ struct EncodeOptions {
     VideoEncoder backend = VideoEncoder::Libx264;
     QString outputPath;
     QString renderNode = QStringLiteral("/dev/dri/renderD128");
+    std::optional<PictureArea> picture; // Cropped out of baked-in bars before framing.
 };
 
 // Args only (no executable), or an empty list if the input cannot be mapped safely.

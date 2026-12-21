@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import IPut.App
 
 RadioButton {
@@ -39,7 +38,7 @@ RadioButton {
     contentItem: Item {
         implicitWidth: Theme.tabIcon + radio.spacing + radio.indicator.width
         implicitHeight: Theme.tabIcon
-        Impl.IconImage {
+        SvgImage {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.tabIcon

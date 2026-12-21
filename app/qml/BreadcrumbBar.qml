@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -56,7 +55,7 @@ RowLayout {
     }
     Item { visible: !bar.items.inGroup; Layout.fillWidth: true }
 
-    component Separator: Impl.IconImage {
+    component Separator: SvgImage {
         Layout.preferredWidth: Theme.markerIcon
         Layout.preferredHeight: Theme.markerIcon
         color: Theme.muted
@@ -72,9 +71,6 @@ RowLayout {
         quiet: true
         edge: Theme.clear
         Layout.maximumWidth: Theme.pickerMaxWidth
-        implicitWidth: implicitContentWidth + 2 * leftPadding
-        leftPadding: Theme.smallGap
-        rightPadding: leftPadding
         surface: menu.visible ? Theme.hover : Theme.clear
         Accessible.description: label
         contentItem: RowLayout {
@@ -88,7 +84,7 @@ RowLayout {
                 color: crumb.displayInk
                 Accessible.ignored: true
             }
-            Impl.IconImage {
+            SvgImage {
                 Layout.preferredWidth: Theme.markerIcon
                 Layout.preferredHeight: Theme.markerIcon
                 source: Theme.assets + "i-chev-down.svg"

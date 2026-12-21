@@ -2,7 +2,6 @@
 import QtQuick
 import QtQuick.Shapes
 import QtQuick.Templates as T
-import QtQuick.Controls.impl as Impl
 import IPut.App
 
 // A thin bracket from below each of two buttons to a link toggle between them.
@@ -95,11 +94,10 @@ Item {
             Behavior on color { Tint {} }
         }
         contentItem: Item {
-            Impl.IconImage {
+            SvgImage {
                 anchors.centerIn: parent
                 width: Theme.linkIcon
                 height: Theme.linkIcon
-                sourceSize: Qt.size(Theme.linkIcon, Theme.linkIcon)
                 source: Theme.assets + (link.linked ? "i-link.svg" : "i-unlink.svg")
                 color: link.ink
                 opacity: link.linked || toggle.hovered || toggle.visualFocus ? 1 : Theme.linkIdleOpacity

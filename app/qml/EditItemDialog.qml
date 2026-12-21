@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -49,7 +48,7 @@ OverlayDialog {
         required property string symbol
         required property bool pressed
         width: Theme.buttonHeight
-        Impl.IconImage {
+        SvgImage {
             anchors.centerIn: parent
             width: Theme.markerIcon
             height: width

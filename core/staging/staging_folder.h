@@ -26,6 +26,14 @@ struct StagingDevice {
 enum class StageAction { Copy, Convert, Reject };
 StageAction decideStagingAction(const ProbeResult &probe, MediaKind kind);
 QString conversionRecipeId(Framing framing, VideoEncoder encoder);
+// What a conversion makes of its source (framing and cropped picture), independent of the
+// encoder. A staged copy made with another recipe is stale.
+QString derivedRecipe(Framing framing, const std::optional<PictureArea> &picture);
+
+struct DerivedRecipes {
+    QString current; // Empty when the source is staged as-is.
+    QString legacy;  // What versions that recorded no recipe made: no picture crop.
+};
 
 using CoverNormalizer = std::function<QByteArray(const QByteArray &, int, const QString &)>;
 using FingerprintProgress = std::function<bool(qint64)>; // Cumulative bytes; false cancels.
@@ -164,9 +172,21 @@ public:
     bool containsItem(const QString &relativePath) const;
 
     // Successful add/import returns the relative staging path.
+    // A conversion reports its derivedRecipe; a copy reports an empty one.
     std::optional<QString> stageFromLibrary(const LibraryItem &item, const StageOptions &options,
                                             QString *error = nullptr,
-                                            StagingNameAllocator *batch = nullptr) const;
+                                            StagingNameAllocator *batch = nullptr,
+                                            QString *recipe = nullptr) const;
+    std::optional<DerivedRecipes> derivedRecipes(const LibraryItem &item,
+                                                 const StageOptions &options,
+                                                 QString *error = nullptr) const;
+    // Converts the source again and swaps it in at the same path, keeping the staged tags and
+    // artwork. Returns the new fingerprint; on any failure the staged copy is untouched.
+    std::optional<QByteArray> reconvertStagedItem(const LibraryItem &item,
+                                                  const QString &relativePath,
+                                                  const QByteArray &fingerprint,
+                                                  const StageOptions &options,
+                                                  QString *error = nullptr) const;
     std::optional<StagedItemChange>
     cleanUpStagedItem(const QString &relativePath, const ArtistAliases &aliases,
                       const CoverNormalizer &normalizer = normalizeCoverArt,

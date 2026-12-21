@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -19,9 +18,6 @@ FolderAction {
     tooltip: "Folder kind"
     Accessible.name: "Folder kind for " + folderPath
     expanded: menu.opened
-    readout: true
-    leftPadding: Theme.folderKindLeft
-    rightPadding: Theme.folderKindRight
     foreground: Theme.ink
     Accessible.role: Accessible.ComboBox
     Accessible.description: value
@@ -36,7 +32,7 @@ FolderAction {
             font.pixelSize: Theme.folderKindSize
             Accessible.ignored: true
         }
-        Impl.IconImage {
+        SvgImage {
             Layout.preferredWidth: Theme.folderChevron
             Layout.preferredHeight: Theme.folderChevron
             source: Theme.assets + "i-chev-down.svg"

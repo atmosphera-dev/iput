@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -53,7 +52,7 @@ Item {
             implicitHeight: Theme.folderTarget
             Accessible.role: Accessible.StaticText
             Accessible.name: folder.offlineName
-            Impl.IconImage {
+            SvgImage {
                 anchors.centerIn: parent
                 width: Theme.folderOpenIcon
                 height: Theme.folderOpenIcon
