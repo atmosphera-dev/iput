@@ -6,6 +6,7 @@
 #include "folder-kind-compat.h"
 #include "item-handles.h"
 
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -285,11 +286,23 @@ Arguments libraryActionArguments(const QStringList &values) {
 }
 } // namespace
 
+QString libraryFolderTarget(const QString &operand, const QString &directory) {
+    if (const auto handle = Client::parseItemHandle(operand); handle && handle->kind == "folder")
+        return handle->id;
+    return QDir::cleanPath(QDir(directory).absoluteFilePath(operand));
+}
+
 Arguments parseArguments(const QStringList &args) {
     if (args.isEmpty())
         return {};
     const auto &verb = args.first();
     const auto values = args.mid(1);
+    if (verb == "folders") {
+        if (values.size() == 3 && values[0] == "kind" && !values[1].isEmpty() &&
+            canonicalChoice(Client::ChoiceKind::Folder, values[2]))
+            return {Command::FolderKind, {}, {values[1]}, false, values[2]};
+        return {};
+    }
     if (verb == "debug")
         return values == QStringList{"memory"} ? Arguments{Command::DebugMemory, {}, {}}
                                                : Arguments{};

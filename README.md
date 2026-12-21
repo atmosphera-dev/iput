@@ -42,6 +42,7 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | 20 | `iput library restore <path>...` | Return hidden files to the Library. |
 | 21 | `iput library trash <track-handle>...` | Move files to desktop Trash and print `undo-token`. |
 | 22 | `iput library undo <undo-token>` | Restore without overwriting; tokens survive daemon restart. |
+| 23 | `iput folders kind <folder\|folder:id> music\|music-videos\|all` | Change a Library folder's kind. It waits for earlier Library work, such as a running scan, then rescans that folder. |
 
 Browse views are `playlists`, `artists`, `albums`, `songs` and `music-videos`.
 Browse and Library lists use tab-separated columns with a header row. Every

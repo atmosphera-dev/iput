@@ -21,6 +21,61 @@ Result queuedDeviceAdmission(qsizetype queued) {
     return {};
 }
 
+namespace {
+bool touchesFolder(const LibraryTaskKey &task, const QString &folder) {
+    if (task.kind == LibraryTaskKind::Job)
+        return false;
+    if (task.kind == LibraryTaskKind::FolderSettings)
+        return true; // May add, remove or reorder any folder.
+    return task.folder == folder || (task.kind == LibraryTaskKind::Scan && task.folder.isEmpty());
+}
+} // namespace
+
+Rows withProblemJobs(Rows rows, QHash<QString, QString> &jobs) {
+    QSet<QString> listed;
+    for (auto &row : rows) {
+        const auto path = row.value(u"path"_s).toString();
+        listed.insert(path);
+        if (const auto job = jobs.value(path); !job.isEmpty())
+            row.insert(u"job"_s, job);
+    }
+    jobs.removeIf([&](const auto &entry) { return !listed.contains(entry.key()); });
+    return rows;
+}
+
+LibraryQueueDecision libraryQueueDecision(const QList<LibraryTaskKey> &queued,
+                                          const std::optional<LibraryTaskKey> &running,
+                                          const LibraryTaskKey &next) {
+    LibraryQueueDecision decision;
+    if (next.kind == LibraryTaskKind::SetFolder && running &&
+        (running->kind == LibraryTaskKind::Scan || running->kind == LibraryTaskKind::SetFolder) &&
+        running->folder == next.folder)
+        decision.cancelRunning = true;
+    if (next.kind != LibraryTaskKind::Scan && next.kind != LibraryTaskKind::SetFolder)
+        return decision;
+    // Only the latest queued task for the same folder may absorb the request,
+    // so a later request never runs before an earlier one it follows.
+    for (auto index = queued.size() - 1; index >= 0; --index) {
+        const auto &task = queued.at(index);
+        if (next.kind == LibraryTaskKind::Scan && next.folder.isEmpty()) {
+            if (task.kind == LibraryTaskKind::Scan && task.folder.isEmpty())
+                decision.join = index;
+            if (task.kind != LibraryTaskKind::Job)
+                break;
+            continue;
+        }
+        if (!touchesFolder(task, next.folder))
+            continue;
+        const bool scanCovered =
+            next.kind == LibraryTaskKind::Scan &&
+            (task.kind == LibraryTaskKind::Scan || task.kind == LibraryTaskKind::SetFolder);
+        if (scanCovered || task.kind == next.kind)
+            decision.join = index;
+        break;
+    }
+    return decision;
+}
+
 QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch) {
     if (!patch.isObject())
         return patch;
