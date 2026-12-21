@@ -15,40 +15,142 @@ ColumnLayout {
     readonly property color wheelColor: device && device.wheelColor ? device.wheelColor : Theme.wheel
     spacing: Theme.zero
 
-    function showLibraryFolders() { settings.selectDevice(null) }
+    // The App tab is a view of this screen; folders and iPods follow SettingsPanel.
+    property bool appTab: false
+    readonly property bool foldersTab: !appTab && device === null
+
+    function showLibraryFolders() { showTab(null) }
+    function showTab(target: DeviceHandle) {
+        appTab = false
+        settings.selectDevice(target)
+    }
 
     SettingsPanel { id: settings }
 
+    // One header: title, tabs and, on Library folders, Add.
     Rectangle {
         Layout.fillWidth: true
         color: Theme.canvas
-        implicitHeight: settingsHead.implicitHeight + Theme.bandTop + Theme.pageBottom
+        implicitHeight: Theme.settingsHeaderHeight
         RowLayout {
-            id: settingsHead
             anchors.fill: parent
             anchors.leftMargin: Theme.contentInset
             anchors.rightMargin: Theme.contentInset
-            anchors.topMargin: Theme.bandTop
-            anchors.bottomMargin: Theme.pageBottom
             spacing: Theme.bandGap
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.maximumWidth: Number.POSITIVE_INFINITY
-                spacing: Theme.tinyGap
-                Text {
-                    text: "Settings"
-                    color: Theme.ink
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.titleSize
-                    font.letterSpacing: Theme.titleTracking
-                    font.bold: true
-                }
-                Text { text: "Changes save as you make them."; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.bodySize }
+            Text {
+                text: "Settings"
+                color: Theme.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.titleSize
+                font.letterSpacing: Theme.titleTracking
+                font.bold: true
+                Accessible.role: Accessible.Heading
             }
-            IconChoice { Layout.alignment: Qt.AlignVCenter }
+            Flickable {
+                id: tabScroll
+                objectName: "settingsTabs"
+                Layout.fillWidth: true
+                Layout.maximumWidth: tabRow.implicitWidth
+                Layout.preferredHeight: Theme.settingsTab
+                contentWidth: tabRow.implicitWidth
+                contentHeight: height
+                interactive: contentWidth > width
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+                RowLayout {
+                    id: tabRow
+                    height: tabScroll.height
+                    spacing: Theme.smallGap
+                    Section {
+                        objectName: "settingsFoldersTab"
+                        text: "Library folders"
+                        glyph: Theme.assets + "i-folder.svg"
+                        selected: screen.foldersTab
+                        onClicked: screen.showTab(null)
+                    }
+                    Section {
+                        objectName: "settingsAppTab"
+                        text: "App"
+                        glyph: Theme.assets + "i-app-window.svg"
+                        selected: screen.appTab
+                        onClicked: screen.appTab = true
+                    }
+                    Repeater {
+                        model: AppSession.devices
+                        Section {
+                            id: tab
+                            required property DeviceHandle handle
+                            objectName: "settingsDeviceTab"
+                            sourceDevice: handle
+                            enabled: sourceDevice?.ready ?? false
+                            text: sourceDevice?.name ?? ""
+                            selected: !screen.appTab && sourceDevice === screen.device
+                            onClicked: screen.showTab(tab.handle)
+                        }
+                    }
+                }
+            }
+            Item { Layout.fillWidth: true }
+            AddFolderControl {
+                objectName: "settingsAddFolder"
+                Layout.alignment: Qt.AlignVCenter
+                visible: screen.foldersTab && folderList.showsHeaderAdd
+                folders: screen.folders
+            }
         }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
+
+    component Section: TabButton {
+        id: section
+        property DeviceHandle sourceDevice: null
+        property url glyph
+        property bool selected: false
+        checkable: false
+        implicitWidth: Theme.settingsTab
+        implicitHeight: Theme.settingsTab
+        padding: Theme.zero
+        Accessible.name: text
+        Accessible.role: Accessible.PageTab
+        Accessible.selected: selected
+        AppToolTip { text: section.text; visible: section.hovered || section.visualFocus }
+        contentItem: Item {
+            DeviceMiniature {
+                objectName: "settingsTabMiniature"
+                visible: section.sourceDevice !== null
+                anchors.centerIn: parent
+                width: Theme.pickerMiniWidth
+                height: Theme.pickerMiniHeight
+                bodyColor: section.sourceDevice && section.sourceDevice.bodyColor ? section.sourceDevice.bodyColor : Theme.defaultBody
+                wheelColor: section.sourceDevice && section.sourceDevice.wheelColor ? section.sourceDevice.wheelColor : Theme.wheel
+            }
+            Impl.IconImage {
+                visible: section.sourceDevice === null
+                anchors.centerIn: parent
+                width: Theme.tabIcon
+                height: Theme.tabIcon
+                color: section.selected ? Theme.ink : Theme.muted
+                source: section.glyph
+            }
+        }
+        background: Rectangle {
+            radius: Theme.buttonRadius
+            color: section.hovered && section.enabled && !section.selected
+                ? AccentColors.tint(section.palette.highlight, Theme.folderWashOpacity) : Theme.clear
+            border.width: section.visualFocus ? Theme.outlineWidth : Theme.zero
+            border.color: AccentColors.mark(section.palette.highlight, Theme.canvas)
+            Rectangle {
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: Theme.tabBar
+                color: AccentColors.mark(section.palette.highlight, Theme.canvas)
+                visible: section.selected
+            }
+        }
+        Keys.onReturnPressed: section.click()
+        Keys.onEnterPressed: section.click()
+    }
 
     component IconChoice: RowLayout {
         spacing: Theme.gap
@@ -84,80 +186,22 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
+    ColumnLayout {
+        objectName: "settingsAppPage"
+        visible: screen.appTab
         Layout.fillWidth: true
+        Layout.fillHeight: true
         Layout.leftMargin: Theme.contentInset
         Layout.rightMargin: Theme.contentInset
-        spacing: Theme.hairGap
-        component Section: TabButton {
-            id: section
-            property DeviceHandle sourceDevice: null
-            property bool selected: sourceDevice === screen.device
-            checkable: false
-            Accessible.name: text
-            AppToolTip { text: section.text; visible: section.hovered || section.visualFocus }
-            padding: Theme.rowPadding
-            topPadding: Theme.headerPadding
-            bottomPadding: topPadding
-            contentItem: RowLayout {
-                spacing: Theme.gap
-                IpodDrawing {
-                    visible: section.sourceDevice !== null
-                    mini: true
-                    Layout.preferredWidth: Theme.tabMiniWidth
-                    Layout.preferredHeight: Theme.tabMiniHeight
-                    bodyColor: section.sourceDevice && section.sourceDevice.bodyColor ? section.sourceDevice.bodyColor : Theme.defaultBody
-                    wheelColor: section.sourceDevice && section.sourceDevice.wheelColor ? section.sourceDevice.wheelColor : Theme.wheel
-                }
-                Impl.IconImage {
-                    visible: section.sourceDevice === null
-                    Layout.preferredWidth: Theme.tabIcon
-                    Layout.preferredHeight: Theme.tabIcon
-                    color: Theme.muted
-                    source: Theme.assets + "i-folder.svg"
-                }
-            }
-            background: Rectangle {
-                color: Theme.clear
-                border.width: section.visualFocus ? Theme.ruleWidth : Theme.zero
-                border.color: AccentColors.mark(section.palette.highlight, Theme.page)
-                Rectangle {
-                    anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: Theme.tabBar
-                    color: AccentColors.mark(section.palette.highlight, Theme.page)
-                    visible: section.selected
-                }
-            }
-            onClicked: settings.selectDevice(sourceDevice)
-            Keys.onReturnPressed: section.click()
-            Keys.onEnterPressed: section.click()
-        }
-        Section { text: "Library folders" }
-        Repeater {
-            model: AppSession.devices
-            Section {
-                id: tab
-                required property DeviceHandle handle
-                sourceDevice: handle
-                enabled: sourceDevice?.ready ?? false
-                text: sourceDevice?.name ?? ""
-            }
-        }
-        Item { Layout.fillWidth: true }
-        AddFolderControl {
-            objectName: "settingsAddFolder"
-            Layout.alignment: Qt.AlignVCenter
-            visible: screen.device === null && folderList.showsHeaderAdd
-            folders: screen.folders
-        }
+        Layout.topMargin: Theme.largeGap
+        spacing: Theme.zero
+        IconChoice {}
+        Item { Layout.fillHeight: true }
     }
-    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
 
     Flickable {
         id: deviceScroll
-        visible: screen.device !== null
+        visible: !screen.appTab && screen.device !== null
         Layout.fillWidth: true
         Layout.fillHeight: true
         // The viewport is sized by the outer layout, not by its scroll content.
@@ -272,7 +316,7 @@ ColumnLayout {
 
     AppScrollView {
         id: folderScroll
-        visible: screen.device === null
+        visible: screen.foldersTab
         Layout.fillWidth: true
         Layout.fillHeight: true
         contentWidth: availableWidth

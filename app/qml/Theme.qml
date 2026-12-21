@@ -238,6 +238,8 @@ QtObject {
     readonly property int wizardFramingWidth: 440
 
     // Library folders (astra-folders design plan)
+    readonly property int settingsHeaderHeight: 72 // title, tabs and Add in one row
+    readonly property int settingsTab: 48 // square tabs, smallGap apart
     readonly property int folderListTop: 10 // content below the header
     readonly property int folderRowHeight: 65 // one line per row
     readonly property int folderGap: 14 // between row columns

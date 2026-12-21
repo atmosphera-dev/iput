@@ -15,6 +15,8 @@
 #include <QDBusMetaType>
 #include <QDesktopServices>
 #include <QDir>
+#include <QGuiApplication>
+#include <QStyleHints>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -128,19 +130,24 @@ struct SettingsFixture {
     bool start(const QStringList &extraFolders) {
         if (!daemon.start(u"idle"_s) || !server.registerService(iput::dbus::Service))
             return false;
+        if (!addFolders(extraFolders))
+            return false;
+        folders.setLibrary(true);
+        folders.selectView(u"folders"_s);
+        connection.start();
+        return true;
+    }
+
+    // Configures folders directly, as the chooser's completion would.
+    bool addFolders(const QStringList &extraFolders) {
         QString revision;
         auto settings = QJsonDocument::fromJson(daemon.GetSettings(revision).toUtf8()).object();
         auto configured = settings.value(u"libraryFolders"_s).toArray();
         for (const auto &path : extraFolders)
             configured.append(QJsonObject{{u"path"_s, path}, {u"kind"_s, u"music-videos"_s}});
         const QJsonObject patch{{u"libraryFolders"_s, configured}};
-        if (daemon.UpdateSettings(revision, QString::fromUtf8(QJsonDocument(patch).toJson()))
-                .isEmpty())
-            return false;
-        folders.setLibrary(true);
-        folders.selectView(u"folders"_s);
-        connection.start();
-        return true;
+        return !daemon.UpdateSettings(revision, QString::fromUtf8(QJsonDocument(patch).toJson()))
+                    .isEmpty();
     }
 
     void show(int width, int height) {
@@ -295,6 +302,95 @@ private slots:
         QCOMPARE(chooser->folderKind(), u"music-videos"_s);
     }
 
+    void headerHoldsTitleTabsAndAdd_data() {
+        QTest::addColumn<QSize>("window");
+        QTest::newRow("1280x800") << QSize(1280, 800);
+        QTest::newRow("1100x600") << QSize(1100, 600);
+    }
+
+    void headerHoldsTitleTabsAndAdd() {
+        QFETCH(QSize, window);
+        SettingsFixture test;
+        QVERIFY(test.start({}));
+        test.show(window.width(), window.height());
+        QTRY_VERIFY(test.session.devices()->rowCount() > 0);
+        const int devices = test.session.devices()->rowCount();
+        const auto deviceTabs = [&] {
+            return items(test.page, [](const QQuickItem *item) {
+                return item->objectName() == u"settingsDeviceTab"_s;
+            });
+        };
+        // One iPod tab per known device, after the folders and App tabs.
+        QTRY_COMPARE(deviceTabs().size(), devices);
+        for (auto *tab : deviceTabs()) {
+            // Each iPod tab paints that device's miniature.
+            auto *miniature = named(tab, u"settingsTabMiniature"_s);
+            QVERIFY(miniature && miniature->width() > 0);
+            QTRY_VERIFY(!items(miniature, [](const QQuickItem *item) {
+                             return item->property("status").toInt() == 1 &&
+                                    !item->property("source").toUrl().isEmpty();
+                         }).isEmpty());
+        }
+        auto *foldersTab = named(test.page, u"settingsFoldersTab"_s);
+        auto *appTab = named(test.page, u"settingsAppTab"_s);
+        auto *add = named(test.page, u"settingsAddFolder"_s);
+        QVERIFY(foldersTab && appTab && add);
+        QCOMPARE(appTab->property("text").toString(), u"App"_s);
+        QTRY_VERIFY(showsImage(appTab, u"i-app-window.svg"_s));
+        QVERIFY(foldersTab->property("selected").toBool());
+
+        // Title, every tab and Add share one 72 px row that fits the window.
+        auto *header = foldersTab->parentItem();
+        while (header && header->height() != 72)
+            header = header->parentItem();
+        while (header && header->parentItem() && header->parentItem()->height() == 72)
+            header = header->parentItem();
+        QVERIFY(header);
+        const auto band = scene(header);
+        QVERIFY(items(test.page, [](const QQuickItem *item) {
+                    return item->property("text").toString() == u"Changes save as you make them."_s;
+                }).isEmpty());
+        auto *tabs = named(test.page, u"settingsTabs"_s);
+        QVERIFY(tabs->width() >= tabs->property("contentWidth").toReal());
+        for (auto *item : QList<QQuickItem *>{foldersTab, appTab, add} + deviceTabs()) {
+            const auto bounds = scene(item);
+            QVERIFY(band.contains(bounds));
+            QCOMPARE(bounds.center().y(), band.center().y());
+        }
+        QCOMPARE(scene(add).right(), band.right() - 44);
+        QVERIFY(scene(deviceTabs().last()).right() < scene(add).left());
+
+        // An iPod tab shows that device's settings; Add stays on Library folders.
+        QQuickItem *ready = nullptr;
+        for (auto *tab : deviceTabs())
+            if (tab->isEnabled())
+                ready = tab;
+        QVERIFY(ready);
+        click(test.window, ready);
+        auto *handle = ready->property("sourceDevice").value<DeviceHandle *>();
+        QTRY_COMPARE(test.view->property("device").value<DeviceHandle *>(), handle);
+        QVERIFY(ready->property("selected").toBool());
+        QVERIFY(!foldersTab->property("selected").toBool());
+        QTRY_VERIFY(!add->isVisible());
+        QVERIFY(!folderRows(test.page).size());
+
+        // The App tab holds the app icon picker.
+        click(test.window, appTab);
+        QTRY_VERIFY(named(test.page, u"settingsAppPage"_s));
+        QVERIFY(appTab->property("selected").toBool() && !ready->property("selected").toBool());
+        QVERIFY(!items(named(test.page, u"settingsAppPage"_s), [](const QQuickItem *item) {
+                     return item->property("text").toString() == u"App icon"_s;
+                 }).isEmpty());
+        QVERIFY(!add->isVisible());
+
+        // A second press this soon on a nearby tab would count as a double click.
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        click(test.window, foldersTab);
+        QTRY_VERIFY(foldersTab->property("selected").toBool());
+        QTRY_VERIFY(add->isVisible());
+        QTRY_COMPARE(folderRows(test.page).size(), 2);
+    }
+
     void geometryKeepsLongFoldersWhole_data() {
         QTest::addColumn<QSize>("window");
         QTest::addColumn<bool>("whole");
@@ -363,7 +459,8 @@ private slots:
         });
         QCOMPARE(labels.size(), 3);
         for (auto *label : labels)
-            QVERIFY(!label->property("truncated").toBool());
+            QVERIFY2(!label->property("truncated").toBool(),
+                     qPrintable(label->property("text").toString()));
     }
 };
 
