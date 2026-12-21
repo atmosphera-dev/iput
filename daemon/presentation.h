@@ -4,6 +4,7 @@
 #include "model/item_outcome.h"
 #include "media/process_runner.h"
 #include "logic.h"
+#include "device/new_ipod.h"
 
 #include <QStringList>
 #include <QVariantMap>
@@ -31,6 +32,10 @@ bool isDefaultDeviceName(const QString &name, const QString &guid);
 QString suggestedDeviceName(const QString &name, const QString &guid);
 QString discoveryState(bool available);
 QString discoveryText(bool available);
+QString databaseStateKey(core::DeviceDatabaseState state);
+QString databaseStateText(core::DeviceDatabaseState state);
+Result databaseStateResult(core::DeviceDatabaseState state);
+Result initializeIpodResult(const core::InitializeIpodResult &result);
 
 QString formatSize(qulonglong bytes);
 QString formatDuration(qulonglong milliseconds);

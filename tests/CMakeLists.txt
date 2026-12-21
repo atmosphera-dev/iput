@@ -43,6 +43,7 @@ add_iput_core_test(device_identity)
 add_iput_core_test(media_generation)
 add_iput_core_test(backup)
 add_iput_core_test(gpod_roundtrip)
+add_iput_core_test(new_ipod)
 
 add_executable(tst_accent_colors colors/tst_accent_colors.cpp)
 set_target_properties(tst_accent_colors PROPERTIES AUTOMOC ON)

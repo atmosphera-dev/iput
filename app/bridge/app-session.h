@@ -29,6 +29,7 @@ public:
     void collect(const IPut::Client::OperationOutcome &outcome,
                  const IPut::Client::NoticeSource &source, const QString &owner);
     void collectSettingsProblem(const QString &text);
+    void observeDeviceStates(const QMap<QString, QVariantMap> &devices);
     Q_INVOKABLE void dismiss(quint64 id);
     const IPut::Client::Notice *notice(quint64 id) const;
     // Runs `done` after `ms`; tests replace it to control time.

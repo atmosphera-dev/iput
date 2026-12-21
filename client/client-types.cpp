@@ -213,6 +213,8 @@ DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob)
     const auto state = properties.value("State").toString();
     if (state == u"safe-to-unplug"_s)
         return {.artwork = u"off"_s};
+    if (state == u"new"_s)
+        return {u"lit"_s, u"sparkles"_s};
     if (deviceBackingUp(properties, activeJob))
         return {u"lit"_s, u"backup"_s};
     if (state == u"first-connect"_s)
@@ -224,6 +226,8 @@ DeviceLcd deviceLcd(const QVariantMap &properties, const QVariantMap &activeJob)
         const auto done = std::min(activeJob.value("ItemsDone").toUInt(), total);
         return {u"lit"_s, u"sync"_s, total ? u"%1 of %2"_s.arg(done).arg(total) : QString{}};
     }
+    if (state == u"database-missing"_s || state == u"database-unreadable"_s)
+        return {u"lit"_s, u"alert-triangle"_s};
     if (state != u"connected"_s && state != u"ready"_s && state != u"problem"_s)
         return {.artwork = u"unplugged"_s};
 
