@@ -11,15 +11,34 @@ Popup {
     property int currentIndex: -1
     property bool detailed: false
     property bool softSelection: false
-    property real preferredWidth: Theme.folderTitleWidth
     property real itemHeight: Theme.buttonHeight
     property real glyphColumn: 0 // 0: the glyph's own width
     property real glyphGap: Theme.gap
     property bool boldCommitted: false
+    property real minimumWidth: 0
+    property real cornerRadius: Theme.buttonRadius
+    property color edgeColor: Theme.ruleStrong
+    property bool shadow: false
+    property bool anchorRight: false // hang from the trigger's right edge by design
     signal activated(int index)
     property int keyboardIndex: -1
     readonly property Item overlay: Overlay.overlay
+    property real triggerX: 0
     property real triggerY: 0
+    // The menu owns its width: the widest real row, never narrower than the
+    // trigger, clamped to the window. Callers never pass a width.
+    readonly property real widestRow: {
+        let widest = 0
+        for (let i = 0; i < sizer.count; ++i)
+            widest = Math.max(widest, sizer.itemAt(i)?.implicitWidth ?? 0)
+        return widest
+    }
+    readonly property bool scrolls: implicitHeight > height
+    readonly property real naturalWidth: Math.max(trigger.width, minimumWidth,
+        widestRow + leftPadding + rightPadding + (scrolls ? Theme.gap : 0))
+    readonly property real overlayWidth: overlay?.width ?? 0
+    // Past the window's right edge, the menu hangs from the trigger's right edge.
+    readonly property bool alignRight: triggerX + width > overlayWidth - margins
     readonly property real spaceBelow: (overlay?.height ?? 0) - triggerY - trigger.height - Theme.gap
     readonly property real spaceAbove: triggerY - Theme.gap
     readonly property bool below: spaceBelow >= implicitHeight || spaceBelow >= spaceAbove
@@ -33,22 +52,43 @@ Popup {
     padding: Theme.smallGap
     margins: Theme.smallGap
     implicitHeight: options.length * itemHeight + topPadding + bottomPadding
-    width: Math.max(0, Math.min(preferredWidth, (overlay?.width ?? 0) - 2 * margins))
+    width: Math.max(0, Math.min(naturalWidth, overlayWidth - 2 * margins))
     height: Math.max(0, Math.min(implicitHeight, below ? spaceBelow : spaceAbove))
-    x: 0
+    x: alignRight || anchorRight ? trigger.width - width : 0
     y: below ? trigger.height : -height
     background: Rectangle {
         color: Theme.field
-        radius: Theme.buttonRadius
+        radius: popup.cornerRadius
         border.width: Theme.ruleWidth
-        border.color: Theme.ruleStrong
+        border.color: popup.edgeColor
+        Rectangle {
+            visible: popup.shadow
+            z: -1
+            anchors.fill: parent
+            anchors.topMargin: Theme.hairGap
+            anchors.bottomMargin: -Theme.tinyGap
+            radius: popup.cornerRadius
+            color: Theme.ink
+            opacity: Theme.dark ? 0.32 : 0.08
+        }
+        // Hidden copies of every row, so rows the list has not created yet
+        // still count toward the width.
+        Item {
+            visible: false
+            Repeater {
+                id: sizer
+                model: popup.visible ? popup.options : []
+                delegate: row
+            }
+        }
     }
 
-    function openFor(widthHint: real) {
+    function openFor() {
         if (!overlay || !trigger.visible)
             return
-        triggerY = trigger.mapToItem(overlay, 0, 0).y
-        preferredWidth = widthHint
+        const origin = trigger.mapToItem(overlay, 0, 0)
+        triggerX = origin.x
+        triggerY = origin.y
         open()
     }
 
@@ -92,10 +132,15 @@ Popup {
         Keys.onSpacePressed: popup.select(popup.keyboardIndex)
         Keys.onReturnPressed: popup.select(popup.keyboardIndex)
         Keys.onEnterPressed: popup.select(popup.keyboardIndex)
-        delegate: ChoiceDelegate {
+        delegate: row
+    }
+
+    Component {
+        id: row
+        ChoiceDelegate {
             required property int index
             required property var modelData
-            width: list.width - (list.contentHeight > list.height ? Theme.gap : 0)
+            width: list.width - (popup.scrolls ? Theme.gap : 0)
             implicitHeight: popup.itemHeight
             text: modelData.label
             enabled: modelData.enabled !== false

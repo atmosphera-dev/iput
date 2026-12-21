@@ -56,6 +56,12 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(bool, canSyncAndEject)
     IPUT_DEVICE_ROLE(bool, syncing)
     IPUT_DEVICE_ROLE(bool, canStopSync)
+    IPUT_DEVICE_ROLE(bool, canBackup)
+    IPUT_DEVICE_ROLE(bool, backingUp)
+    IPUT_DEVICE_ROLE(bool, canStopBackup)
+    IPUT_DEVICE_ROLE(QString, backupPolicy)
+    IPUT_DEVICE_ROLE(QVariantMap, firstSyncDialog)
+    IPUT_DEVICE_ROLE(bool, firstSyncOpen)
     IPUT_DEVICE_ROLE(bool, syncEjectLinked)
     IPUT_DEVICE_ROLE(QString, fixAllLabel)
     IPUT_DEVICE_ROLE(int, needsInfoCount)
@@ -137,8 +143,9 @@ public:
     IPUT_DEVICE_STRING(plugAction, "PlugAction")
     IPUT_DEVICE_STRING(videoFraming, "VideoFraming")
     IPUT_DEVICE_STRING(recoveryAction, "RecoveryAction")
+    IPUT_DEVICE_STRING(backupPolicy, "BackupPolicy")
 #undef IPUT_DEVICE_STRING
-    QString batteryDetail() const { return m_lcd.battery.detail; }
+    QString batteryDetail() const { return m_lcd.detail; }
     QString lcdArtwork() const { return m_lcd.artwork; }
     QString lcdIcon() const { return m_lcd.icon; }
     QString lcdText() const { return m_lcd.text; }
@@ -157,6 +164,13 @@ public:
     bool canStopSync() const { return m_device.value("CanStopSync").toBool(); }
     bool syncEjectLinked() const { return IPut::Client::syncEjectLinked(m_device); }
     bool canEject() const { return m_device.value("CanEject").toBool(); }
+    bool canBackup() const { return m_device.value("CanBackup").toBool(); }
+    bool backingUp() const { return IPut::Client::deviceBackingUp(m_device, m_job); }
+    bool canStopBackup() const;
+    QVariantMap firstSyncDialog() const { return IPut::Client::firstSyncDialog(m_device); }
+    bool firstSyncOpen() const { return m_firstSyncRequested && !firstSyncDialog().isEmpty(); }
+    // Sync was answered with the first-sync choice: show it until it is chosen or dismissed.
+    void offerFirstSync();
     bool canCleanUp() const { return m_device.value("CanCleanUp").toBool(); }
     bool lightAccentText() const { return m_device.value("LightAccentText").toBool(); }
 
@@ -165,6 +179,10 @@ public:
     Q_INVOKABLE void stopSync();
     Q_INVOKABLE void eject();
     Q_INVOKABLE void backup();
+    Q_INVOKABLE void stopBackup();
+    Q_INVOKABLE void chooseFirstSync(const QString &choice);
+    Q_INVOKABLE void dismissFirstSync();
+    Q_INVOKABLE void setBackupPolicy(const QString &value);
     Q_INVOKABLE void prepare();
     Q_INVOKABLE void restore(const QString &backupId);
     Q_INVOKABLE void retry();
@@ -194,4 +212,5 @@ private:
     IPut::Client::DeviceLcd m_lcd;
     IPut::Client::SetupProgress m_setupProgress;
     bool m_current = true;
+    bool m_firstSyncRequested = false;
 };

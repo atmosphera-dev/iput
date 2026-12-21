@@ -244,6 +244,12 @@ ColumnLayout {
                 }
                 FormRow {
                     Layout.fillWidth: true
+                    label: "Backup"
+                    firstControlHeight: Theme.radioHeight
+                    controls: BackupPolicyPicker { device: screen.device }
+                }
+                FormRow {
+                    Layout.fillWidth: true
                     label: "Video framing"
                     divider: false
                     controls: VideoFramingCards {
@@ -270,7 +276,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         contentWidth: availableWidth
-        contentHeight: folderList.height + Theme.folderListTop
+        contentHeight: folderList.implicitHeight + Theme.folderListTop
         clip: true
         LibraryFolderList {
             id: folderList

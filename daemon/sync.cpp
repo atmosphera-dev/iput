@@ -118,7 +118,7 @@ void rejectSyncItem(const QString &relative, const QString &source, const QStrin
 Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, SyncPlan &plan,
                          StagingSnapshot &staging, const LastSyncRecord &previous,
                          const QMap<quint64, DatabaseTrack> &tracks, const std::atomic_bool &cancel,
-                         PreparedSync &prepared) {
+                         PreparedSync &prepared, const ReportScan &report) {
     const QDir root(stagingRoot), work(workRoot);
     for (auto it = staging.cbegin(); it != staging.cend(); ++it) {
         if (!it->admissionReason.isEmpty())
@@ -130,6 +130,8 @@ Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, Sy
     qsizetype candidate = 0;
     for (const auto &relative : paths) {
         if (cancel.load())
+            return {u"Cancelled"_s, u"Cancelled"_s};
+        if (report && !report({quint32(candidate), quint32(paths.size()), relative}))
             return {u"Cancelled"_s, u"Cancelled"_s};
         const auto source = root.filePath(relative);
         const auto scratch = QString::number(candidate++);
@@ -295,6 +297,12 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
             uncertain.insert(it.key());
     }
     auto record = nextRecord(plan, staging, previous);
+    const auto activity = [&](SyncActivity phase, uint done = 0, uint total = 0,
+                              const QString &current = {}) {
+        if (ops.activity)
+            ops.activity(phase, done, total, current);
+    };
+    activity(SyncActivity::CopyMedia, 0, uint(inputs.size()));
     const auto copy = [&](const QString &path, quint64 dbid) -> Result {
         if (auto result = ops.guard(); !result.ok())
             return result;
@@ -322,7 +330,11 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
             return result;
     }
     ops.progress(3);
+    activity(SyncActivity::EditDatabase);
+    uint removed = 0;
     for (const auto id : plan.removes) {
+        activity(SyncActivity::EditDatabase, removed++, uint(plan.removes.size()),
+                 QString::number(id));
         const auto change = db.removeTrack(id); // Removes DB refs, not files.
         if (!change.error.isEmpty())
             return {u"Failed"_s, change.error};
@@ -343,12 +355,14 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         return result;
     if (ops.publishing && !ops.publishing())
         return {u"Cancelled"_s, u"Cancelled"_s};
+    activity(SyncActivity::PublishDatabase);
     if (const auto error = db.write(); !error.isEmpty()) // 4. Publish the database.
         return {u"Failed"_s, error};
     db.close();
     ops.progress(4);
 
     // After publication, finish the consistency checks and record even if Cancel arrives.
+    activity(SyncActivity::VerifyDatabase);
     // Before unlinking, read the published DB, not the in-memory plan, for live references.
     if (ops.mountGuard) {
         if (auto result = ops.mountGuard(); !result.ok())
@@ -362,7 +376,9 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
         return {u"VerifyFailed"_s, u"Published database track count differs from plan"_s};
     if (!verifyPlaylists(db.playlists(), expectedLists, removedLists))
         return {u"VerifyFailed"_s, u"Published iPod playlists differ from the plan"_s};
+    uint checked = 0;
     for (const auto &track : published) {
+        activity(SyncActivity::VerifyDatabase, checked++, uint(published.size()), track.tags.title);
         if (!track.filePresent || track.durationMs <= 0 || track.sizeBytes <= 0)
             return {u"VerifyFailed"_s, u"Published database references missing or invalid media"_s};
         referenced.insert(track.mediaPath.toCaseFolded());
@@ -370,13 +386,16 @@ Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid
     db.close();
     if (const auto result = commitVerifiedPublication(ops, expected); !result.ok())
         return result;
+    activity(SyncActivity::Clean);
     if (auto result = ops.removeFiles(referenced, expected);
         !result.ok()) // 5. Unlink retired media.
         return result;
     ops.progress(5);
+    activity(SyncActivity::VerifyDatabase);
     if (auto result = ops.verify(expected); !result.ok()) // 6. Full M2 verification.
         return result;
     ops.progress(6);
+    activity(SyncActivity::Record);
     if (auto result = ops.record(record); !result.ok()) // 7. Commit last-sync and flush.
         return result;
     if (ops.recordPlaylists) {

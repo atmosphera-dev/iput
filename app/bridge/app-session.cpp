@@ -11,11 +11,22 @@ using namespace IPut::Client;
 
 namespace {
 AppSession *instance = nullptr;
-enum NoticeRole { NoticeId = Qt::UserRole + 1, NoticeMessage };
+enum NoticeRole {
+    NoticeId = Qt::UserRole + 1,
+    NoticeMessage,
+    NoticeLabel,
+    NoticeText,
+    NoticeCount,
+    NoticePersistent,
+    NoticeAction,
+    NoticeJob,
+    NoticeProblemCode
+};
 enum DeviceRole { Handle = Qt::UserRole + 1, Name, Status, ObjectPath };
 
 QString noticeText(const Notice &notice) {
-    return notice.label.isEmpty() ? notice.message : notice.label + u": "_s + notice.message;
+    auto text = notice.label.isEmpty() ? notice.message : notice.label + u": "_s + notice.message;
+    return notice.count > 1 ? text + u" (%1 times)"_s.arg(notice.count) : text;
 }
 
 QString operationLabel(const QString &kind) {
@@ -29,7 +40,35 @@ QString operationLabel(const QString &kind) {
 }
 } // namespace
 
-NoticeModel::NoticeModel(QObject *parent) : QAbstractListModel(parent) {}
+NoticeModel::NoticeModel(QObject *parent)
+    : QAbstractListModel(parent), m_schedule([this](int ms, std::function<void()> done) {
+          QTimer::singleShot(ms, this, std::move(done));
+      }) {}
+
+const Notice *NoticeModel::notice(quint64 id) const {
+    for (const auto &entry : m_center.notices()) {
+        if (entry.id == id)
+            return &entry;
+    }
+    return nullptr;
+}
+
+void NoticeModel::scheduleDismiss(quint64 id) {
+    const auto &notices = m_center.notices();
+    const auto notice = std::find_if(notices.cbegin(), notices.cend(),
+                                     [id](const auto &entry) { return entry.id == id; });
+    if (notice == notices.cend() || notice->persistent) {
+        m_dismissals.remove(id);
+        return;
+    }
+    // A repeat restarts the countdown; only the latest one dismisses.
+    const auto token = ++m_nextDismissal;
+    m_dismissals.insert(id, token);
+    m_schedule(IPut::Client::successNoticeMs, [this, id, token] {
+        if (m_dismissals.value(id) == token)
+            dismiss(id);
+    });
+}
 
 int NoticeModel::count() const {
     return rowCount();
@@ -44,21 +83,43 @@ QVariant NoticeModel::data(const QModelIndex &index, int role) const {
     const auto &notice = m_center.notices().at(index.row());
     if (role == NoticeId)
         return QVariant::fromValue(notice.id);
-    if (role == NoticeMessage)
+    switch (role) {
+    case NoticeMessage:
         return noticeText(notice);
-    return {};
+    case NoticeLabel:
+        return notice.label;
+    case NoticeText:
+        return notice.message;
+    case NoticeCount:
+        return notice.count;
+    case NoticePersistent:
+        return notice.persistent;
+    case NoticeAction:
+        return notice.action;
+    case NoticeJob:
+        return notice.jobPath;
+    case NoticeProblemCode:
+        return notice.problemCode;
+    default:
+        return {};
+    }
 }
 
 QHash<int, QByteArray> NoticeModel::roleNames() const {
-    return {{NoticeId, "noticeId"}, {NoticeMessage, "message"}};
+    return {
+        {NoticeId, "noticeId"},   {NoticeMessage, "message"}, {NoticeLabel, "label"},
+        {NoticeText, "text"},     {NoticeCount, "count"},     {NoticePersistent, "persistent"},
+        {NoticeAction, "action"}, {NoticeJob, "jobPath"},     {NoticeProblemCode, "problemCode"}};
 }
 
-void NoticeModel::collect(const OperationOutcome &outcome, const QString &label,
+void NoticeModel::collect(const OperationOutcome &outcome, const NoticeSource &source,
                           const QString &owner) {
     const auto before = count();
     beginResetModel();
-    m_center.collect(outcome, label, owner);
+    const auto touched = m_center.collect(outcome, source, owner);
     endResetModel();
+    if (touched)
+        scheduleDismiss(*touched);
     if (before != count())
         emit changed();
 }
@@ -69,6 +130,7 @@ void NoticeModel::dismiss(quint64 id) {
         if (notices.at(row).id != id)
             continue;
         beginRemoveRows({}, row, row);
+        m_dismissals.remove(id);
         m_center.dismiss(id);
         endRemoveRows();
         emit changed();
@@ -334,6 +396,13 @@ DeviceHandle *AppSession::deviceAt(const QString &path) const {
     return m_devices.deviceAt(path);
 }
 
+QVariantList AppSession::noticeFiles(quint64 noticeId) const {
+    const auto *notice = m_notices.notice(noticeId);
+    if (!notice || !ready())
+        return {};
+    return noticeProblemRows(*notice, m_service.snapshot().root.value("LibraryProblems").toList());
+}
+
 DeviceHandle *AppSession::selectedDevice(const QString &guid) const {
     return m_devices.selected(guid);
 }
@@ -354,22 +423,22 @@ void AppSession::setAppIconStyle(const QString &style) {
 }
 
 void AppSession::notify(const QString &label, const QString &message) {
-    m_notices.collect({{}, u"failed"_s, {}, message}, label, m_owner);
+    m_notices.collect({{}, u"failed"_s, {}, message}, {label}, m_owner);
 }
 
 void AppSession::addFolder(const QString &path, const QString &kind) {
     if (ready())
-        watchIntent(m_service.addLibraryFolder(path, kind), u"Add library folder"_s);
+        watchIntent(m_service.addLibraryFolder(path, kind), u"Add library folder"_s, path);
 }
 
 void AppSession::removeFolder(const QString &path) {
     if (ready())
-        watchIntent(m_service.removeLibraryFolder(path), u"Remove library folder"_s);
+        watchIntent(m_service.removeLibraryFolder(path), u"Remove library folder"_s, path);
 }
 
 void AppSession::changeFolderKind(const QString &path, const QString &kind) {
     if (ready())
-        watchIntent(m_service.addLibraryFolder(path, kind), u"Change folder kind"_s);
+        watchIntent(m_service.addLibraryFolder(path, kind), u"Change folder kind"_s, path);
 }
 
 void AppSession::watchIntent(quint64 id, const QString &label, const QString &target) {
@@ -378,15 +447,20 @@ void AppSession::watchIntent(quint64 id, const QString &label, const QString &ta
 
 void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
                                    const QString &owner) {
+    const auto kind = m_service.snapshot().jobs.value(outcome.jobPath).value("Kind").toString();
     if (id == 0) {
-        const auto job = m_service.snapshot().jobs.value(outcome.jobPath);
-        m_notices.collect(outcome, operationLabel(job.value("Kind").toString()), owner);
+        m_notices.collect(outcome, {operationLabel(kind), {}, kind}, owner);
         return;
     }
     if (!m_intents.contains(id))
         return;
     const auto intent = m_intents.take(id);
-    m_notices.collect(outcome, intent.label, owner);
+    if (IPut::Client::offersFirstSyncChoice(outcome)) {
+        if (auto *device = deviceAt(intent.target))
+            device->offerFirstSync();
+        return;
+    }
+    m_notices.collect(outcome, {intent.label, intent.target, kind, true}, owner);
     if (!m_service.owner().isEmpty()) {
         m_service.refresh();
         emit listsInvalidated(QString());

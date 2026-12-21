@@ -95,7 +95,7 @@ Item {
             objectName: "folderKind"
             Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
             committedKind: folder.entry.folderKind
-            folderName: folder.entry.title || folder.path
+            folderPath: folder.path
             onPicked: key => folder.kindPicked(key)
         }
         FolderAction {

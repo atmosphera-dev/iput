@@ -7,10 +7,6 @@ ChoicePopup {
     id: menu
     property string committedKind: ""
     readonly property var choices: ChoiceCatalog.folderChoices(committedKind)
-    readonly property real menuWidth: Math.max(Theme.kindMenuMinWidth, Math.ceil(Math.max(
-        ...choices.map(choice => metrics.advanceWidth(choice.label))))
-        + 2 * Theme.buttonPadding + Theme.kindIconColumn + 2 * Theme.kindLabelGap
-        + Theme.markerIcon + 2 * Theme.kindMenuInset)
     signal picked(string key)
 
     options: choices.map(choice => ({
@@ -25,38 +21,16 @@ ChoicePopup {
     itemHeight: Theme.kindMenuItem
     glyphColumn: Theme.kindIconColumn
     glyphGap: Theme.kindLabelGap
+    minimumWidth: Theme.kindMenuMinWidth
+    cornerRadius: Theme.kindMenuRadius
+    edgeColor: Theme.rule
+    shadow: true
     padding: Theme.kindMenuInset
-    x: trigger.width - width
+    anchorRight: true
     y: below ? trigger.height + Theme.kindMenuOffset : -height - Theme.kindMenuOffset
-    background: Item {
-        Rectangle {
-            anchors.fill: parent
-            anchors.topMargin: Theme.hairGap
-            anchors.bottomMargin: -Theme.tinyGap
-            radius: Theme.kindMenuRadius
-            color: Theme.ink
-            opacity: Theme.dark ? 0.32 : 0.08
-        }
-        Rectangle {
-            anchors.fill: parent
-            radius: Theme.kindMenuRadius
-            color: Theme.field
-            border.width: Theme.ruleWidth
-            border.color: Theme.rule
-        }
-    }
     onActivated: index => {
         const key = choices[index]?.key ?? ""
         if (key !== "" && key !== committedKind)
             menu.picked(key)
-    }
-
-    function openMenu() { openFor(menuWidth) }
-
-    FontMetrics {
-        id: metrics
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.labelSize
-        font.bold: true
     }
 }

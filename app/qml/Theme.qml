@@ -91,7 +91,6 @@ QtObject {
     readonly property int railDeviceHeight: 82 // .pod
     readonly property int railArtwork: 68 // .pod svg[data-art]
     readonly property int contentTypeTarget: 48
-    readonly property int libraryViewMenuWidth: 175
     readonly property real libraryMenuTintOpacity: 0.22
     readonly property int railMiniHeight: 42 // IpodDrawing mini
     readonly property int brandTop: 26 // .brand
@@ -144,6 +143,7 @@ QtObject {
     readonly property int linkBracketRadius: 5 // bracket corner
     readonly property int linkMotion: reducedMotion ? 0 : 140 // ms, face crossfade and link colors
     readonly property var linkEasing: [0.22, 0.75, 0.25, 1, 1, 1] // cubic-bezier(.22,.75,.25,1)
+    readonly property int toolTipDelay: 1000 // ms the pointer (or focus) rests before a tooltip shows
     readonly property int buttonHeight: 35 // .rbtn, .input
     readonly property int buttonRadius: 7 // .hbtn, .rbtn
     readonly property int buttonPadding: 13 // .rbtn
@@ -209,6 +209,7 @@ QtObject {
     readonly property int libraryTrashPathLineHeight: 26
     readonly property int libraryTrashButtonSize: 36
     readonly property int libraryUndoGap: 32
+    readonly property int firstSyncDialogWidth: 560
     readonly property int undoInset: 18 // .undo
     readonly property int undoPadding: 7 // .undo
     readonly property int folderTitleWidth: 130 // .frow
@@ -262,7 +263,6 @@ QtObject {
     readonly property int kindMenuItem: 38
     readonly property int kindMenuRadius: 9
     readonly property int kindMenuOffset: 6
-    readonly property int kindMenuShadow: 12
     readonly property int kindIconColumn: 38
     readonly property int kindGlyph: 17
     readonly property real kindPairWidth: 36 * kindGlyph / 24 // i-music-movie.svg viewBox

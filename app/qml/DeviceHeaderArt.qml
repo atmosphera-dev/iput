@@ -7,7 +7,7 @@ Item {
     required property DeviceHandle device
     required property color connector
     readonly property string statusText: device?.statusText ?? ""
-    readonly property string batteryDetail: device?.lcdIcon === "battery" ? device.batteryDetail : ""
+    readonly property string batteryDetail: device?.batteryDetail ?? ""
     readonly property string detail: [statusText, batteryDetail].filter(value => value !== "").join("\n")
     implicitWidth: Theme.headerDeviceSize
     implicitHeight: Theme.headerDeviceSize

@@ -9,7 +9,7 @@ struct Choice {
     QString key, label, detail;
 };
 
-enum class ChoiceKind { Folder, Accent, AppIcon, PlugAction, Framing, MediaView };
+enum class ChoiceKind { Folder, Accent, AppIcon, PlugAction, BackupPolicy, Framing, MediaView };
 const QList<Choice> &choices(ChoiceKind kind);
 QString choiceKey(ChoiceKind kind, qsizetype index);
 int choiceIndex(ChoiceKind kind, const QString &key);

@@ -25,6 +25,7 @@ enum class Command {
     LinkEject,
     AddLibrary,
     RemoveLibrary,
+    FolderKind,
     EditLibraryItem,
     FixLibraryMetadata,
     RemoveLibraryItems,
@@ -35,6 +36,7 @@ enum class Command {
     FixMetadata,
     Edit,
     Backup,
+    BackupPolicy,
     Prepare,
     ListBackups,
     Restore,
@@ -63,6 +65,7 @@ struct Arguments {
     int setupStep = -1;
     Client::BrowseRequest browse = {};
     bool paths = false;
+    QString firstSyncChoice = {};
 };
 
 enum class DeviceMatch { Found, NotFound, Ambiguous };
@@ -73,6 +76,8 @@ struct ResolvedDevice {
 };
 
 Arguments parseArguments(const QStringList &args);
+// A Library folder named by its path (relative to `directory`) or by its `folder:` handle.
+QString libraryFolderTarget(const QString &operand, const QString &directory);
 void writeMemoryReport(QTextStream &out, const QVariantMap &report);
 ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QString &selector);
 QString plugActionPatch(const QString &action);
@@ -84,6 +89,7 @@ bool stageBatchCanContinue(const Client::JobResult &result);
 int mixedStageExitCode(const Client::JobResult &items, const Client::JobResult &paths);
 QString jobErrorLine(const QString &path, const Client::JobResult &result);
 QStringList backupLines(const QVariantList &rows);
+QStringList firstSyncPromptLines(const QString &title, const QVariantMap &choice);
 
 struct IntentReply {
     QVariant result;

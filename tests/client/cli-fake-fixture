@@ -375,6 +375,15 @@ run 0 browse "$online" songs
 absent 'Beyond The Sunset - Track 1'
 absent 'Beyond The Sunset - Track 2'
 
+start_fake --state backup
+run 0 status
+expect 'Backing up iPod ('
+expect 'of 341) ('
+expect 'of 14.6 GB): VID_0427.m4v -- do not unplug'
+absent 'Phase: CopyBackup'
+run 0 status --verbose
+grep -E 'Phase: CopyBackup; items: [0-9]+/341; bytes: [0-9]+/14600000000; item: VID_0427.m4v' "$work/out"
+
 start_fake --state idle
 run 0 status --verbose
 expect 'Sync + Eject: not linked'

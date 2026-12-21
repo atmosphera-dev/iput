@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "app-icon.h"
 #include "app-session.h"
 #include "accent-bridge.h"
 #include "browser-model.h"
@@ -28,6 +29,7 @@
 #include <QScopeGuard>
 #include <QStyleHints>
 #include <QtTest>
+#include <functional>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -106,6 +108,24 @@ QQuickItem *button(QQuickItem *item, const QString &label, bool enabledOnly = fa
     return nullptr;
 }
 
+void collectSwatches(QQuickItem *item, QList<QQuickItem *> &swatches) {
+    const auto *meta = item->metaObject();
+    if (item->isVisible() && meta->indexOfProperty("sample") >= 0 &&
+        meta->indexOfProperty("selected") >= 0)
+        swatches.append(item);
+    for (auto *child : item->childItems())
+        collectSwatches(child, swatches);
+}
+
+void visibleFlickables(QQuickItem *item, QList<QQuickItem *> &found) {
+    if (!item->isVisible())
+        return;
+    if (item->inherits("QQuickFlickable"))
+        found.append(item);
+    for (auto *child : item->childItems())
+        visibleFlickables(child, found);
+}
+
 QQuickItem *imageWithSource(QQuickItem *item, const QUrl &source) {
     if (!item)
         return nullptr;
@@ -129,6 +149,39 @@ void verifyReadyImage(QQuickItem *image) {
     QTRY_COMPARE(status.read(image).toInt(), ready);
     QTRY_VERIFY(!image->size().isEmpty());
 }
+
+QQuickItem *itemNamed(QQuickItem *item, const QString &name) {
+    if (!item)
+        return nullptr;
+    if (item->objectName() == name)
+        return item;
+    for (auto *child : item->childItems()) {
+        if (auto *found = itemNamed(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+QRectF sceneRect(const QQuickItem *item) {
+    return item->mapRectToScene(item->boundingRect());
+}
+
+// A fake daemon on its own connection, with the app's connection on the session bus.
+struct LiveDaemon {
+    explicit LiveDaemon(const QString &state) {
+        qDBusRegisterMetaType<Rows>();
+        qDBusRegisterMetaType<QList<QDBusObjectPath>>();
+        started = daemon.start(state) && bus.registerService(iput::dbus::Service);
+    }
+    ~LiveDaemon() {
+        bus.unregisterService(iput::dbus::Service);
+        QDBusConnection::disconnectFromBus(name);
+    }
+    const QString name = u"first-sync-ui-test"_s;
+    QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+    FakeService daemon{bus};
+    bool started = false;
+};
 
 void click(QQuickWindow &window, QQuickItem *target) {
     QVERIFY(target->isVisible() && target->isEnabled());
@@ -186,11 +239,11 @@ private slots:
 
 private:
     void setUpTestCase() override {
-        qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
-                                     BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
-                                     ColorSelection, DeviceArtwork, DeviceHandle, DeviceListModel,
-                                     EditDraft, SaveDraft, PreviewPlayer, SetupWizard,
-                                     iput::preview::VideoSurface>("IPut.App", 1);
+        qmlRegisterTypesAndRevisions<
+            AccentBridge, iput::app::AppIcon, AppSession, BrowserModel, BrowserActions, BrowserRow,
+            ChooserBridge, ChooserControl, ChoiceCatalog, ColorRowModel, ColorSelection,
+            DeviceArtwork, DeviceHandle, DeviceListModel, EditDraft, SaveDraft, PreviewPlayer,
+            SettingsPanel, SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
@@ -631,6 +684,60 @@ private slots:
         QVERIFY(!imageWithSource(lcd, oldSource));
     }
 
+    void unknownBatteryNeverDrawsBatteryOutline_data() {
+        QTest::addColumn<QVariantMap>("battery");
+        QTest::addColumn<QString>("glyph");
+        QTest::addColumn<QString>("detail");
+        QTest::newRow("nothing-known")
+            << QVariantMap{{u"BatteryPercent"_s, -1}, {u"BatteryState"_s, u"unknown"_s}}
+            << u"plug-connected"_s << u"Battery level isn't available over USB"_s;
+        QTest::newRow("charging-unknown-level")
+            << QVariantMap{{u"BatteryPercent"_s, -1},
+                           {u"BatteryState"_s, u"charging"_s},
+                           {u"BatteryDetail"_s, u"Charging"_s},
+                           {u"BatteryIcon"_s, u"battery-charging"_s}}
+            << u"battery-charging"_s << u"Charging"_s;
+    }
+
+    void unknownBatteryNeverDrawsBatteryOutline() {
+        QFETCH(QVariantMap, battery);
+        QFETCH(QString, glyph);
+        QFETCH(QString, detail);
+        DeviceViewFixture fixture;
+        battery.insert(u"Guid"_s, u"000A270021000001"_s);
+        battery.insert(u"State"_s, u"ready"_s);
+        fixture.device.update(battery, {});
+        fixture.window.resize(200, 200);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, QColor(Qt::black)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = lcdContent(fixture.page);
+        QVERIFY(lcd);
+        QCOMPARE(lcd->property("glyph").toString(), glyph);
+        QVERIFY(lcd->property("caption").toString().isEmpty());
+        QCOMPARE(fixture.page->property("batteryDetail").toString(), detail);
+        const std::function<QQuickItem *(QQuickItem *, const std::function<bool(QUrl)> &)> find =
+            [&](QQuickItem *item, const std::function<bool(QUrl)> &matches) -> QQuickItem * {
+            if (item->isVisible() && item->metaObject()->indexOfProperty("source") >= 0 &&
+                matches(item->property("source").toUrl()))
+                return item;
+            for (auto *child : item->childItems()) {
+                if (auto *found = find(child, matches))
+                    return found;
+            }
+            return nullptr;
+        };
+        auto *icon = find(lcd, [&](const QUrl &source) {
+            return source.toString().endsWith(u"i-%1.svg"_s.arg(glyph));
+        });
+        QVERIFY(icon);
+        QTRY_VERIFY(!icon->size().isEmpty());
+        // The supplied battery outline must not be drawn for an unknown level.
+        QVERIFY(!find(fixture.page, [](const QUrl &source) {
+            return source.scheme() == u"data" && svgBytes(source).contains("battery-body");
+        }));
+    }
+
     void centersLcdInFrameViewport_data() {
         QTest::addColumn<QSize>("headerSize");
         QTest::addColumn<QPointF>("origin");
@@ -831,6 +938,47 @@ private slots:
         fixture.device.update(batteryProperties(80), {});
         QCOMPARE(fixture.device.railConnectionLabel(), u"Connected"_s);
         QCOMPARE(cue->opacity(), 1);
+    }
+
+    void paletteColorSelectsPaletteButtonWithoutWidening_data() {
+        QTest::addColumn<QSize>("windowSize");
+        QTest::newRow("default") << QSize(1280, 800);
+        QTest::newRow("minimum") << QSize(1100, 600);
+    }
+
+    void paletteColorSelectsPaletteButtonWithoutWidening() {
+        QFETCH(QSize, windowSize);
+        iput::app::AppIcon icon; // Outlives the view that reads it.
+        DeviceViewFixture fixture;
+        fixture.window.resize(windowSize);
+        const QColor orange(u"#DA6C10"_s);
+        IPut::Client::Snapshot snapshot;
+        snapshot.devices[iput::dbus::Devices + u"000A270021000009"_s] = {
+            {u"Guid"_s, u"000A270021000009"_s},
+            {u"Name"_s, u"Blue iPod"_s},
+            {u"WheelColor"_s, orange.name()}};
+        fixture.session.devices()->update(snapshot, false);
+        fixture.show(u"SettingsView"_s, {{u"folders"_s, QVariant::fromValue(&fixture.folders)},
+                                         {u"appIcon"_s, QVariant::fromValue(&icon)}});
+        QVERIFY(!QTest::currentTestFailed());
+
+        auto *palette = button(fixture.page, u"Orange (from palette)"_s);
+        QVERIFY(palette);
+        QVERIFY(palette->property("selected").toBool());
+        QCOMPARE(palette->property("surface").value<QColor>(), orange);
+        QList<QQuickItem *> swatches;
+        collectSwatches(fixture.page, swatches);
+        QCOMPARE(swatches.size(), 12); // Two rows of default plus five featured colors.
+        for (auto *swatch : std::as_const(swatches))
+            QVERIFY(swatch->property("sample").value<QColor>() != orange);
+        QVERIFY(QRectF(QPointF(), windowSize)
+                    .contains(palette->mapRectToScene(palette->boundingRect())));
+        QList<QQuickItem *> flickables;
+        visibleFlickables(fixture.page, flickables);
+        QVERIFY(!flickables.isEmpty());
+        for (auto *flickable : std::as_const(flickables))
+            QVERIFY2(flickable->property("contentWidth").toReal() <= flickable->width(),
+                     "Settings must not scroll horizontally");
     }
 
     void storageUsesEffectiveMusicColor() {
@@ -1090,6 +1238,162 @@ private slots:
             };
             QTRY_VERIFY(atStatusArt());
         }
+    }
+
+    void backupSitsLeftOfSyncAndBecomesStop() {
+        DeviceViewFixture fixture;
+        const auto update = [&](const QString &state, bool canBackup, const QVariantMap &job) {
+            fixture.device.update(
+                {{u"Guid"_s, u"000A270021000001"_s},
+                 {u"State"_s, state},
+                 {u"CanSync"_s, state == u"ready"_s && job.isEmpty()},
+                 {u"CanEject"_s, state == u"ready"_s},
+                 {u"CanStopSync"_s, state == u"syncing"_s},
+                 {u"CanBackup"_s, canBackup},
+                 {u"ActiveJob"_s,
+                  job.isEmpty() ? u"/"_s : QString::fromLatin1(iput::dbus::Jobs) + u"1"_s}},
+                job);
+        };
+        update(u"ready"_s, true, {});
+        fixture.show();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *page = fixture.page;
+        auto *backup = button(page, u"Backup"_s);
+        auto *sync = button(page, u"Sync"_s);
+        auto *eject = button(page, u"Eject"_s);
+        auto *bracket = page->findChild<QQuickItem *>(u"syncEjectLink"_s);
+        QVERIFY(backup && sync && eject && bracket);
+        QVERIFY(backup->isVisible() && backup->isEnabled());
+        QCOMPARE(backup->property("glyph").toUrl(), QUrl(u"qrc:/iput/assets/i-arrow-down.svg"_s));
+        QCOMPARE(backup->property("tooltip").toString(), u"Backup"_s);
+        QTRY_VERIFY(!sceneRect(backup).isEmpty());
+        QVERIFY(sceneRect(backup).right() < sceneRect(sync).left());
+        QVERIFY(sceneRect(sync).right() < sceneRect(eject).left());
+        QVERIFY(sceneRect(backup).right() < sceneRect(bracket).left());
+        for (auto *parent = backup->parentItem(); parent; parent = parent->parentItem())
+            QVERIFY(parent != bracket->parentItem());
+
+        update(u"ready"_s, false, {{u"Kind"_s, u"backup"_s}, {u"State"_s, u"running"_s}});
+        auto *stop = button(page, u"Stop backup"_s, true);
+        QVERIFY(stop && stop->isVisible());
+        QCOMPARE(stop->property("glyph").toUrl(), QUrl(u"qrc:/iput/assets/i-player-stop.svg"_s));
+        QVERIFY(!backup->isVisible());
+        QCOMPARE(sceneRect(stop), sceneRect(backup));
+        QVERIFY(sync->isVisible() && !sync->isEnabled());
+        auto *lcd = lcdContent(page);
+        QVERIFY(lcd);
+        QCOMPARE(lcd->property("glyph").toString(), u"backup"_s);
+        verifyReadyImage(imageWithSource(lcd, DeviceArtwork().backupArrow(lcdInk)));
+        QVERIFY(!QTest::currentTestFailed());
+
+        update(u"syncing"_s, false, {{u"Kind"_s, u"sync"_s}, {u"State"_s, u"running"_s}});
+        QVERIFY(backup->isVisible() && !backup->isEnabled());
+        QVERIFY(!button(page, u"Stop backup"_s, true));
+    }
+
+    void backupArrowPointsDown() {
+        const auto down = renderSvg(svgBytes(DeviceArtwork().backupArrow(lcdInk)));
+        QFile donor(u":/iput/assets/ipod_top_screen_arrow.svg"_s);
+        QVERIFY(donor.open(QIODevice::ReadOnly));
+        DeviceArtworkSvg::Attributes colors;
+        colors[u"screen-arrow"_s][u"fill"_s] = lcdInk.name();
+        const auto up = renderSvg(DeviceArtworkSvg::draw(donor.readAll(), colors, {},
+                                                         u"screen-arrow"_s, u"770 489 508 616"_s));
+        QVERIFY(!down.isNull() && down.size() == up.size());
+        // The arrow is left-right symmetric, so a vertical flip is the 180-degree turn.
+        int mismatched = 0;
+        for (int y = 0; y < down.height(); ++y) {
+            for (int x = 0; x < down.width(); ++x)
+                mismatched += qAbs(qAlpha(down.pixel(x, y)) -
+                                   qAlpha(up.pixel(x, down.height() - 1 - y))) > 64;
+        }
+        QVERIFY2(mismatched < down.width() * down.height() / 200,
+                 qPrintable(QString::number(mismatched)));
+        const auto inked = [](QRgb pixel, int, int) { return qAlpha(pixel) > 128; };
+        const auto bounds = pixelBounds(down, inked);
+        const auto rowInk = [&](int y) {
+            return pixelBounds(down, [&](QRgb pixel, int,
+                                         int row) { return row == y && qAlpha(pixel) > 128; })
+                .width();
+        };
+        // The shaft is at the top and the tip at the bottom.
+        QVERIFY(rowInk(bounds.top()) > 2 * rowInk(bounds.bottom()));
+    }
+
+    void firstSyncDialogOffersBackupFirst() {
+        LiveDaemon live(u"first-sync"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->ready() && device->canSync());
+        const auto destroyView = qScopeGuard([&] { test.view.reset(); });
+        test.show(u"DeviceView"_s, {{u"device"_s, QVariant::fromValue(device)},
+                                    {u"preview"_s, QVariant::fromValue(&test.player)},
+                                    {u"folders"_s, QVariant::fromValue(&test.folders)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *sync = button(test.page, u"Sync"_s, true);
+        QVERIFY(sync);
+        click(test.window, sync);
+        QTRY_VERIFY(device->firstSyncOpen());
+        QVERIFY(!device->syncing());
+        auto *overlay = test.window.contentItem();
+        QQuickItem *backupFirst = nullptr;
+        QTRY_VERIFY((backupFirst = itemNamed(overlay, u"firstSyncBackupFirst"_s)) &&
+                    backupFirst->isVisible());
+        QTRY_COMPARE(test.window.activeFocusItem(), backupFirst);
+        QCOMPARE(backupFirst->property("text").toString(), u"Back up first"_s);
+        QCOMPARE(itemNamed(overlay, u"firstSyncNow"_s)->property("text").toString(), u"Sync now"_s);
+        const auto line = [&](const QString &name) {
+            auto *item = itemNamed(overlay, name);
+            return item && item->isVisible() ? item->property("text").toString() : QString();
+        };
+        QCOMPARE(line(u"firstSyncBackupText"_s),
+                 u"Back up first (about 17 min), then sync (about 2 min)."_s);
+        QCOMPARE(line(u"firstSyncSyncText"_s),
+                 u"Sync now (about 2 min), then back up in the background (about 17 min)."_s);
+        QVERIFY(line(u"firstSyncWarning"_s).contains(u"3 tracks"_s));
+
+        QTest::keyClick(&test.window, Qt::Key_Return);
+        QTRY_VERIFY(device->backingUp());
+        QTRY_VERIFY(!device->firstSyncOpen());
+        QTRY_VERIFY(!backupFirst->isVisible());
+        QQuickItem *stop = nullptr;
+        QTRY_VERIFY((stop = button(test.page, u"Stop backup"_s, true)) && stop->isVisible());
+        QCOMPARE(lcdContent(test.page)->property("glyph").toString(), u"backup"_s);
+        click(test.window, stop);
+        QTRY_VERIFY(!device->backingUp());
+        QTRY_VERIFY(button(test.page, u"Backup"_s, true));
+        QVERIFY(!device->syncing());
+    }
+
+    void backupPolicyChoiceCallsSetBackupPolicy() {
+        LiveDaemon live(u"idle"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->settingsReady());
+        QCOMPARE(device->backupPolicy(), u"connect"_s);
+        const auto destroyView = qScopeGuard([&] { test.view.reset(); });
+        test.show(u"BackupPolicyPicker"_s, {{u"device"_s, QVariant::fromValue(device)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *off = button(test.page, u"Off"_s);
+        auto *connect = button(test.page, u"On connect"_s);
+        auto *beforeSync = button(test.page, u"Before sync"_s);
+        QVERIFY(off && connect && beforeSync);
+        QVERIFY(connect->property("checked").toBool());
+        click(test.window, beforeSync);
+        QTRY_COMPARE(device->backupPolicy(), u"sync"_s);
+        auto *staging = live.daemon.findChild<FakeDevice *>();
+        QVERIFY(staging);
+        QCOMPARE(staging->property("BackupPolicy").toString(), u"sync"_s);
+        QTRY_VERIFY(beforeSync->property("checked").toBool());
+        QVERIFY(!connect->property("checked").toBool());
+        click(test.window, off);
+        QTRY_COMPARE(staging->property("BackupPolicy").toString(), u"off"_s);
     }
 
     void keepsHeaderTitleAndProgressAdjacent() {

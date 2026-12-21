@@ -214,7 +214,8 @@ if(IPUT_BUILD_APP)
         "${app_bridge}/preview-player.h" "${app_bridge}/preview-player.cpp"
         "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
     set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
-    target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
+    target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}"
+        "${PROJECT_BINARY_DIR}/app")
     target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick PRIVATE iput-colors)
 
     add_executable(tst_portal_chooser tst_portal_chooser.cpp)
@@ -223,7 +224,7 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME iput-portal-chooser COMMAND $<TARGET_FILE:tst_portal_chooser>)
     set_tests_properties(iput-portal-chooser PROPERTIES TIMEOUT 30)
 
-    foreach(state IN ITEMS idle syncing disconnected backup null wizard failed-import scanning-library)
+    foreach(state IN ITEMS idle syncing disconnected backup first-sync null wizard failed-import scanning-library)
         iput_add_isolated_test(NAME iput-app-cold-load-${state}
             COMMAND bash
                 "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"
@@ -233,9 +234,12 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 
     add_executable(tst_sync_eject_focus tst_sync_eject_focus.cpp ../app/preview/video-surface.cpp
+        ../app/app-icon.cpp ../app/app-icon.h
         ../app/bridge/device-artwork.cpp ../app/bridge/device-artwork.h)
     qt_add_resources(tst_sync_eject_focus app-assets PREFIX /iput BASE "${app_dir}"
         FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_sync_eject_focus app-icons PREFIX /iput/icons BASE "${app_dir}/icons"
+        FILES ${IPUT_APP_ICON_FILES})
     set_target_properties(tst_sync_eject_focus PROPERTIES AUTOMOC ON)
     target_include_directories(tst_sync_eject_focus PRIVATE "${app_dir}/preview")
     target_compile_definitions(tst_sync_eject_focus PRIVATE
@@ -262,6 +266,23 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-library-folders PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
 
+    add_executable(tst_choice_menus tst_choice_menus.cpp ../app/app-icon.cpp
+        ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
+    qt_add_resources(tst_choice_menus app-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_choice_menus app-icons PREFIX /iput/icons BASE "${app_dir}/icons"
+        FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_choice_menus PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_choice_menus PRIVATE "${app_dir}/preview" "${PROJECT_BINARY_DIR}/app")
+    target_compile_definitions(tst_choice_menus PRIVATE
+        IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+    target_link_libraries(tst_choice_menus PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-dbus-contract Qt6::Test)
+    add_dependencies(tst_choice_menus iput-app)
+    iput_add_isolated_test(NAME iput-choice-menus COMMAND $<TARGET_FILE:tst_choice_menus>)
+    set_tests_properties(iput-choice-menus PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
+
     add_executable(tst_app_switch tst_app_switch.cpp)
     set_target_properties(tst_app_switch PROPERTIES AUTOMOC ON)
     target_compile_definitions(tst_app_switch PRIVATE
@@ -270,6 +291,15 @@ if(IPUT_BUILD_APP)
     add_dependencies(tst_app_switch iput-app)
     iput_add_isolated_test(NAME iput-app-switch COMMAND $<TARGET_FILE:tst_app_switch>)
     set_tests_properties(iput-app-switch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(tst_app_tooltip tst_app_tooltip.cpp)
+    set_target_properties(tst_app_tooltip PROPERTIES AUTOMOC ON)
+    target_compile_definitions(tst_app_tooltip PRIVATE
+        IPUT_QML_BUILD="${PROJECT_BINARY_DIR}" IPUT_APP_SOURCE="${app_dir}")
+    target_link_libraries(tst_app_tooltip PRIVATE iput-app-test-bridge Qt6::Test)
+    add_dependencies(tst_app_tooltip iput-app)
+    iput_add_isolated_test(NAME iput-app-tooltip COMMAND $<TARGET_FILE:tst_app_tooltip>)
+    set_tests_properties(iput-app-tooltip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     foreach(unit IN ITEMS video_card_geometry volume_popup)
         add_executable(tst_${unit} tst_${unit}.cpp ../app/preview/video-surface.cpp)
@@ -311,8 +341,9 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-preview-autoplay-soak PROPERTIES TIMEOUT 300
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
-    foreach(unit IN ITEMS accent_bridge app_switch av_buffers av_owners preview_570_autoplay
-            library_folders preview_autoplay_soak preview_player scaled_frame_bounds sync_eject_focus
+    foreach(unit IN ITEMS accent_bridge app_switch app_tooltip av_buffers av_owners preview_570_autoplay
+            choice_menus library_folders preview_autoplay_soak preview_player scaled_frame_bounds
+            sync_eject_focus
             video_card_geometry video_surface_handoff volume_popup worker_supervisor)
         target_link_libraries(tst_${unit} PRIVATE iput-qml-warning-test)
     endforeach()

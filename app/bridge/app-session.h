@@ -7,6 +7,7 @@
 #include "service-connection.h"
 
 #include <QAbstractListModel>
+#include <functional>
 #include <QPointer>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -25,15 +26,23 @@ public:
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
-    void collect(const IPut::Client::OperationOutcome &outcome, const QString &label,
-                 const QString &owner);
+    void collect(const IPut::Client::OperationOutcome &outcome,
+                 const IPut::Client::NoticeSource &source, const QString &owner);
     void collectSettingsProblem(const QString &text);
     Q_INVOKABLE void dismiss(quint64 id);
+    const IPut::Client::Notice *notice(quint64 id) const;
+    // Runs `done` after `ms`; tests replace it to control time.
+    using Schedule = std::function<void(int ms, std::function<void()> done)>;
+    void setSchedule(Schedule schedule) { m_schedule = std::move(schedule); }
 signals:
     void changed();
 
 private:
+    void scheduleDismiss(quint64 id);
     IPut::Client::NoticeCenter m_center;
+    QHash<quint64, quint64> m_dismissals;
+    quint64 m_nextDismissal = 0;
+    Schedule m_schedule;
 };
 
 class DeviceListModel final : public QAbstractListModel {
@@ -137,6 +146,8 @@ public:
 
     Q_INVOKABLE DeviceHandle *deviceAt(const QString &path) const;
     Q_INVOKABLE DeviceHandle *selectedDevice(const QString &guid) const;
+    // Library Problems rows behind a notice's "show files" action.
+    Q_INVOKABLE QVariantList noticeFiles(quint64 noticeId) const;
     Q_INVOKABLE void reconnect();
     Q_INVOKABLE void setAppIconStyle(const QString &style);
     void notify(const QString &label, const QString &message);

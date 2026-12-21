@@ -18,8 +18,8 @@ FolderAction {
     glyph: Theme.assets + "i-folder-plus.svg"
     expanded: menu.opened
     enabled: chooser.canChoose
-    onClicked: menu.openMenu()
-    Keys.onDownPressed: menu.openMenu()
+    onClicked: menu.openFor()
+    Keys.onDownPressed: menu.openFor()
 
     ChooserControl {
         id: chooser

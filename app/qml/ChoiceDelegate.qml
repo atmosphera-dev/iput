@@ -24,6 +24,9 @@ ItemDelegate {
     focusPolicy: Qt.NoFocus
     padding: Theme.buttonPadding
     verticalPadding: Theme.smallGap
+    // The row's natural width: every visible slot (art, glyph, full label,
+    // check marker) plus the paddings. ChoicePopup sizes itself from this.
+    implicitWidth: Math.ceil(implicitContentWidth) + leftPadding + rightPadding
     implicitHeight: Theme.buttonHeight
     font.family: Theme.fontFamily
     font.pixelSize: Theme.labelSize
@@ -64,6 +67,9 @@ ItemDelegate {
         }
         Text {
             Layout.fillWidth: true
+            // Track the label's current width (it turns bold when committed);
+            // menus size to their rows and never elide.
+            Layout.minimumWidth: Math.ceil(implicitWidth)
             text: choice.text
             textFormat: Text.PlainText
             elide: Text.ElideRight

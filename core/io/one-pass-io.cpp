@@ -4,6 +4,7 @@
 #include "files/media_generation.h"
 
 #include <cerrno>
+#include <fcntl.h>
 
 namespace iput::core {
 namespace {
@@ -70,33 +71,59 @@ bool streamOpenedFile(int fd, const ConsumeChunk &consume) {
     return before && streamOpenedRange(fd, *before, 0, before->size, consume);
 }
 
-bool writeChunk(QFileDevice &output, QByteArrayView chunk, qint64 offset) {
+bool syncRange(int fd, qint64 offset, qint64 bytes, unsigned int flags) {
+    int result;
+    do {
+        result = ::sync_file_range(fd, offset, bytes, flags);
+    } while (result < 0 && errno == EINTR);
+    return result == 0;
+}
+
+// Queues writeback of freshly written pages without waiting for it.
+bool startWriteback(int fd, qint64 offset, qint64 bytes) {
+    return bytes == 0 || syncRange(fd, offset, bytes, SYNC_FILE_RANGE_WRITE);
+}
+
+// Waits until a range is written back, so the cache hint can drop its now-clean
+// pages. This is data writeback only: no journal commit or device cache flush,
+// which publishing (QSaveFile::commit, renames) owns where durability matters.
+bool settleAndDrop(int fd, qint64 offset, qint64 bytes) {
+    if (bytes == 0)
+        return true;
+    if (!syncRange(fd, offset, bytes,
+                   SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
+                       SYNC_FILE_RANGE_WAIT_AFTER))
+        return false;
+    ::posix_fadvise(fd, offset, bytes, POSIX_FADV_DONTNEED);
+    return true;
+}
+
+// Writeback is pipelined one chunk deep: the chunk just written is queued while
+// the previous one is settled and dropped, which bounds the dirty cache to about
+// two chunks.
+struct CopyCursor {
+    qint64 written = 0;
+    qint64 settled = 0;
+};
+
+bool writeChunk(QFileDevice &output, QByteArrayView chunk, CopyCursor &cursor) {
     for (qsizetype done = 0; done < chunk.size();) {
         const auto n = output.write(chunk.data() + done, chunk.size() - done);
         if (n <= 0)
             return false;
         done += n;
     }
-    if (!output.flush())
+    if (!output.flush() || !startWriteback(output.handle(), cursor.written, chunk.size()) ||
+        !settleAndDrop(output.handle(), cursor.settled, cursor.written - cursor.settled))
         return false;
-    // fdatasync operates on the descriptor, not a range. Only this chunk has
-    // been written since the previous call, so there is no dirty backlog.
-    int result;
-    do {
-        result = ::fdatasync(output.handle());
-    } while (result < 0 && errno == EINTR);
-    if (result != 0)
-        return false;
-    ::posix_fadvise(output.handle(), offset, chunk.size(), POSIX_FADV_DONTNEED);
+    cursor.settled = cursor.written;
+    cursor.written += chunk.size();
     return true;
 }
 
-bool copyChunk(QFileDevice &output, QByteArrayView chunk, qint64 &offset,
+bool copyChunk(QFileDevice &output, QByteArrayView chunk, CopyCursor &cursor,
                const ConsumeChunk &consume) {
-    if (!writeChunk(output, chunk, offset))
-        return false;
-    offset += chunk.size();
-    return !consume || consume(chunk);
+    return writeChunk(output, chunk, cursor) && (!consume || consume(chunk));
 }
 
 } // namespace
@@ -120,14 +147,16 @@ bool copyFile(QFile &source, QFileDevice &output, const ConsumeChunk &consume) {
     if (!source.isReadable() || source.pos() != 0 || !output.isWritable() || output.pos() != 0 ||
         output.handle() < 0)
         return false;
-    qint64 offset = 0;
+    CopyCursor cursor;
     const auto copy = [&](QByteArrayView chunk) {
-        return copyChunk(output, chunk, offset, consume);
+        return copyChunk(output, chunk, cursor, consume);
     };
-    const bool copied = streamOpenedFile(source.handle(), copy);
-    if (copied)
-        ::posix_fadvise(output.handle(), 0, 0, POSIX_FADV_DONTNEED);
-    return copied;
+    if (!streamOpenedFile(source.handle(), copy) ||
+        !settleAndDrop(output.handle(), cursor.settled, cursor.written - cursor.settled))
+        return false;
+    // Sweep large cache folios straddling chunk boundaries.
+    ::posix_fadvise(output.handle(), 0, 0, POSIX_FADV_DONTNEED);
+    return true;
 }
 
 bool copyFile(const QString &source, QFileDevice &output, const ConsumeChunk &consume) {

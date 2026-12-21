@@ -18,10 +18,15 @@ private slots:
     void lcdBatteryPresentation();
     void lcdMapping_data();
     void lcdMapping();
+    void lcdBatteryRule_data();
+    void lcdBatteryRule();
     void rowMarkerIcons();
     void rowMarkerUsesCurrentWireState();
     void restoreHintUsesGuid();
     void syncEjectFacts();
+    void backupFacts();
+    void firstSyncDialogText();
+    void firstSyncChoiceOutcome();
     void displayProblemReason();
     void decodeItemRows();
     void decodeCleanupRows();
@@ -127,12 +132,20 @@ void ClientTypesTest::lcdMapping_data() {
     const QVariantMap lowSpace{
         {"Problems", QVariantList{QVariantMap{{"code", QStringLiteral("NotEnoughDeviceSpace")}}}}};
     row("disconnected", "disconnected", "unplugged", "", "", lowSpace);
-    row("connected", "connected", "lit", "battery");
+    row("connected", "connected", "lit", "plug-connected");
     row("ready", "ready", "lit", "battery", "82%", {{"BatteryPercent", 82}}, {}, 82);
     row("ready-2", "ready", "lit", "battery", "58%", {{"BatteryPercent", 58}}, {}, 58);
     row("empty-battery", "ready", "lit", "battery", "0%", {{"BatteryPercent", 0}}, {}, 0);
-    row("unknown-battery", "ready", "lit", "battery", "", {{"BatteryPercent", -1}});
+    row("unknown-battery", "ready", "lit", "plug-connected", "", {{"BatteryPercent", -1}});
+    row("charging-without-charge", "ready", "lit", "battery-charging", "",
+        {{"BatteryPercent", -1}, {"BatteryState", QStringLiteral("charging")}});
     row("first-connect", "first-connect", "lit", "database-export");
+    const QVariantMap backup{{"Kind", QStringLiteral("backup")},
+                             {"State", QStringLiteral("running")}};
+    row("first-connect-backup", "first-connect", "lit", "backup", "", {}, backup);
+    row("ready-backup", "ready", "lit", "backup", "", {{"BatteryPercent", 82}}, backup);
+    row("backup-state", "backup", "lit", "backup");
+    row("disconnected-backup", "disconnected", "unplugged", "", "", {}, backup);
     row("syncing", "syncing", "lit", "sync", "2 of 3", lowSpace,
         {{"ItemsDone", 2u}, {"ItemsTotal", 3u}});
     row("syncing-2", "syncing", "lit", "sync", "2 of 40", {},
@@ -160,6 +173,62 @@ void ClientTypesTest::lcdMapping() {
     QCOMPARE(actual.battery.percent, charge);
 }
 
+void ClientTypesTest::lcdBatteryRule_data() {
+    QTest::addColumn<QVariantMap>("battery");
+    QTest::addColumn<QString>("icon");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<int>("charge");
+    QTest::addColumn<QString>("detail");
+    QTest::newRow("known") << QVariantMap{{"BatteryPercent", 82},
+                                          {"BatteryState", QStringLiteral("discharging")},
+                                          {"BatteryText", QStringLiteral("82%")},
+                                          {"BatteryDetail", QStringLiteral("Battery 82%")}}
+                           << QStringLiteral("battery") << QStringLiteral("82%") << 82
+                           << QStringLiteral("Battery 82%");
+    QTest::newRow("charging-unknown-level")
+        << QVariantMap{{"BatteryPercent", -1},
+                       {"BatteryState", QStringLiteral("charging")},
+                       {"BatteryDetail", QStringLiteral("Charging")},
+                       {"BatteryIcon", QStringLiteral("battery-charging")}}
+        << QStringLiteral("battery-charging") << QString() << -1 << QStringLiteral("Charging");
+    QTest::newRow("nothing-known")
+        << QVariantMap{{"BatteryPercent", -1}, {"BatteryState", QStringLiteral("unknown")}}
+        << QStringLiteral("plug-connected") << QString() << -1
+        << QStringLiteral("Battery level isn't available over USB");
+    QTest::newRow("no-battery-properties")
+        << QVariantMap{} << QStringLiteral("plug-connected") << QString() << -1
+        << QStringLiteral("Battery level isn't available over USB");
+    QTest::newRow("charged-unknown-level")
+        << QVariantMap{{"BatteryPercent", -1}, {"BatteryState", QStringLiteral("charged")}}
+        << QStringLiteral("plug-connected") << QString() << -1
+        << QStringLiteral("Battery level isn't available over USB");
+    QTest::newRow("real-zero") << QVariantMap{{"BatteryPercent", 0},
+                                              {"BatteryState", QStringLiteral("discharging")},
+                                              {"BatteryText", QStringLiteral("0%")},
+                                              {"BatteryDetail", QStringLiteral("Battery 0%")}}
+                               << QStringLiteral("battery") << QStringLiteral("0%") << 0
+                               << QStringLiteral("Battery 0%");
+}
+
+void ClientTypesTest::lcdBatteryRule() {
+    QFETCH(QVariantMap, battery);
+    QFETCH(QString, icon);
+    QFETCH(QString, text);
+    QFETCH(int, charge);
+    QFETCH(QString, detail);
+    battery.insert("State", QStringLiteral("ready"));
+    const auto lcd = deviceLcd(battery, {});
+    QCOMPARE(lcd.artwork, QStringLiteral("lit"));
+    QCOMPARE(lcd.icon, icon);
+    QCOMPARE(lcd.text, text);
+    QCOMPARE(lcd.battery.percent, charge);
+    QCOMPARE(lcd.detail, detail);
+    // Only a known level may draw the battery outline.
+    QCOMPARE(lcd.icon == QStringLiteral("battery"), charge >= 0);
+    battery.remove("State");
+    QCOMPARE(batteryLcd(decodeDeviceBattery(battery)).icon, icon);
+}
+
 void ClientTypesTest::syncEjectFacts() {
     QVERIFY(!syncEjectLinked({}));
     QVERIFY(!canSyncAndEject({}));
@@ -175,6 +244,47 @@ void ClientTypesTest::syncEjectFacts() {
     QVERIFY(!deviceSyncing({{"State", "ejecting"}}, sync));
     const QVariantMap restore{{"Kind", "restore"}, {"State", "running"}};
     QVERIFY(!deviceSyncing({{"State", "syncing"}}, restore));
+}
+
+void ClientTypesTest::backupFacts() {
+    const QVariantMap running{{"Kind", "backup"}, {"State", "running"}};
+    QVERIFY(deviceBackingUp({{"State", "ready"}}, running));
+    QVERIFY(deviceBackingUp({{"State", "backup"}}, {}));
+    QVERIFY(!deviceBackingUp({{"State", "ready"}}, {}));
+    QVERIFY(!deviceBackingUp({{"State", "ready"}}, {{"Kind", "backup"}, {"State", "done"}}));
+    QVERIFY(!deviceBackingUp({{"State", "syncing"}}, {{"Kind", "sync"}, {"State", "running"}}));
+    QVERIFY(!deviceBackingUp({{"State", "safe-to-unplug"}}, running));
+}
+
+void ClientTypesTest::firstSyncChoiceOutcome() {
+    QVERIFY(offersFirstSyncChoice(
+        intentOutcome(QString::fromLatin1(iput::dbus::NeedsFirstSyncChoice), {}, true)));
+    QVERIFY(
+        !offersFirstSyncChoice(intentOutcome(QString::fromLatin1(iput::dbus::NotReady), {}, true)));
+    QVERIFY(!offersFirstSyncChoice(intentOutcome({}, {}, true)));
+}
+
+void ClientTypesTest::firstSyncDialogText() {
+    QVERIFY(firstSyncDialog({{"Name", "Blue iPod"}}).isEmpty());
+    QVariantMap device{{"Name", "Blue iPod"},
+                       {"FirstSyncChoice", QVariantMap{{"backupText", "Back up: about 17 min"},
+                                                       {"syncText", "Sync: about 2 min"},
+                                                       {"warningText", ""}}}};
+    auto dialog = firstSyncDialog(device);
+    QCOMPARE(dialog.value("title").toString(), QStringLiteral("First sync on Blue iPod"));
+    QCOMPARE(dialog.value("backupText").toString(), QStringLiteral("Back up: about 17 min"));
+    QCOMPARE(dialog.value("syncText").toString(), QStringLiteral("Sync: about 2 min"));
+    QVERIFY(dialog.value("warningText").toString().isEmpty());
+    QCOMPARE(dialog.value("backupFirstLabel").toString(), QStringLiteral("Back up first"));
+    QCOMPARE(dialog.value("syncNowLabel").toString(), QStringLiteral("Sync now"));
+    QCOMPARE(dialog.value("cancelLabel").toString(), QStringLiteral("Cancel"));
+    device["FirstSyncChoice"] = QVariantMap{{"title", "Daemon title"},
+                                            {"warningText", "Removes 3 tracks"},
+                                            {"syncNowLabel", "Daemon sync"}};
+    dialog = firstSyncDialog(device);
+    QCOMPARE(dialog.value("title").toString(), QStringLiteral("Daemon title"));
+    QCOMPARE(dialog.value("warningText").toString(), QStringLiteral("Removes 3 tracks"));
+    QCOMPARE(dialog.value("syncNowLabel").toString(), QStringLiteral("Daemon sync"));
 }
 
 void ClientTypesTest::rowMarkerIcons() {

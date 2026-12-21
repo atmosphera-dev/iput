@@ -12,6 +12,7 @@
 #include <QStringList>
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <optional>
 
 namespace iput::core::detail {
@@ -64,7 +65,8 @@ inline QStringList listCoveredLocalFiles(const QDir &root, const QString &relati
 
 inline QStringList scanLocalPaths(const QString &root, ItemOutcomes &outcomes,
                                   QSet<QString> &listed, FolderKind kind,
-                                  const LibraryPolicy &policy) {
+                                  const LibraryPolicy &policy,
+                                  const std::function<bool(const QString &)> &visit = {}) {
     namespace fs = std::filesystem;
     QStringList pending{root}, files;
     while (!pending.isEmpty()) {
@@ -76,6 +78,8 @@ inline QStringList scanLocalPaths(const QString &root, ItemOutcomes &outcomes,
         for (fs::directory_iterator it(QFile::encodeName(path).constData(), error), end;
              !error && it != end; it.increment(error)) {
             const auto child = QFile::decodeName(it->path().c_str());
+            if (visit && !visit(child))
+                return {};
             if (!policy.admits(child, root, kind))
                 continue;
             std::error_code statusError;

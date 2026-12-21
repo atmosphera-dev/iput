@@ -116,6 +116,8 @@ void CliArgumentsTest::parseAllCommands() {
         {{"plug-action", "AABB", "sync-eject"}, Command::PlugAction},
         {{"library", "add", "/music folder"}, Command::AddLibrary},
         {{"library", "remove", "/music folder"}, Command::RemoveLibrary},
+        {{"folders", "kind", "/music folder", "music-videos"}, Command::FolderKind},
+        {{"folders", "kind", "folder:/music", "all"}, Command::FolderKind},
         {{"library", "list"}, Command::ListLibrary},
         {{"browse", "library", "playlists"}, Command::Browse},
         {{"browse", "AABB", "albums", "--in", "[\"x\",\"y\"]"}, Command::Browse},
@@ -138,6 +140,17 @@ void CliArgumentsTest::parseAllCommands() {
     QCOMPARE(parseArguments({"sync", "My iPod"}).device, QStringLiteral("My iPod"));
     QCOMPARE(parseArguments({"library", "add", "/music folder"}).values,
              QStringList{"/music folder"});
+    const auto kind = parseArguments({"folders", "kind", "Music", "music"});
+    QCOMPARE(kind.values, QStringList{"Music"});
+    QCOMPARE(kind.videoKind, QStringLiteral("music"));
+    for (const QStringList &invalid :
+         {QStringList{"folders", "kind", "/music"}, QStringList{"folders", "kind", "/music", "x"},
+          QStringList{"folders", "kind", "", "all"}, QStringList{"folders", "list"},
+          QStringList{"folders", "kind", "/music", "all", "extra"}})
+        QCOMPARE(parseArguments(invalid).command, Command::Invalid);
+    QCOMPARE(libraryFolderTarget("folder:/srv/Music", "/home"), QStringLiteral("/srv/Music"));
+    QCOMPARE(libraryFolderTarget("Music/../Songs", "/home/me"), QStringLiteral("/home/me/Songs"));
+    QCOMPARE(libraryFolderTarget("/srv/Music/", "/home"), QStringLiteral("/srv/Music"));
     QCOMPARE(parseArguments({"stage", "AABB", "song:first", "/music/second.mp3"}).values,
              (QStringList{"song:first", "/music/second.mp3"}));
     QVERIFY(parseArguments({"browse", "library", "playlists"}).device.isEmpty());
@@ -383,6 +396,20 @@ void CliArgumentsTest::syncAndEjectCommands() {
     QCOMPARE(linked.device, QStringLiteral("My iPod"));
     QVERIFY(linked.values.isEmpty());
     QCOMPARE(parseArguments({"sync", "AABB"}).command, Command::Sync);
+    QCOMPARE(parseArguments({"sync", "AABB", "--backup-first"}).firstSyncChoice, "backup-first");
+    const auto syncNow = parseArguments({"sync", "AABB", "--sync-now", "--eject"});
+    QCOMPARE(syncNow.command, Command::SyncAndEject);
+    QCOMPARE(syncNow.firstSyncChoice, "sync-now");
+    QCOMPARE(parseArguments({"sync", "AABB", "--sync-now", "--backup-first"}).command,
+             Command::Invalid);
+    for (const QString policy :
+         {QStringLiteral("off"), QStringLiteral("connect"), QStringLiteral("sync")}) {
+        const auto backup = parseArguments({"AABB", "backup-policy", policy});
+        QCOMPARE(backup.command, Command::BackupPolicy);
+        QCOMPARE(backup.device, "AABB");
+        QCOMPARE(backup.values, QStringList{policy});
+    }
+    QCOMPARE(parseArguments({"AABB", "backup-policy", "never"}).command, Command::Invalid);
     QCOMPARE(parseArguments({"stop", "AABB"}).command, Command::Stop);
     QCOMPARE(parseArguments({"stop", "AABB", "extra"}).command, Command::Invalid);
     for (const auto &value : {QStringLiteral("on"), QStringLiteral("off")}) {

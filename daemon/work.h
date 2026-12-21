@@ -2,6 +2,8 @@
 #pragma once
 
 #include "settings.h"
+#include "staging-watcher.h"
+#include "first-sync.h"
 #include "backup/backup.h"
 #include "udisks-watcher.h"
 #include "device/device_database.h"
@@ -16,6 +18,8 @@
 class LogicTest;
 
 namespace iput::daemon {
+
+Q_NAMESPACE
 
 class MediaWorkGate;
 
@@ -32,8 +36,35 @@ enum class BackgroundPhase {
     UpdateLibrary,
     WaitingMedia,
     ImportDevice,
-    Eject
+    Eject,
+    ReadDevice,
+    StageMedia,
+    ConvertMedia,
+    UpdateStaging,
+    PrepareSync,
+    CopyDevice,
+    EditDevice,
+    PublishDevice,
+    VerifyDevice,
+    CleanDevice,
+    RecordSync,
+    ListBackupFiles,
+    PublishBackup,
+    CheckRestore,
+    CopyRestore,
+    CleanRestore,
+    FinishRestore,
+    ListLibraryFiles,
+    IndexLibrary,
+    PowerOffDevice,
+    InspectBackupSource,
+    FindBackupBase,
+    CompareBackupBase,
+    EstimateFirstSync
 };
+Q_ENUM_NS(BackgroundPhase)
+
+QString backgroundPhaseKey(BackgroundPhase phase);
 
 struct CopyProgressSnapshot {
     QString copying;
@@ -54,6 +85,7 @@ struct Progress {
     QString folderName;
     QVariantMap observedProperties;
     bool syncPublication = false;
+    quint64 bytesRead = 0; // Actual payload reads so far in this phase, for timing logs.
 };
 Progress backupJobProgress(const core::BackupProgress &backup);
 Progress stagingJobProgress(const core::ScanProgress &scan);
@@ -72,6 +104,13 @@ Progress conversionProgress(Progress progress, QVariantMap item, double fraction
 Rows withConvertingTrack(Rows tracks, const QVariantMap &item);
 Rows playlistRows(const QList<core::LibraryPlaylist> &lists,
                   const QMap<QString, QVariantMap> &tracks, const QDir &root, bool library);
+
+// The staging view against the last-sync record, kept with a connected (plan) view so a
+// presence change can show it without reading staging files again.
+struct OfflineStaging {
+    Rows tracks, playlists;
+    uint adds = 0, updates = 0, removes = 0, summaryRemovals = 0;
+};
 
 struct WorkResult {
     Result result;
@@ -94,10 +133,14 @@ struct WorkResult {
     bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;
+    std::optional<FirstSyncEstimate> firstSyncEstimate;
+    std::optional<FirstSyncDecision> rememberedFirstSync;
+    bool needsPostSyncBackup = false;
     bool undoExpired = false;
     bool active = false;
     bool graphical = false;
     uint summaryRemovals = 0;
+    std::optional<OfflineStaging> offlineStaging;
     QString undo;
     std::optional<std::pair<QString, QString>> unstageUndoDisplay;
     QString publicationNotice;
@@ -106,7 +149,9 @@ struct WorkResult {
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
 
-QByteArray stagingStamp(const QString &root);
+QByteArray stagingStamp(const QString &root, const std::atomic_bool *cancel = nullptr);
+// A scan that outlived its attachment describes staging against the last-sync record.
+void useOfflineStaging(WorkResult &out);
 bool recoveredDeviceChecksOut(const QString &mount);
 bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
 
@@ -150,6 +195,7 @@ struct DeviceRequest {
     std::optional<EditFields> edit;
     std::optional<QStringList> libraryStagingRoots;
     std::function<bool()> beginSyncPublication;
+    std::function<bool()> beginRestorePublication;
 };
 
 using IndexSavedFile = std::function<std::optional<core::LibraryItem>(
@@ -202,27 +248,38 @@ private:
                    const Report &report);
     Result plan(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 bool import, const QString &backup = {}, const Report &report = {},
-                std::optional<core::DeviceCatalog> catalog = {});
+                std::optional<core::DeviceCatalog> catalog = {}, FirstSyncReadSample read = {});
     Result planMountedDevice(const DeviceRequest &request, WorkResult &out,
                              const std::atomic_bool &cancel, bool import, const QString &backup,
-                             const Report &report, std::optional<core::DeviceCatalog> catalog = {});
+                             const Report &report, std::optional<core::DeviceCatalog> catalog = {},
+                             FirstSyncReadSample read = {});
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
                   QString *dest = nullptr, const core::ReportBackup &report = {});
-    Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
+    Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
+                   const Report &report);
+    Result fullBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
+                      const Report &report);
+    Result requireSyncBackup(const DeviceRequest &request, WorkResult &out,
+                             const std::atomic_bool &cancel, const Report &report);
+    Result checkSyncBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
+                           const Report &report);
+    void updateFirstSyncEstimate(WorkResult &out, const Report &report) const;
+    void rememberRate(const QString &key, double rate);
     Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel,
                         core::BackupScope scope);
     Result captureBackupState(core::BackupState &snapshot) const;
     Result applyRestoreRecords(const std::optional<core::BackupState> &snapshot);
     Result resumeRestore(const DeviceRequest &request, WorkResult &out,
-                         const std::atomic_bool &cancel);
-    Result recoverPublication(const DeviceRequest &request, QString &notice);
+                         const std::atomic_bool &cancel, const Report &report);
+    Result recoverPublication(const DeviceRequest &request, QString &notice,
+                              const Report &report = {});
     Result cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
-                             QString &notice);
+                             QString &notice, const Report &report = {});
     Result completeRestoreJournal(const DeviceRequest &request, const MountHandle &mount,
-                                  const std::optional<core::BackupState> &snapshot,
-                                  WorkResult &out);
+                                  const std::optional<core::BackupState> &snapshot, WorkResult &out,
+                                  const Report &report);
     Result ensureStaging(const DeviceRequest &request);
     struct StagingScan {
         core::StagingSnapshot tracks;
@@ -246,6 +303,7 @@ private:
     QString m_guid;
     Settings m_state;
     std::unique_ptr<core::StagingFolder> m_staging;
+    StagingWatcher m_stagingWatcher;
     QByteArray m_raw;
     QString m_mount;
     quint64 m_mountId = 0;

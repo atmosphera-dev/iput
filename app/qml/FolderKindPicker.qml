@@ -5,14 +5,19 @@ import QtQuick.Layouts
 import IPut.App
 
 // The kind select shows its committed value with a chevron and opens the kind menu.
+// Like ChoiceBox, its purpose is the tooltip and the value is its content.
 FolderAction {
     id: picker
     required property string committedKind
-    property string folderName: ""
-    readonly property string value: menu.choices[menu.currentIndex]?.label ?? ""
+    property string folderPath: ""
+    readonly property list<string> labels: menu.choices.map(choice => choice.label)
+    readonly property int currentIndex: menu.currentIndex
+    readonly property string value: labels[currentIndex] ?? ""
     signal picked(string key)
 
-    text: "Change kind: " + folderName + ", " + value
+    text: value
+    tooltip: "Folder kind"
+    Accessible.name: "Folder kind for " + folderPath
     expanded: menu.opened
     readout: true
     leftPadding: Theme.folderKindLeft
@@ -23,6 +28,7 @@ FolderAction {
     contentItem: RowLayout {
         spacing: Theme.folderChevronGap
         Text {
+            objectName: "selectValue"
             text: picker.value
             textFormat: Text.PlainText
             color: picker.displayInk
@@ -37,9 +43,9 @@ FolderAction {
             color: picker.displayInk
         }
     }
-    onClicked: menu.openMenu()
-    Keys.onDownPressed: menu.openMenu()
-    Keys.onUpPressed: menu.openMenu()
+    onClicked: menu.openFor()
+    Keys.onDownPressed: menu.openFor()
+    Keys.onUpPressed: menu.openFor()
 
     FolderKindMenu {
         id: menu
