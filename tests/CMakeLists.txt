@@ -214,7 +214,8 @@ if(IPUT_BUILD_APP)
         "${app_bridge}/preview-player.h" "${app_bridge}/preview-player.cpp"
         "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
     set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
-    target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
+    target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}"
+        "${PROJECT_BINARY_DIR}/app")
     target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick PRIVATE iput-colors)
 
     add_executable(tst_portal_chooser tst_portal_chooser.cpp)
@@ -233,9 +234,12 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-app-cold-load-idle PROPERTIES ENVIRONMENT "IPUT_CHECK_LIVE_ICON=1")
 
     add_executable(tst_sync_eject_focus tst_sync_eject_focus.cpp ../app/preview/video-surface.cpp
+        ../app/app-icon.cpp ../app/app-icon.h
         ../app/bridge/device-artwork.cpp ../app/bridge/device-artwork.h)
     qt_add_resources(tst_sync_eject_focus app-assets PREFIX /iput BASE "${app_dir}"
         FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_sync_eject_focus app-icons PREFIX /iput/icons BASE "${app_dir}/icons"
+        FILES ${IPUT_APP_ICON_FILES})
     set_target_properties(tst_sync_eject_focus PROPERTIES AUTOMOC ON)
     target_include_directories(tst_sync_eject_focus PRIVATE "${app_dir}/preview")
     target_compile_definitions(tst_sync_eject_focus PRIVATE
