@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import IPut.App
 
-RowLayout {
+Flow {
     id: bar
     objectName: "libraryBreadcrumb"
     required property BrowserModel items
@@ -17,14 +17,11 @@ RowLayout {
         edge: Theme.clear
         text: "Back"
         glyph: Theme.assets + "i-arrow-left.svg"
-        onClicked: {
-            bar.items.back()
-            viewTrigger.forceActiveFocus(Qt.TabFocusReason)
-        }
+        onClicked: bar.items.back()
     }
     Crumb {
         objectName: "libraryScope"
-        label: bar.items.folderScopeTitle
+        label: bar.items.breadcrumbScopeTitle
         text: "Choose folder"
         options: bar.items.folderChoices
         selectedIndex: bar.items.scopeChoiceIndex
@@ -32,7 +29,6 @@ RowLayout {
     }
     Separator {}
     Crumb {
-        id: viewTrigger
         objectName: "libraryView"
         label: bar.items.viewTitle
         text: "Choose view"
@@ -40,68 +36,96 @@ RowLayout {
         selectedIndex: bar.items.viewChoiceIndex
         onPicked: id => bar.items.selectViewChoice(id)
     }
-    Separator { visible: bar.items.inGroup }
-    Text {
-        visible: bar.items.inGroup
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.tinyGap
-        text: bar.items.groupTitle
-        textFormat: Text.PlainText
-        elide: Text.ElideRight
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.bodySize
-        font.bold: true
-        color: Theme.ink
+    Repeater {
+        model: bar.items.breadcrumbTrail
+        Row {
+            id: segment
+            required property var modelData
+            spacing: Theme.tinyGap
+            Separator {}
+            Crumb {
+                objectName: "libraryPathCrumb"
+                label: segment.modelData.title
+                text: label
+                options: []
+                selectedIndex: -1
+                choice: false
+                current: segment.modelData.current
+                onNavigated: bar.items.navigateTo(segment.modelData.index)
+            }
+        }
     }
-    Item { visible: !bar.items.inGroup; Layout.fillWidth: true }
 
     component Separator: SvgImage {
-        Layout.preferredWidth: Theme.markerIcon
-        Layout.preferredHeight: Theme.markerIcon
+        width: Theme.markerIcon
+        height: Theme.buttonHeight
         color: Theme.muted
         source: Theme.assets + "i-chevron-right.svg"
     }
 
-    component Crumb: ActionButton {
+    component Crumb: FocusScope {
         id: crumb
         required property string label
         required property var options
         required property int selectedIndex
+        property bool choice: true
+        property bool current: false
+        property alias text: button.text
         signal picked(string id)
-        quiet: true
-        edge: Theme.clear
-        Layout.maximumWidth: Theme.pickerMaxWidth
-        surface: menu.visible ? Theme.hover : Theme.clear
-        Accessible.description: label
-        contentItem: RowLayout {
-            spacing: Theme.smallGap
-            Text {
-                Layout.fillWidth: true
-                text: crumb.label
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                font: crumb.font
-                color: crumb.displayInk
-                Accessible.ignored: true
+        signal navigated()
+        implicitWidth: button.implicitWidth
+        implicitHeight: button.implicitHeight
+        width: Math.min(Math.ceil(implicitWidth), bar.width - Theme.markerIcon - Theme.tinyGap)
+        Keys.forwardTo: [button]
+        ActionButton {
+            id: button
+            anchors.fill: parent
+            focus: true
+            quiet: true
+            edge: Theme.clear
+            surface: (popupLoader.item as ChoicePopup)?.visible ? Theme.hover : Theme.clear
+            Accessible.description: crumb.label
+            font.pixelSize: crumb.current ? Theme.statusSize : Theme.labelSize
+            font.bold: crumb.current
+            contentItem: RowLayout {
+                spacing: Theme.smallGap
+                Text {
+                    Layout.fillWidth: true
+                    text: crumb.label
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WrapAnywhere
+                    font: button.font
+                    color: button.displayInk
+                    Accessible.ignored: true
+                }
+                SvgImage {
+                    visible: crumb.choice
+                    Layout.preferredWidth: Theme.markerIcon
+                    Layout.preferredHeight: Theme.markerIcon
+                    source: Theme.assets + "i-chev-down.svg"
+                    color: Theme.muted
+                }
             }
-            SvgImage {
-                Layout.preferredWidth: Theme.markerIcon
-                Layout.preferredHeight: Theme.markerIcon
-                source: Theme.assets + "i-chev-down.svg"
-                color: Theme.muted
+            onClicked: {
+                if (crumb.choice)
+                    (popupLoader.item as ChoicePopup)?.openFor()
+                else if (!crumb.current)
+                    crumb.navigated()
             }
+            Keys.onDownPressed: { if (crumb.choice) (popupLoader.item as ChoicePopup)?.openFor() }
         }
-        onClicked: menu.openFor()
-        Keys.onDownPressed: menu.openFor()
-        ChoicePopup {
-            id: menu
-            objectName: crumb.objectName + "Menu"
-            trigger: crumb
-            detailed: true
-            softSelection: true
-            options: crumb.options
-            currentIndex: crumb.selectedIndex
-            onActivated: index => crumb.picked(options[index].id)
+        Loader {
+            id: popupLoader
+            active: crumb.choice
+            sourceComponent: ChoicePopup {
+                objectName: crumb.objectName + "Menu"
+                trigger: button
+                detailed: true
+                softSelection: true
+                options: crumb.options
+                currentIndex: crumb.selectedIndex
+                onActivated: index => crumb.picked(options[index].id)
+            }
         }
     }
 }

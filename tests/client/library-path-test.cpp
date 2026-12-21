@@ -17,6 +17,8 @@ private slots:
         QTest::newRow("inside a folder") << home + u"/Music/03.mp3"_s << u"Music/03.mp3"_s;
         QTest::newRow("nested") << home + u"/Music/Kino/1988 - Gruppa krovi/03.mp3"_s
                                 << u"Music/Kino/1988 - Gruppa krovi/03.mp3"_s;
+        QTest::newRow("nested folder") << home + u"/Music/Russian Rock/1980s/Аквариум"_s
+                                       << u"Music/Russian Rock/1980s/Аквариум"_s;
         QTest::newRow("innermost folder")
             << u"/mnt/NAS/Video/Clips/Lemon.m4v"_s << u"Clips/Lemon.m4v"_s;
         QTest::newRow("name prefix is not a folder")

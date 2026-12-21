@@ -66,9 +66,21 @@ class BrowserRow {
 #undef IPUT_ROW_ROLE
     // A library file's path relative to its library folder, for display; path stays absolute.
     Q_PROPERTY(QString libraryPath MEMBER m_libraryPath CONSTANT)
+    Q_PROPERTY(bool directory READ directory CONSTANT)
+    Q_PROPERTY(QString fileSystemName READ fileSystemName CONSTANT)
+    Q_PROPERTY(QString fileSystemGlyph READ fileSystemGlyph CONSTANT)
+    Q_PROPERTY(QString fileSystemMetric READ fileSystemMetric CONSTANT)
+    Q_PROPERTY(QString fileSystemSubtitle READ fileSystemSubtitle CONSTANT)
+    Q_PROPERTY(QString fileSystemSize READ fileSystemSize CONSTANT)
 
 public:
     BrowserRow() = default;
+    bool directory() const;
+    QString fileSystemName() const;
+    QString fileSystemGlyph() const;
+    QString fileSystemMetric() const;
+    QString fileSystemSubtitle() const;
+    QString fileSystemSize() const;
     BrowserRow(const IPut::Client::Item &row, const IPut::Client::RowMarker &marker,
                QString libraryPath = {})
         : m_row(row), m_marker(marker),
@@ -127,6 +139,11 @@ class BrowserModel : public QAbstractListModel {
                    destinationsChanged)
     Q_PROPERTY(bool library READ library WRITE setLibrary NOTIFY libraryChanged)
     Q_PROPERTY(QString view READ view NOTIFY changed)
+    Q_PROPERTY(bool filesView READ filesView NOTIFY changed)
+    Q_PROPERTY(QString emptyDescription READ emptyDescription NOTIFY changed)
+    Q_PROPERTY(QString breadcrumbScopeTitle READ breadcrumbScopeTitle NOTIFY changed)
+    Q_PROPERTY(QVariantList breadcrumbTrail READ breadcrumbTrail NOTIFY changed)
+    Q_PROPERTY(QString locationKey READ locationKey NOTIFY changed)
     Q_PROPERTY(QString contentType READ contentType NOTIFY changed)
     Q_PROPERTY(QVariantList contentTypes READ contentTypes CONSTANT)
     Q_PROPERTY(QVariantList viewChoices READ viewChoices NOTIFY changed)
@@ -206,6 +223,11 @@ public:
     bool library() const { return m_library; }
     bool isFolderSource() const;
     QString view() const { return m_browser.view(); }
+    bool filesView() const { return view() == QStringLiteral("files"); }
+    QString emptyDescription() const;
+    QString breadcrumbScopeTitle() const;
+    QVariantList breadcrumbTrail() const;
+    QString locationKey() const;
     QString contentType() const { return m_browser.contentType(); }
     QVariantList contentTypes() const;
     QVariantList viewChoices() const;

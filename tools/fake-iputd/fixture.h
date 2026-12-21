@@ -24,6 +24,7 @@ public:
     Rows ListStaging(const QString &view, const QVariantMap &query);
     Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);
     QDBusObjectPath Stage(const QStringList &ids);
+    QList<QStringList> stageRequests;
     QDBusObjectPath StagePaths(const QStringList &paths);
     QDBusObjectPath CleanUp(const QString &scope, const QStringList &ids);
     QDBusObjectPath EditItem(const QString &stagingId, const QVariantMap &fields);
@@ -130,6 +131,8 @@ public:
     // Long multilingual titles, credits and folder names for layout sweeps. Returns the new
     // library item ids. Only tst_no_truncation uses this content.
     QStringList addLongTextContent();
+    // Deterministic files-view replies for GUI layout/action tests; no disk mutation.
+    void setFilesFixture(QMap<QString, Rows> views) { m_filesFixture = std::move(views); }
     // Keep a started sync running on its first item. Only tst_no_truncation sets this.
     void holdSync(bool hold) { m_holdSync = hold; }
     bool holdsSync() const { return m_holdSync; }
@@ -154,6 +157,7 @@ public:
                                        const QVariantMap &context);
     QVariantMap GetLibraryFixCounts(const QVariantMap &context);
     QList<QVariantMap> libraryFixCountQueries;
+    QList<QVariantMap> libraryFixRequests;
     // Library item jobs (kind, IDs) in request order. They change no rows.
     QList<QPair<QString, QStringList>> libraryItemRequests;
 
@@ -195,6 +199,7 @@ private:
     QMap<QString, FakeDevice *> m_byGuid;
     iput::core::LibrarySnapshot m_library;
     QMap<QString, QString> m_artwork;
+    QMap<QString, Rows> m_filesFixture;
     QMap<QString, QVariantMap> m_previews;
     QJsonObject m_settings;
     uint m_revision = 1, m_nextJob = 0;

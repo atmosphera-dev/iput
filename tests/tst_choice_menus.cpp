@@ -343,7 +343,7 @@ private slots:
                 QVERIFY(library);
                 QTRY_VERIFY(
                     library->findChild<QQuickItem *>(u"libraryDevicePicker"_s)->isVisible());
-                QTRY_VERIFY(library->findChild<QQuickItem *>(u"libraryOpenFolder"_s)->isEnabled());
+                QVERIFY(!library->findChild<QQuickItem *>(u"libraryOpenFolder"_s));
                 QTRY_VERIFY(library->findChild<QQuickItem *>(u"libraryAddFolder"_s)->isEnabled());
             }
             sweep();
@@ -352,7 +352,7 @@ private slots:
         }
         for (const auto &menu :
              {u"libraryScopeMenu"_s, u"libraryViewMenu"_s, u"libraryDeviceMenu"_s,
-              u"libraryOpenFolderMenu"_s, u"libraryAddFolderMenu"_s, u"folderKindMenu"_s})
+              u"libraryAddFolderMenu"_s, u"folderKindMenu"_s})
             QVERIFY2(opened.contains(menu), qPrintable(menu + u" was not opened"_s));
     }
 

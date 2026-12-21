@@ -294,6 +294,22 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-library-folders PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
 
+    add_executable(tst_files_view tst_files_view.cpp ../app/app-icon.cpp
+        ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
+    qt_add_resources(tst_files_view files-view-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_files_view files-view-icons PREFIX /iput/icons
+        BASE "${app_dir}/icons" FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_files_view PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_files_view PRIVATE "${app_dir}/preview" "${PROJECT_BINARY_DIR}/app")
+    target_compile_definitions(tst_files_view PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
+    target_link_libraries(tst_files_view PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-dbus-contract iput-qml-warning-test Qt6::Test)
+    add_dependencies(tst_files_view iput-app)
+    iput_add_isolated_test(NAME iput-files-view COMMAND $<TARGET_FILE:tst_files_view>)
+    set_tests_properties(iput-files-view PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
+
     add_executable(tst_choice_menus tst_choice_menus.cpp ../app/app-icon.cpp
         ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
     qt_add_resources(tst_choice_menus app-assets PREFIX /iput BASE "${app_dir}"

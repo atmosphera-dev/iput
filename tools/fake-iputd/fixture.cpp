@@ -124,6 +124,14 @@ QStringList rowIds(const Rows &rows, const QString &state) {
     return ids;
 }
 
+uint filesFixtureFixCount(const Rows &rows) {
+    uint count = 0;
+    for (const auto &row : rows)
+        count += row.value(u"kind"_s) == u"directory"_s ? row.value(u"needsFixCount"_s).toUInt()
+                                                        : uint(row.value(u"needsFix"_s).toBool());
+    return count;
+}
+
 TrackTags tagsFrom(const QVariantMap &row) {
     TrackTags tags;
     tags.title = row.value(u"title"_s).toString();
@@ -575,6 +583,7 @@ Result FakeDevice::stageItems(const QStringList &ids, bool paths) {
 }
 
 QDBusObjectPath FakeDevice::Stage(const QStringList &ids) {
+    stageRequests.append(ids);
     if (!m_service->cliFixture().jobRemovalOrder.isEmpty())
         return m_service->startRemovalProbe(path());
     const auto terminal = m_service->cliFixture().stageTerminal;
@@ -1652,7 +1661,8 @@ QDBusObjectPath FakeService::EditLibraryItem(const QString &, const QVariantMap 
 }
 
 QDBusObjectPath FakeService::FixLibraryMetadata(const QString &scope, const QStringList &ids,
-                                                const QVariantMap &) {
+                                                const QVariantMap &context) {
+    libraryFixRequests.append({{u"scope"_s, scope}, {u"ids"_s, ids}, {u"context"_s, context}});
     if (scope != u"items"_s) {
         sendError({u"Failed"_s, u"not simulated"_s});
         return noObject();
@@ -1662,6 +1672,10 @@ QDBusObjectPath FakeService::FixLibraryMetadata(const QString &scope, const QStr
 
 QVariantMap FakeService::GetLibraryFixCounts(const QVariantMap &context) {
     libraryFixCountQueries.append(context);
+    if (!m_filesFixture.isEmpty() && context.value(u"view"_s) == u"files"_s)
+        return {{u"view"_s,
+                 filesFixtureFixCount(m_filesFixture.value(context.value(u"path"_s).toString()))},
+                {u"all"_s, filesFixtureFixCount(m_filesFixture.value(QString{}))}};
     return {{u"view"_s, 0u}, {u"all"_s, 0u}};
 }
 
@@ -1710,6 +1724,17 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
     if (!validItemRequest(view, query, true, browse)) {
         sendError({u"InvalidArgument"_s, u"Unknown library view or invalid query"_s});
         return {};
+    }
+    if (!m_filesFixture.isEmpty() && (view == u"files"_s || view == u"folders"_s)) {
+        auto rows = m_filesFixture.value(view == u"files"_s ? query.value(u"path"_s).toString()
+                                                            : QString());
+        if (view == u"folders"_s) {
+            for (auto &row : rows) {
+                row.insert(u"kind"_s, u"folder"_s);
+                row.insert(u"folderKind"_s, u"all"_s);
+            }
+        }
+        return presentRows(rows, RowSurface::Library);
     }
     const auto *device = m_byGuid.value(queryDeviceGuid(query.value(u"device"_s)));
     if (query.contains(u"device"_s) && !device) {

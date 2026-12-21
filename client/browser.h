@@ -5,6 +5,7 @@
 #include "content-types.h"
 
 #include <QObject>
+#include <QHash>
 #include <QTimer>
 #include <functional>
 
@@ -135,6 +136,7 @@ private:
     quint64 m_request = 0, m_requestContext = 0;
     bool m_sessionReady = false;
     QString m_defaultView, m_view;
+    QHash<QString, QString> m_chosenViews;
     QList<BrowseLocation> m_path;
     State m_state = State::Idle;
     BrowseResult m_result;

@@ -53,7 +53,8 @@ ColumnLayout {
                 }
                 ContentTypeBar {
                     options: libraryItems.contentTypes
-                    selected: libraryItems.contentType
+                    selected: libraryItems.filesView ? "" : libraryItems.contentType
+                    unfiltered: libraryItems.filesView
                     onPicked: id => libraryItems.selectContentType(id)
                 }
                 Item { Layout.fillWidth: true }
@@ -62,29 +63,6 @@ ColumnLayout {
                     selectedDevice: screen.targetDevice
                     devices: AppSession.devices
                     onPicked: index => libraryItems.pickTargetChoice(index)
-                }
-                ActionButton {
-                    id: openButton
-                    objectName: "libraryOpenFolder"
-                    text: "Open folder"
-                    glyph: Theme.assets + "i-folder-open.svg"
-                    quiet: true
-                    edge: Theme.clear
-                    enabled: libraryItems.canOpenInFileManager
-                    onClicked: {
-                        if (libraryItems.folderScope === "")
-                            openMenu.openFor()
-                        else
-                            libraryItems.showFolder("")
-                    }
-                    ChoicePopup {
-                        id: openMenu
-                        objectName: "libraryOpenFolderMenu"
-                        detailed: true
-                        trigger: openButton
-                        options: libraryItems.openFolderChoices
-                        onActivated: index => libraryItems.showFolder(options[index].id)
-                    }
                 }
                 ActionButton {
                     id: addButton
@@ -103,7 +81,7 @@ ColumnLayout {
                         trigger: addButton
                         readonly property string kind: chooser.folderKind
                         readonly property var choices: ChoiceCatalog.folderChoices(kind)
-                        options: choices.map(choice => ({label: choice.label}))
+                        options: choices.map(choice => ({label: choice.label, icon: choice.icon}))
                         currentIndex: ChoiceCatalog.folderIndex(kind)
                         onActivated: index => {
                             chooser.pickFolderKind(addMenu.choices[index]?.key ?? "")
@@ -141,6 +119,7 @@ ColumnLayout {
         summaryRight: libraryItems.sortedByArtist ? "Sorted by artist" : ""
         footerActions: [
             FixControl {
+                controlName: "libraryFixView"
                 count: libraryItems.libraryFixViewCount
                 enabled: libraryItems.canFixLibraryView
                 label: "Fix metadata in this view"
@@ -148,6 +127,7 @@ ColumnLayout {
                 onRequested: libraryItems.cleanUpCategory()
             },
             FixControl {
+                controlName: "libraryFixAll"
                 count: libraryItems.libraryFixAllCount
                 enabled: libraryItems.canFixLibraryAll
                 label: "Fix all library metadata"
@@ -187,11 +167,14 @@ ColumnLayout {
         required property int count
         required property string label
         required property url glyph
+        property alias controlName: fixButton.objectName
         signal requested()
         spacing: Theme.tinyGap
         ActionButton {
+            id: fixButton
             text: fix.label
             glyph: fix.glyph
+            dimAccentWhenDisabled: true
             quiet: true
             edge: Theme.clear
             Accessible.description: String(fix.count)

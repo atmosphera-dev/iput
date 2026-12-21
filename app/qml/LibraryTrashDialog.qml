@@ -9,11 +9,11 @@ OverlayDialog {
     id: dialog
     required property BrowserModel items
     visible: items.trashPath !== ""
-    title: "Delete from disk?"
+    title: items.trashFolder ? "Move folder to Trash?" : "Move file to Trash?"
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape
-    implicitWidth: Theme.libraryTrashDialogWidth
+    implicitWidth: items.trashFolder ? Theme.filesTrashWidth : Theme.libraryTrashDialogWidth
     titleSize: Theme.libraryTrashTitleSize
     titleInset: Theme.libraryTrashTitleInset
     titleLineHeight: Theme.libraryTrashTitleLineHeight
@@ -24,6 +24,12 @@ OverlayDialog {
     bottomPadding: Theme.pageBottom
     onOpened: cancelButton.forceActiveFocus(Qt.PopupFocusReason)
     onClosed: items.cancelTrash()
+    background: Rectangle {
+        color: Theme.field
+        radius: dialog.cornerRadius
+        border.width: Theme.ruleWidth
+        border.color: Theme.rule
+    }
 
     contentItem: ColumnLayout {
         spacing: Theme.libraryTrashPathInset
@@ -39,6 +45,27 @@ OverlayDialog {
             font: dialog.font
             color: Theme.ink
         }
+        Text {
+            objectName: "libraryTrashDetail"
+            visible: dialog.items.trashDetail !== ""
+            Layout.fillWidth: true
+            text: dialog.items.trashDetail
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.smallSize
+        }
+        Text {
+            objectName: "libraryTrashWarning"
+            visible: dialog.items.trashFolder
+            Layout.fillWidth: true
+            text: "This moves the entire folder, including files outside the Library."
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Theme.ink
+            font: dialog.font
+        }
         RowLayout {
             Layout.alignment: Qt.AlignRight
             Layout.topMargin: Theme.rowPadding
@@ -53,7 +80,7 @@ OverlayDialog {
             ActionButton {
                 objectName: "libraryTrashConfirm"
                 implicitHeight: Theme.libraryTrashButtonSize
-                text: "Delete from disk"
+                text: "Move to Trash"
                 glyph: Theme.assets + "i-trash.svg"
                 surface: Theme.dangerButton
                 foreground: Theme.railInk

@@ -102,8 +102,6 @@ FocusScope {
                 visible: row.showNeedsInfo || subtitle.text !== "" || row.fileMissing || row.noArtwork
                          || (row.reveal && pathText.text !== "")
                 Layout.fillWidth: true
-                // Sized to its content so the markers stay beside the subtitle; a revealed path takes the rest.
-                Layout.maximumWidth: pathText.visible ? Number.POSITIVE_INFINITY : Math.ceil(implicitWidth)
                 Layout.minimumHeight: Theme.rowSubtitleHeight
                 spacing: Theme.gap
                 PlainText {
@@ -112,7 +110,6 @@ FocusScope {
                     Layout.fillWidth: true
                     // Layouts snap widths to whole pixels; a fractional width would elide text that fits.
                     Layout.preferredWidth: Math.ceil(implicitWidth)
-                    Layout.maximumWidth: Layout.preferredWidth
                     text: row.entry.subtitle ?? ""
                     visible: text !== ""
                     elide: Text.ElideRight
@@ -127,7 +124,7 @@ FocusScope {
                     color: row.fileMissing ? Theme.dangerInk : Theme.muted
                     font: subtitle.font
                 }
-                PlainText {
+                LibraryPath {
                     id: pathText
                     objectName: "libraryRowPath"
                     // The subtitle comes first; the path keeps its minimum and takes what is left.
@@ -138,15 +135,8 @@ FocusScope {
                     Layout.preferredWidth: Theme.libraryRowPathMinimum
                     text: row.library ? row.entry.libraryPath : ""
                     visible: row.reveal && text !== ""
-                    elide: Text.ElideMiddle
-                    color: Theme.muted
                     font: subtitle.font
-                    Accessible.name: row.entry.path
-                    HoverHandler { id: pathHover }
-                    AppToolTip {
-                        text: row.entry.path
-                        visible: pathText.visible && pathHover.hovered
-                    }
+                    absolutePath: row.entry.path
                 }
                 MetadataBadge {
                     visible: row.showNeedsInfo
