@@ -48,18 +48,8 @@ T.Button {
             visible: control.device !== null
             bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.defaultBody
             wheelColor: control.device && control.device.wheelColor ? control.device.wheelColor : Theme.wheel
-        }
-        SvgImage {
-            anchors.horizontalCenter: miniature.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: Theme.tinyGap
-            width: Theme.markerIcon
-            height: width
-            visible: control.device !== null
-            source: Theme.assets + "i-device-tablet.svg"
-            color: control.device?.connected ? control.mark : Theme.railInk
+            // The miniature itself shows the connection; the tooltip names it.
             opacity: control.device?.connected ? 1 : Theme.offlineOpacity
-            Accessible.ignored: true
         }
         SvgImage {
             anchors.centerIn: parent

@@ -850,7 +850,11 @@ private slots:
 
     void centersRailArtworkInDeviceTarget() {
         DeviceViewFixture fixture;
-        QQmlComponent component(&fixture.engine, u"IPut.App"_s, u"SourceButton"_s);
+        // The rail delegate's bindings: the name and the connection state as detail.
+        QQmlComponent component(&fixture.engine);
+        component.setData("import IPut.App\nSourceButton { text: device?.sidebarName ?? \"\"; "
+                          "detail: device?.railConnectionLabel ?? \"\" }",
+                          QUrl(u"qrc:/rail-source-button.qml"_s));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         std::unique_ptr<QObject> source(component.createWithInitialProperties(
             {{u"device"_s, QVariant::fromValue(&fixture.device)}, {u"width"_s, 76}}));
@@ -872,13 +876,23 @@ private slots:
         QCOMPARE(artwork->size(), QSizeF(68, 68));
         QCOMPARE(artwork->mapToItem(tile, QPointF(34, 34)), QPointF(38, 41));
         QCOMPARE(artwork->childItems().constFirst()->size(), artwork->size());
-        auto *cue = imageWithSource(lane, QUrl(u"qrc:/iput/assets/i-device-tablet.svg"_s));
-        verifyReadyImage(cue);
-        QVERIFY(cue->mapToItem(tile, cue->boundingRect().center()).y() > 68);
-        QVERIFY(cue->opacity() < 1);
-        fixture.device.update(batteryProperties(80), {});
+        QVERIFY(!imageWithSource(lane, QUrl(u"qrc:/iput/assets/i-device-tablet.svg"_s)));
+        QCOMPARE(fixture.device.railConnectionLabel(), u"Disconnected"_s);
+        QCOMPARE(artwork->opacity(), 0.45);
+        QVERIFY(tile->property("sourceDescription").toString().endsWith(u" - Disconnected"_s));
+        auto connected = batteryProperties(80);
+        connected.insert(u"Name"_s, u"Blue iPod"_s);
+        fixture.device.update(connected, {});
         QCOMPARE(fixture.device.railConnectionLabel(), u"Connected"_s);
-        QCOMPARE(cue->opacity(), 1);
+        QCOMPARE(artwork->opacity(), 1);
+        QCOMPARE(tile->property("sourceDescription").toString(), u"Blue iPod - Connected"_s);
+        QObject *tip = nullptr;
+        for (auto *child : tile->findChildren<QObject *>()) {
+            if (QByteArray(child->metaObject()->className()).startsWith("AppToolTip"))
+                tip = child;
+        }
+        QVERIFY(tip);
+        QCOMPARE(tip->property("text").toString(), tile->property("sourceDescription").toString());
     }
 
     void storageUsesEffectiveMusicColor() {
