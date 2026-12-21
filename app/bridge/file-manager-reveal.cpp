@@ -2,12 +2,18 @@
 #include "file-manager-reveal.h"
 
 #include <QDBusMessage>
+#include <QDBusConnectionInterface>
 #include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusReply>
 #include <QDBusUnixFileDescriptor>
 #include <QDebug>
-#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
+#include <QProcess>
+#include <QTimer>
+#include <QUuid>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -16,6 +22,28 @@ using namespace Qt::StringLiterals;
 
 namespace {
 constexpr int callTimeoutMs = 5000;
+
+class PortalResponse : public QObject {
+    Q_OBJECT
+public:
+    PortalResponse(std::function<void(bool)> callback, QObject *parent)
+        : QObject(parent), m_callback(std::move(callback)) {
+        QTimer::singleShot(callTimeoutMs, this, [this] { complete(false); });
+    }
+    void complete(bool success) {
+        if (m_done)
+            return;
+        m_done = true;
+        m_callback(success);
+        deleteLater();
+    }
+public slots:
+    void response(uint code, const QVariantMap &) { complete(code == 0); }
+
+private:
+    std::function<void(bool)> m_callback;
+    bool m_done = false;
+};
 } // namespace
 
 QString revealRouteName(RevealRoute route) {
@@ -33,7 +61,7 @@ QString revealRouteName(RevealRoute route) {
 }
 
 FileManagerReveal::FileManagerReveal(QObject *parent)
-    : FileManagerReveal(QDBusConnection::sessionBus(), &QDesktopServices::openUrl, parent) {}
+    : FileManagerReveal(QDBusConnection::sessionBus(), {}, parent) {}
 
 FileManagerReveal::FileManagerReveal(QDBusConnection bus, Opener opener, QObject *parent)
     : QObject(parent), m_bus(std::move(bus)), m_opener(std::move(opener)) {}
@@ -55,11 +83,21 @@ void FileManagerReveal::show(const QString &path, bool item) {
         u"org.freedesktop.FileManager1"_s, u"/org/freedesktop/FileManager1"_s,
         u"org.freedesktop.FileManager1"_s, item ? u"ShowItems"_s : u"ShowFolders"_s);
     call << QStringList{QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)} << QString();
+    // Do not activate a headless or broken file-manager service just to reveal a folder.
+    const auto owner = m_bus.interface()->serviceOwner(u"org.freedesktop.FileManager1"_s);
+    if (!owner.isValid() || owner.value().isEmpty()) {
+        qInfo() << "File manager: FileManager1 has no running owner";
+        tryPortal(path, item);
+        return;
+    }
+    call.setAutoStartService(false);
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, callTimeoutMs), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, path, item](QDBusPendingCallWatcher *reply) {
+            [this, path, item, expectedOwner = owner.value()](QDBusPendingCallWatcher *reply) {
                 reply->deleteLater();
-                if (!reply->isError()) {
+                const auto owner =
+                    m_bus.interface()->serviceOwner(u"org.freedesktop.FileManager1"_s);
+                if (!reply->isError() && owner.isValid() && owner.value() == expectedOwner) {
                     done(path, RevealRoute::FileManager1);
                     return;
                 }
@@ -80,25 +118,69 @@ void FileManagerReveal::tryPortal(const QString &path, bool item) {
     auto call = QDBusMessage::createMethodCall(
         u"org.freedesktop.portal.Desktop"_s, u"/org/freedesktop/portal/desktop"_s,
         u"org.freedesktop.portal.OpenURI"_s, u"OpenDirectory"_s);
-    call << QString() << QVariant::fromValue(descriptor) << QVariantMap{};
+    const auto token = u"iput_"_s + QUuid::createUuid().toString(QUuid::Id128);
+    auto sender = m_bus.baseService().mid(1);
+    sender.replace(u'.', u'_');
+    const auto requestPath = u"/org/freedesktop/portal/desktop/request/%1/%2"_s.arg(sender, token);
+    auto *response = new PortalResponse(
+        [this, path, item](bool success) {
+            qInfo() << "File manager: portal response success:" << success;
+            if (success)
+                done(path, RevealRoute::Portal);
+            else
+                useOpener(path, item);
+        },
+        this);
+    if (!m_bus.connect(u"org.freedesktop.portal.Desktop"_s, requestPath,
+                       u"org.freedesktop.portal.Request"_s, u"Response"_s, response,
+                       SLOT(response(uint, QVariantMap)))) {
+        response->complete(false);
+        return;
+    }
+    call << QString() << QVariant::fromValue(descriptor) << QVariantMap{{u"handle_token"_s, token}};
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, callTimeoutMs), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, path, item](QDBusPendingCallWatcher *reply) {
+            [response = QPointer<PortalResponse>(response),
+             requestPath](QDBusPendingCallWatcher *reply) {
                 reply->deleteLater();
-                if (!reply->isError()) {
-                    done(path, RevealRoute::Portal);
+                if (!response)
                     return;
-                }
-                qInfo().noquote() << "File manager: portal OpenDirectory unavailable:"
-                                  << reply->error().name();
-                useOpener(path, item);
+                const QDBusPendingReply<QDBusObjectPath> result = *reply;
+                if (result.isError() || result.value().path() != requestPath) {
+                    qInfo().noquote()
+                        << "File manager: portal OpenDirectory failed:" << result.error().name();
+                    response->complete(false);
+                } else
+                    qInfo() << "File manager: portal request accepted; awaiting Response";
             });
 }
 
 void FileManagerReveal::useOpener(const QString &path, bool item) {
     const auto folder = item ? QFileInfo(path).absolutePath() : path;
-    done(path, m_opener && m_opener(QUrl::fromLocalFile(folder)) ? RevealRoute::Opener
-                                                                 : RevealRoute::Failed);
+    if (m_opener) {
+        done(path,
+             m_opener(QUrl::fromLocalFile(folder)) ? RevealRoute::Opener : RevealRoute::Failed);
+        return;
+    }
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::finished, this,
+            [this, process, path](int code, QProcess::ExitStatus status) {
+                qInfo().noquote() << "File manager: xdg-open exit:" << code
+                                  << process->readAllStandardError();
+                done(path, status == QProcess::NormalExit && code == 0 ? RevealRoute::Opener
+                                                                       : RevealRoute::Failed);
+                process->deleteLater();
+            });
+    connect(process, &QProcess::errorOccurred, this,
+            [this, process, path](QProcess::ProcessError error) {
+                if (error == QProcess::FailedToStart) {
+                    qInfo() << "File manager: xdg-open failed to start:" << process->errorString();
+                    done(path, RevealRoute::Failed);
+                    process->deleteLater();
+                }
+            });
+    qInfo().noquote() << "File manager: starting xdg-open" << folder;
+    process->start(u"xdg-open"_s, {folder});
 }
 
 void FileManagerReveal::done(const QString &path, RevealRoute route) {
@@ -107,3 +189,5 @@ void FileManagerReveal::done(const QString &path, RevealRoute route) {
 }
 
 } // namespace iput::app
+
+#include "file-manager-reveal.moc"

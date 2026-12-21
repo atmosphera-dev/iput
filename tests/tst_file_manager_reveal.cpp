@@ -2,23 +2,28 @@
 #include "file-manager-reveal.h"
 
 #include <QDBusConnection>
+#include <QDBusContext>
+#include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QDBusUnixFileDescriptor>
 #include <QFile>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 using namespace iput::app;
 using namespace Qt::StringLiterals;
 
-class FakeFileManager : public QObject {
+class FakeFileManager : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.FileManager1")
 
 public:
     QStringList items, folders;
     QString startupId = u"unset"_s;
+    bool fails = false;
 
 public slots:
     void ShowItems(const QStringList &uris, const QString &startup) {
@@ -26,24 +31,40 @@ public slots:
         startupId = startup;
     }
     void ShowFolders(const QStringList &uris, const QString &startup) {
+        if (fails) {
+            sendErrorReply(QDBusError::Failed, u"No file manager window"_s);
+            return;
+        }
         folders += uris;
         startupId = startup;
     }
 };
 
-class FakeOpenUri : public QObject {
+class FakeOpenUri : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.OpenURI")
 
 public:
     QStringList targets;
+    uint responseCode = 0;
 
 public slots:
     QDBusObjectPath OpenDirectory(const QString &, const QDBusUnixFileDescriptor &fd,
-                                  const QVariantMap &) {
+                                  const QVariantMap &options) {
         // Both ends run in this process, so the received descriptor names the same file.
         targets.append(QFile::symLinkTarget(u"/proc/self/fd/%1"_s.arg(fd.fileDescriptor())));
-        return QDBusObjectPath(u"/org/freedesktop/portal/desktop/request/1_1/reveal"_s);
+        auto sender = message().service().mid(1);
+        sender.replace(u'.', u'_');
+        const auto path = u"/org/freedesktop/portal/desktop/request/%1/%2"_s.arg(
+            sender, options.value(u"handle_token"_s).toString());
+        const auto bus = connection();
+        QTimer::singleShot(0, this, [this, bus, path] {
+            auto signal = QDBusMessage::createSignal(path, u"org.freedesktop.portal.Request"_s,
+                                                     u"Response"_s);
+            signal << responseCode << QVariantMap{};
+            bus.send(signal);
+        });
+        return QDBusObjectPath(path);
     }
 };
 
@@ -138,6 +159,69 @@ private slots:
         QCOMPARE(routeOf(revealer, [&] { revealer.showFolder(folder); }), RevealRoute::Failed);
         QCOMPARE(routeOf(revealer, [&] { revealer.showFolder(u"relative"_s); }),
                  RevealRoute::Failed);
+    }
+
+    void fileManagerErrorFallsBack() {
+        FakeFileManager manager;
+        manager.fails = true;
+        QVERIFY(server.registerObject(u"/org/freedesktop/FileManager1"_s, &manager,
+                                      QDBusConnection::ExportAllSlots));
+        QVERIFY(server.registerService(fileManager));
+        auto owned = reveal();
+        QCOMPARE(routeOf(*owned, [&] { owned->showFolder(folder); }), RevealRoute::Opener);
+        QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(folder)});
+    }
+
+    void portalAcceptanceIsNotSuccess() {
+        FakeOpenUri openUri;
+        openUri.responseCode = 2;
+        QVERIFY(server.registerObject(u"/org/freedesktop/portal/desktop"_s, &openUri,
+                                      QDBusConnection::ExportAllSlots));
+        QVERIFY(server.registerService(portal));
+        auto owned = reveal();
+        QCOMPARE(routeOf(*owned, [&] { owned->showFolder(folder); }), RevealRoute::Opener);
+        QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(folder)});
+    }
+
+    void portalWithoutOpenUriFallsBack() {
+        FakeFileManager wrongInterface;
+        QVERIFY(server.registerObject(u"/org/freedesktop/portal/desktop"_s, &wrongInterface,
+                                      QDBusConnection::ExportAllSlots));
+        QVERIFY(server.registerService(portal));
+        auto owned = reveal();
+        QCOMPARE(routeOf(*owned, [&] { owned->showFolder(folder); }), RevealRoute::Opener);
+        QCOMPARE(opened, QList<QUrl>{QUrl::fromLocalFile(folder)});
+    }
+
+    void defaultOpener_data() {
+        QTest::addColumn<int>("exitCode");
+        QTest::newRow("opened") << 0;
+        QTest::newRow("handler-failed") << 1;
+    }
+
+    void defaultOpener() {
+        QFETCH(int, exitCode);
+        QFile script(dir.filePath(u"xdg-open"_s));
+        QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        script.write("#!/bin/sh\nprintf '%s' \"$1\" > \"$IPUT_REVEAL_TEST_RESULT\"\nexit " +
+                     QByteArray::number(exitCode) + '\n');
+        script.close();
+        QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto oldPath = qgetenv("PATH");
+        const auto oldResult = qgetenv("IPUT_REVEAL_TEST_RESULT");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", oldPath);
+            qputenv("IPUT_REVEAL_TEST_RESULT", oldResult);
+        });
+        qputenv("PATH", QFile::encodeName(dir.path()) + ':' + oldPath);
+        const auto resultPath = dir.filePath(u"opened-path"_s);
+        qputenv("IPUT_REVEAL_TEST_RESULT", QFile::encodeName(resultPath));
+        FileManagerReveal revealer;
+        QCOMPARE(routeOf(revealer, [&] { revealer.showFolder(folder); }),
+                 exitCode == 0 ? RevealRoute::Opener : RevealRoute::Failed);
+        QFile result(resultPath);
+        QVERIFY(result.open(QIODevice::ReadOnly));
+        QCOMPARE(result.readAll(), folder.toUtf8());
     }
 };
 
