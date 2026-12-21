@@ -86,10 +86,11 @@ OverlayDialog {
                         anchors.fill: parent
                         spacing: Theme.mediumGap
                         Text {
+                            objectName: "previewMetaLine"
                             visible: text !== ""
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            Layout.maximumWidth: implicitWidth
+                            Layout.maximumWidth: Math.ceil(implicitWidth)
                             maximumLineCount: 1
                             text: dialog.player.metaLine
                             textFormat: Text.PlainText
@@ -139,7 +140,7 @@ OverlayDialog {
             Rectangle {
                 anchors.centerIn: parent
                 width: Math.max(0, Math.min(parent.width - 2 * Theme.largeGap,
-                    message.implicitWidth + 2 * Theme.headerPadding))
+                    Math.ceil(message.implicitWidth) + 2 * Theme.headerPadding))
                 height: Math.min(parent.height, message.height + 2 * Theme.gap)
                 clip: true
                 visible: message.text !== ""

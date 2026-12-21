@@ -269,7 +269,7 @@ FocusScope {
             ActionButton {
                 id: addButton
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 Layout.alignment: Qt.AlignHCenter
                 visible: row.actions.addVisible
                 enabled: row.actions.addEnabled
@@ -282,7 +282,7 @@ FocusScope {
                 visible: row.entry.marker !== "" && !row.fileMissing
                 Layout.alignment: Qt.AlignHCenter
                 Layout.fillWidth: row.entry.progress >= Theme.zero
-                Layout.preferredWidth: implicitWidth
+                Layout.preferredWidth: Math.ceil(implicitWidth)
                 Layout.maximumWidth: Theme.rowStatusWidth
                 implicitWidth: marker.implicitWidth + Theme.rowPadding * 2
                 implicitHeight: Theme.markerHeight
@@ -308,6 +308,7 @@ FocusScope {
                         color: Theme.muted
                     }
                     Text {
+                        objectName: "rowStatusText"
                         visible: row.entry.state === "missing"
                         Layout.fillWidth: true
                         text: row.entry.marker

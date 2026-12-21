@@ -40,7 +40,6 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: Theme.largeGap
                 component Summary: Text {
-                    Layout.maximumWidth: implicitWidth
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                     color: Theme.muted

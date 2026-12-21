@@ -32,6 +32,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -525,6 +526,72 @@ private slots:
             QCOMPARE(trailingLeft - bounds(column).right(), theme->property("rowGap").toReal());
         } else {
             QVERIFY(text->width() >= text->implicitWidth());
+        }
+    }
+
+    void naturalWidthTextIsNotElided_data() {
+        QTest::addColumn<int>("windowWidth");
+        QTest::newRow("1280") << 1280;
+        QTest::newRow("1100") << 1100;
+    }
+
+    void naturalWidthTextIsNotElided() {
+        QFETCH(int, windowWidth);
+        const auto pageWidth = [&](DeviceViewFixture &test) {
+            const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+            return windowWidth - theme->property("railWidth").toInt();
+        };
+        const auto byText = [](QQuickItem *root, const QString &text) {
+            std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *item) {
+                if (item->property("text").toString() == text)
+                    return item;
+                for (auto *child : item->childItems())
+                    if (auto *found = find(child))
+                        return found;
+                return static_cast<QQuickItem *>(nullptr);
+            };
+            return find(root);
+        };
+        // Realistic labels with different fractional natural widths.
+        for (const auto &label : {u"Missing"_s, u"Offline"_s}) {
+            DeviceViewFixture test;
+            test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+            const IPut::Client::Item row{.id = u"song:missing"_s,
+                                         .title = u"Поворот"_s,
+                                         .state = u"missing"_s,
+                                         .subtitle = u"Машина времени"_s,
+                                         .durationText = u"5:02"_s};
+            test.show(u"ItemRow"_s,
+                      {{u"entry"_s, QVariant::fromValue(BrowserRow(
+                                        row, IPut::Client::RowMarker{label, u"folder-off"_s}))},
+                       {u"actions"_s, QVariant::fromValue(BrowserActions{})},
+                       {u"highlighted"_s, false}});
+            QVERIFY(test.page);
+            const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+            test.page->setSize(QSizeF(pageWidth(test) - 2 * theme->property("listInset").toInt(),
+                                      test.page->implicitHeight()));
+            auto *status = test.view->findChild<QQuickItem *>(u"rowStatusText"_s);
+            QVERIFY(status);
+            QTRY_VERIFY(status->isVisible());
+            QTRY_VERIFY2(!status->property("truncated").toBool(), qPrintable(label));
+        }
+        const std::pair<QString, QString> summaries[] = {
+            {u"7 music videos by 4 artists"_s, u"3 will be added, 1 is converting"_s},
+            {u"1,204 songs by 312 artists"_s, u"12 will be removed"_s},
+            {u"58 albums by 17 artists"_s, u"2 will be updated"_s},
+            {u"9 playlists"_s, u"1 will be added"_s},
+        };
+        for (const auto &[left, right] : summaries) {
+            DeviceViewFixture test;
+            test.window.resize(windowWidth, windowWidth == 1280 ? 800 : 600);
+            test.show(u"ListFooterBar"_s, {{u"summary"_s, left}, {u"summaryRight"_s, right}});
+            QVERIFY(test.page);
+            test.page->setSize(QSizeF(pageWidth(test), test.page->implicitHeight()));
+            for (const auto &text : {left, right}) {
+                auto *summary = byText(test.page, text);
+                QVERIFY2(summary, qPrintable(text));
+                QTRY_VERIFY2(!summary->property("truncated").toBool(), qPrintable(text));
+            }
         }
     }
 

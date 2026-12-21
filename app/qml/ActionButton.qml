@@ -64,7 +64,7 @@ T.Button {
             id: content
             anchors.centerIn: parent
             anchors.alignWhenCentered: control.display !== T.AbstractButton.IconOnly
-            width: Math.min(implicitWidth, parent.width)
+            width: Math.min(Math.ceil(implicitWidth), parent.width)
             spacing: Theme.gap
             Impl.IconImage {
                 source: control.glyph

@@ -161,7 +161,7 @@ ColumnLayout {
             NoticeStrip {
                 id: undoNotice
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(implicitWidth, parent.width)
+                width: Math.min(Math.ceil(implicitWidth), parent.width)
                 radius: Theme.undoRadius
                 color: Theme.rail
                 foreground: Theme.railInk
