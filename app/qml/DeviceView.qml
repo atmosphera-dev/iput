@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -161,6 +160,42 @@ ColumnLayout {
                     Layout.fillHeight: true
                     Layout.maximumHeight: Number.POSITIVE_INFINITY
                     spacing: Theme.mediumGap
+                    // Backup stands apart from the linked Sync and Eject group.
+                    Item {
+                        id: backupAction
+                        objectName: "backupAction"
+                        visible: screen.device !== null
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: Theme.largeButton
+                        implicitHeight: Theme.largeButton
+                        readonly property bool backingUp: screen.device?.backingUp ?? false
+                        onBackingUpChanged: {
+                            if (backingUp ? backupFace.focus : stopBackupFace.focus)
+                                (backingUp ? stopBackupFace : backupFace).forceActiveFocus(Qt.TabFocusReason)
+                        }
+                        ActionButton {
+                            id: backupFace
+                            anchors.fill: parent
+                            visible: !backupAction.backingUp
+                            display: AbstractButton.IconOnly
+                            large: true
+                            text: "Backup"
+                            glyph: Theme.assets + "i-arrow-down.svg"
+                            enabled: screen.device?.canBackup ?? false
+                            onClicked: screen.device?.backup()
+                        }
+                        ActionButton {
+                            id: stopBackupFace
+                            anchors.fill: parent
+                            visible: backupAction.backingUp
+                            display: AbstractButton.IconOnly
+                            large: true
+                            text: "Stop backup"
+                            glyph: Theme.assets + "i-player-stop.svg"
+                            enabled: screen.device?.canStopBackup ?? false
+                            onClicked: screen.device?.stopBackup()
+                        }
+                    }
                     FocusScope {
                         id: headerActions
                         visible: screen.device !== null
@@ -273,20 +308,20 @@ ColumnLayout {
                                 RowLayout {
                                     anchors.centerIn: parent
                                     spacing: Theme.smallGap
-                                    Impl.IconImage {
+                                    SvgImage {
                                         source: Theme.assets + "i-refresh.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
                                         Layout.preferredHeight: Theme.icon
                                     }
-                                    Impl.IconImage {
+                                    SvgImage {
                                         source: Theme.assets + "i-plus.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.markerIcon
                                         Layout.preferredHeight: Theme.markerIcon
                                         Accessible.ignored: true
                                     }
-                                    Impl.IconImage {
+                                    SvgImage {
                                         source: Theme.assets + "i-player-eject.svg"
                                         color: syncAndEject.displayInk
                                         Layout.preferredWidth: Theme.icon
@@ -439,7 +474,8 @@ ColumnLayout {
                     id: destination
                     required property var modelData
                     required property int index
-                    width: destinations.width
+                    anchors.left: parent?.left
+                    anchors.right: parent?.right
                     text: modelData.title
                     glyph: Theme.assets + "i-folder-down.svg"
                     enabled: saveDialog.draft.active
@@ -453,4 +489,5 @@ ColumnLayout {
     }
 
     EditItemDialog { draft: stagingItems.editDraft }
+    FirstSyncDialog { device: screen.device }
 }

@@ -85,6 +85,8 @@ std::optional<EncodeProgress> parseProgressBlock(const QByteArray &block) {
             result.outTimeUs = nonnegative(value);
         else if (key == "frame")
             result.frame = nonnegative(value);
+        else if (key == "total_size")
+            result.outputBytes = nonnegative(value);
         else if (key == "speed" && value != "N/A")
             result.speed = QString::fromLatin1(value);
         else if (key == "progress" && (value == "continue" || value == "end")) {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.impl as Impl
 import IPut.App
 
 T.Button {
@@ -49,20 +48,10 @@ T.Button {
             visible: control.device !== null
             bodyColor: control.device && control.device.bodyColor ? control.device.bodyColor : Theme.defaultBody
             wheelColor: control.device && control.device.wheelColor ? control.device.wheelColor : Theme.wheel
-        }
-        Impl.IconImage {
-            anchors.horizontalCenter: miniature.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: Theme.tinyGap
-            width: Theme.markerIcon
-            height: width
-            visible: control.device !== null
-            source: Theme.assets + "i-device-tablet.svg"
-            color: control.device?.connected ? control.mark : Theme.railInk
+            // The miniature itself shows the connection; the tooltip names it.
             opacity: control.device?.connected ? 1 : Theme.offlineOpacity
-            Accessible.ignored: true
         }
-        Impl.IconImage {
+        SvgImage {
             anchors.centerIn: parent
             width: Theme.railIcon
             height: width

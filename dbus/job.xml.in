@@ -12,6 +12,7 @@
     <property name="UndoToken" type="s" access="read"/>
     <property name="Progress" type="d" access="read"/>
     <property name="ProgressText" type="s" access="read"/>
+    <property name="Phase" type="s" access="read"/>
     <property name="CurrentItem" type="s" access="read"/>
     <property name="ItemsDone" type="u" access="read"/>
     <property name="ItemsTotal" type="u" access="read"/>

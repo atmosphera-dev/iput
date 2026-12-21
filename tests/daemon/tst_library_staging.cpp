@@ -140,6 +140,15 @@ void LibraryStagingTest::rejectsUnavailableSourcesOverDBus() {
         QCOMPARE(job->property("ErrorCode").toString(), u"StageSkipped"_s);
         QVERIFY2(message.contains(u"available") || message.contains(u"no longer in the library"),
                  qPrintable(message));
+        // Its skipped files are Problems rows that name this job.
+        qsizetype tagged = 0;
+        for (const auto &row : object->property("Problems").value<Rows>()) {
+            if (row.value(u"code"_s) != u"StageSkipped"_s)
+                continue;
+            QCOMPARE(row.value(u"job"_s).toString(), path);
+            ++tagged;
+        }
+        QCOMPARE(tagged, qsizetype(job->property("SkippedCount").toUInt()));
     }
     QVERIFY(QDir(paths.staging + u"/Playlists"_s).entryList(QDir::Files).isEmpty());
 }

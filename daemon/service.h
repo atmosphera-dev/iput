@@ -56,7 +56,23 @@ private:
     void applyLibrary(WorkResult &out);
     bool reconcileConfiguredFolders();
     QMap<QString, QString> stagingLocations() const;
-    QDBusObjectPath addLibraryFolder(const QString &path, const QString &kindKey);
+    struct LibraryTask {
+        LibraryTaskKey key;
+        QString folderKind;
+        JobObject *job = nullptr;
+        std::function<Work()> work;
+        QDBusMessage call;
+        QString patch;
+        bool changesStagingLinks = false;
+    };
+    JobObject *queueLibraryTask(LibraryTask task, const QString &jobKind);
+    void advanceLibraryQueue();
+    void runLibraryTask(LibraryTask task);
+    void libraryTaskDone();
+    void setLibraryFolder(const QString &clean, const QString &kindKey, JobObject *job);
+    void removeLibraryFolder(const QString &clean, const QDBusMessage &call);
+    void applyFolderSettings(const QString &patch, const QDBusMessage &call);
+    void startScan(const QString &path, JobObject *job);
     void refreshLibraryViews();
     void checkLibraryAvailability();
     void finishLibraryRefresh();
@@ -64,10 +80,12 @@ private:
     Rows libraryView(const QString &view, const QVariantMap &query,
                      const DeviceObject *device) const;
     QDBusObjectPath scanLibrary(const QString &path = {});
+    void queueStartupScans();
     QDBusObjectPath libraryFileJob(const QString &kind, const QStringList &items,
                                    LibraryFileAction action, const QString &expectedPath = {});
     QDBusObjectPath libraryMetadataJob(const QString &kind, LibraryMetadataRequest request);
-    QDBusObjectPath startLibraryJob(const QString &kind, Work work);
+    QDBusObjectPath startLibraryJob(const QString &kind, std::function<Work()> work,
+                                    bool changesStagingLinks = false);
     QList<QDBusObjectPath> activeJobPaths() const;
     void publishSummary();
     void activity();
@@ -98,12 +116,17 @@ private:
     std::shared_ptr<MediaWorkGate> m_mediaGate;
     std::unique_ptr<Worker> m_library, m_libraryScanner;
     QStringList m_startupScans;
+    QList<LibraryTask> m_libraryQueue;
+    std::optional<LibraryTaskKey> m_runningLibraryTask;
+    std::shared_ptr<std::atomic_bool> m_runningLibraryCancel;
+    QHash<QString, QString> m_problemJobs; // Skipped Library path -> scan job path.
     QTimer m_idle;
     QTimer m_sessionPoll;
     qsizetype m_attached = 0;
     int m_pendingCalls = 0;
     quint64 m_jobId = 0, m_activityEpoch = 0, m_confirmEpoch = 0;
     bool m_libraryBusy = false, m_libraryDirty = false;
+    JobObject *m_stagingLibraryJob = nullptr;
     bool m_checkingLibraryAvailability = false;
     bool m_appOpen = false;
     bool m_graceElapsed = false, m_confirming = false, m_confirmed = false;

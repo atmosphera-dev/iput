@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Shapes
-import QtQuick.Controls.impl as Impl
 import QtQuick.Controls.Basic as Basic
 import IPut.App
 
@@ -51,7 +50,7 @@ Rectangle {
         clip: true
         asynchronous: true
     }
-    Impl.IconImage {
+    SvgImage {
         anchors.centerIn: parent
         width: tile.missing ? Theme.icon : Theme.artPlaceholderSize
         height: width
@@ -83,7 +82,7 @@ Rectangle {
                 border.width: previewButton.visualFocus ? Theme.outlineWidth : Theme.zero
                 border.color: AccentColors.mark(palette.highlight, Theme.previewButtonSurface)
                 visible: tile.showPreview || previewButton.hovered || previewButton.activeFocus
-                Impl.IconImage {
+                SvgImage {
                     anchors.centerIn: parent
                     width: Theme.tabIcon
                     height: width

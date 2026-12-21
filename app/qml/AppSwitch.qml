@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.impl as Impl
 import IPut.App
 
 T.Switch {
@@ -38,7 +37,7 @@ T.Switch {
     }
 
     contentItem: Item {
-        Impl.IconImage {
+        SvgImage {
             objectName: "switchGlyph"
             anchors.centerIn: parent
             anchors.alignWhenCentered: false

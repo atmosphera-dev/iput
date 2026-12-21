@@ -13,6 +13,8 @@ namespace iput::core {
 // Raw 32-byte digest from sha256File; the result is an ASCII filename stem.
 QString cacheKey(const QByteArray &sourceSha256, const QString &recipeId);
 QByteArray sha256File(const QString &path);
+using ReportReadBytes = std::function<void(quint64)>;
+QByteArray sha256FileProgress(const QString &path, const ReportReadBytes &report);
 
 using BuildDerivative = std::function<bool(const QString &, QString *)>;
 using DerivativeFingerprint = std::function<QByteArray(const QString &)>;
@@ -23,6 +25,6 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
 
 enum class CopyResult { Failed, Copied, Reflinked };
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false,
-                         int *publishError = nullptr);
+                         int *publishError = nullptr, const ReportReadBytes &report = {});
 
 } // namespace iput::core

@@ -21,6 +21,61 @@ Result queuedDeviceAdmission(qsizetype queued) {
     return {};
 }
 
+namespace {
+bool touchesFolder(const LibraryTaskKey &task, const QString &folder) {
+    if (task.kind == LibraryTaskKind::Job)
+        return false;
+    if (task.kind == LibraryTaskKind::FolderSettings)
+        return true; // May add, remove or reorder any folder.
+    return task.folder == folder || (task.kind == LibraryTaskKind::Scan && task.folder.isEmpty());
+}
+} // namespace
+
+Rows withProblemJobs(Rows rows, QHash<QString, QString> &jobs) {
+    QSet<QString> listed;
+    for (auto &row : rows) {
+        const auto path = row.value(u"path"_s).toString();
+        listed.insert(path);
+        if (const auto job = jobs.value(path); !job.isEmpty())
+            row.insert(u"job"_s, job);
+    }
+    jobs.removeIf([&](const auto &entry) { return !listed.contains(entry.key()); });
+    return rows;
+}
+
+LibraryQueueDecision libraryQueueDecision(const QList<LibraryTaskKey> &queued,
+                                          const std::optional<LibraryTaskKey> &running,
+                                          const LibraryTaskKey &next) {
+    LibraryQueueDecision decision;
+    if (next.kind == LibraryTaskKind::SetFolder && running &&
+        (running->kind == LibraryTaskKind::Scan || running->kind == LibraryTaskKind::SetFolder) &&
+        running->folder == next.folder)
+        decision.cancelRunning = true;
+    if (next.kind != LibraryTaskKind::Scan && next.kind != LibraryTaskKind::SetFolder)
+        return decision;
+    // Only the latest queued task for the same folder may absorb the request,
+    // so a later request never runs before an earlier one it follows.
+    for (auto index = queued.size() - 1; index >= 0; --index) {
+        const auto &task = queued.at(index);
+        if (next.kind == LibraryTaskKind::Scan && next.folder.isEmpty()) {
+            if (task.kind == LibraryTaskKind::Scan && task.folder.isEmpty())
+                decision.join = index;
+            if (task.kind != LibraryTaskKind::Job)
+                break;
+            continue;
+        }
+        if (!touchesFolder(task, next.folder))
+            continue;
+        const bool scanCovered =
+            next.kind == LibraryTaskKind::Scan &&
+            (task.kind == LibraryTaskKind::Scan || task.kind == LibraryTaskKind::SetFolder);
+        if (scanCovered || task.kind == next.kind)
+            decision.join = index;
+        break;
+    }
+    return decision;
+}
+
 QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch) {
     if (!patch.isObject())
         return patch;
@@ -216,6 +271,8 @@ Rows problemRows(const core::SyncPlan &plan, bool hasIdentity) {
 Rows DeviceProblems::rows() const {
     Rows result = plan;
     result.append(staging);
+    for (const auto &skips : jobSkips)
+        result.append(skips);
     result.append(imports);
     result.append(stateRecovery);
     for (const auto &rows : failures)
@@ -228,6 +285,12 @@ void mergeDeviceProblems(DeviceProblems &current, const ProblemUpdate &update) {
         current.plan = *update.plan;
     if (update.staging)
         current.staging = *update.staging;
+    if (update.jobSkips) {
+        if (update.jobSkips->rows.isEmpty())
+            current.jobSkips.remove(update.jobSkips->code);
+        else
+            current.jobSkips.insert(update.jobSkips->code, update.jobSkips->rows);
+    }
     if (update.imports)
         current.imports = *update.imports;
     if (update.stateRecovery)
@@ -350,12 +413,14 @@ bool hasUnreadableStagingItems(const QList<QVariantMap> &problems) {
 }
 
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &facts,
-                            bool busy, bool cancellableSync, const DeviceProblems &problems) {
+                            bool busy, bool cancellableSync, const DeviceProblems &problems,
+                            bool ejectBlocked) {
     using S = DeviceState;
     if (!attached || state == S::Disconnected || state == S::SafeToUnplug || state == S::Ejecting)
         return {false, false};
     if (state == S::Syncing)
-        return {.canSync = false, .canEject = false, .canStopSync = busy && cancellableSync};
+        return {
+            .canSync = false, .canEject = !ejectBlocked, .canStopSync = busy && cancellableSync};
     const bool mounted = !busy && facts.mountedIdentity;
     const bool recoveryState = state == S::Ready || state == S::Problem;
     const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);
@@ -371,13 +436,14 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     } else if (prepare == PrepareMode::Resume) {
         if (!facts.databaseReadable && facts.backupVerified)
             recovery = u"restore"_s;
-        else if (!facts.backupVerified || !facts.importComplete || !problems.imports.isEmpty() ||
-                 hasUnreadableStagingItems(problems.staging))
+        else if ((!facts.backupVerified && !facts.firstSyncPlan) || !facts.importComplete ||
+                 !problems.imports.isEmpty() || hasUnreadableStagingItems(problems.staging))
             recovery = u"retry-prepare"_s;
     }
-    return {mounted && facts.backupVerified && facts.importComplete && facts.databaseReadable &&
-                recoveryState && !facts.needsSetup && !facts.requiresRestore && !recovered,
-            !busy,
+    return {mounted && (facts.backupVerified || facts.firstSyncPlan) && facts.importComplete &&
+                facts.databaseReadable && recoveryState && !facts.needsSetup &&
+                !facts.requiresRestore && !recovered,
+            !ejectBlocked,
             mounted,
             mounted && (!recovered || facts.recoveredStateCheckFailed),
             prepare != PrepareMode::Unavailable,
@@ -535,6 +601,23 @@ Rows withSyncRows(Rows rows, const QString &copying, const QSet<QString> &added)
 bool playableStagingTrack(const core::StagingItem &track) {
     return track.filePresent && track.conversionReason.isEmpty() && track.sizeBytes > 0 &&
            track.durationMs > 0;
+}
+
+QString stagingTrackState(bool protectedTrack, bool eligible, const StagingTrackTarget &target,
+                          bool imported) {
+    if (protectedTrack)
+        return u"added"_s;
+    if (!eligible)
+        return u"needs-conversion"_s;
+    if (target.add)
+        return u"will-be-added"_s;
+    if (target.update)
+        return u"will-be-updated"_s;
+    return imported ? u"not-in-library"_s : u"none"_s;
+}
+
+bool stagingTrackSynced(bool protectedTrack, bool eligible, const StagingTrackTarget &target) {
+    return protectedTrack || (eligible && target.unchanged);
 }
 
 QString stagingGroupState(const Rows &members, const QString &fallback) {

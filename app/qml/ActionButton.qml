@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -12,6 +11,8 @@ T.Button {
     property bool dimAccentWhenDisabled: false
     property bool keyboardCurrent: false
     property url glyph
+    // A picture card: as wide as it is tall, its side insets following topPadding.
+    property bool square: false
     property color surface: quiet ? Theme.clear : Theme.field
     property color foreground: Theme.ink
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
@@ -20,12 +21,17 @@ T.Button {
     readonly property bool usesNormalFaceColors: enabled || dimAccentWhenDisabled
     readonly property real faceOpacity: !enabled && dimAccentWhenDisabled ? Theme.disabledAccentOpacity : 1
     readonly property color displayInk: usesNormalFaceColors ? foreground : Theme.disabledInk
+    // Icon-only content wider than one glyph (a swatch and a glyph, a miniature and a
+    // name) is padded evenly on both sides; the button sizes itself around it.
+    readonly property bool composite: display === T.AbstractButton.IconOnly && !square
+        && implicitContentWidth > icon.width
 
-    implicitWidth: display === T.AbstractButton.IconOnly ? implicitHeight
+    implicitWidth: display === T.AbstractButton.IconOnly && !composite ? implicitHeight
         : implicitContentWidth + leftPadding + rightPadding
     implicitHeight: Math.max(large ? Theme.largeButton : Theme.buttonHeight,
                              implicitContentHeight + topPadding + bottomPadding)
-    leftPadding: display === T.AbstractButton.IconOnly ? topPadding
+    leftPadding: composite ? Theme.buttonContentPadding
+        : display === T.AbstractButton.IconOnly ? topPadding
         : large ? Theme.headerPadding : Theme.buttonPadding
     rightPadding: leftPadding
     topPadding: Theme.tinyGap
@@ -64,9 +70,9 @@ T.Button {
             id: content
             anchors.centerIn: parent
             anchors.alignWhenCentered: control.display !== T.AbstractButton.IconOnly
-            width: Math.min(implicitWidth, parent.width)
+            width: Math.min(Math.ceil(implicitWidth), parent.width)
             spacing: Theme.gap
-            Impl.IconImage {
+            SvgImage {
                 source: control.glyph
                 color: control.displayInk
                 Layout.preferredWidth: control.icon.width

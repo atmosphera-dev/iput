@@ -48,6 +48,8 @@ struct StageOptions {
     ArtistAliases artistAliases;
     CoverNormalizer coverNormalizer = normalizeCoverArt;
     MediaProcess::DiagnosticSink reportDiagnostic;
+    std::function<void()> conversionEnded;
+    std::function<void(quint64, quint64)> fileProgress;
 };
 
 struct StagingMedia {
@@ -61,6 +63,7 @@ struct StagingMedia {
 struct ScanProgress {
     quint32 itemsDone = 0, itemsTotal = 0;
     QString currentItem;
+    quint64 bytesRead = 0;
 };
 using ReportScan = std::function<bool(const ScanProgress &)>;
 using NeedStagingFingerprint = std::function<bool(const QString &, qint64)>;
@@ -68,6 +71,8 @@ using NeedStagingFingerprint = std::function<bool(const QString &, qint64)>;
 struct DeviceScanProgress {
     ScanProgress files;
     quint64 bytesDone = 0, bytesTotal = 0;
+    quint64 bytesRead = 0; // Actual source reads, excluding cached fingerprints.
+    qint64 readNsecs = 0;
 };
 using ReportDeviceScan = std::function<void(const DeviceScanProgress &)>;
 
@@ -142,11 +147,11 @@ public:
     std::optional<TypedFolderMounts> readLastSyncMounts(QString *error = nullptr) const;
     bool replaceLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,
                          QString *error = nullptr);
-    std::optional<StagingSnapshot> scan(QString *error = nullptr, const ReportScan &progress = {},
-                                        ItemOutcomes *outcomes = nullptr,
-                                        StagingCoverage *coverage = nullptr,
-                                        const MediaProcess &process = {},
-                                        const NeedStagingFingerprint &needsHash = {}) const;
+    std::optional<StagingSnapshot>
+    scan(QString *error = nullptr, const ReportScan &progress = {},
+         ItemOutcomes *outcomes = nullptr, StagingCoverage *coverage = nullptr,
+         const MediaProcess &process = {}, const NeedStagingFingerprint &needsHash = {},
+         const std::optional<QSet<QString>> &changedPaths = {}) const;
     bool fillFingerprints(StagingSnapshot &snapshot, const QStringList &paths,
                           const MediaProcess &process) const;
     std::optional<QHash<QString, QByteArray>>

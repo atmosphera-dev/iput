@@ -4,6 +4,7 @@
 #include "device/device_database.h"
 #include "logic.h"
 #include "model/item_outcome.h"
+#include "staging/staging_folder.h"
 
 #include <QJsonObject>
 #include <functional>
@@ -24,6 +25,8 @@ QStringList uncertainPlaylistMembers(const StagedPlaylist &playlist,
                                      const core::StagingSnapshot &staging,
                                      const core::UncertainStagingRegions &regions = {});
 enum class CopyEvent { Copying, Added };
+enum class SyncActivity { CopyMedia, EditDatabase, PublishDatabase, VerifyDatabase, Clean, Record };
+using ReportSyncActivity = std::function<void(SyncActivity, uint, uint, const QString &)>;
 
 enum class CopyJournalUpdate { Intent, Published, RejectedPartial };
 QJsonObject beginPublicationJournal(QJsonObject state, const QString &snapshot);
@@ -43,6 +46,7 @@ struct SyncOperations {
     std::function<Result(const core::LastSyncRecord &)> record;
     std::function<Result(const QString &)> journalRetired;
     std::function<void(uint)> progress;
+    ReportSyncActivity activity;
     std::function<void(const QString &, CopyEvent)> copyProgress;
     StagedPlaylists playlists;
     PlaylistIds previousPlaylists;
@@ -62,7 +66,8 @@ struct PreparedSync {
 Result prepareSyncInputs(const QString &stagingRoot, const QString &workRoot, core::SyncPlan &plan,
                          core::StagingSnapshot &staging, const core::LastSyncRecord &previous,
                          const QMap<quint64, core::DatabaseTrack> &tracks,
-                         const std::atomic_bool &cancel, PreparedSync &prepared);
+                         const std::atomic_bool &cancel, PreparedSync &prepared,
+                         const core::ReportScan &report = {});
 core::LastSyncRecord nextRecord(const core::SyncPlan &plan, const core::StagingSnapshot &staging,
                                 const core::LastSyncRecord &previous);
 QList<quint64> playlistTrackIds(const QStringList &members, const core::LastSyncRecord &record,

@@ -223,7 +223,8 @@ bool mediaCandidate(const QFileInfo &info) {
 std::optional<LibraryItem> inspectGeneration(const QString &path, const QString &descriptorPath,
                                              qint64 size, FolderKind folderKind,
                                              const LibraryReaders &readers,
-                                             const ProbeResult &probe) {
+                                             const ProbeResult &probe,
+                                             const ReportReadBytes &progress) {
     const QFileInfo info(path);
     const auto kind = libraryKindFor(probe, folderKind);
     if (!kind || probe.durationMs <= 0 || size <= 0)
@@ -231,7 +232,7 @@ std::optional<LibraryItem> inspectGeneration(const QString &path, const QString 
     const auto read = readers.tags ? readers.tags(path, probe.container)
                                    : readTags(descriptorPath, probe.container);
     LibraryItem item;
-    item.contentHash = sha256File(descriptorPath);
+    item.contentHash = sha256FileProgress(descriptorPath, progress);
     item.id = libraryItemId(item.contentHash, path);
     if (item.id.isEmpty())
         return std::nullopt;
@@ -300,7 +301,7 @@ QString inspectionFailureKey(const InspectionFailure &failure) {
 }
 
 ItemInspection inspectItem(const QString &path, FolderKind kind, const LibraryReaders &readers,
-                           const MediaProcess &media) {
+                           const MediaProcess &media, const ReportReadBytes &progress = {}) {
     for (int attempt = 0; attempt < 2; ++attempt) {
         OpenMediaGeneration generation(path);
         if (!generation.identity)
@@ -315,7 +316,7 @@ ItemInspection inspectItem(const QString &path, FolderKind kind, const LibraryRe
             inspected.error = std::move(*probeError);
         if (!inspected.error && !media.cancelled())
             inspected.item = inspectGeneration(path, descriptor, generation.identity->size, kind,
-                                               readers, inspected.probe);
+                                               readers, inspected.probe, progress);
         if (generation.unchanged() || media.cancelled())
             return inspected;
     }
@@ -656,8 +657,23 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     QSet<QString> listed;
     const auto policy = excludedRoots.isEmpty() ? m_policy : LibraryPolicy(excludedRoots);
     const bool rootExcluded = policy.excludes(folder, folder);
-    const auto files =
-        rootExcluded ? QStringList{} : detail::scanLocalPaths(folder, walks, listed, kind, policy);
+    using enum LibraryScanProgress::Activity;
+    if (report && !report({.currentItem = folder, .activity = List}))
+        return fail(error, u"Library scan cancelled"_s);
+    uint listedCount = 0;
+    bool stopListing = false;
+    const auto visiting = [&](const QString &entry) {
+        ++listedCount;
+        stopListing =
+            m_media.cancelled() ||
+            (report && !report({.itemsDone = listedCount, .currentItem = entry, .activity = List}));
+        return !stopListing;
+    };
+    const auto files = rootExcluded
+                           ? QStringList{}
+                           : detail::scanLocalPaths(folder, walks, listed, kind, policy, visiting);
+    if (stopListing)
+        return fail(error, u"Library scan cancelled"_s);
     QSet<QString> walkFailures;
     for (const auto &issue : walks.skipped)
         walkFailures.insert(issue.path);
@@ -685,8 +701,16 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     uint done = 0;
     const auto total = uint(candidates.size());
     for (const auto &info : candidates) {
-        if (report && !report({done, total, info.fileName()}))
+        LibraryScanProgress progress{done, total, info.fileName(), 0,
+                                     quint64(qMax<qint64>(0, info.size()))};
+        if (report && !report(progress))
             return fail(error, u"Library scan cancelled"_s);
+        bool stopped = false;
+        const auto bytesRead = [&](quint64 bytes) {
+            progress.bytesDone += bytes;
+            if (report && !stopped && !report(progress))
+                stopped = true;
+        };
         const auto file = info.absoluteFilePath();
         if (detail::isPlaylist(info)) {
             auto playlist = readPlaylistBytes(file);
@@ -695,13 +719,14 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                     playlist.error == BoundedReadError::TooLarge ? u"TooLarge"_s : QString{};
                 unreadable.skip(file, file, info.completeBaseName(), playlist.message, {}, reason);
             } else {
+                bytesRead(playlist.bytes.size());
                 const auto parsed = parseM3u8(playlist.bytes, info.absolutePath());
                 if (recordPlaylistIssues(info, parsed, unreadable, skipped) &&
                     isLocalPlaylist(parsed))
                     playlists.append({file, std::move(playlist.bytes)});
             }
         } else {
-            const auto inspection = inspectItem(file, kind, m_readers, m_media);
+            const auto inspection = inspectItem(file, kind, m_readers, m_media, bytesRead);
             const auto &probe = inspection.probe;
             if (m_media.cancelled())
                 return fail(error, u"Library scan cancelled"_s);
@@ -726,6 +751,8 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                                 u"Cannot read media for fingerprinting"_s);
             }
         }
+        if (stopped)
+            return fail(error, u"Library scan cancelled"_s);
         ++done;
     }
     if (report && !report({done, total, {}}))
@@ -745,6 +772,20 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     assignKinds(unsupported, ScanIssueKind::UnsupportedAudio);
 
     const auto commit = [&] {
+        LibraryScanProgress writing{.itemsTotal =
+                                        uint(walks.skipped.size() + unreadable.skipped.size() +
+                                             skipped.skipped.size() + unsupported.skipped.size() +
+                                             indexed.size() + playlists.size()),
+                                    .activity = Write};
+        const auto writingItem = [&](const QString &path) {
+            writing.currentItem = path;
+            if (report && !report(writing)) {
+                fail(error, u"Library scan cancelled"_s);
+                return false;
+            }
+            ++writing.itemsDone;
+            return true;
+        };
         const SqliteStore db(m_dbPath);
         if (!db.exec("BEGIN IMMEDIATE"))
             return fail(error, db.error());
@@ -764,6 +805,8 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
         const auto saveIssues = [&](const ItemOutcomes &items, bool uncertain, bool walk,
                                     bool format) {
             for (const auto &item : items.skipped) {
+                if (!writingItem(item.path))
+                    return false;
                 auto stmt = db.prepare(
                     "INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
                     "generation,kind) VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
@@ -799,11 +842,15 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                 "UPDATE playlists SET scan_available=0 WHERE folder=? AND path=?"))
             return fail(error, db.error());
         for (const auto &item : indexed) {
+            if (!writingItem(item.path))
+                return false;
             if (policy.admits(item.path, folder, kind, item.kind, item.contentHash, *hidden) &&
                 !putItem(db, folder, item, *stamp, *start))
                 return fail(error, db.error());
         }
         for (const auto &[itemPath, content] : playlists) {
+            if (!writingItem(itemPath))
+                return false;
             const auto hash = QCryptographicHash::hash(content, QCryptographicHash::Sha256);
             if (policy.admits(itemPath, folder, kind, {}, hash, *hidden) &&
                 !putPlaylist(db, folder, itemPath, content, *stamp, *start))
@@ -813,6 +860,8 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
             return fail(error, db.error());
         return true;
     };
+    if (report && !report({.currentItem = folder, .activity = Write}))
+        return fail(error, u"Library scan cancelled"_s);
     if (!mutate(commit))
         return false;
     if (outcomes) {

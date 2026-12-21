@@ -112,6 +112,13 @@ void VideoCardGeometryTest::keepsSlotsAcrossMedia() {
             QCOMPARE(fixture.player.session().decodedAudioFrames(), 0);
         }
         fixture.player.session().pause();
+        if (index == 0) {
+            const auto *meta =
+                card->property("header").value<QQuickItem *>()->findChild<QQuickItem *>(
+                    u"previewMetaLine"_s);
+            QVERIFY(meta && meta->isVisible());
+            QTRY_VERIFY(!meta->property("truncated").toBool());
+        }
         const auto actual = cardRects(card);
         qInfo() << index << actual[0] << actual[1] << actual[2] << actual[3];
         if (index == 0)

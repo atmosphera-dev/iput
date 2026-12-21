@@ -86,11 +86,22 @@ def refresh(daemon):
     assert finish_job(daemon, job)["Kind"] == "scan", job
 
 
+JOB_SKIP_CODES = ("StageSkipped", "SaveSkipped", "DeviceAdmissionSkipped")
+
+
 def check(daemon, label, rows, recovery):
+    """Compares the other rows without their `job`; returns the job skip rows by code."""
     p = device(daemon)
     print(f"{label}: {json.dumps({'Problems': p['Problems'], 'RecoveryAction': p['RecoveryAction'], 'CanSync': p['CanSync']})}", flush=True)
-    assert p["Problems"] == rows, p["Problems"]
+    others = [{key: value for key, value in row.items() if key != "job"}
+              for row in p["Problems"] if row["code"] not in JOB_SKIP_CODES]
+    assert others == rows, p["Problems"]
     assert p["RecoveryAction"] == recovery and p["CanSync"] and p["HasInitialBackup"], p
+    job_skips = {}
+    for row in p["Problems"]:
+        if row["code"] in JOB_SKIP_CODES:
+            job_skips.setdefault(row["code"], []).append(row)
+    return job_skips, p["Problems"]
 
 
 @contextmanager
@@ -147,7 +158,8 @@ def check_classified_skips_before_reprobe(daemon, expected, log, marker):
 
 
 def run(executable, root):
-    assert os.geteuid() != 0 and os.uname().nodename == "arch-iput"
+    # Only the project VMs carry the guarded MOCKIPOD emulator.
+    assert os.geteuid() != 0 and os.uname().nodename in {"arch-iput", "arch-iput-2"}
     assert os.environ["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:path=" + os.environ["TMPDIR"] + "/")
     assert root.parent == Path("/home/tester/iput") and (root / "original-verified").exists()
     assert command("lsblk", "-dn", "-o", "LABEL", "/dev/sda1") == "MOCKIPOD"
@@ -182,7 +194,9 @@ def run(executable, root):
     with logged_daemon(executable, first_log) as daemon:
         first_pid = daemon.pid
         p = wait_for_idle(daemon)
-        check(daemon, "automatic Prepare", skipped, "retry-prepare")
+        _, problems = check(daemon, "automatic Prepare", skipped, "retry-prepare")
+        prepare_jobs = {row.get("job") for row in problems if row["code"] == "ImportSkipped"}
+        assert len(prepare_jobs) == 1 and next(iter(prepare_jobs)), problems
         for row in skipped:
             assert any("Prepare " + row["items"][0] in line and marker in line
                        for line in first_log.read_text().splitlines()), first_log.read_text()
@@ -215,11 +229,14 @@ def run(executable, root):
         [stage] = daemon.call(DEVICE, DEVICE_IFACE, "Stage", "as", "2", song, "missing-library-item")
         outcome = finish_job(daemon, stage, skipped=1)
         assert outcome["Message"] == "Skipped 1: missing-library-item: Item is no longer in the library index", outcome
-        check(daemon, "Stage with job skip", skipped, "retry-prepare")
+        job_skips, _ = check(daemon, "Stage with job skip", skipped, "retry-prepare")
+        assert [row["job"] for row in job_skips["StageSkipped"]] == [stage], job_skips
         [save] = daemon.call(DEVICE, DEVICE_IFACE, "SaveToLibrary", "ass", "1", "Music/Missing.mp3", str(library))
         outcome = finish_job(daemon, save, "failed", 1)
         assert outcome["ErrorCode"] == "SaveSkipped" and "Missing.mp3" in outcome["Message"], outcome
-        check(daemon, "Save job skip only", skipped, "retry-prepare")
+        job_skips, _ = check(daemon, "Save job skip only", skipped, "retry-prepare")
+        assert [row["job"] for row in job_skips["SaveSkipped"]] == [save], job_skips
+        assert [row["job"] for row in job_skips["StageSkipped"]] == [stage], job_skips
         assert state()["ImportSkipped"] == stored, state()
 
     restarted_log = root / "evidence/daemon-restarted.log"

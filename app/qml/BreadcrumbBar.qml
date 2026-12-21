@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -29,7 +28,6 @@ RowLayout {
         text: "Choose folder"
         options: bar.items.folderChoices
         selectedIndex: bar.items.scopeChoiceIndex
-        menuWidth: Theme.pickerMaxWidth
         onPicked: id => bar.items.selectFolder(id)
     }
     Separator {}
@@ -40,7 +38,6 @@ RowLayout {
         text: "Choose view"
         options: bar.items.viewChoices
         selectedIndex: bar.items.viewChoiceIndex
-        menuWidth: Theme.libraryViewMenuWidth
         onPicked: id => bar.items.selectViewChoice(id)
     }
     Separator { visible: bar.items.inGroup }
@@ -58,7 +55,7 @@ RowLayout {
     }
     Item { visible: !bar.items.inGroup; Layout.fillWidth: true }
 
-    component Separator: Impl.IconImage {
+    component Separator: SvgImage {
         Layout.preferredWidth: Theme.markerIcon
         Layout.preferredHeight: Theme.markerIcon
         color: Theme.muted
@@ -70,14 +67,10 @@ RowLayout {
         required property string label
         required property var options
         required property int selectedIndex
-        required property real menuWidth
         signal picked(string id)
         quiet: true
         edge: Theme.clear
         Layout.maximumWidth: Theme.pickerMaxWidth
-        implicitWidth: implicitContentWidth + 2 * leftPadding
-        leftPadding: Theme.smallGap
-        rightPadding: leftPadding
         surface: menu.visible ? Theme.hover : Theme.clear
         Accessible.description: label
         contentItem: RowLayout {
@@ -91,15 +84,15 @@ RowLayout {
                 color: crumb.displayInk
                 Accessible.ignored: true
             }
-            Impl.IconImage {
+            SvgImage {
                 Layout.preferredWidth: Theme.markerIcon
                 Layout.preferredHeight: Theme.markerIcon
                 source: Theme.assets + "i-chev-down.svg"
                 color: Theme.muted
             }
         }
-        onClicked: menu.openFor(menuWidth)
-        Keys.onDownPressed: menu.openFor(menuWidth)
+        onClicked: menu.openFor()
+        Keys.onDownPressed: menu.openFor()
         ChoicePopup {
             id: menu
             objectName: crumb.objectName + "Menu"

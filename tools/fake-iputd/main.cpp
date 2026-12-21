@@ -11,8 +11,9 @@ int main(int argc, char **argv) {
     QCommandLineParser parser;
     parser.addHelpOption();
     const QCommandLineOption mode(QStringLiteral("state"),
-                                  QStringLiteral("idle, syncing, backup, disconnected, null, "
-                                                 "wizard, failed-import, or scanning-library"),
+                                  QStringLiteral("idle, syncing, backup, first-sync, disconnected, "
+                                                 "null, wizard, failed-import, or "
+                                                 "scanning-library"),
                                   QStringLiteral("state"), QStringLiteral("idle"));
     parser.addOption(mode);
     const QCommandLineOption audio(QStringLiteral("preview-audio"),
@@ -35,11 +36,16 @@ int main(int argc, char **argv) {
                                           QStringLiteral("Test Stage/GetAll removal ordering"),
                                           QStringLiteral("before, after, or finished"));
     parser.addOptions({cliFixture, folderError, stageTerminal, ejectError, removalOrder});
+    const QCommandLineOption battery(QStringLiteral("battery"),
+                                     QStringLiteral("Attached battery: 0-100, charging, or unknown "
+                                                    "(default: 82% charging)"),
+                                     QStringLiteral("reading"));
+    parser.addOption(battery);
     parser.process(app);
     const auto state = parser.value(mode);
-    if (state != "idle" && state != "syncing" && state != "backup" && state != "disconnected" &&
-        state != "null" && state != "wizard" && state != "failed-import" &&
-        state != "scanning-library")
+    if (state != "idle" && state != "syncing" && state != "backup" && state != "first-sync" &&
+        state != "disconnected" && state != "null" && state != "wizard" &&
+        state != "failed-import" && state != "scanning-library")
         parser.showHelp(2);
 
     qDBusRegisterMetaType<Rows>();
@@ -53,6 +59,12 @@ int main(int argc, char **argv) {
     if (parser.isSet(removalOrder) && removal != "before" && removal != "after" &&
         removal != "finished")
         parser.showHelp(2);
+    if (parser.isSet(battery)) {
+        const auto reading = parseBatteryOption(parser.value(battery));
+        if (!reading)
+            parser.showHelp(2);
+        service.setBattery(*reading);
+    }
     service.setCliFixture({parser.isSet(cliFixture), parser.isSet(folderError), terminal,
                            parser.isSet(ejectError), removal});
     if (!service.setPreviewFiles(parser.value(audio), parser.value(video))) {

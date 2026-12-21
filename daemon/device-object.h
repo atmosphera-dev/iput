@@ -2,6 +2,7 @@
 #pragma once
 
 #include "job-object.h"
+#include <QPointer>
 #include <QQueue>
 
 namespace iput::daemon {
@@ -20,9 +21,11 @@ struct DeviceCallbacks {
     std::function<void(const QString &, quint64)> forgotten;
     IndexSavedFile indexSavedFile;
     std::function<QStringList()> libraryStagingRoots;
+    std::function<JobObject *()> stagingLibraryJob;
     std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
         checkDeviceSession;
     std::function<bool(const Disk &, const Attachment &)> attachmentIsPresent = attachmentPresent;
+    std::function<void(const QString &, QObject *)> activate = activateApp;
     std::function<WorkResult(const DeviceRequest &, const std::atomic_bool &, const Report &)>
         runWork;
 };
@@ -54,6 +57,8 @@ public:
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
     QDBusObjectPath SyncAndEject();
+    QDBusObjectPath ChooseFirstSync(const QString &choice);
+    void SetBackupPolicy(const QString &policy);
     void StopSync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
@@ -85,6 +90,9 @@ private:
                         const std::optional<EditFields> &edit = {}, bool combined = false);
     void startJob(QueuedJob job);
     void startQueuedJob();
+    void queueEject(QueuedJob eject);
+    bool startPendingEject();
+    bool ejectInProgress() const;
     void localCall(Operation operation, const QStringList &ids = {}, const QString &argument = {});
     void submit(DeviceRequest request, JobObject *job, Done done);
     void jobFinished(Operation operation, WorkResult result, JobObject *job, bool current,
@@ -101,6 +109,8 @@ private:
     void setBusy(bool busy);
     void syncAndEjectAfterPrepare(const WorkResult &out);
     void sessionChecked(const Attachment &live, const WorkResult &out);
+    void openAppIfReady(const WorkResult &session);
+    void showOfflineStaging();
     bool startPrepareIfReady();
     void refreshStaging();
     void checkSession();
@@ -127,6 +137,7 @@ private:
     DeviceState m_state = DeviceState::Disconnected;
     Rows m_tracks, m_playlists;
     uint m_summaryRemovals = 0;
+    std::optional<OfflineStaging> m_offlineStaging;
     QByteArray m_stagingStamp;
     quint64 m_stagingVersion = 0;
     bool m_checkingStaging = false;
@@ -137,16 +148,31 @@ private:
     QString m_copying;
     QSet<QString> m_added;
     QQueue<QueuedJob> m_queue;
+    std::optional<QueuedJob> m_pendingEject;
+    Attachment m_ejectAttachment;
+    QPointer<JobObject> m_ejectWaitsForLibrary;
+    std::shared_ptr<std::atomic_bool> m_workCancel, m_stagingCancel, m_probeCancel;
     JobObject *m_job = nullptr;
     bool m_busy = false, m_waitForSeat = false, m_waitForGui = false;
     DeviceReadiness m_readiness;
     DeviceProblems m_problems;
+    QHash<QString, QString> m_problemJobs; // Skipped item path -> the job that skipped it.
     DeviceState m_beforeEject = DeviceState::Disconnected;
     bool m_autoSyncOnAttachment = false;
     bool m_checkingSession = false, m_seatReady = false, m_ejected = false;
     Progress m_progress;
     Attachment m_jobAttachment;
-    bool m_syncRunning = false;
+    bool m_syncRunning = false, m_ejectRunning = false;
+    bool m_backupRunning = false, m_connectBackupStarted = false;
+    std::optional<FirstSyncEstimate> m_firstSyncEstimate;
+    FirstSyncDecision m_rememberedFirstSync = FirstSyncDecision::None;
+    QHash<QString, bool> m_firstSyncRequests; // sender -> requested eject after sync
+    void clearFirstSyncChoice();
+    QDBusObjectPath requestSync(bool combined);
+    QDBusObjectPath queueSync(FirstSyncDecision decision, bool combined);
+    bool startConnectBackup();
+    void resetBackupAttachment();
+    void observeFirstSync(const WorkResult &out);
     Rows m_copyRows;
     QString m_removedTitle;
     QString m_undoToken;

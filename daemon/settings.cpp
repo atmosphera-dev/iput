@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings.h"
+#include "first-sync.h"
 #include "folder-kind-compat.h"
 #include "io/bounded-read.h"
 #include "presentation.h"
@@ -318,6 +319,18 @@ Result Settings::update(const QString &expected, const QString &patch,
     return object == value ? Result{} : save(object);
 }
 
+std::optional<QJsonObject> patchedSettings(const QJsonObject &settings, const QString &patch) {
+    const auto wrapped = QJsonDocument::fromJson('[' + patch.toUtf8() + ']').array();
+    if (wrapped.size() != 1 || !wrapped.first().isObject())
+        return std::nullopt;
+    return mergePatch(settings, wrapped.first()).toObject();
+}
+
+bool patchChangesLibraryFolders(const QJsonObject &settings, const QString &patch) {
+    const auto next = patchedSettings(settings, patch);
+    return next && next->value(u"libraryFolders"_s) != settings.value(u"libraryFolders"_s);
+}
+
 Result Settings::remove() {
     return !QFileInfo::exists(m_path) || QFile::remove(m_path)
                ? Result{}
@@ -343,6 +356,7 @@ bool validDeviceSettings(const QJsonObject &object) {
             (key == u"plugAction"_s &&
              (text == u"nothing"_s || text == u"open"_s || text == u"sync-eject"_s)) ||
             (key == u"videoFraming"_s && (text == u"fill"_s || text == u"whole"_s)) ||
+            (key == u"backupPolicy"_s && parseBackupPolicy(text).has_value()) ||
             ((key == u"setupCompleted"_s || key == u"linkSyncEject"_s) && it.value().isBool()) ||
             (key == u"setupStep"_s && it.value().isDouble() &&
              std::trunc(it.value().toDouble()) == it.value().toDouble()))

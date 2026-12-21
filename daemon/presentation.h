@@ -21,6 +21,7 @@ core::MediaProcess::DiagnosticSink mediaDiagnostics(const QString &operation,
 Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code);
 Rows uncertainStagingRows(const QList<core::SyncProblem> &problems);
 enum class OutcomeDetailDestination { Problems, Message };
+QString skippedFilesText(qsizetype count);
 Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qsizetype successful,
                      OutcomeDetailDestination details, const QString &summary = {});
 
@@ -33,6 +34,11 @@ QString discoveryText(bool available);
 
 QString formatSize(qulonglong bytes);
 QString formatDuration(qulonglong milliseconds);
+QString formatFirstSyncTime(quint64 seconds);
+struct FirstSyncEstimate;
+QVariantMap presentFirstSync(const FirstSyncEstimate &estimate);
+QString firstSyncTitle(const QString &name);
+QString deviceLcdState(const QString &state, bool backingUp);
 QString storageHeadline(qulonglong free, qulonglong capacity);
 QString batteryText(const core::BatteryReading &reading);
 QString batteryDetail(const core::BatteryReading &reading);
@@ -44,7 +50,8 @@ QString folderDisplayPath(const QString &path);
 QVariantMap appearanceLabels();
 struct Progress;
 QString formatBackgroundProgress(const Progress &progress, bool shortForm = false);
-QString unplugWarning(const QString &runningJobKind, const Progress &progress);
+// Only work on a mounted iPod can be harmed by unplugging it.
+QString unplugWarning(const QString &runningJobKind, const Progress &progress, bool onMountedIpod);
 QString deviceStatus(const QString &state, uint done, uint total, bool shortForm = false,
                      const QString &background = {});
 QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,

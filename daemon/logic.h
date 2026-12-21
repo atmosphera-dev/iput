@@ -24,6 +24,23 @@ struct Result {
 
 inline constexpr qsizetype pendingJobsPerDevice = 8;
 Result queuedDeviceAdmission(qsizetype queued);
+
+// Library work runs one task at a time, in request order.
+enum class LibraryTaskKind { Scan, SetFolder, RemoveFolder, FolderSettings, Job };
+struct LibraryTaskKey {
+    LibraryTaskKind kind;
+    QString folder; // Empty for a scan of every folder and for item jobs.
+};
+struct LibraryQueueDecision {
+    std::optional<qsizetype> join; // Index of the queued task that absorbs the request.
+    bool cancelRunning = false;
+};
+// Tags Library problem rows with the job that skipped each path (`jobs`: path -> job path),
+// and forgets paths that are no longer problems.
+Rows withProblemJobs(Rows rows, QHash<QString, QString> &jobs);
+LibraryQueueDecision libraryQueueDecision(const QList<LibraryTaskKey> &queued,
+                                          const std::optional<LibraryTaskKey> &running,
+                                          const LibraryTaskKey &next);
 QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch);
 bool revisionMatches(const QString &expected, const QString &actual);
 QVariantMap changedProperties(const QVariantMap &before, const QVariantMap &after);
@@ -54,14 +71,21 @@ struct JobProblemUpdate {
     ProblemJob job;
     Rows rows;
 };
+struct JobSkipUpdate {
+    QString code;
+    Rows rows; // Empty clears that operation's earlier skips.
+};
 struct ProblemUpdate {
     // Disengaged means uncomputed; an engaged, empty list clears that category.
     std::optional<Rows> plan, staging, imports;
     std::optional<JobProblemUpdate> failure;
     std::optional<Rows> stateRecovery;
+    // Items a Stage, Save or Sync job skipped, by code; they last until that operation runs again.
+    std::optional<JobSkipUpdate> jobSkips;
 };
 struct DeviceProblems {
     Rows plan, staging, imports;
+    QMap<QString, Rows> jobSkips;
     QMap<ProblemJob, Rows> failures;
     Rows stateRecovery;
     Rows rows() const;
@@ -120,12 +144,14 @@ struct DeviceReadiness {
     bool needsSetup = false;
     bool requiresRestore = false;
     bool recoveredStateCheckFailed = false;
+    bool firstSyncPlan = false;
 };
 enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);
 bool hasUnreadableStagingItems(const QList<QVariantMap> &problems);
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &readiness,
-                            bool busy, bool cancellableSync, const DeviceProblems &problems = {});
+                            bool busy, bool cancellableSync, const DeviceProblems &problems = {},
+                            bool ejectBlocked = false);
 
 enum class IdleDecision { Wait, Grace, Confirm, Exit };
 IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,
@@ -142,6 +168,13 @@ Rows withLibraryTarget(Rows rows, const Rows &staged, const QString &deviceName)
 Rows withSyncRows(Rows rows, const QString &copying, const QSet<QString> &added);
 QString stagingGroupState(const Rows &members, const QString &fallback);
 bool playableStagingTrack(const core::StagingItem &track);
+// What a staged track is compared with: the connected plan, or the last-sync record offline.
+struct StagingTrackTarget {
+    bool add = false, update = false, unchanged = false;
+};
+QString stagingTrackState(bool protectedTrack, bool eligible, const StagingTrackTarget &target,
+                          bool imported);
+bool stagingTrackSynced(bool protectedTrack, bool eligible, const StagingTrackTarget &target);
 Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
               const QVariantMap &query, bool library = false, QStringList *fixIds = nullptr);
 std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &playlists,

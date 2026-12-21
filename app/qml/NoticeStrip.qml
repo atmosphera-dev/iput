@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import IPut.App
 
@@ -32,7 +31,7 @@ Rectangle {
             Layout.leftMargin: Theme.undoInset
             Layout.rightMargin: strip.dismissText === "" ? Theme.undoInset : 0
             spacing: strip.actionGap
-            Impl.IconImage {
+            SvgImage {
                 visible: strip.symbol !== ""
                 Layout.preferredWidth: Theme.tabIcon
                 Layout.preferredHeight: Theme.tabIcon
@@ -68,8 +67,6 @@ Rectangle {
             Layout.minimumWidth: strip.height
             Layout.maximumWidth: strip.height
             Layout.preferredWidth: strip.height
-            padding: Theme.zero
-            leftPadding: Theme.zero
             topPadding: Theme.zero
             text: strip.dismissText
             display: AbstractButton.IconOnly

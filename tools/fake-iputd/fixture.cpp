@@ -6,6 +6,7 @@
 #include "iput-dbus-contract.h"
 #include "media/probe_cache.h"
 #include "media/tag_writer.h"
+#include "first-sync.h"
 #include "presentation.h"
 #include "staging/media_kind.h"
 #include "staging/staging_path.h"
@@ -161,6 +162,17 @@ static QString fixtureGuid(bool blue, const QString &state) {
     return QString::fromLatin1(wizard ? WizardGuid : blue ? BlueGuid : TestGuid);
 }
 
+std::optional<BatteryReading> parseBatteryOption(const QString &value) {
+    if (value == u"unknown"_s)
+        return BatteryReading{};
+    if (value == u"charging"_s)
+        return BatteryReading{-1, BatteryState::Charging};
+    const auto reading = parsePowerSupplyValues(value.toLatin1(), "Discharging");
+    if (reading.percent < 0)
+        return std::nullopt;
+    return reading;
+}
+
 FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool blue,
                        const QString &state)
     : BusObject(bus, QString::fromLatin1(iput::dbus::Devices) + fixtureGuid(blue, state),
@@ -178,18 +190,21 @@ FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool bl
                   {u"videoFraming"_s, u"fill"_s}};
     if (!wizard)
         m_settings.insert(u"name"_s, blue ? u"Blue iPod"_s : u"Test iPod"_s);
-    publish({{u"Guid"_s, guid},
-             {u"ModelNumber"_s, u"MC297"_s},
-             {u"ModelName"_s, u"iPod Classic (7th generation)"_s},
-             {u"Serial"_s, u"FAKE"_s},
-             {u"CapacityBytes"_s, 476700000000ULL},
-             {u"FreeBytes"_s, wizard ? 462100000000ULL : 161700000000ULL},
-             {u"MusicBytes"_s, wizard ? 14600000000ULL : 229000000000ULL},
-             {u"VideoBytes"_s, wizard ? 0ULL : 86000000000ULL},
-             {u"StagingPath"_s, u"/mock/staging/"_s + guid},
-             {u"Problems"_s, QVariant::fromValue(Rows{})},
-             {u"LastSync"_s, 0LL},
-             {u"HasInitialBackup"_s, blue && state != u"disconnected"_s}});
+    publish(
+        {{u"Guid"_s, guid},
+         {u"ModelNumber"_s, u"MC297"_s},
+         {u"ModelName"_s, u"iPod Classic (7th generation)"_s},
+         {u"Serial"_s, u"FAKE"_s},
+         {u"CapacityBytes"_s, 476700000000ULL},
+         {u"FreeBytes"_s, wizard ? 462100000000ULL : 161700000000ULL},
+         {u"MusicBytes"_s, wizard ? 14600000000ULL : 229000000000ULL},
+         {u"VideoBytes"_s, wizard ? 0ULL : 86000000000ULL},
+         {u"StagingPath"_s, u"/mock/staging/"_s + guid},
+         {u"Problems"_s, QVariant::fromValue(Rows{})},
+         {u"LastSync"_s, 0LL},
+         {u"HasInitialBackup"_s, blue && state != u"disconnected"_s && state != u"first-sync"_s},
+         {u"BackupPolicy"_s, m_backupPolicy},
+         {u"FirstSyncChoice"_s, QVariantMap{}}});
     m_failedImport = blue && state == u"failed-import"_s;
     if (m_failedImport) {
         ItemOutcomes skipped;
@@ -306,17 +321,21 @@ void FakeDevice::updateDisplay() {
     const auto state = deviceStateName(m_state);
     const bool attached =
         m_state != DeviceState::Disconnected && m_state != DeviceState::SafeToUnplug;
-    publish(batteryProperties(attached ? BatteryReading{82, BatteryState::Charging}
-                                       : BatteryReading{}));
+    publish(batteryProperties(attached ? m_service->battery() : BatteryReading{}));
     const auto active = m_active ? m_active->path() : noObject();
     const uint done = m_active ? m_active->property("ItemsDone").toUInt() : 0;
     const uint total = m_active ? m_active->property("ItemsTotal").toUInt() : 0;
     const auto onDisk = mounted(m_state);
     const auto actions = deviceActions(m_state, onDisk,
-                                       {onDisk, property("HasInitialBackup").toBool(), onDisk,
-                                        onDisk, property("NeedsSetup").toBool()},
+                                       {.mountedIdentity = onDisk,
+                                        .backupVerified = property("HasInitialBackup").toBool(),
+                                        .importComplete = onDisk,
+                                        .databaseReadable = onDisk,
+                                        .needsSetup = property("NeedsSetup").toBool(),
+                                        .firstSyncPlan = onDisk},
                                        m_active != nullptr, m_active && m_active->canStopSync(),
-                                       {.imports = property("Problems").value<Rows>()});
+                                       {.imports = property("Problems").value<Rows>()},
+                                       m_state == DeviceState::Syncing);
     const auto runningKind = m_active && m_active->property("State").toString() == u"running"_s
                                  ? m_active->property("Kind").toString()
                                  : QString();
@@ -334,7 +353,7 @@ void FakeDevice::updateDisplay() {
     const auto needsInfo = std::count_if(m_tracks.cbegin(), m_tracks.cend(), [&](const auto &row) {
         return stagedMedia(row) && assessTrack(row, aliases).needsInfo;
     });
-    publish({{u"State"_s, state},
+    publish({{u"State"_s, deviceLcdState(state, runningKind == u"backup"_s)},
              {u"ActiveJob"_s, QVariant::fromValue(active)},
              {u"CanSync"_s, actions.canSync},
              {u"RecoveryAction"_s, actions.recoveryAction},
@@ -342,12 +361,14 @@ void FakeDevice::updateDisplay() {
              {u"FixAllLabel"_s, fixAllLabel(uint(needsInfo))},
              {u"CanCleanUp"_s, std::any_of(m_tracks.cbegin(), m_tracks.cend(), stagedMedia)},
              {u"CanEject"_s, actions.canEject},
+             {u"CanBackup"_s,
+              !m_active && (m_state == DeviceState::Ready || m_state == DeviceState::Problem)},
              {u"CanStopSync"_s, actions.canStopSync},
              {u"StatusText"_s,
               deviceStatus(state, done, total, false, formatBackgroundProgress(m_background))},
              {u"ShortStatusText"_s,
               deviceStatus(state, done, total, true, formatBackgroundProgress(m_background, true))},
-             {u"UnplugWarning"_s, unplugWarning(runningKind, m_background)},
+             {u"UnplugWarning"_s, unplugWarning(runningKind, m_background, attached)},
              {u"PendingAdds"_s, uint(adds)},
              {u"PendingUpdates"_s, uint(updates)},
              {u"PendingRemoves"_s, uint(removes)},
@@ -686,11 +707,57 @@ QDBusObjectPath FakeDevice::SaveToLibrary(const QStringList &ids, const QString 
 }
 
 QDBusObjectPath FakeDevice::Sync() {
-    return startSync(false);
+    return offerFirstSyncChoice() ? noObject() : startSync(false);
 }
 
 QDBusObjectPath FakeDevice::SyncAndEject() {
-    return startSync(true);
+    return offerFirstSyncChoice() ? noObject() : startSync(true);
+}
+
+QVariantMap FakeDevice::firstSyncChoice() const {
+    // Fixture estimates for the mock iPod: 14.6 GB used, three tracks the sync replaces.
+    return presentFirstSync({.backupBytes = 14600000000ULL,
+                             .syncBytes = 1200000000ULL,
+                             .backupSeconds = 1043,
+                             .syncSeconds = 124,
+                             .removesOrReplaces = 3});
+}
+
+// Sync with no verified backup offers the first-sync choice instead of starting.
+bool FakeDevice::offerFirstSyncChoice() {
+    if (m_backupPolicy == u"off"_s || property("HasInitialBackup").toBool() ||
+        !property("CanSync").toBool())
+        return false;
+    publish({{u"FirstSyncChoice"_s, firstSyncChoice()}});
+    sendError({u"NeedsFirstSyncChoice"_s, u"Choose whether to back up before the first sync"_s});
+    return true;
+}
+
+QDBusObjectPath FakeDevice::ChooseFirstSync(const QString &choice) {
+    if (choice != u"backup-first"_s && choice != u"sync-now"_s) {
+        sendError({u"InvalidArgument"_s, u"Choose backup-first or sync-now"_s});
+        return noObject();
+    }
+    if (property("FirstSyncChoice").toMap().isEmpty() || m_active) {
+        sendError({u"Busy"_s, u"No first sync choice is waiting"_s});
+        return noObject();
+    }
+    publish({{u"FirstSyncChoice"_s, QVariantMap{}}});
+    if (choice == u"backup-first"_s) {
+        m_syncAfterBackup = true;
+        return startBackup();
+    }
+    m_backupAfterSync = true;
+    return startSync(false);
+}
+
+void FakeDevice::SetBackupPolicy(const QString &policy) {
+    if (policy != u"off"_s && policy != u"connect"_s && policy != u"sync"_s) {
+        sendError({u"InvalidArgument"_s, u"Choose off, connect or sync"_s});
+        return;
+    }
+    m_backupPolicy = policy;
+    publish({{u"BackupPolicy"_s, policy}});
 }
 
 QDBusObjectPath FakeDevice::startSync(bool ejectAfter) {
@@ -786,6 +853,8 @@ void FakeDevice::finishSync(JobObject *job, const Result &result, bool ejectAfte
     m_state = deviceTransition(m_state, DeviceEvent::Prepared);
     changedStaging();
     m_service->finishJob(job, result);
+    if (std::exchange(m_backupAfterSync, false) && result.ok())
+        startBackup();
     drainQueue();
 }
 
@@ -793,6 +862,7 @@ QDBusObjectPath FakeDevice::startBackupPreview(quint64 bytes) {
     m_active = m_service->startJob(u"backup"_s, path());
     if (!m_active)
         return noObject();
+    m_manualBackup = false;
     m_state = deviceTransition(DeviceState::Connected, DeviceEvent::FirstConnect);
     publish({{u"HasInitialBackup"_s, false}});
     m_active->start();
@@ -801,25 +871,52 @@ QDBusObjectPath FakeDevice::startBackupPreview(quint64 bytes) {
     return active;
 }
 
+// A backup of a ready iPod keeps its state; cancelling it leaves the iPod ready.
+QDBusObjectPath FakeDevice::startBackup() {
+    auto *job = m_service->startJob(u"backup"_s, path());
+    if (!job) {
+        sendError({u"Failed"_s, u"Cannot export backup job"_s});
+        return noObject();
+    }
+    m_active = job;
+    m_manualBackup = true;
+    connect(job, &JobObject::cancelRequested, this, [this, job] {
+        if (m_active == job)
+            backupPreviewTick(0);
+    });
+    job->start();
+    backupPreviewTick(0);
+    return job->path();
+}
+
 void FakeDevice::backupPreviewTick(quint64 bytes) {
     constexpr quint64 totalBytes = 14600000000ULL;
     constexpr uint totalItems = 341;
     auto *job = m_active;
+    if (!job)
+        return;
     if (job->cancel->load() || bytes >= totalBytes) {
         const bool complete = !job->cancel->load();
         m_active = nullptr;
         m_background = {};
-        m_state = deviceTransition(m_state, complete ? DeviceEvent::Prepared : DeviceEvent::Fail);
-        publish({{u"HasInitialBackup"_s, complete}});
+        if (!m_manualBackup)
+            m_state =
+                deviceTransition(m_state, complete ? DeviceEvent::Prepared : DeviceEvent::Fail);
+        publish({{u"HasInitialBackup"_s, complete || property("HasInitialBackup").toBool()}});
         updateDisplay();
         m_service->finishJob(job, complete ? Result{} : cancelled());
+        if (std::exchange(m_syncAfterBackup, false) && complete)
+            startSync(false);
         return;
     }
     m_background = backupJobProgress({u"copy"_s, uint(bytes * totalItems / totalBytes), totalItems,
                                       bytes, totalBytes, u"VID_0427.m4v"_s});
     job->update(m_background);
     updateDisplay();
-    QTimer::singleShot(2500, this, [this, bytes] { backupPreviewTick(bytes + 500000000ULL); });
+    QTimer::singleShot(2500, this, [this, job, bytes] {
+        if (m_active == job)
+            backupPreviewTick(bytes + 500000000ULL);
+    });
 }
 
 Result FakeDevice::ejectNow() {
@@ -969,8 +1066,12 @@ QDBusObjectPath FakeDevice::EditItem(const QString &stagingId, const QVariantMap
 QDBusObjectPath FakeDevice::Backup() {
     if (!m_active && m_state == DeviceState::Problem && !property("HasInitialBackup").toBool())
         return startBackupPreview(1800000000ULL);
-    unsupported();
-    return noObject();
+    if (!property("CanBackup").toBool()) {
+        sendError(m_active ? Result{u"Busy"_s, u"This iPod already has work in progress"_s}
+                           : Result{u"NotConnected"_s, u"The iPod is not connected"_s});
+        return noObject();
+    }
+    return startBackup();
 }
 
 QDBusObjectPath FakeDevice::Prepare() {
@@ -1313,22 +1414,42 @@ void FakeService::applyFolderSettings() {
     m_library.playlists.removeIf(missing);
 }
 
-QString FakeService::UpdateSettings(const QString &expected, const QString &patch) {
+Result FakeService::applySettingsPatch(const QString &expected, const QString &patch) {
     const auto before = m_revision;
     const auto folders = m_settings.value(u"libraryFolders"_s);
     const auto result =
         updateFixtureSettings(m_settings, m_revision, expected, patch, validAppSettings);
-    if (!result.ok()) {
-        sendError(result);
-        return {};
-    }
+    if (!result.ok())
+        return result;
     applyFolderSettings();
     updateRoot();
     if (before != m_revision)
         emit SettingsChanged(QString::number(m_revision));
     if (folders != m_settings.value(u"libraryFolders"_s))
         emit LibraryChanged();
-    return QString::number(m_revision);
+    return {};
+}
+
+QString FakeService::UpdateSettings(const QString &expected, const QString &patch) {
+    if (patchChangesLibraryFolders(m_settings, patch)) {
+        if (expected != QString::number(m_revision)) {
+            sendError(
+                {u"Conflict"_s, u"Settings changed; read the current revision before editing"_s});
+            return {};
+        }
+        if (const auto next = patchedSettings(m_settings, patch);
+            !next || !validAppSettings(*next)) {
+            sendError({u"InvalidArgument"_s, u"Invalid settings values"_s});
+            return {};
+        }
+        queueLibraryTask(
+            {.key = {LibraryTaskKind::FolderSettings, {}}, .call = deferReply(), .patch = patch},
+            false);
+        return QString::number(m_revision);
+    }
+    const auto result = applySettingsPatch(expected, patch);
+    sendError(result);
+    return result.ok() ? QString::number(m_revision) : QString();
 }
 
 QDBusObjectPath FakeService::AddLibraryFolder(const QString &path, const QString &kind) {
@@ -1336,20 +1457,13 @@ QDBusObjectPath FakeService::AddLibraryFolder(const QString &path, const QString
         sendError({u"InvalidArgument"_s, u"Expected an absolute path and a library folder kind"_s});
         return noObject();
     }
-    if (m_libraryBusy) {
-        sendError({u"Busy"_s, u"The library already has work in progress"_s});
+    auto *job = queueLibraryTask(
+        {.key = {LibraryTaskKind::SetFolder, QDir::cleanPath(path)}, .folderKind = kind}, true);
+    if (!job) {
+        sendError({u"Failed"_s, u"Cannot export scan job"_s});
         return noObject();
     }
-    const auto clean = QDir::cleanPath(path);
-    auto folders = m_settings.value(u"libraryFolders"_s).toArray();
-    for (qsizetype i = folders.size(); i > 0; --i) {
-        if (folders.at(i - 1).toObject().value(u"path"_s) == clean)
-            folders.removeAt(i - 1);
-    }
-    folders.append(QJsonObject{{u"path"_s, clean}, {u"kind"_s, kind}});
-    m_pendingFolder = clean;
-    UpdateSettings(QString::number(m_revision), json({{u"libraryFolders"_s, folders}}));
-    return scanLibrary(clean);
+    return job->path();
 }
 
 void FakeService::RemoveLibraryFolder(const QString &path) {
@@ -1357,21 +1471,86 @@ void FakeService::RemoveLibraryFolder(const QString &path) {
         sendError({u"InvalidArgument"_s, u"Expected an absolute path"_s});
         return;
     }
-    QJsonArray folders;
-    const auto clean = QDir::cleanPath(path);
-    for (const auto &entry : m_settings.value(u"libraryFolders"_s).toArray()) {
-        if (entry.toObject().value(u"path"_s) != clean)
-            folders.append(entry);
-    }
-    UpdateSettings(QString::number(m_revision), json({{u"libraryFolders"_s, folders}}));
+    queueLibraryTask(
+        {.key = {LibraryTaskKind::RemoveFolder, QDir::cleanPath(path)}, .call = deferReply()},
+        false);
 }
 
 QDBusObjectPath FakeService::RescanLibrary() {
-    if (m_libraryBusy) {
-        sendError({u"Busy"_s, u"The library already has work in progress"_s});
-        return noObject();
-    }
     return scanLibrary({});
+}
+
+JobObject *FakeService::queueLibraryTask(LibraryTask task, bool withJob) {
+    QList<LibraryTaskKey> queued;
+    for (const auto &entry : std::as_const(m_libraryQueue))
+        queued.append(entry.key);
+    const auto decision = libraryQueueDecision(queued, m_runningLibraryTask, task.key);
+    if (decision.cancelRunning && m_runningScan)
+        m_runningScan->cancel->store(true);
+    if (decision.join) {
+        auto &joined = m_libraryQueue[*decision.join];
+        if (task.key.kind == LibraryTaskKind::SetFolder)
+            joined.folderKind = task.folderKind;
+        return joined.job;
+    }
+    if (withJob && !(task.job = startJob(u"scan"_s, noObject())))
+        return nullptr;
+    auto *job = task.job;
+    m_libraryQueue.append(std::move(task));
+    advanceLibraryQueue();
+    return job;
+}
+
+void FakeService::advanceLibraryQueue() {
+    while (!m_libraryBusy && !m_libraryQueue.isEmpty()) {
+        auto next = m_libraryQueue.takeFirst();
+        if (next.job && next.job->cancel->load()) {
+            finishJob(next.job, cancelled());
+            continue;
+        }
+        runLibraryTask(std::move(next));
+    }
+}
+
+void FakeService::runLibraryTask(LibraryTask task) {
+    const auto &folder = task.key.folder;
+    switch (task.key.kind) {
+    case LibraryTaskKind::Scan:
+        startScan(task.job, folder);
+        break;
+    case LibraryTaskKind::SetFolder: {
+        auto folders = m_settings.value(u"libraryFolders"_s).toArray();
+        for (qsizetype i = folders.size(); i > 0; --i) {
+            if (folders.at(i - 1).toObject().value(u"path"_s) == folder)
+                folders.removeAt(i - 1);
+        }
+        folders.append(QJsonObject{{u"path"_s, folder}, {u"kind"_s, task.folderKind}});
+        m_pendingFolder = folder;
+        applySettingsPatch(QString::number(m_revision), json({{u"libraryFolders"_s, folders}}));
+        startScan(task.job, folder);
+        m_runningLibraryTask = task.key;
+        break;
+    }
+    case LibraryTaskKind::RemoveFolder: {
+        QJsonArray folders;
+        for (const auto &entry : m_settings.value(u"libraryFolders"_s).toArray()) {
+            if (entry.toObject().value(u"path"_s) != folder)
+                folders.append(entry);
+        }
+        sendReply(task.call, applySettingsPatch(QString::number(m_revision),
+                                                json({{u"libraryFolders"_s, folders}})));
+        break;
+    }
+    case LibraryTaskKind::FolderSettings: {
+        const auto result = applySettingsPatch(QString::number(m_revision), task.patch);
+        sendReply(task.call, result, {QString::number(m_revision)});
+        if (result.ok())
+            scanLibrary({});
+        break;
+    }
+    case LibraryTaskKind::Job:
+        break;
+    }
 }
 
 QDBusObjectPath FakeService::RemoveLibraryItems(const QStringList &) {
@@ -1416,14 +1595,18 @@ QVariantMap FakeService::GetLibraryFixCounts(const QVariantMap &context) {
 }
 
 QDBusObjectPath FakeService::scanLibrary(const QString &pendingFolder) {
-    auto *job = startJob(u"scan"_s, noObject());
+    auto *job = queueLibraryTask({.key = {LibraryTaskKind::Scan, pendingFolder}}, true);
     if (!job) {
-        m_pendingFolder.clear();
-        emit LibraryChanged();
         sendError({u"Failed"_s, u"Cannot export scan job"_s});
         return noObject();
     }
+    return job->path();
+}
+
+void FakeService::startScan(JobObject *job, const QString &pendingFolder) {
     m_libraryBusy = true;
+    m_runningLibraryTask = LibraryTaskKey{LibraryTaskKind::Scan, pendingFolder};
+    m_runningScan = job;
     job->start();
     if (!pendingFolder.isEmpty()) {
         Progress progress;
@@ -1440,10 +1623,12 @@ QDBusObjectPath FakeService::scanLibrary(const QString &pendingFolder) {
     QTimer::singleShot(pendingFolder.isEmpty() ? 0 : 3000, job, [this, job] {
         m_pendingFolder.clear();
         m_libraryBusy = false;
+        m_runningLibraryTask.reset();
+        m_runningScan = nullptr;
         emit LibraryChanged();
         finishJob(job, job->cancel->load() ? cancelled() : Result{});
+        advanceLibraryQueue();
     });
-    return job->path();
 }
 
 Rows FakeService::ListLibrary(const QString &view, const QVariantMap &query) {

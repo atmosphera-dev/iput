@@ -448,7 +448,8 @@ private slots:
         const StagingFolder stage(dir.path(), {{fakeProbe, fakeTags}, {}});
         QVERIFY(stage.initialize(device));
         const auto snapshot = stage.scan(nullptr, [&](const ScanProgress &p) {
-            progress << p;
+            if (progress.isEmpty() || progress.last().itemsDone != p.itemsDone)
+                progress << p;
             return true;
         });
         QVERIFY(snapshot);
@@ -503,6 +504,50 @@ private slots:
         QCOMPARE(*warm, *changed);
         QCOMPARE(inspections, 2);
         QCOMPARE(bytesRead, 4);
+    }
+
+    void watcherHintRevisitsOnlyTheNamedTrack() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkdir(u"Music"_s));
+        const auto track = u"Music/a.mp3"_s;
+        const auto other = u"Music/b.mp3"_s;
+        QVERIFY(writeFile(dir.filePath(track), "one"));
+        QVERIFY(writeFile(dir.filePath(other), "two"));
+        QStringList probes;
+        const StagingMedia media{.readers = {[&](const QString &path) {
+                                                 probes.append(QFileInfo(path).fileName());
+                                                 return fakeProbe(path);
+                                             },
+                                             fakeTags}};
+        const StagingFolder stage(dir.path(), media);
+        QVERIFY(stage.initialize(device));
+        quint64 bytesRead = 0;
+        const auto scan = [&](const std::optional<QSet<QString>> &hint) {
+            return stage.scan(
+                nullptr,
+                [&](const ScanProgress &p) {
+                    bytesRead = p.bytesRead;
+                    return true;
+                },
+                nullptr, nullptr, {}, {}, hint);
+        };
+        QVERIFY(scan(std::nullopt));
+        QCOMPARE(probes, (QStringList{u"a.mp3"_s, u"b.mp3"_s}));
+        QCOMPARE(bytesRead, 6u);
+        probes.clear();
+        QVERIFY(scan(QSet<QString>{track}));
+        QCOMPARE(probes, QStringList{u"a.mp3"_s});
+        QCOMPARE(bytesRead, 3u);
+        probes.clear();
+        QVERIFY(writeFile(dir.filePath(other), "replacement"));
+        QVERIFY(scan(QSet<QString>{})); // Even without a watch event, identity mismatches count.
+        QCOMPARE(probes, QStringList{u"b.mp3"_s});
+        QCOMPARE(bytesRead, 11u);
+        probes.clear();
+        QVERIFY(scan(std::nullopt)); // Full identity pass after a failed watch still reuses hits.
+        QVERIFY(probes.isEmpty());
+        QCOMPARE(bytesRead, 0u);
     }
 
     void scanReusesFileInspection_data() {

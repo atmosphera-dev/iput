@@ -73,7 +73,7 @@ ColumnLayout {
                     enabled: libraryItems.canOpenInFileManager
                     onClicked: {
                         if (libraryItems.folderScope === "")
-                            openMenu.openFor(Theme.pickerMaxWidth)
+                            openMenu.openFor()
                         else
                             libraryItems.openInFileManager("")
                     }
@@ -94,10 +94,11 @@ ColumnLayout {
                     quiet: true
                     edge: Theme.clear
                     enabled: chooser.canChoose
-                    onClicked: addMenu.openFor(Theme.pickerMaxWidth)
-                    Keys.onDownPressed: addMenu.openFor(Theme.pickerMaxWidth)
+                    onClicked: addMenu.openFor()
+                    Keys.onDownPressed: addMenu.openFor()
                     ChoicePopup {
                         id: addMenu
+                        objectName: "libraryAddFolderMenu"
                         detailed: true
                         trigger: addButton
                         readonly property string kind: chooser.folderKind
@@ -161,7 +162,7 @@ ColumnLayout {
             NoticeStrip {
                 id: undoNotice
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(implicitWidth, parent.width)
+                width: Math.min(Math.ceil(implicitWidth), parent.width)
                 radius: Theme.undoRadius
                 color: Theme.rail
                 foreground: Theme.railInk

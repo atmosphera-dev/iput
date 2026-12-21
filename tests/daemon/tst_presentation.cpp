@@ -15,6 +15,10 @@ using namespace Qt::StringLiterals;
 class PresentationTest : public QObject {
     Q_OBJECT
 private slots:
+    void skippedFiles() {
+        QCOMPARE(skippedFilesText(1), u"1 file skipped"_s);
+        QCOMPARE(skippedFilesText(7), u"7 files skipped"_s);
+    }
     void size() {
         QCOMPARE(formatSize(0), u"0 B"_s);
         QCOMPARE(formatSize(999), u"999 B"_s);
@@ -61,6 +65,14 @@ private slots:
         QVERIFY(batteryDetail({}).isEmpty());
         QVERIFY(batteryIconName({}).isEmpty());
         QCOMPARE(batteryIconName({100, BatteryState::Charging}), u"battery-charging"_s);
+        // Charging without a capacity reading.
+        const iput::core::BatteryReading charging{-1, BatteryState::Charging};
+        QVERIFY(batteryText(charging).isEmpty());
+        QCOMPARE(batteryDetail(charging), u"Charging"_s);
+        QCOMPARE(batteryIconName(charging), u"battery-charging"_s);
+        QCOMPARE(batteryProperties(charging).value(u"BatteryPercent"_s), -1);
+        QCOMPARE(batteryProperties(charging).value(u"BatteryState"_s), u"charging"_s);
+        QVERIFY(batteryDetail({-1, BatteryState::Discharging}).isEmpty());
         for (const auto &[threshold, below, at] : {std::tuple{10, u"battery"_s, u"battery-1"_s},
                                                    {30, u"battery-1"_s, u"battery-2"_s},
                                                    {55, u"battery-2"_s, u"battery-3"_s},
@@ -313,12 +325,13 @@ private slots:
         QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Refresh), true),
                  u"Checking staging files"_s);
         QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Backup)),
-                 u"Reading iPod files -- do not unplug"_s);
+                 u"Listing backup files"_s);
         const auto copy =
             backupJobProgress({u"copy"_s, 120, 341, 4200000000ULL, 14600000000ULL, {}});
         const auto status = formatBackgroundProgress(copy);
-        QCOMPARE(status, u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
-        QCOMPARE(formatBackgroundProgress(copy, true), u"Backing up iPod (4.2 GB of 14.6 GB)"_s);
+        QCOMPARE(status, u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QCOMPARE(formatBackgroundProgress(copy, true),
+                 u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB)"_s);
         QCOMPARE(deviceStatus(u"first-connect"_s, 120, 341, false, status), status);
         QCOMPARE(formatBackgroundProgress(backupJobProgress({u"verify"_s, 120, 341})),
                  u"Verifying backup (120 of 341)..."_s);
@@ -333,16 +346,21 @@ private slots:
         for (const auto phase : {ReadBackupSource, CopyBackup}) {
             progress.phase = phase;
             QVERIFY(formatBackgroundProgress(progress).endsWith(u" -- do not unplug"_s));
-            QVERIFY(unplugWarning(u"backup"_s, progress).isEmpty());
+            QVERIFY(unplugWarning(u"backup"_s, progress, true).isEmpty());
         }
         progress.phase = VerifyBackup;
-        QCOMPARE(unplugWarning(u"backup"_s, progress), u"Do not unplug"_s);
+        QCOMPARE(unplugWarning(u"backup"_s, progress, true), u"Do not unplug"_s);
         progress.phase = Mount;
-        QCOMPARE(unplugWarning(u"prepare"_s, progress), u"Do not unplug"_s);
-        QCOMPARE(unplugWarning(u"sync"_s, {}), u"Do not unplug"_s);
-        QCOMPARE(unplugWarning(u"restore"_s, {}), u"Do not unplug"_s);
-        QVERIFY(unplugWarning(u"scan"_s, {}).isEmpty());
-        QVERIFY(unplugWarning({}, {}).isEmpty());
+        QCOMPARE(unplugWarning(u"prepare"_s, progress, true), u"Do not unplug"_s);
+        QCOMPARE(unplugWarning(u"sync"_s, {}, true), u"Do not unplug"_s);
+        QCOMPARE(unplugWarning(u"restore"_s, {}, true), u"Do not unplug"_s);
+        QVERIFY(unplugWarning(u"scan"_s, {}, true).isEmpty());
+        QVERIFY(unplugWarning({}, {}, true).isEmpty());
+        // A disconnected or ejected iPod can't be harmed by unplugging it.
+        for (const auto kind : {u"backup"_s, u"prepare"_s, u"sync"_s, u"restore"_s, u"scan"_s})
+            QVERIFY(unplugWarning(kind, {}, false).isEmpty());
+        progress.phase = ScanStaging;
+        QVERIFY(unplugWarning(u"scan"_s, progress, false).isEmpty());
     }
 
     void undo() {

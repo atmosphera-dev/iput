@@ -221,10 +221,20 @@ QString publishMediaCopy(const QString &partial, const QString &final, const QSt
     }
 }
 
-bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize) {
+bool writeMediaCopy(const QString &source, int fd, qint64 expectedSize,
+                    const std::function<void(quint64)> &progress) {
     QFile out;
-    return out.open(fd, QIODevice::WriteOnly) && copyFile(source, out) &&
-           out.size() == expectedSize && ::fsync(fd) == 0;
+    const auto report = [&](QByteArrayView chunk) {
+        if (progress)
+            progress(quint64(chunk.size()));
+        return true;
+    };
+    const bool written = out.open(fd, QIODevice::WriteOnly) && copyFile(source, out, report) &&
+                         out.size() == expectedSize && ::fsync(fd) == 0;
+    // Durability point: release the queued cache, and the queue's duplicate of this
+    // iPod descriptor, with it.
+    WritebackQueue::shared().flush();
+    return written;
 }
 
 QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &music,
@@ -276,7 +286,7 @@ QString copyNewMedia(Itdb_Track *track, const QString &mount, const QString &mus
     }
     bool moved = false;
     auto cleanup = qScopeGuard([&] { QFile::remove(moved ? final : partial); });
-    const bool copied = writeMediaCopy(source, fd, expectedSize);
+    const bool copied = writeMediaCopy(source, fd, expectedSize, journal.copiedBytes);
     if (::close(fd) != 0 || !copied)
         return u"Cannot copy media to %1"_s.arg(partial);
     if (const auto error = publishMediaCopy(partial, final, mount, journal); !error.isEmpty())

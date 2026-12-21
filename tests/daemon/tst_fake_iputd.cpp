@@ -105,12 +105,35 @@ private slots:
         QCOMPARE(properties.value(u"BatteryIcon"_s), attached ? u"battery-charging"_s : QString());
     }
 
+    void batteryOption() {
+        using iput::core::BatteryReading;
+        using iput::core::BatteryState;
+        QCOMPARE(parseBatteryOption(u"unknown"_s), BatteryReading{});
+        QCOMPARE(parseBatteryOption(u"charging"_s), (BatteryReading{-1, BatteryState::Charging}));
+        QCOMPARE(parseBatteryOption(u"0"_s), (BatteryReading{0, BatteryState::Discharging}));
+        QCOMPARE(parseBatteryOption(u"100"_s), (BatteryReading{100, BatteryState::Discharging}));
+        for (const auto &bad : {u""_s, u"101"_s, u"-1"_s, u"50%"_s, u"full"_s})
+            QVERIFY(!parseBatteryOption(bad));
+
+        FakeService service(QDBusConnection::sessionBus());
+        service.setBattery({});
+        QVERIFY(service.start(u"idle"_s));
+        const auto *device = blueDevice(service);
+        QVERIFY(device);
+        const auto properties = service.GetManagedObjects()
+                                    .value(device->path())
+                                    .value(QString::fromLatin1(iput::dbus::DeviceInterface));
+        QCOMPARE(properties.value(u"BatteryPercent"_s), -1);
+        QCOMPARE(properties.value(u"BatteryState"_s), u"unknown"_s);
+    }
+
     void backupPreviewPublishesLiveProgress() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"backup"_s));
         auto *device = blueDevice(service);
         QVERIFY(device);
-        QCOMPARE(device->property("State").toString(), u"first-connect"_s);
+        // Like the daemon, the published state is the LCD's backup state while a backup runs.
+        QCOMPARE(device->property("State").toString(), u"backup"_s);
         QVERIFY(!device->property("CanEject").toBool());
         QVERIFY(!device->property("CanSync").toBool());
         const auto active = device->property("ActiveJob").value<QDBusObjectPath>();
@@ -118,8 +141,9 @@ private slots:
         const auto initial = jobProperties(service, active);
         QCOMPARE(initial.value(u"Kind"_s).toString(), u"backup"_s);
         QCOMPARE(initial.value(u"Progress"_s).toDouble(), 4.2 / 14.6);
-        QCOMPARE(device->property("StatusText").toString(),
-                 u"Backing up iPod (4.2 GB of 14.6 GB) -- do not unplug"_s);
+        QCOMPARE(
+            device->property("StatusText").toString(),
+            u"Backing up iPod (98 of 341) (4.2 GB of 14.6 GB): VID_0427.m4v -- do not unplug"_s);
         QCOMPARE(device->property("UnplugWarning"), QVariant(QString()));
         QTRY_VERIFY(jobProperties(service, active).value(u"BytesDone"_s).toULongLong() >
                     4200000000ULL);
@@ -373,22 +397,37 @@ private slots:
         }
     }
 
-    void libraryScanPublishesPendingFolderAndRejectsSecondAdd() {
+    void libraryScanPublishesPendingFolderAndQueuesSecondAdd() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"scanning-library"_s));
         const auto pending = service.ListLibrary(u"folders"_s, {});
         QCOMPARE(pending.size(), 1);
         QCOMPARE(pending.first().value(u"reason"_s).toString(), u"Scanning..."_s);
         QCOMPARE(service.AddLibraryFolder(u"relative"_s, u"music"_s), noObject());
-        QCOMPARE(service.AddLibraryFolder(u"/mock/second"_s, u"music"_s), noObject());
-        const auto jobs = service.property("Jobs").value<QList<QDBusObjectPath>>();
-        QCOMPARE(jobs.size(), 1);
-        QCOMPARE(jobProperties(service, jobs.first()).value(u"State"_s).toString(), u"running"_s);
-        QVERIFY(jobProperties(service, jobs.first()).value(u"Progress"_s).toDouble() > 0);
-        QTRY_COMPARE(jobProperties(service, jobs.first()).value(u"State"_s).toString(), u"done"_s);
+        const auto first = service.property("Jobs").value<QList<QDBusObjectPath>>();
+        QCOMPARE(first.size(), 1);
+        // Like the daemon, Library work waits its turn instead of failing as busy.
+        const auto second = service.AddLibraryFolder(u"/mock/second"_s, u"music"_s);
+        QVERIFY(second != noObject() && second != first.first());
+        QCOMPARE(service.AddLibraryFolder(u"/mock/second"_s, u"all"_s), second);
+        const auto rescan = service.RescanLibrary();
+        QVERIFY(rescan != noObject() && rescan != second);
+        QCOMPARE(service.RescanLibrary(), rescan);
+        QCOMPARE(jobProperties(service, first.first()).value(u"State"_s).toString(), u"running"_s);
+        QVERIFY(jobProperties(service, first.first()).value(u"Progress"_s).toDouble() > 0);
+        QCOMPARE(jobProperties(service, second).value(u"State"_s).toString(), u"queued"_s);
+        QCOMPARE(service.ListLibrary(u"folders"_s, {}).size(), 1);
+        QTRY_COMPARE(jobProperties(service, first.first()).value(u"State"_s).toString(), u"done"_s);
+        QCOMPARE(jobProperties(service, second).value(u"State"_s).toString(), u"running"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(jobProperties(service, rescan).value(u"State"_s).toString(),
+                                  u"done"_s, 10000);
+        QCOMPARE(jobProperties(service, second).value(u"State"_s).toString(), u"done"_s);
         const auto folders = service.ListLibrary(u"folders"_s, {});
-        QCOMPARE(folders.size(), 1);
-        QVERIFY(folders.first().value(u"available"_s).toBool());
+        QCOMPARE(folders.size(), 2);
+        QCOMPARE(folders.last().value(u"id"_s).toString(), u"/mock/second"_s);
+        QString revision;
+        const auto settings = QJsonDocument::fromJson(service.GetSettings(revision).toUtf8());
+        QCOMPARE(settings[u"libraryFolders"_s][1][u"kind"_s].toString(), u"all"_s);
     }
 
     void disconnectedPlaylistRemovalIsVisibleAndUndoable() {
