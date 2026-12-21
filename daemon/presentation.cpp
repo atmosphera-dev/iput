@@ -721,7 +721,7 @@ QString directoryCountText(uint songs, uint videos, uint playlists) {
     add(songs, u"1 song"_s, u"%1 songs"_s);
     add(videos, u"1 music video"_s, u"%1 music videos"_s);
     add(playlists, u"1 playlist"_s, u"%1 playlists"_s);
-    return parts.isEmpty() ? u"Empty"_s : parts.join(u", "_s);
+    return parts.isEmpty() ? u"Empty folder"_s : parts.join(u", "_s);
 }
 
 QString librarySummary(qsizetype folders) {

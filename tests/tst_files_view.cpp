@@ -68,7 +68,8 @@ QRectF scene(const QQuickItem *item) {
 }
 
 void click(QQuickWindow &window, QQuickItem *item) {
-    QVERIFY(item && item->isVisible() && item->isEnabled());
+    QVERIFY(item);
+    QTRY_VERIFY(item->isVisible() && item->isEnabled());
     const auto center = scene(item).center().toPoint();
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center,
                       QGuiApplication::styleHints()->mouseDoubleClickInterval() + 1);
@@ -169,6 +170,9 @@ private slots:
         QCOMPARE(BrowserRow(item, {}).fileSystemMetric(), u"3 need fixing"_s);
         QCOMPARE(BrowserRow(item, {}).fileSystemSize(), u"0 B"_s);
         QCOMPARE(BrowserRow(item, {}).fileSystemSubtitle(), u"Empty folder"_s);
+        item.count = 4;
+        item.subtitle = u"3 songs, 1 playlist"_s;
+        QCOMPARE(BrowserRow(item, {}).fileSystemSubtitle(), u"3 songs \u00b7 1 playlist"_s);
         item.available = false;
         QCOMPARE(BrowserRow(item, {}).fileSystemGlyph(), u"folder-off"_s);
         QCOMPARE(BrowserRow(item, {}).fileSystemSubtitle(), u"Offline"_s);
@@ -199,7 +203,17 @@ private slots:
         app.show(size);
         QVERIFY(!QTest::currentTestFailed());
         QCOMPARE(app.model->breadcrumbScopeTitle(), u"All folders"_s);
+        QTRY_COMPARE(app.model->libraryFixViewCount(), 17u);
+        QTRY_COMPARE(app.model->libraryFixAllCount(), 17u);
+        QVERIFY(app.model->canFixLibraryView() && app.model->canFixLibraryAll());
         QVERIFY(!named(app.window->contentItem(), u"libraryOpenFolder"_s));
+        app.focus(2);
+        QVERIFY(named(app.row(2), u"fileSystemRemove"_s));
+        QVERIFY(!named(app.row(2), u"fileSystemTrash"_s));
+        app.focus(5);
+        QVERIFY(!named(app.row(5), u"fileSystemAdd"_s));
+        QVERIFY(named(app.row(5), u"fileSystemRemove"_s));
+        QVERIFY(!named(app.row(5), u"fileSystemTrash"_s));
         QCOMPARE(visibleItems(app.window->contentItem(), u"libraryType-music"_s).size(), 1);
         QCOMPARE(visibleItems(app.window->contentItem(), u"libraryType-music-videos"_s).size(), 1);
         app.model->selectContentType(u"music-videos"_s);
@@ -207,6 +221,18 @@ private slots:
         QCOMPARE(app.model->view(), u"files"_s);
         app.mixed();
         QVERIFY(!QTest::currentTestFailed());
+        QTRY_COMPARE(app.model->libraryFixViewCount(), 5u);
+        QTRY_COMPARE(app.model->libraryFixAllCount(), 17u);
+        app.focus(2);
+        QVERIFY(!named(app.row(2), u"fileSystemAdd"_s));
+        QVERIFY(named(app.row(2), u"fileSystemShow"_s));
+        QVERIFY(named(app.row(2), u"fileSystemTrash"_s));
+        QVERIFY(!named(app.row(2), u"fileSystemRemove"_s));
+        click(*app.window, named(app.row(2), u"fileSystemName"_s));
+        QTRY_VERIFY(app.model->loaded() && app.model->empty());
+        QVERIFY(named(app.window->contentItem(), u"filesEmptyState"_s));
+        click(*app.window, named(app.window->contentItem(), u"libraryBack"_s));
+        QTRY_VERIFY(app.model->loaded() && app.model->rowCount() == 7);
         QCOMPARE(app.model->breadcrumbTrail().size(), 2);
         QCOMPARE(app.model->breadcrumbTrail().last().toMap().value(u"title"_s).toString(),
                  u"1980s"_s);
@@ -259,6 +285,19 @@ private slots:
         app.model->undo();
         QTRY_COMPARE(app.daemon.libraryItemRequests.size(), 4);
         QTRY_VERIFY(app.model->undoMessage().isEmpty());
+        const auto fixesBefore = app.daemon.libraryFixRequests.size();
+        click(*app.window, named(app.window->contentItem(), u"libraryFixView"_s));
+        QTRY_COMPARE(app.daemon.libraryFixRequests.size(), fixesBefore + 1);
+        QCOMPARE(app.daemon.libraryFixRequests.last().value(u"scope"_s).toString(), u"view"_s);
+        QCOMPARE(app.daemon.libraryFixRequests.last()
+                     .value(u"context"_s)
+                     .toMap()
+                     .value(u"path"_s)
+                     .toString(),
+                 FilesDecade);
+        click(*app.window, named(app.window->contentItem(), u"libraryFixAll"_s));
+        QTRY_COMPARE(app.daemon.libraryFixRequests.size(), fixesBefore + 2);
+        QCOMPARE(app.daemon.libraryFixRequests.last().value(u"scope"_s).toString(), u"all"_s);
         click(*app.window, named(app.row(0), u"fileSystemAdd"_s));
         FakeDevice *target = nullptr;
         for (auto *device : app.daemon.findChildren<FakeDevice *>())
@@ -291,23 +330,12 @@ private slots:
         App app;
         app.show({1280, 800});
         QVERIFY(!QTest::currentTestFailed());
-        app.capture(u"frame-2-library-folders"_s);
         app.mixed();
         app.capture(u"frame-3-mixed-files"_s);
         app.focus(4);
         QTest::mouseMove(app.window.get(),
                          scene(named(app.row(0), u"fileSystemName"_s)).center().toPoint());
         app.capture(u"frame-4-row-actions"_s);
-        QTest::mouseMove(app.window.get(), QPoint(20, 20));
-        app.model->act(BrowserModel::Trash, 0, FilesDecade + u"/Аквариум"_s);
-        QTRY_VERIFY(!app.model->trashPath().isEmpty());
-        app.capture(u"frame-5-delete-folder"_s);
-        app.model->cancelTrash();
-        QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
-        app.window->contentItem()->forceActiveFocus();
-        QTest::mouseMove(app.window.get(),
-                         scene(named(app.row(5), u"fileSystemName"_s)).center().toPoint());
-        app.capture(u"frame-6-dark"_s);
     }
 };
 

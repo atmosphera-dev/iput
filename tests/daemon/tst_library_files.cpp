@@ -139,24 +139,27 @@ private slots:
     }
 
     void foldersFirstWithAggregates() {
-        const Rows tracks{track(u"/lib/b/Track 10.mp3"_s),
-                          track(u"/lib/b/track 2.mp3"_s, u"song"_s, true),
-                          track(u"/lib/b/clip.mp4"_s, u"music-video"_s),
-                          track(u"/lib/b/sub/z.mp3"_s),
-                          track(u"/lib/A/x.mp3"_s),
-                          track(u"/lib/a2/y.mp3"_s),
-                          track(u"/lib/top.mp3"_s),
-                          track(u"/off/gone.mp3"_s, u"song"_s, false, false)};
-        const Rows playlists{playlist(u"/lib/b/list.m3u8"_s)};
-        const Rows folders{{{u"id"_s, u"/off"_s}, {u"available"_s, false}},
-                           {{u"id"_s, u"/lib"_s}, {u"available"_s, true}}};
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto library = dir.filePath(u"lib"_s), offline = dir.filePath(u"off"_s);
+        const Rows tracks{track(library + u"/b/Track 10.mp3"_s),
+                          track(library + u"/b/track 2.mp3"_s, u"song"_s, true),
+                          track(library + u"/b/clip.mp4"_s, u"music-video"_s),
+                          track(library + u"/b/sub/z.mp3"_s),
+                          track(library + u"/A/x.mp3"_s),
+                          track(library + u"/a2/y.mp3"_s),
+                          track(library + u"/top.mp3"_s),
+                          track(offline + u"/gone.mp3"_s, u"song"_s, false, false)};
+        const Rows playlists{playlist(library + u"/b/list.m3u8"_s)};
+        const Rows folders{{{u"id"_s, offline}, {u"available"_s, false}},
+                           {{u"id"_s, library}, {u"available"_s, true}}};
         const auto view = [&](const QString &path) {
             return itemView(tracks, playlists, folders, u"files"_s,
                             path.isEmpty() ? QVariantMap{} : QVariantMap{{u"path"_s, path}}, true);
         };
 
         const auto top = view({});
-        QCOMPARE(column(top, u"id"_s), (QStringList{u"/lib"_s, u"/off"_s}));
+        QCOMPARE(column(top, u"id"_s), (QStringList{library, offline}));
         QCOMPARE(column(top, u"kind"_s), (QStringList{u"directory"_s, u"directory"_s}));
         QCOMPARE(top.at(0).value(u"musicCount"_s).toUInt(), 6u);
         QCOMPARE(top.at(0).value(u"videoCount"_s).toUInt(), 1u);
@@ -167,14 +170,14 @@ private slots:
         QVERIFY(top.at(0).value(u"root"_s).toBool());
         QVERIFY(!top.at(0).value(u"canTrash"_s).toBool());
         QVERIFY(top.at(0).value(u"canRemove"_s).toBool());
-        QCOMPARE(top.at(0).value(u"stageIds"_s).toStringList(), QStringList{u"/lib"_s});
+        QCOMPARE(top.at(0).value(u"stageIds"_s).toStringList(), QStringList{library});
         // An offline folder is listed, unavailable, and still browsable from the index.
         QVERIFY(!top.at(1).value(u"available"_s).toBool());
         QCOMPARE(top.at(1).value(u"state"_s).toString(), u"offline"_s);
         QVERIFY(!top.at(1).contains(u"stageIds"_s));
-        QCOMPARE(column(view(u"/off"_s), u"path"_s), QStringList{u"/off/gone.mp3"_s});
+        QCOMPARE(column(view(offline), u"path"_s), QStringList{offline + u"/gone.mp3"_s});
 
-        const auto lib = view(u"/lib"_s);
+        const auto lib = view(library);
         QCOMPARE(column(lib, u"title"_s), (QStringList{u"A"_s, u"a2"_s, u"b"_s, u"top"_s}));
         QCOMPARE(column(lib, u"kind"_s),
                  (QStringList{u"directory"_s, u"directory"_s, u"directory"_s, u"song"_s}));
@@ -184,16 +187,17 @@ private slots:
         QCOMPARE(b.value(u"playlistCount"_s).toUInt(), 1u);
         QVERIFY(b.value(u"needsFix"_s).toBool() && b.value(u"canFix"_s).toBool());
         QVERIFY(b.value(u"canTrash"_s).toBool() && !b.value(u"root"_s).toBool());
-        QCOMPARE(b.value(u"memberIds"_s).toStringList(), QStringList{u"/lib/b"_s});
+        QCOMPARE(b.value(u"memberIds"_s).toStringList(), QStringList{library + u"/b"_s});
 
-        const auto inB = view(u"/lib/b"_s);
+        const auto inB = view(library + u"/b"_s);
         QCOMPARE(column(inB, u"path"_s),
-                 (QStringList{u"/lib/b/sub"_s, u"/lib/b/clip.mp4"_s, u"/lib/b/list.m3u8"_s,
-                              u"/lib/b/track 2.mp3"_s, u"/lib/b/Track 10.mp3"_s}));
+                 (QStringList{library + u"/b/sub"_s, library + u"/b/clip.mp4"_s,
+                              library + u"/b/list.m3u8"_s, library + u"/b/track 2.mp3"_s,
+                              library + u"/b/Track 10.mp3"_s}));
         QCOMPARE(column(inB, u"kind"_s), (QStringList{u"directory"_s, u"music-video"_s,
                                                       u"playlist"_s, u"song"_s, u"song"_s}));
-        QVERIFY(view(u"/elsewhere"_s).isEmpty());
-        QVERIFY(view(u"/lib/b/sub/none"_s).isEmpty());
+        QVERIFY(view(dir.filePath(u"elsewhere"_s)).isEmpty());
+        QVERIFY(view(library + u"/b/sub/none"_s).isEmpty());
 
         const auto presented = presentRows(lib, RowSurface::Library);
         QCOMPARE(presented.at(2).value(u"countText"_s).toString(), u"5 items"_s);
@@ -213,7 +217,39 @@ private slots:
         QVERIFY(!validItemRequest(u"files"_s, {{u"contentType"_s, u"music"_s}}, true, true));
         QVERIFY(!validItemRequest(u"files"_s, {{u"folder"_s, u"/lib"_s}}, true, true));
         QVERIFY(!validItemRequest(u"files"_s, {{u"parent"_s, u"/lib"_s}}, true, true));
-        QVERIFY(!libraryFixSelection({}, {}, {}, u"view"_s, {}, {{u"view"_s, u"files"_s}}));
+        QVERIFY(libraryFixSelection({}, {}, {}, u"view"_s, {}, {{u"view"_s, u"files"_s}}));
+    }
+
+    void emptyDirectoriesAndRootActions() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const auto music = dir.filePath(u"Music"_s);
+        const auto empty = music + u"/Empty"_s;
+        const auto nested = music + u"/No media/Nested"_s;
+        QVERIFY(QDir().mkpath(empty));
+        QVERIFY(QDir().mkpath(nested));
+        QVERIFY(QDir().mkpath(music + u"/.hidden/Child"_s));
+        QVERIFY(writeFile(music + u"/No media/notes.txt"_s, "not media"));
+        QVERIFY(QFile::link(music, music + u"/Loop"_s));
+        QVERIFY(QFile::link(dir.path(), music + u"/Outside"_s));
+        QVERIFY(LibraryIndex(paths.library()).scanFolder(music, FolderKind::All));
+        const auto settings = librarySettings({music});
+        const auto top = browse(paths, settings);
+        QCOMPARE(top.size(), 1);
+        QVERIFY(!top.first().value(u"canTrash"_s).toBool());
+        const auto rows = browse(paths, settings, music);
+        QCOMPARE(column(rows, u"path"_s), (QStringList{empty, music + u"/No media"_s}));
+        for (const auto &row : rows) {
+            QVERIFY(row.value(u"available"_s).toBool());
+            QCOMPARE(row.value(u"count"_s).toUInt(), 0u);
+            QCOMPARE(row.value(u"needsFixCount"_s).toUInt(), 0u);
+            QCOMPARE(row.value(u"subtitle"_s).toString(), u"Empty folder"_s);
+        }
+        QCOMPARE(column(browse(paths, settings, music + u"/No media"_s), u"path"_s),
+                 QStringList{nested});
+        QVERIFY(browse(paths, settings, music + u"/Loop"_s).isEmpty());
+        QVERIFY(browse(paths, settings, music + u"/.hidden"_s).isEmpty());
     }
 
     void browsesTheRealTreeThroughASymlinkedRoot() {
@@ -283,7 +319,14 @@ private slots:
         QCOMPARE(out.playlists.size(), 1);
     }
 
+    void removeAndFixCountTheFilesInside_data() {
+        QTest::addColumn<QString>("scope");
+        QTest::newRow("folder-row") << u"items"_s;
+        QTest::newRow("files-view") << u"view"_s;
+    }
+
     void removeAndFixCountTheFilesInside() {
+        QFETCH(QString, scope);
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const auto paths = pathsFor(dir);
@@ -301,9 +344,26 @@ private slots:
 
         const auto rows = browse(paths, settings, music);
         QCOMPARE(rows.first().value(u"needsFixCount"_s).toUInt(), 2u);
+        const auto before = refreshLibrary(paths, settings, false, cancel, {});
+        const QVariantMap context{
+            {u"view"_s, u"files"_s}, {u"path"_s, rock}, {u"offset"_s, 100u}, {u"limit"_s, 0u}};
+        const auto selected = libraryFixSelection(before.tracks, before.playlists, before.folders,
+                                                  u"view"_s, {}, context);
+        QVERIFY(selected);
+        QCOMPARE(selected->size(), 2);
+        QCOMPARE(libraryFixSelection(before.tracks, before.playlists, before.folders, u"view"_s, {},
+                                     {{u"view"_s, u"files"_s}})
+                     ->size(),
+                 3);
+        uint completed = 0;
         const auto fixed = runLibraryMetadataAction(
-            paths, settings, {}, {}, {.scope = u"items"_s, .ids = {rock}}, cancel, ignore);
+            paths, settings, {}, {},
+            {.scope = scope,
+             .ids = scope == u"items"_s ? QStringList{rock} : QStringList{},
+             .context = scope == u"view"_s ? context : QVariantMap{}},
+            cancel, [&](const Progress &progress) { completed = progress.done; });
         QVERIFY2(fixed.result.ok(), qPrintable(fixed.result.message));
+        QCOMPARE(completed, uint(selected->size()));
         QCOMPARE(browse(paths, settings, music).first().value(u"needsFixCount"_s).toUInt(), 0u);
         // The track outside the folder keeps its problem.
         QVERIFY(browse(paths, settings, music).last().value(u"needsFix"_s).toBool());
@@ -313,7 +373,7 @@ private slots:
         QVERIFY2(removed.result.ok(), qPrintable(removed.result.message));
         QCOMPARE(indexedPaths(paths), QStringList{music + u"/elsewhere.mp3"_s});
         QCOMPARE(column(browse(paths, settings, music), u"path"_s),
-                 QStringList{music + u"/elsewhere.mp3"_s});
+                 (QStringList{rock, music + u"/elsewhere.mp3"_s}));
         // Hidden files stay on disk and come back with Restore.
         QVERIFY(QFileInfo::exists(rock + u"/tagged.mp3"_s));
         const auto restored =

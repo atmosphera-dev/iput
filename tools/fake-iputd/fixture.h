@@ -157,6 +157,7 @@ public:
                                        const QVariantMap &context);
     QVariantMap GetLibraryFixCounts(const QVariantMap &context);
     QList<QVariantMap> libraryFixCountQueries;
+    QList<QVariantMap> libraryFixRequests;
     // Library item jobs (kind, IDs) in request order. They change no rows.
     QList<QPair<QString, QStringList>> libraryItemRequests;
 

@@ -6,6 +6,7 @@
 #include <QCollator>
 #include <QDBusObjectPath>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -1015,6 +1016,24 @@ bool naturalLess(const QString &a, const QString &b) {
 }
 
 namespace {
+// The configured root may be a symlink, but browsing below it never follows links or hidden
+// directories. Checking the whole relative path also guards direct CLI path requests.
+bool visibleDirectoryPath(const QString &root, const QString &path) {
+    if (path == root)
+        return true;
+    if (!insideDirectory(root, path))
+        return false;
+    auto parent = root;
+    for (const auto &part : QDir(root).relativeFilePath(path).split(u'/')) {
+        if (part.startsWith(u'.'))
+            return false;
+        parent = QDir(parent).filePath(part);
+        if (QFileInfo(parent).isSymLink())
+            return false;
+    }
+    return true;
+}
+
 struct DirectoryTotals {
     uint songs = 0, videos = 0, playlists = 0, needsFix = 0, tracks = 0, staged = 0, synced = 0;
     uint addable = 0;
@@ -1046,7 +1065,7 @@ struct DirectoryTotals {
 QVariantMap directoryRow(const QString &path, bool root, bool rootAvailable,
                          const DirectoryTotals &totals) {
     const uint count = totals.songs + totals.videos + totals.playlists;
-    const bool available = rootAvailable && (root || totals.available);
+    const bool available = rootAvailable && (root || totals.available || QFileInfo(path).isDir());
     QString state = u"none"_s;
     if (!available)
         state = u"offline"_s;
@@ -1112,10 +1131,19 @@ Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folder
     for (auto it = roots.cbegin(); it != roots.cend(); ++it)
         if ((it.key() == path || insideDirectory(it.key(), path)) && it.key().size() > root.size())
             root = it.key();
-    if (root.isEmpty())
+    if (root.isEmpty() || !visibleDirectoryPath(root, path))
         return {};
     const auto prefix = path.endsWith(u'/') ? path : path + u'/';
     QMap<QString, DirectoryTotals> subfolders;
+    if (roots.value(root)) {
+        // Stream just this level: no recursive walk or materialized filesystem entry list.
+        QDirIterator children(path, QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+        while (children.hasNext()) {
+            const auto child = children.next();
+            if (visibleDirectoryPath(root, child))
+                subfolders.insert(child, {});
+        }
+    }
     Rows leaves;
     for (const auto &file : files) {
         const auto filePath = file.value(u"path"_s).toString();
@@ -1128,7 +1156,9 @@ Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folder
             row.insert(u"fileName"_s, relative);
             leaves.append(row);
         } else {
-            subfolders[prefix + relative.left(slash)].add(file);
+            const auto directory = prefix + relative.left(slash);
+            if (visibleDirectoryPath(root, directory))
+                subfolders[directory].add(file);
         }
     }
     for (auto it = subfolders.cbegin(); it != subfolders.cend(); ++it) {
@@ -1154,10 +1184,27 @@ std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &p
     if (scope == u"view"_s) {
         const auto view = context.take(u"view"_s);
         if (!ids.isEmpty() || view.metaType().id() != QMetaType::QString || view == u"folders"_s ||
-            view == u"files"_s || !validItemRequest(view.toString(), context, true, true))
+            !validItemRequest(view.toString(), context, true, true))
             return std::nullopt;
-        // Select the full current Browse scope, not just a loaded page.
-        itemView(tracks, playlists, folders, view.toString(), context, true, &result);
+        if (view == u"files"_s) {
+            // Directory rows are aggregates, not track IDs. Select the recursive tracks directly
+            // so counts and jobs share the same selection, independently of paging or playlists.
+            const auto path = context.value(u"path"_s).toString();
+            for (const auto &track : tracks) {
+                const auto file = track.value(u"path"_s).toString();
+                if (track.value(u"needsFix"_s).toBool() &&
+                    (path.isEmpty() || insideDirectory(path, file)) &&
+                    std::any_of(folders.cbegin(), folders.cend(), [&](const auto &folder) {
+                        const auto root = folder.value(u"id"_s).toString();
+                        return insideDirectory(root, file) &&
+                               (path.isEmpty() || path == root || insideDirectory(root, path));
+                    }))
+                    result.append(track.value(u"id"_s).toString());
+            }
+        } else {
+            // Select the full current Browse scope, not just a loaded page.
+            itemView(tracks, playlists, folders, view.toString(), context, true, &result);
+        }
     } else if ((scope == u"all"_s && ids.isEmpty() && context.isEmpty()) ||
                (scope == u"items"_s && !ids.isEmpty() && context.isEmpty())) {
         if (scope == u"items"_s) {

@@ -124,6 +124,14 @@ QStringList rowIds(const Rows &rows, const QString &state) {
     return ids;
 }
 
+uint filesFixtureFixCount(const Rows &rows) {
+    uint count = 0;
+    for (const auto &row : rows)
+        count += row.value(u"kind"_s) == u"directory"_s ? row.value(u"needsFixCount"_s).toUInt()
+                                                        : uint(row.value(u"needsFix"_s).toBool());
+    return count;
+}
+
 TrackTags tagsFrom(const QVariantMap &row) {
     TrackTags tags;
     tags.title = row.value(u"title"_s).toString();
@@ -1653,7 +1661,8 @@ QDBusObjectPath FakeService::EditLibraryItem(const QString &, const QVariantMap 
 }
 
 QDBusObjectPath FakeService::FixLibraryMetadata(const QString &scope, const QStringList &ids,
-                                                const QVariantMap &) {
+                                                const QVariantMap &context) {
+    libraryFixRequests.append({{u"scope"_s, scope}, {u"ids"_s, ids}, {u"context"_s, context}});
     if (scope != u"items"_s) {
         sendError({u"Failed"_s, u"not simulated"_s});
         return noObject();
@@ -1663,6 +1672,10 @@ QDBusObjectPath FakeService::FixLibraryMetadata(const QString &scope, const QStr
 
 QVariantMap FakeService::GetLibraryFixCounts(const QVariantMap &context) {
     libraryFixCountQueries.append(context);
+    if (!m_filesFixture.isEmpty() && context.value(u"view"_s) == u"files"_s)
+        return {{u"view"_s,
+                 filesFixtureFixCount(m_filesFixture.value(context.value(u"path"_s).toString()))},
+                {u"all"_s, filesFixtureFixCount(m_filesFixture.value(QString{}))}};
     return {{u"view"_s, 0u}, {u"all"_s, 0u}};
 }
 

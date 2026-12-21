@@ -390,20 +390,26 @@ wins; otherwise the base group/playlist state is used.
 
 ### Folders & Files
 
-The library `files` view browses the directory tree of the library folders from
-the index. Its only selector is `path` (`s`, a clean absolute path); without it
+The library `files` view browses the real directory tree of the library folders,
+merged with indexed file aggregates. Its only selector is `path` (`s`, a clean absolute path); without it
 the rows are the library folders. With it, the rows are the subfolders of
-`path` that hold indexed files, then the indexed songs, music videos and
+`path` (including empty or media-less directories), then the indexed songs, music videos and
 playlists directly in it; each group is in natural, case-insensitive name order.
+Filesystem discovery streams one level per request, skips hidden directories,
+and never follows directory symlinks below a configured root. A configured root
+itself may be a symlink. Offline roots retain their indexed directory rows.
 A path outside every library folder returns no rows. The view ignores content
-types and rejects `folder`, `contentType`, `parent` and group selectors; it has
-no Fix context (`view` scope).
+types and rejects `folder`, `contentType`, `parent` and group selectors.
+Its Fix context is `view=files` with the optional `path`: `view` counts and fixes
+the needs-fix tracks recursively below that path, or every library folder at
+the top level. `all` always covers the whole Library. Counts and jobs share
+the same selection, independent of paging or playlist references elsewhere.
 
 Folder rows have `kind` `directory`, `id` and `path` (the absolute folder path),
 `title` (its name), `root` (b, a library folder), `count`, `musicCount`,
 `videoCount`, `playlistCount` and `needsFixCount` (u) for all files below it,
 `sizeBytes` and `durationMs` (t) of its tracks, `countText` (s, the total, e.g.
-`4 items`), `subtitle` (s, by type, e.g. `3 songs, 1 playlist`), `needsFix`,
+`4 items`), `subtitle` (s, by type, e.g. `3 songs, 1 playlist`, or `Empty folder`), `needsFix`,
 `canFix`, `canRemove`, `canTrash` (b), and the usual
 `state` (`offline`, `converting`, `on-device`, `will-be-added` or `none`). File
 rows are the songs, music-videos and playlists rows of the other views plus

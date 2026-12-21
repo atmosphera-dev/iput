@@ -171,7 +171,7 @@ private slots:
         // The top level lists the library folders; no content type narrows it.
         QCOMPARE(library.calls.last().view, u"files"_s);
         QCOMPARE(library.calls.last().query, BrowseQuery{});
-        QVERIFY(browser.libraryFixContext().isEmpty());
+        QCOMPARE(browser.libraryFixContext(), (QVariantMap{{u"view"_s, u"files"_s}}));
         auto rock = item(u"/Music/Russian Rock"_s, u"directory"_s);
         rock.title = u"Russian Rock"_s;
         library.reply({rock, item(u"song-id"_s)});
@@ -180,6 +180,8 @@ private slots:
         browser.openDirectory(0, rock.id);
         QTRY_COMPARE(library.calls.size(), 3);
         QCOMPARE(library.calls.last().query.path, rock.id);
+        QCOMPARE(browser.libraryFixContext(),
+                 (QVariantMap{{u"view"_s, u"files"_s}, {u"path"_s, rock.id}}));
         QVERIFY(!browser.inGroup());
         auto decade = item(u"/Music/Russian Rock/1980s"_s, u"directory"_s);
         decade.title = u"1980s"_s;
@@ -227,6 +229,8 @@ private slots:
         QTRY_COMPARE(library.calls.size(), previousReads + 1);
         auto rock = item(u"/Music/Rock"_s, u"directory"_s);
         rock.path = rock.id;
+        rock.subtitle = u"Empty folder"_s;
+        QCOMPARE(rock.count, 0u);
         auto gone = item(u"/Offline/Gone"_s, u"directory"_s, false);
         gone.path = gone.id;
         auto song = item(u"song-id"_s);

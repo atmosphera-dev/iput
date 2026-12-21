@@ -119,6 +119,7 @@ ColumnLayout {
         summaryRight: libraryItems.sortedByArtist ? "Sorted by artist" : ""
         footerActions: [
             FixControl {
+                controlName: "libraryFixView"
                 count: libraryItems.libraryFixViewCount
                 enabled: libraryItems.canFixLibraryView
                 label: "Fix metadata in this view"
@@ -126,6 +127,7 @@ ColumnLayout {
                 onRequested: libraryItems.cleanUpCategory()
             },
             FixControl {
+                controlName: "libraryFixAll"
                 count: libraryItems.libraryFixAllCount
                 enabled: libraryItems.canFixLibraryAll
                 label: "Fix all library metadata"
@@ -165,9 +167,11 @@ ColumnLayout {
         required property int count
         required property string label
         required property url glyph
+        property alias controlName: fixButton.objectName
         signal requested()
         spacing: Theme.tinyGap
         ActionButton {
+            id: fixButton
             text: fix.label
             glyph: fix.glyph
             dimAccentWhenDisabled: true
