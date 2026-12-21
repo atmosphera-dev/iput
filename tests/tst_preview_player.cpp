@@ -156,6 +156,7 @@ struct PreviewSessionTestAccess {
         return PreviewAudioTestAccess::queued(*session.m_audio);
     }
     static bool playRequested(const PreviewSession &session) { return session.m_request.play; }
+    static bool ended(const PreviewSession &session) { return session.m_ended; }
     static size_t draining(const PreviewSession &session) {
         return session.m_supervisor->draining();
     }
@@ -198,6 +199,10 @@ private slots:
     void decodeVideo();
     void publishedFrameStaysImmutableDuringDecode();
     void publishedFrameRetainedAtEof();
+    void videoEofTransitions_data();
+    void videoEofTransitions();
+    void corruptVideoErrors();
+    void emptyVideoErrors();
     void downscaledAndUnscaledVideo();
     void paddedFrameRows();
     void midStreamReconfigure();
@@ -206,6 +211,10 @@ private slots:
     void missingFile();
     void throwingOpenIsContained();
     void retryFailedPreview();
+
+private:
+    bool makeEofFixture(QByteArray &error);
+    QTemporaryDir m_eofScratch;
 };
 
 void PreviewPlayerTest::timeline() {
@@ -1224,6 +1233,143 @@ void PreviewPlayerTest::publishedFrameRetainedAtEof() {
     QVERIFY(!player.frame().isNull());
     QCOMPARE(player.frame().size, QSize(160, 120));
     QVERIFY(!player.frame().pixels.isEmpty());
+}
+
+bool PreviewPlayerTest::makeEofFixture(QByteArray &error) {
+    const auto path = m_eofScratch.filePath(u"eof.mp4"_s);
+    if (QFile::exists(path))
+        return true;
+    // The audio outlasts the last video frame, as it can in real MP4 files.
+    return m_eofScratch.isValid() &&
+           iput::test::ffmpeg(
+               {u"-f"_s,      u"lavfi"_s,     u"-i"_s,         u"testsrc2=s=1920x1080:r=10:d=9.6"_s,
+                u"-f"_s,      u"lavfi"_s,     u"-i"_s,         u"sine=duration=10"_s,
+                u"-c:v"_s,    u"libx264"_s,   u"-threads:v"_s, u"2"_s,
+                u"-preset"_s, u"ultrafast"_s, u"-g"_s,         u"20"_s,
+                u"-bf"_s,     u"2"_s,         u"-pix_fmt"_s,   u"yuv420p"_s,
+                u"-c:a"_s,    u"aac"_s,       u"-movflags"_s,  u"+faststart"_s,
+                path},
+               error);
+}
+
+void PreviewPlayerTest::videoEofTransitions_data() {
+    QTest::addColumn<QString>("transition");
+    for (const auto *name : {"natural", "exact-end", "paused-exact-end", "last-gop", "video-tail",
+                             "replay", "infinity", "autoplay", "seek-after-drain"})
+        QTest::newRow(name) << QString::fromLatin1(name);
+}
+
+void PreviewPlayerTest::videoEofTransitions() {
+    QFETCH(QString, transition);
+    QByteArray error;
+    QVERIFY2(makeEofFixture(error), error.constData());
+    auto first = entry(m_eofScratch.filePath(u"eof.mp4"_s), u"first"_s);
+    first.video = true;
+    auto second = first;
+    second.id = u"second"_s;
+    second.durationMs = 10000;
+    PreviewSession player;
+    QSignalSpy ended(&player, &PreviewSession::playbackEnded);
+    QSignalSpy advanced(&player, &PreviewSession::advanced);
+    QStringList errors;
+    connect(&player, &PreviewSession::stateChanged, this, [&] {
+        if (!player.errorText().isEmpty())
+            errors.append(player.errorText());
+    });
+    // The Infinity control is Autoplay, not a separate repeat mode.
+    const bool autoplay = transition == u"autoplay";
+    connect(&player, &PreviewSession::advanced, this,
+            [&](int) { player.seek(player.durationMs() - 1000); });
+    player.setAutoplay(autoplay || transition == u"infinity");
+    player.playFrom(context,
+                    autoplay ? QList<PreviewEntry>{first, second} : QList<PreviewEntry>{first}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!player.frame().isNull() || !player.errorText().isEmpty(), 15000);
+    QVERIFY2(player.errorText().isEmpty(), qPrintable(player.errorText()));
+    const auto retained = player.frame().pixels;
+    const bool seekToEnd = transition.endsWith(u"exact-end"_s);
+    if (transition == u"paused-exact-end")
+        player.pause();
+    if (transition != u"natural") {
+        player.seek(seekToEnd                     ? player.durationMs()
+                    : transition == u"video-tail" ? player.durationMs() - 100
+                                                  : player.durationMs() - 1000);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(PreviewSessionTestAccess::ended(player) || !errors.isEmpty(), 15000);
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join(u", "_s)));
+    QVERIFY(!player.loading());
+    QVERIFY(!player.playing());
+    QCOMPARE(player.positionMs(), player.durationMs());
+    QVERIFY(!player.frame().isNull());
+    if (transition == u"video-tail")
+        QCOMPARE(player.frame().pixels.constData(), retained.constData());
+    QCOMPARE(ended.count(), seekToEnd ? 0 : autoplay ? 2 : 1);
+    QCOMPARE(advanced.count(), autoplay ? 1 : 0);
+    QCOMPARE(player.currentId(), autoplay ? second.id : first.id);
+
+    if (transition == u"replay" || seekToEnd || transition == u"video-tail") {
+        player.play();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            player.playing() && player.positionMs() > 0 && player.positionMs() < 1000, 15000);
+        QVERIFY(player.errorText().isEmpty());
+        QVERIFY(!player.frame().isNull());
+    } else if (transition == u"seek-after-drain") {
+        player.seek(player.durationMs() - 1000);
+        player.play();
+        QTRY_VERIFY_WITH_TIMEOUT(player.playing(), 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 2, 15000);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join(u", "_s)));
+    }
+    player.stop();
+}
+
+void PreviewPlayerTest::corruptVideoErrors() {
+    QByteArray error;
+    QVERIFY2(makeEofFixture(error), error.constData());
+    QFile original(m_eofScratch.filePath(u"eof.mp4"_s));
+    QVERIFY(original.open(QIODevice::ReadOnly));
+    auto bytes = original.readAll();
+    const auto payload = bytes.indexOf("mdat");
+    QVERIFY(payload > 0);
+    // Keep the container and codec headers readable, but corrupt every media packet.
+    std::fill(bytes.begin() + payload + 4, bytes.end(), '\0');
+    const auto path = m_eofScratch.filePath(u"corrupt.mp4"_s);
+    QFile damaged(path);
+    QVERIFY(damaged.open(QIODevice::WriteOnly));
+    QCOMPARE(damaged.write(bytes), bytes.size());
+    damaged.close();
+    auto video = entry(path);
+    video.video = true;
+    PreviewSession player;
+    QSignalSpy ended(&player, &PreviewSession::playbackEnded);
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(u"^iput preview: avcodec_(send_packet|receive_frame)"
+                                            "\\((video|audio)\\) failed: "
+                                            "Invalid data found when processing input "
+                                            "\\(-1094995529\\)$"_s));
+    player.playFrom(context, {video}, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!player.errorText().isEmpty(), 15000);
+    QCOMPARE(player.errorText(), u"Could not decode this file"_s);
+    QVERIFY(!player.playing());
+    QCOMPARE(ended.count(), 0);
+}
+
+void PreviewPlayerTest::emptyVideoErrors() {
+    // A valid IVF header identifies VP8, but there are no packets or frames.
+    const auto path = m_eofScratch.filePath(u"empty.ivf"_s);
+    QFile empty(path);
+    QVERIFY(empty.open(QIODevice::WriteOnly));
+    const auto header =
+        QByteArray::fromHex("444b49460000200056503830a00078000a000000010000000000000000000000");
+    QCOMPARE(empty.write(header), header.size());
+    empty.close();
+    auto video = entry(path);
+    video.video = true;
+    PreviewSession player;
+    QTest::ignoreMessage(QtWarningMsg, "iput preview: EOF without a decoded frame failed: "
+                                       "Invalid data found when processing input (-1094995529)");
+    player.playFrom(context, {video}, 0);
+    QTRY_COMPARE_WITH_TIMEOUT(player.errorText(), u"Could not decode this file"_s, 15000);
+    QVERIFY(!player.playing());
 }
 
 void PreviewPlayerTest::downscaledAndUnscaledVideo() {
