@@ -810,11 +810,13 @@ void Service::runLibraryTask(LibraryTask task) {
 
 void Service::prepareLibrarySelection(const DeviceRequest &request,
                                       std::function<void(Result)> done) {
+    QSet<QString> explicitIds;
+    for (const auto &row : m_tracks + m_playlists)
+        explicitIds.insert(row.value(u"id"_s).toString());
     if (request.operation == Operation::StagePaths) {
         QSet<QString> known;
-        for (const auto &track : m_tracks)
-            if (track.value(u"available"_s).toBool())
-                known.insert(track.value(u"path"_s).toString());
+        for (const auto &row : m_tracks + m_playlists)
+            known.insert(row.value(u"path"_s).toString());
         bool current = true;
         QMap<QString, QString> aliases;
         for (const auto &value : request.appSettings.value(u"libraryFolders"_s).toArray()) {
@@ -841,6 +843,8 @@ void Service::prepareLibrarySelection(const DeviceRequest &request,
         const bool selected =
             std::any_of(request.ids.cbegin(), request.ids.cend(), [&](const auto &id) {
                 if (!QDir::isAbsolutePath(id))
+                    return false;
+                if (request.operation == Operation::Stage && explicitIds.contains(id))
                     return false;
                 if (request.operation == Operation::StagePaths)
                     return insideDirectory(root, id) || insideDirectory(canonical, id);
@@ -893,8 +897,10 @@ void Service::startScan(const QString &path, JobObject *job) {
     m_libraryBusy = true;
     m_runningLibraryTask = LibraryTaskKey{LibraryTaskKind::Scan, path};
     m_runningLibraryCancel = job->cancel;
+    bool changed = false;
     for (auto &folder : m_folders)
         if (path.isEmpty() || folder.value(u"id"_s) == path) {
+            changed |= folder.value(u"covered"_s).toBool();
             folder.insert(u"covered"_s, false);
             const auto root = folder.value(u"id"_s).toString();
             m_verifiedDirectoryRoots.remove(root);
@@ -902,7 +908,8 @@ void Service::startScan(const QString &path, JobObject *job) {
                 (m_haveFileBrowsePath && directoryRoots(m_lastFileBrowsePath).contains(root)))
                 m_pendingDirectoryChecks.insert(root);
         }
-    emit LibraryChanged();
+    if (changed)
+        emit LibraryChanged();
     job->start();
     m_libraryScanner->submit(
         this,

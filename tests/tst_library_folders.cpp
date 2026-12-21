@@ -12,9 +12,9 @@
 #include "preview-player.h"
 #include "qml-warning-test.h"
 #include "settings-bridge.h"
+#include "support/file-manager-probe.h"
 
 #include <QDBusMetaType>
-#include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -188,11 +188,6 @@ struct SettingsFixture {
 
 class LibraryFoldersTest : public iput::test::QmlWarningTest {
     Q_OBJECT
-    QUrl m_opened;
-
-private slots:
-    void captureOpen(const QUrl &url) { m_opened = url; }
-
 private:
     void setUpTestCase() override {
         qmlRegisterTypesAndRevisions<AccentBridge, AppIcon, AppSession, BrowserModel,
@@ -255,10 +250,10 @@ private slots:
         QTRY_VERIFY(showsImage(online, u"i-folder-open.svg"_s));
 
         // Open hands the folder to the file manager.
-        QDesktopServices::setUrlHandler(u"file"_s, this, "captureOpen");
-        const auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler(u"file"_s); });
+        iput::test::FileManagerProbe manager;
+        QVERIFY(manager.start());
         click(test.window, named(online, u"folderOpen"_s));
-        QTRY_COMPARE(m_opened, QUrl::fromLocalFile(QDir::home().filePath(u"Music"_s)));
+        QTRY_COMPARE(manager.opened, QUrl::fromLocalFile(QDir::home().filePath(u"Music"_s)));
 
         // Changing the kind commits through the bridge.
         auto *picker = named(online, u"folderKind"_s);

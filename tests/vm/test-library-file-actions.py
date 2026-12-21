@@ -139,10 +139,10 @@ def make_fix_fixture(destination):
     tag_mp3(destination, "Artist - Sing", "Artist", "Album")
 
 
-def run_cli(cli, *args, expected=0):
+def run_cli(cli, *args, expected=0, stderr=False):
     proc = subprocess.run([cli, *args], capture_output=True, text=True, timeout=30)
     assert proc.returncode == expected, (proc.args, proc.returncode, proc.stdout, proc.stderr)
-    return proc.stdout
+    return proc.stderr if stderr else proc.stdout
 
 
 def verify_secondary_accent(daemon, cli, body, wheel):
@@ -410,9 +410,9 @@ def test_nested_alias_folder_add(executable, cli):
         print(f"folder freshness: 2 nested tracks, {len(actual_members)} playlist member, outside excluded; stable after rescan")
         empty = linked / "Empty"
         empty.mkdir()
-        proc = subprocess.run([cli, "library", "add", "--folder", str(empty), GUID],
-                              capture_output=True, text=True, timeout=30)
-        assert proc.returncode == 1 and "No songs or videos found in Empty" in proc.stderr, proc
+        message = run_cli(cli, "library", "add", "--folder", str(empty), GUID,
+                          expected=1, stderr=True)
+        assert "No songs or videos found in Empty" in message, message
 
 
 def test_group_actions(executable):
