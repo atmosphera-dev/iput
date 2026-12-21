@@ -1620,7 +1620,7 @@ QDBusObjectPath FakeService::simulatedLibraryJob(const QString &kind, const QStr
         job->update(progress);
         if (undo)
             job->setUndoToken(u"fake-undo-%1"_s.arg(m_nextJob));
-        finishJob(job);
+        finishJob(job, {{}, items == 1 ? u"1 file"_s : u"%1 files"_s.arg(items)});
     });
     return job->path();
 }

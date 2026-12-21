@@ -639,10 +639,13 @@ QList<QVariantMap> presentRows(const QList<QVariantMap> &rows, RowSurface surfac
         if (surface == RowSurface::Library && raw.contains(u"path"_s))
             row.insert(u"displayPath"_s, folderDisplayPath(raw.value(u"path"_s).toString()));
         if (raw.value(u"kind"_s) == u"directory"_s) {
-            row.insert(u"countText"_s, directoryCountText(raw.value(u"musicCount"_s).toUInt(),
-                                                          raw.value(u"videoCount"_s).toUInt(),
-                                                          raw.value(u"playlistCount"_s).toUInt()));
-            row.insert(u"subtitle"_s, row.value(u"countText"_s));
+            // The count column holds the total; the subtitle breaks it down by type.
+            const auto n = raw.value(u"count"_s).toUInt();
+            row.insert(u"countText"_s, u"%1 %2"_s.arg(QLocale(QLocale::English).toString(n),
+                                                      n == 1 ? u"item"_s : u"items"_s));
+            row.insert(u"subtitle"_s, directoryCountText(raw.value(u"musicCount"_s).toUInt(),
+                                                         raw.value(u"videoCount"_s).toUInt(),
+                                                         raw.value(u"playlistCount"_s).toUInt()));
         }
         if (raw.value(u"kind"_s) == u"folder"_s) {
             const auto id = raw.value(u"id"_s).toString();
