@@ -363,7 +363,6 @@ const std::vector<Known> known = {
     {"idle", "truncated-1280 ItemRow.qml:130 in ItemList.qml:89", "unowned"},
     {"syncing", "truncated-1100 ItemRow.qml:109 in ItemList.qml:89", "unowned"},
     {"syncing", "truncated-1100 ItemRow.qml:91 in ItemList.qml:89", "unowned"},
-    {"syncing", "truncated-1280 DeviceView.qml:56 in Main.qml:121", "unowned"},
     {"needsAttention", "truncated-1100 ItemRow.qml:109 in ItemList.qml:89", "unowned"},
     {"needsAttention", "truncated-1100 ItemRow.qml:91 in ItemList.qml:89", "unowned"},
 };
