@@ -27,10 +27,12 @@
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QtTest>
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <set>
@@ -270,6 +272,25 @@ qreal columnWidth(const QString &key, const QQuickItem *item, const QObject &the
     return -1;
 }
 
+// The one allowance for long content, used only for paths: a middle-elided path keeps its folder
+// and file name visible and carries the full absolute path in its accessible name or tooltip.
+bool middleElidedPathWithFullPath(const QQuickItem *text) {
+    constexpr int elideMiddle = 2; // Text.ElideMiddle
+    if (text->property("elide").toInt() != elideMiddle)
+        return false;
+    const auto tail = text->property("text").toString().section(u'/', 1);
+    if (tail.isEmpty())
+        return false;
+    QStringList full{QQmlProperty::read(text, u"Accessible.name"_s, qmlContext(text)).toString()};
+    for (auto *child : text->findChildren<QObject *>()) {
+        if (child->inherits("QQuickToolTip"))
+            full.append(child->property("text").toString());
+    }
+    return std::any_of(full.cbegin(), full.cend(), [&](const QString &path) {
+        return path.startsWith(u'/') && path.endsWith(u'/' + tail);
+    });
+}
+
 struct Finding {
     QStringList messages;
 };
@@ -305,7 +326,8 @@ private:
                 (popupsOnly && !layerOf(item)))
                 return;
             const auto elide = item->property("elide").toInt();
-            if (elide == 3 /* Text.ElideNone */ || !item->property("truncated").toBool())
+            if (elide == 3 /* Text.ElideNone */ || !item->property("truncated").toBool() ||
+                middleElidedPathWithFullPath(item))
                 return;
             const auto key = itemKey(item);
             const auto text = item->property("text").toString();
@@ -383,9 +405,7 @@ struct Known {
     const char *owner;
 };
 
-const std::vector<Known> known = {
-    {"idle", "truncated-1280 ItemRow.qml:130 in ItemList.qml:89", "unowned"},
-};
+const std::vector<Known> known = {};
 
 struct App {
     explicit App(const QString &state)
@@ -549,6 +569,17 @@ private:
         QVERIFY(waitLoaded(items));
         sweepScreen(app, sweep, u"Library scoped to the long folder"_s);
         sweepRevealedRow(app, sweep, u"Library revealed row"_s);
+        // The revealed path is relative to its library folder; the full path is its name.
+        QList<QQuickItem *> paths;
+        walk(app.window->contentItem(), [&](QQuickItem *item) {
+            if (item->objectName() == u"libraryRowPath"_s && shown(item, *app.window))
+                paths.append(item);
+        });
+        QVERIFY(!paths.isEmpty());
+        QVERIFY2(
+            paths.first()->property("text").toString().startsWith(u"東京の夜 シティポップ選集/"_s),
+            qPrintable(paths.first()->property("text").toString()));
+        QVERIFY(middleElidedPathWithFullPath(paths.first()));
         sweepDialogs(app, sweep, items, u"Library"_s);
         items->selectFolder({});
         QVERIFY(waitLoaded(items));

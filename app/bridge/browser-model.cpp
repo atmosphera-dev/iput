@@ -3,6 +3,7 @@
 #include "app-session.h"
 
 #include <QDesktopServices>
+#include <QDir>
 #include <QFileInfo>
 #include <QUrl>
 #include <algorithm>
@@ -126,7 +127,8 @@ QVariant BrowserModel::data(const QModelIndex &index, int role) const {
         return {};
     const auto &row = m_browser.rows().at(index.row());
     if (role == RowInfo)
-        return QVariant::fromValue(BrowserRow(row, presentRowMarker(row, m_syncing)));
+        return QVariant::fromValue(
+            BrowserRow(row, presentRowMarker(row, m_syncing), libraryPath(row.path)));
     if (role == Actions)
         return QVariant::fromValue(BrowserActions(describe(row)));
     return {};
@@ -389,17 +391,38 @@ void BrowserModel::selectTab(const QString &view) {
     m_browser.selectTab(view);
 }
 
+QString BrowserModel::libraryPath(const QString &path) const {
+    if (!library() || path.isEmpty())
+        return {};
+    QList<IPut::Client::LibraryFolderName> folders;
+    if (m_folderSource) {
+        for (const auto &row : m_folderSource->browser().rows()) {
+            if (row.kind == u"folder"_s && !row.id.isEmpty())
+                folders.append({row.id, row.title});
+        }
+    }
+    return IPut::Client::libraryRelativePath(path, folders, QDir::homePath());
+}
+
+void BrowserModel::refreshLibraryPaths() {
+    if (library() && rowCount() > 0)
+        emit dataChanged(index(0), index(rowCount() - 1), {RowInfo});
+}
+
 void BrowserModel::setFolderSource(BrowserModel *model) {
     if (model == this || m_folderSource == model)
         return;
     if (m_folderSource) {
         disconnect(m_folderSource, &BrowserModel::changed, this,
                    &BrowserModel::folderChoicesChanged);
+        disconnect(m_folderSource, &BrowserModel::changed, this,
+                   &BrowserModel::refreshLibraryPaths);
         disconnect(m_folderDestroyed);
     }
     m_folderSource = model;
     if (model) {
         connect(model, &BrowserModel::changed, this, &BrowserModel::folderChoicesChanged);
+        connect(model, &BrowserModel::changed, this, &BrowserModel::refreshLibraryPaths);
         m_folderDestroyed = connect(model, &QObject::destroyed, this, [this] {
             emit folderSourceChanged();
             emit folderChoicesChanged();

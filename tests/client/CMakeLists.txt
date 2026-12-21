@@ -9,6 +9,11 @@ set_target_properties(iput-browser-policy-test PROPERTIES AUTOMOC ON)
 target_link_libraries(iput-browser-policy-test PRIVATE iput-client iput-dbus-contract Qt6::Test)
 iput_add_isolated_test(NAME iput-browser-policy COMMAND $<TARGET_FILE:iput-browser-policy-test>)
 
+add_executable(iput-library-path-test library-path-test.cpp)
+set_target_properties(iput-library-path-test PROPERTIES AUTOMOC ON)
+target_link_libraries(iput-library-path-test PRIVATE iput-client Qt6::Test)
+iput_add_isolated_test(NAME iput-library-path COMMAND $<TARGET_FILE:iput-library-path-test>)
+
 add_executable(iput-setup-settings-test setup-settings-test.cpp)
 set_target_properties(iput-setup-settings-test PROPERTIES AUTOMOC ON)
 target_link_libraries(iput-setup-settings-test PRIVATE iput-client iput-daemon Qt6::Test)

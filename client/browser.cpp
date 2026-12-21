@@ -28,6 +28,24 @@ QString Browser::readError(State state) {
     return state == State::Failed ? u"Could not load this list."_s : QString();
 }
 
+QString libraryRelativePath(const QString &path, const QList<LibraryFolderName> &folders,
+                            const QString &home) {
+    const LibraryFolderName *holder = nullptr;
+    for (const auto &folder : folders) {
+        const auto root = folder.path.endsWith(u'/') ? folder.path : folder.path + u'/';
+        if (path.startsWith(root) && (!holder || folder.path.size() > holder->path.size()))
+            holder = &folder;
+    }
+    if (holder) {
+        const auto root =
+            holder->path.endsWith(u'/') ? holder->path.size() : holder->path.size() + 1;
+        return holder->name + u'/' + path.mid(root);
+    }
+    const auto homeRoot = home.endsWith(u'/') ? home : home + u'/';
+    return !home.isEmpty() && path.startsWith(homeRoot) ? u"~/"_s + path.mid(homeRoot.size())
+                                                        : path;
+}
+
 bool allRowsOffline(const QList<Item> &rows) {
     return !rows.isEmpty() && !hasAvailableFolder(rows);
 }

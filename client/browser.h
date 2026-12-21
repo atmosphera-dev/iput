@@ -35,6 +35,15 @@ bool hasAvailableFolder(const QList<Item> &rows);
 bool allRowsOffline(const QList<Item> &rows);
 bool browseNotReady(const QString &error);
 
+struct LibraryFolderName {
+    QString path, name;
+};
+// A library file's path for display: the name of the library folder holding it (the innermost,
+// when folders nest), then its path inside that folder. Outside every folder it stays absolute,
+// with ~ for home.
+QString libraryRelativePath(const QString &path, const QList<LibraryFolderName> &folders,
+                            const QString &home);
+
 class Browser final : public QObject {
     Q_OBJECT
 public:
