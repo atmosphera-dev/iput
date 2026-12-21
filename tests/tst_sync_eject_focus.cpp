@@ -107,6 +107,15 @@ QQuickItem *button(QQuickItem *item, const QString &label, bool enabledOnly = fa
     return nullptr;
 }
 
+void collectSwatches(QQuickItem *item, QList<QQuickItem *> &swatches) {
+    const auto *meta = item->metaObject();
+    if (item->isVisible() && meta->indexOfProperty("sample") >= 0 &&
+        meta->indexOfProperty("selected") >= 0)
+        swatches.append(item);
+    for (auto *child : item->childItems())
+        collectSwatches(child, swatches);
+}
+
 QQuickItem *imageWithSource(QQuickItem *item, const QUrl &source) {
     if (!item)
         return nullptr;
@@ -189,9 +198,9 @@ private:
     void setUpTestCase() override {
         qmlRegisterTypesAndRevisions<AccentBridge, AppSession, BrowserModel, BrowserActions,
                                      BrowserRow, ChooserBridge, ChooserControl, ChoiceCatalog,
-                                     ColorSelection, DeviceArtwork, DeviceHandle, DeviceListModel,
-                                     EditDraft, SaveDraft, PreviewPlayer, SetupWizard,
-                                     iput::preview::VideoSurface>("IPut.App", 1);
+                                     ColorRowModel, ColorSelection, DeviceArtwork, DeviceHandle,
+                                     DeviceListModel, EditDraft, SaveDraft, PreviewPlayer,
+                                     SetupWizard, iput::preview::VideoSurface>("IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
@@ -886,6 +895,57 @@ private slots:
         fixture.device.update(batteryProperties(80), {});
         QCOMPARE(fixture.device.railConnectionLabel(), u"Connected"_s);
         QCOMPARE(cue->opacity(), 1);
+    }
+
+    void colorRowShowsAndSelectsPaletteOnlyColor_data() {
+        QTest::addColumn<QSize>("windowSize");
+        QTest::newRow("default") << QSize(1280, 800);
+        QTest::newRow("minimum") << QSize(1100, 600);
+    }
+
+    void colorRowShowsAndSelectsPaletteOnlyColor() {
+        QFETCH(QSize, windowSize);
+        DeviceViewFixture fixture;
+        fixture.window.resize(windowSize);
+        const QColor orange(u"#DA6C10"_s), white(u"#F7F9FB"_s);
+        fixture.show(u"ColorPicker"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                        {u"part"_s, u"wheel"_s},
+                                        {u"title"_s, u"Click wheel"_s},
+                                        {u"defaultName"_s, u"iPut White"_s},
+                                        {u"defaultColor"_s, white},
+                                        {u"value"_s, orange}});
+        QVERIFY(!QTest::currentTestFailed());
+        const auto swatches = [&] {
+            QList<QQuickItem *> found;
+            collectSwatches(fixture.page, found);
+            std::sort(found.begin(), found.end(), [](auto *first, auto *second) {
+                return first->mapToScene({}).x() < second->mapToScene({}).x();
+            });
+            return found;
+        };
+        const auto selectedSwatches = [](const QList<QQuickItem *> &row) {
+            QList<QQuickItem *> picked;
+            for (auto *swatch : row)
+                if (swatch->property("selected").toBool())
+                    picked.append(swatch);
+            return picked;
+        };
+        auto row = swatches();
+        QCOMPARE(row.size(), 7);
+        QCOMPARE(selectedSwatches(row), QList<QQuickItem *>{row.last()});
+        QCOMPARE(row.last()->property("sample").value<QColor>(), orange);
+        QCOMPARE(row.last()->property("text").toString(), u"Orange"_s);
+        auto *more = button(fixture.page, u"More colors..."_s);
+        QVERIFY(more);
+        QVERIFY(row.last()->mapToScene({}).x() < more->mapToScene({}).x());
+        QVERIFY(QRectF(QPointF(), windowSize)
+                    .contains(row.last()->mapRectToScene(row.last()->boundingRect())));
+
+        QVERIFY(fixture.view->setProperty("value", white));
+        row = swatches();
+        QCOMPARE(row.size(), 6);
+        QCOMPARE(selectedSwatches(row), QList<QQuickItem *>{row.first()});
+        QCOMPARE(row.first()->property("text").toString(), u"iPut White"_s);
     }
 
     void storageUsesEffectiveMusicColor() {

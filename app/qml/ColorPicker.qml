@@ -22,13 +22,16 @@ RowLayout {
         device: picker.device
         part: picker.part
         enabled: picker.enabled
+        current: picker.value
+        defaultColor: picker.defaultColor
+        defaultName: picker.defaultName
     }
 
     component Swatch: AbstractButton {
         id: option
         required property color sample
-        property string material
-        readonly property bool selected: sample === picker.value
+        required property string material
+        required property bool selected
         Accessible.name: text + (material === "" ? "" : ", " + material)
         App.AppToolTip { text: option.Accessible.name; visible: option.hovered || option.visualFocus }
         implicitWidth: Theme.swatchOption
@@ -64,10 +67,11 @@ RowLayout {
 
     Swatch {
         Layout.alignment: Qt.AlignBottom
-        text: picker.defaultName
-        material: "Default"
-        sample: picker.defaultColor
-        onClicked: selection.pick(sample.toString())
+        text: selection.defaultEntry.label
+        material: selection.defaultEntry.material
+        sample: selection.defaultEntry.hex
+        selected: selection.defaultEntry.selected
+        onClicked: selection.pick(selection.defaultEntry.hex)
     }
     Rectangle {
         Layout.fillHeight: true
@@ -77,13 +81,13 @@ RowLayout {
     RowLayout {
         spacing: Theme.zero
         Repeater {
-            model: picker.part === "body" ? App.Palette.bodyFeatured : App.Palette.wheelFeatured
+            model: selection.choices
             delegate: Swatch {
-                required property var modelData
-                sample: modelData.hex
-                text: modelData.label
-                material: modelData.material
-                onClicked: selection.pick(modelData.hex)
+                required property string hex
+                required property string label
+                sample: hex
+                text: label
+                onClicked: selection.pick(hex)
             }
         }
         App.ActionButton {
@@ -125,7 +129,7 @@ RowLayout {
                 width: options.width
                 text: modelData.name
                 checkable: false
-                checked: Qt.color(modelData.hex) === picker.value
+                checked: selection.isCurrent(modelData.hex, picker.value)
                 enabled: selection.active
                 keyboardCurrent: ListView.isCurrentItem && options.activeFocus
                 contentItem: RowLayout {

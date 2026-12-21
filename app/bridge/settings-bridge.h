@@ -5,6 +5,43 @@
 #include "browser-model.h"
 
 #include <QColor>
+#include <QJsonObject>
+
+struct PaletteColor {
+    QString name, label, material, hex;
+};
+// One part's colors from the shipped hardware palette, in file order.
+QList<PaletteColor> paletteColors(const QJsonObject &palette, IPut::Client::AppearancePart part);
+
+struct ColorEntry {
+    QString hex, label, material;
+    bool selected = false;
+    bool operator==(const ColorEntry &) const = default;
+};
+// #RRGGBB in upper case, or empty for something that is not a color.
+QString normalizedColor(const QString &color);
+bool sameColor(const QString &first, const QString &second);
+// The picker row: the default, the featured colors and, when the current color
+// is neither, the current color. Exactly one entry is selected.
+QList<ColorEntry> colorRow(IPut::Client::AppearancePart part, const QString &current,
+                           const ColorEntry &defaultColor, const QList<PaletteColor> &palette);
+
+class ColorRowModel final : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Use ColorSelection.choices")
+
+public:
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    // Keeps rows whose color is unchanged so their delegates (and focus) survive.
+    void setEntries(const QList<ColorEntry> &entries);
+
+private:
+    QList<ColorEntry> m_entries;
+};
 
 class ChoiceCatalog : public QObject {
     Q_OBJECT
@@ -64,6 +101,11 @@ class ColorSelection : public QObject {
     Q_PROPERTY(QString part READ part WRITE setPart NOTIFY changed)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
     Q_PROPERTY(bool active READ active NOTIFY changed)
+    Q_PROPERTY(QColor current READ current WRITE setCurrent NOTIFY changed)
+    Q_PROPERTY(QColor defaultColor READ defaultColor WRITE setDefaultColor NOTIFY changed)
+    Q_PROPERTY(QString defaultName READ defaultName WRITE setDefaultName NOTIFY changed)
+    Q_PROPERTY(QVariantMap defaultEntry READ defaultEntry NOTIFY changed)
+    Q_PROPERTY(ColorRowModel *choices READ choices CONSTANT)
 
 public:
     explicit ColorSelection(QObject *parent = nullptr);
@@ -71,9 +113,18 @@ public:
     QString part() const { return m_part; }
     bool enabled() const { return m_enabled; }
     bool active() const { return m_draft.active(); }
+    QColor current() const { return m_current; }
+    QColor defaultColor() const { return m_defaultColor; }
+    QString defaultName() const { return m_defaultName; }
+    QVariantMap defaultEntry() const;
+    ColorRowModel *choices() { return &m_choices; }
     void setDevice(DeviceHandle *device);
     void setPart(const QString &part);
     void setEnabled(bool enabled);
+    void setCurrent(const QColor &color);
+    void setDefaultColor(const QColor &color);
+    void setDefaultName(const QString &name);
+    Q_INVOKABLE bool isCurrent(const QString &hex, const QColor &current) const;
     Q_INVOKABLE bool begin();
     Q_INVOKABLE void pick(const QString &hex);
     Q_INVOKABLE void apply(const QString &hex);
@@ -85,8 +136,12 @@ signals:
 private:
     IPut::Client::SettingsContext context() const;
     void revalidate();
+    void syncRow();
     QPointer<DeviceHandle> m_device;
-    QString m_part;
+    QString m_part, m_defaultName;
+    QColor m_current, m_defaultColor;
+    QList<ColorEntry> m_row;
+    ColorRowModel m_choices;
     IPut::Client::ColorDraft m_draft;
     bool m_enabled = false;
 };

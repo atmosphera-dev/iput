@@ -214,7 +214,8 @@ if(IPUT_BUILD_APP)
         "${app_bridge}/preview-player.h" "${app_bridge}/preview-player.cpp"
         "${app_dir}/portal-chooser.cpp" "${app_dir}/portal-chooser.h")
     set_target_properties(iput-app-test-bridge PROPERTIES AUTOMOC ON)
-    target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}")
+    target_include_directories(iput-app-test-bridge PUBLIC "${app_dir}" "${app_bridge}"
+        "${PROJECT_BINARY_DIR}/app")
     target_link_libraries(iput-app-test-bridge PUBLIC iput-client iput-playback Qt6::Quick PRIVATE iput-colors)
 
     add_executable(tst_portal_chooser tst_portal_chooser.cpp)
