@@ -167,6 +167,7 @@ Rows playlistRows(const QList<LibraryPlaylist> &lists, const QMap<QString, QVari
                 row.insert(u"stageMembers"_s, stageMembers);
             row.insert(u"folder"_s, list.folder);
             row.insert(u"path"_s, list.path);
+            row.insert(u"fileSizeBytes"_s, quint64(qMax<qint64>(0, QFileInfo(list.path).size())));
             setLibrarySource(row, list.sourceStatus, list.unverified);
         } else {
             row.insert(u"skippedCount"_s, skipped);
@@ -766,8 +767,11 @@ std::optional<MediaError> trashLibraryDirectory(const QString &path,
                                                 uint &files) {
     const auto *root = holdingLibraryFolder(snapshot, path);
     const QFileInfo info(path);
-    const bool libraryRoot = std::any_of(snapshot.folders.cbegin(), snapshot.folders.cend(),
-                                         [&](const auto &folder) { return folder.path == path; });
+    const auto canonical = libraryCanonicalPath(path);
+    const bool libraryRoot =
+        std::any_of(snapshot.folders.cbegin(), snapshot.folders.cend(), [&](const auto &folder) {
+            return libraryCanonicalPath(folder.path) == canonical;
+        });
     if (libraryRoot || !root || !root->available || info.isSymLink() || !info.isDir())
         return MediaError{MediaFailure::Unreadable, {}};
     LibraryTrashEntry entry{path, libraryCanonicalPath(path), root->path, {}, {}};
@@ -990,7 +994,8 @@ WorkResult runLibraryFileAction(const Paths &paths, const QJsonObject &settings,
             changed = index.restoreItem(value, &detail).has_value();
         } else if (trash && isLibraryDirectoryId(*snapshot, value)) {
             if (const auto error =
-                    trashLibraryDirectory(value, *snapshot, index, journal, token, batch, files)) {
+                    trashLibraryDirectory(registeredLibraryDirectory(*snapshot, value), *snapshot,
+                                          index, journal, token, batch, files)) {
                 failure = error->kind;
                 detail = error->diagnostic;
                 recoveryPath = error->recoveryPath;
@@ -1262,7 +1267,17 @@ bool validStagePaths(const QStringList &paths) {
     return !paths.isEmpty() && std::all_of(paths.cbegin(), paths.cend(), absolutePath);
 }
 
-bool isLibraryDirectoryId(const LibrarySnapshot &snapshot, const QString &id) {
+QString registeredLibraryDirectory(const LibrarySnapshot &snapshot, const QString &requested) {
+    if (!QDir::isAbsolutePath(requested) || QDir::cleanPath(requested) != requested)
+        return {};
+    QStringList roots;
+    for (const auto &root : snapshot.folders)
+        roots.append(root.path);
+    return libraryDirectorySelection(roots, requested).second;
+}
+
+bool isLibraryDirectoryId(const LibrarySnapshot &snapshot, const QString &requested) {
+    const auto id = registeredLibraryDirectory(snapshot, requested);
     if (!id.startsWith(u'/') || QDir::cleanPath(id) != id)
         return false;
     const auto named = [&](const auto &rows) {
@@ -1292,12 +1307,13 @@ QStringList expandLibraryDirectories(const LibrarySnapshot &snapshot, const QStr
             continue;
         }
         QList<QPair<QString, QString>> inside; // path, ID
+        const auto directory = registeredLibraryDirectory(snapshot, id);
         for (const auto &item : snapshot.items)
-            if (item.kind != LibraryKind::Movie && insideDirectory(id, item.path))
+            if (item.kind != LibraryKind::Movie && insideDirectory(directory, item.path))
                 inside.append({item.path, item.id});
         if (playlists)
             for (const auto &list : snapshot.playlists)
-                if (insideDirectory(id, list.path))
+                if (insideDirectory(directory, list.path))
                     inside.append({list.path, list.path});
         std::sort(inside.begin(), inside.end());
         for (const auto &entry : std::as_const(inside))
@@ -1310,7 +1326,13 @@ QStringList expandLibraryDirectories(const LibrarySnapshot &snapshot, const QStr
 std::optional<StageSelection> resolveStageSelection(const LibrarySnapshot &snapshot,
                                                     const QStringList &requested, bool paths,
                                                     ItemOutcomes *outcomes) {
-    const auto ids = paths ? requested : expandLibraryDirectories(snapshot, requested, true);
+    auto ids = paths ? requested : expandLibraryDirectories(snapshot, requested, true);
+    if (paths)
+        for (auto &path : ids) {
+            const auto spelling = registeredLibraryDirectory(snapshot, path);
+            if (!spelling.isEmpty())
+                path = spelling;
+        }
     if (ids.isEmpty())
         return std::nullopt;
     if (paths) {
@@ -1341,6 +1363,10 @@ std::optional<StageSelection> resolveStageSelection(const LibrarySnapshot &snaps
             byPlaylist.insert(list.path, &list);
     }
     StageSelection result;
+    QStringList directories;
+    for (const auto &id : requested)
+        if (isLibraryDirectoryId(snapshot, id))
+            directories.append(registeredLibraryDirectory(snapshot, id));
     QSet<QString> seen;
     const auto select = [&](const LibraryItem &item) {
         if (!seen.contains(item.id)) {
@@ -1364,6 +1390,11 @@ std::optional<StageSelection> resolveStageSelection(const LibrarySnapshot &snaps
             }
             for (const auto &entry : list->content.entries) {
                 const auto path = QDir::cleanPath(entry.localPath);
+                if (!requested.contains(id) && !directories.isEmpty() &&
+                    std::none_of(
+                        directories.cbegin(), directories.cend(),
+                        [&](const auto &directory) { return insideDirectory(directory, path); }))
+                    continue;
                 const auto *member = byPath.value(path);
                 const QFileInfo info(path);
                 const auto knownUnsupported =
@@ -1680,7 +1711,8 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                           const std::atomic_bool &cancel, const Report &report,
                           const QString &onlyFolder, LibraryReaders readers,
                           const QStringList &stagingRoots, const LibraryWrite &write,
-                          bool reconcile, const LibraryBrowseCache *cached) {
+                          bool reconcile, const LibraryBrowseCache *cached,
+                          const QStringList &verifyRoots) {
     WorkResult out;
     const auto process = deviceMedia(cancel, u"Library scan"_s);
     const auto kinds = configuredLibraryFolders(settings);
@@ -1750,7 +1782,16 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
             out.result = failed(error);
         return out;
     }
-    if (cached && !librarySourcesChanged(*cached, *snapshot))
+    if (!scan && !verifyRoots.isEmpty()) {
+        const auto changed = index.changedFolders(
+            &error, [&] { return cancel.load(); }, verifyRoots, &out.libraryObservedPaths);
+        if (!changed) {
+            out.result = cancel.load() ? cancelled() : failed(error);
+            return out;
+        }
+        out.pendingLibraryScans = *changed;
+    }
+    if (cached && out.pendingLibraryScans.isEmpty() && !librarySourcesChanged(*cached, *snapshot))
         return out;
     if (cached) {
         for (const auto &folder : snapshot->folders) {
@@ -1775,6 +1816,7 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
                 out.pendingLibraryScans.append(path);
         }
     }
+    out.pendingLibraryScans.removeDuplicates();
     QMap<QString, QVariantMap> byPath;
     uint done = 0;
     const uint total = uint(snapshot->items.size() + snapshot->playlists.size());
@@ -1814,6 +1856,9 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
             return out;
     }
     out.folders = libraryFolderRows(*snapshot);
+    for (auto &folder : out.folders)
+        if (out.pendingLibraryScans.contains(folder.value(u"id"_s).toString()))
+            folder.insert(u"covered"_s, false);
     for (const auto &playlist : snapshot->playlists) {
         out.playlists.append(playlistRows({playlist}, byPath, QDir(), true));
         ++done;
@@ -2814,6 +2859,9 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         return failed(error);
     const auto chosen = resolveStageSelection(
         *snapshot, request.ids, request.operation == Operation::StagePaths, &out.stageSkips);
+    if (!chosen && request.ids.size() == 1 && isLibraryDirectoryId(*snapshot, request.ids.first()))
+        return {u"NotFound"_s,
+                u"No songs or videos found in %1"_s.arg(QFileInfo(request.ids.first()).fileName())};
     if (!chosen)
         return {request.operation == Operation::StagePaths ? u"InvalidArgument"_s : u"NotFound"_s,
                 u"Select available, supported files indexed in a library folder"_s};

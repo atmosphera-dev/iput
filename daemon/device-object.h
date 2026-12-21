@@ -22,6 +22,7 @@ struct DeviceCallbacks {
     IndexSavedFile indexSavedFile;
     std::function<QStringList()> libraryStagingRoots;
     std::function<JobObject *()> stagingLibraryJob;
+    std::function<void(const DeviceRequest &, std::function<void(Result)>)> prepareLibrarySelection;
     std::function<WorkResult(const Disk &, const Attachment &, bool)> probeSession =
         checkDeviceSession;
     std::function<bool(const Disk &, const Attachment &)> attachmentIsPresent = attachmentPresent;
@@ -95,6 +96,7 @@ private:
     bool ejectInProgress() const;
     void localCall(Operation operation, const QStringList &ids = {}, const QString &argument = {});
     void submit(DeviceRequest request, JobObject *job, Done done);
+    void submitPreparedStage(DeviceRequest request, JobObject *job, Done done);
     void jobFinished(Operation operation, WorkResult result, JobObject *job, bool current,
                      bool automatic, bool combined = false);
     void apply(WorkResult &out);

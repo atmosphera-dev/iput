@@ -4,6 +4,7 @@
 #include "presentation.h"
 #include "iput-dbus-contract.h"
 #include "io/bounded-read.h"
+#include "library/library_policy.h"
 
 #include <QCollator>
 #include <QDBusObjectPath>
@@ -1021,8 +1022,11 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
 }
 
 bool insideDirectory(const QString &dir, const QString &path) {
-    return !dir.isEmpty() && path.size() > dir.size() &&
-           path.startsWith(dir.endsWith(u'/') ? dir : dir + u'/');
+    return !core::libraryDirectoryRelativePath(dir, path).isEmpty();
+}
+
+bool directoryObservationCurrent(bool observed, bool newWatches, bool dirty, bool needsScan) {
+    return observed && !newWatches && !dirty && !needsScan;
 }
 
 bool naturalLess(const QString &a, const QString &b) {
@@ -1068,13 +1072,14 @@ struct DirectoryTotals {
         const auto state = row.value(u"state"_s).toString();
         if (online && (state.isEmpty() || state == u"none"_s))
             ++addable;
+        size +=
+            row.value(kind == u"playlist"_s ? u"fileSizeBytes"_s : u"sizeBytes"_s).toULongLong();
         if (kind == u"playlist"_s) {
             ++playlists;
             return;
         }
         ++(kind == u"music-video"_s ? videos : songs);
         ++tracks;
-        size += row.value(u"sizeBytes"_s).toULongLong();
         duration += row.value(u"durationMs"_s).toULongLong();
         needsFix += row.value(u"needsFix"_s).toBool() ? 1 : 0;
         staged += state == u"on-device"_s || state == u"will-be-added"_s ? 1 : 0;
@@ -1084,12 +1089,14 @@ struct DirectoryTotals {
 };
 
 QVariantMap directoryRow(const QString &path, bool root, bool rootAvailable,
-                         const DirectoryTotals &totals) {
+                         const DirectoryTotals &totals, bool covered) {
     const uint count = totals.songs + totals.videos + totals.playlists;
     const bool available = rootAvailable && (root || totals.available || QFileInfo(path).isDir());
     QString state = u"none"_s;
     if (!available)
         state = u"offline"_s;
+    else if (!covered)
+        state = u"none"_s;
     else if (totals.converting)
         state = u"converting"_s;
     else if (totals.tracks && totals.synced == totals.tracks)
@@ -1105,6 +1112,7 @@ QVariantMap directoryRow(const QString &path, bool root, bool rootAvailable,
                     {u"available"_s, available},
                     {u"state"_s, state},
                     {u"count"_s, count},
+                    {u"covered"_s, covered},
                     {u"musicCount"_s, totals.songs},
                     {u"videoCount"_s, totals.videos},
                     {u"playlistCount"_s, totals.playlists},
@@ -1118,29 +1126,33 @@ QVariantMap directoryRow(const QString &path, bool root, bool rootAvailable,
                     {u"canTrash"_s, !root && available},
                     {u"memberIds"_s, root || count > 0 ? QStringList{path} : QStringList{}}};
     // Folder actions name the folder; the daemon applies them to the files inside.
-    if (available && totals.addable > 0)
+    if (available && (totals.addable > 0 || !covered))
         row.insert(u"stageIds"_s, QStringList{path});
     return row;
 }
 } // namespace
 
 Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folders,
-                   const QString &path) {
+                   const QString &requestedPath) {
     QMap<QString, bool> roots;
+    QMap<QString, bool> coverage;
     for (const auto &folder : folders) {
         const auto id = folder.value(u"id"_s).toString();
-        if (!id.isEmpty())
+        if (!id.isEmpty()) {
             roots.insert(id, folder.value(u"available"_s, true).toBool());
+            coverage.insert(id, folder.value(u"covered"_s, true).toBool());
+        }
     }
     const auto files = tracks + playlists;
     Rows rows;
-    if (path.isEmpty()) {
+    if (requestedPath.isEmpty()) {
         for (auto root = roots.cbegin(); root != roots.cend(); ++root) {
             DirectoryTotals totals;
             for (const auto &file : files)
                 if (insideDirectory(root.key(), file.value(u"path"_s).toString()))
                     totals.add(file);
-            rows.append(directoryRow(root.key(), true, root.value(), totals));
+            rows.append(
+                directoryRow(root.key(), true, root.value(), totals, coverage.value(root.key())));
         }
         std::stable_sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) {
             return naturalLess(a.value(u"title"_s).toString(), b.value(u"title"_s).toString());
@@ -1148,10 +1160,7 @@ Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folder
         return rows;
     }
     // The innermost library folder holding the path decides its availability.
-    QString root;
-    for (auto it = roots.cbegin(); it != roots.cend(); ++it)
-        if ((it.key() == path || insideDirectory(it.key(), path)) && it.key().size() > root.size())
-            root = it.key();
+    const auto [root, path] = core::libraryDirectorySelection(roots.keys(), requestedPath);
     if (root.isEmpty() || !visibleDirectoryPath(root, path))
         return {};
     const auto prefix = path.endsWith(u'/') ? path : path + u'/';
@@ -1168,9 +1177,9 @@ Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folder
     Rows leaves;
     for (const auto &file : files) {
         const auto filePath = file.value(u"path"_s).toString();
-        if (!insideDirectory(path, filePath))
+        const auto relative = core::libraryDirectoryRelativePath(path, filePath);
+        if (relative.isEmpty())
             continue;
-        const auto relative = filePath.mid(prefix.size());
         const auto slash = relative.indexOf(u'/');
         if (slash < 0) {
             auto row = file;
@@ -1186,7 +1195,7 @@ Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folder
         // A nested library folder keeps its own availability.
         const bool nestedRoot = roots.contains(it.key());
         rows.append(directoryRow(it.key(), nestedRoot, roots.value(nestedRoot ? it.key() : root),
-                                 it.value()));
+                                 it.value(), coverage.value(nestedRoot ? it.key() : root)));
     }
     const auto byName = [](const QString &key) {
         return [key](const QVariantMap &a, const QVariantMap &b) {
@@ -1210,7 +1219,13 @@ std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &p
         if (view == u"files"_s) {
             // Directory rows are aggregates, not track IDs. Select the recursive tracks directly
             // so counts and jobs share the same selection, independently of paging or playlists.
-            const auto path = context.value(u"path"_s).toString();
+            const auto requested = context.value(u"path"_s).toString();
+            QStringList roots;
+            for (const auto &folder : folders)
+                roots.append(folder.value(u"id"_s).toString());
+            const auto path = core::libraryDirectorySelection(roots, requested).second;
+            if (!requested.isEmpty() && path.isEmpty())
+                return result;
             for (const auto &track : tracks) {
                 const auto file = track.value(u"path"_s).toString();
                 if (track.value(u"needsFix"_s).toBool() &&

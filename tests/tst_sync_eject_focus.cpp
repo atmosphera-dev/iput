@@ -12,10 +12,10 @@
 #include "preview-player.h"
 #include "qml-warning-test.h"
 #include "settings-bridge.h"
+#include "support/file-manager-probe.h"
 #include "video-surface.h"
 
 #include <QBuffer>
-#include <QDesktopServices>
 #include <QDBusMetaType>
 #include <QDir>
 #include <QFile>
@@ -236,10 +236,8 @@ struct DeviceViewFixture {
 
 class SyncEjectFocusTest : public iput::test::QmlWarningTest {
     Q_OBJECT
-    QUrl m_openedFolder;
 
 private slots:
-    void captureFileOpen(const QUrl &url) { m_openedFolder = url; }
 
 private:
     void setUpTestCase() override {
@@ -744,14 +742,12 @@ private slots:
         items->selectFolder({});
         QTRY_VERIFY(items->folderScope().isEmpty());
 
-        QDesktopServices::setUrlHandler(u"file"_s, this, "captureFileOpen");
-        const auto restoreHandler =
-            qScopeGuard([] { QDesktopServices::unsetUrlHandler(u"file"_s); });
-        m_openedFolder = QUrl{};
+        iput::test::FileManagerProbe manager;
+        QVERIFY(manager.start());
         // The removed header menu's external-open intent now belongs to rows.
         // FileManagerReveal's protocol fallback has its own service tests.
         items->showFolder(clips);
-        QTRY_COMPARE(m_openedFolder, QUrl::fromLocalFile(clips));
+        QTRY_COMPARE(manager.opened, QUrl::fromLocalFile(clips));
         QCOMPARE(items->contentType(), u"music"_s);
         QVERIFY(items->folderScope().isEmpty());
     }

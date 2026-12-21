@@ -15,7 +15,8 @@ QString revealRouteName(RevealRoute route);
 // Shows a folder, or a file selected in its folder, in the desktop's file manager. It asks the
 // session bus org.freedesktop.FileManager1 interface first, then the desktop portal's
 // OpenURI.OpenDirectory with a descriptor of the path, then opens the folder URL (xdg-open);
-// each step only when the one before is unavailable or fails. The route used goes to the log.
+// FileManager1 must keep its running owner; a portal method reply is only acceptance, not success.
+// Await the portal Response before stopping, then check xdg-open's exit status. Log each outcome.
 class FileManagerReveal : public QObject {
     Q_OBJECT
 

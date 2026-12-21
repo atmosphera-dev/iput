@@ -3,6 +3,7 @@
 
 #include <QByteArray>
 #include <QMap>
+#include <QPair>
 #include <QSet>
 #include <QStringList>
 #include <optional>
@@ -15,6 +16,11 @@ enum class FolderKind { Music = 1, Movies = 2, All = 32, MusicVideos = 33 };
 using LibraryFolderKinds = QMap<QString, FolderKind>;
 using LibraryExclusions = QSet<QPair<QString, QByteArray>>;
 QString libraryCanonicalPath(const QString &path);
+// Recursive identity shared by directory browsing and folder actions. Empty means not below.
+QString libraryDirectoryRelativePath(const QString &directory, const QString &path);
+QString libraryDirectorySpelling(const QString &root, const QString &directory);
+QPair<QString, QString> libraryDirectorySelection(const QStringList &roots,
+                                                  const QString &directory);
 
 inline constexpr int kLibraryScanPolicy = 3;
 

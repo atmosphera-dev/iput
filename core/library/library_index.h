@@ -60,6 +60,7 @@ struct LibraryReaders {
     std::function<bool(const QString &, const QString &)> available;
     std::function<bool(QString *)> beginSnapshot;
     std::function<void()> afterEnumeration;
+    std::function<void(const QString &)> beforeDiscovery;
 };
 
 ProbeResult readMediaProbe(const LibraryReaders &readers, const QString &path,
@@ -104,6 +105,10 @@ public:
                     const LibraryScanReport &report = {}, ItemOutcomes *outcomes = nullptr,
                     const QStringList &excluded = {}, const LibraryWrite &write = {}) const;
     bool prepare(QString *error = nullptr) const;
+    std::optional<QStringList> changedFolders(QString *error = nullptr,
+                                              const std::function<bool()> &cancelled = {},
+                                              const QStringList &roots = {},
+                                              QMap<QString, QStringList> *observed = nullptr) const;
     bool reconcileFolders(const QSet<QString> &desired, QString *error = nullptr) const;
     bool removeFolder(const QString &path, QString *error = nullptr) const;
     std::optional<LibraryItem> indexFile(const QString &folder, const QString &path,

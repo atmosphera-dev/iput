@@ -181,6 +181,7 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
               const QVariantMap &query, bool library = false, QStringList *fixIds = nullptr);
 // True when `path` lies below directory `dir` (not `dir` itself).
 bool insideDirectory(const QString &dir, const QString &path);
+bool directoryObservationCurrent(bool observed, bool newWatches, bool dirty, bool needsScan);
 // Natural, case-insensitive name order ("Track 2" before "track 10").
 bool naturalLess(const QString &a, const QString &b);
 // The Folders & Files view. Without `path` its rows are the library folders; otherwise the

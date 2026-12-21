@@ -40,6 +40,68 @@ QString libraryCanonicalPath(const QString &path) {
     }
 }
 
+QString libraryDirectoryRelativePath(const QString &directory, const QString &path) {
+    if (directory.isEmpty() || path.isEmpty())
+        return {};
+    const auto root = QDir::cleanPath(directory);
+    const auto file = QDir::cleanPath(path);
+    const auto prefix = root.endsWith(u'/') ? root : root + u'/';
+    return file.startsWith(prefix) && file.size() > prefix.size() ? file.mid(prefix.size())
+                                                                  : QString{};
+}
+
+QString libraryDirectorySpelling(const QString &root, const QString &directory) {
+    if (root.isEmpty() || !QDir::isAbsolutePath(directory))
+        return {};
+    const auto canonicalRoot = libraryCanonicalPath(root);
+    auto ancestor = QDir::cleanPath(directory);
+    QStringList components;
+    while (!ancestor.isEmpty()) {
+        const bool interior = !libraryDirectoryRelativePath(root, ancestor).isEmpty() ||
+                              !libraryDirectoryRelativePath(canonicalRoot, ancestor).isEmpty();
+        if (ancestor == root || (!interior && libraryCanonicalPath(ancestor) == canonicalRoot)) {
+            auto result = root;
+            for (const auto &part : components) {
+                if (part.startsWith(u'.'))
+                    return {};
+                result = QDir(result).filePath(part);
+                if (QFileInfo(result).isSymLink())
+                    return {};
+            }
+            return result;
+        }
+        const QFileInfo info(ancestor);
+        if (info.absolutePath() == ancestor)
+            break;
+        components.prepend(info.fileName());
+        ancestor = info.absolutePath();
+    }
+    return {};
+}
+
+QPair<QString, QString> libraryDirectorySelection(const QStringList &roots,
+                                                  const QString &directory) {
+    QPair<QString, QString> selected;
+    qsizetype specificity = -1;
+    bool registered = false;
+    for (const auto &root : roots) {
+        const auto spelling = libraryDirectorySpelling(root, directory);
+        const auto depth = libraryCanonicalPath(root).size();
+        const bool exact =
+            directory == root || !libraryDirectoryRelativePath(root, directory).isEmpty();
+        if (!spelling.isEmpty() &&
+            (depth > specificity ||
+             (depth == specificity &&
+              ((exact && !registered) ||
+               (exact == registered && root.size() > selected.first.size()))))) {
+            selected = {root, spelling};
+            specificity = depth;
+            registered = exact;
+        }
+    }
+    return selected;
+}
+
 LibraryPolicy::LibraryPolicy(const QStringList &exclusions) {
     for (const auto &path : exclusions) {
         if (QDir::isAbsolutePath(path) && !path.contains(u'\0'))

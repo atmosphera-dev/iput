@@ -54,6 +54,8 @@ constexpr auto schema = R"sql(
         path TEXT NOT NULL, hash BLOB NOT NULL, PRIMARY KEY(path, hash));
     CREATE TABLE IF NOT EXISTS library_edit_ids (
         old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS library_tree_observations (
+        folder TEXT PRIMARY KEY REFERENCES folders ON DELETE CASCADE, stamp BLOB NOT NULL);
     INSERT INTO index_clock SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM index_clock);
 )sql";
 
@@ -609,6 +611,80 @@ bool recordPlaylistIssues(const QFileInfo &info, const PlaylistReadResult &parse
 }
 } // namespace
 
+namespace {
+class TreeObservation {
+public:
+    explicit TreeObservation(QString root) : m_root(std::move(root)) { note(m_root); }
+    void note(const QString &path) {
+        m_paths.append(path);
+        struct stat info{};
+        const auto native = QFile::encodeName(path);
+        const auto status = ::lstat(native.constData(), &info);
+        m_entries.append(QDir(m_root).relativeFilePath(path).toUtf8() + '\0' +
+                         QByteArray::number(status) + ':' + QByteArray::number(info.st_mode) + ':' +
+                         QByteArray::number(qint64(info.st_size)) + ':' +
+                         QByteArray::number(qint64(info.st_mtim.tv_sec)) + ':' +
+                         QByteArray::number(qint64(info.st_mtim.tv_nsec)) + ':' +
+                         QByteArray::number(qint64(info.st_ctim.tv_sec)) + ':' +
+                         QByteArray::number(qint64(info.st_ctim.tv_nsec)));
+    }
+    QByteArray stamp(const ItemOutcomes &walks) {
+        for (const auto &issue : walks.skipped)
+            m_entries.append(issue.path.toUtf8() + '\0' + issue.reason.toUtf8());
+        std::sort(m_entries.begin(), m_entries.end());
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        for (const auto &entry : m_entries) {
+            hash.addData(entry);
+            hash.addData(QByteArrayView("\0", 1));
+        }
+        return hash.result();
+    }
+    const QStringList &paths() const { return m_paths; }
+
+private:
+    QString m_root;
+    QList<QByteArray> m_entries;
+    QStringList m_paths;
+};
+} // namespace
+
+std::optional<QStringList>
+LibraryIndex::changedFolders(QString *error, const std::function<bool()> &cancelled,
+                             const QStringList &selectedRoots,
+                             QMap<QString, QStringList> *observed) const {
+    const auto roots = folders(error);
+    if (!roots)
+        return std::nullopt;
+    const SqliteStore db(m_dbPath, true);
+    QStringList changed;
+    for (const auto &root : *roots) {
+        if (!root.available || (!selectedRoots.isEmpty() && !selectedRoots.contains(root.path)))
+            continue;
+        TreeObservation observation(root.path);
+        if (m_readers.beforeDiscovery)
+            m_readers.beforeDiscovery(root.path);
+        ItemOutcomes walks;
+        QSet<QString> listed;
+        if (!m_policy.excludes(root.path, root.path))
+            detail::scanLocalPaths(root.path, walks, listed, root.kind, m_policy,
+                                   [&](const auto &entry) {
+                                       if (m_policy.admits(entry, root.path, root.kind))
+                                           observation.note(entry);
+                                       return !cancelled || !cancelled();
+                                   });
+        if (cancelled && cancelled())
+            return std::nullopt;
+        if (observed)
+            observed->insert(root.path, observation.paths());
+        auto query = db.prepare("SELECT stamp FROM library_tree_observations WHERE folder=?");
+        if (!query || !SqliteStore::bind(query.get(), 1, root.path) ||
+            sqlite3_step(query.get()) != SQLITE_ROW ||
+            SqliteStore::blob(query.get(), 0) != observation.stamp(walks))
+            changed.append(root.path);
+    }
+    return changed;
+}
+
 bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *error,
                               const LibraryScanReport &report, ItemOutcomes *outcomes,
                               const QStringList &excludedRoots, const LibraryWrite &write) const {
@@ -662,7 +738,10 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
         return fail(error, u"Library scan cancelled"_s);
     uint listedCount = 0;
     bool stopListing = false;
+    TreeObservation observation(folder);
     const auto visiting = [&](const QString &entry) {
+        if (policy.admits(entry, folder, kind))
+            observation.note(entry);
         ++listedCount;
         stopListing =
             m_media.cancelled() ||
@@ -856,7 +935,10 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                 !putPlaylist(db, folder, itemPath, content, *stamp, *start))
                 return fail(error, db.error());
         }
-        if (!db.exec("COMMIT"))
+        auto observed = db.prepare("INSERT OR REPLACE INTO library_tree_observations VALUES(?,?)");
+        if (!observed || !SqliteStore::bind(observed.get(), 1, folder) ||
+            !SqliteStore::bind(observed.get(), 2, observation.stamp(walks)) ||
+            sqlite3_step(observed.get()) != SQLITE_DONE || !db.exec("COMMIT"))
             return fail(error, db.error());
         return true;
     };
