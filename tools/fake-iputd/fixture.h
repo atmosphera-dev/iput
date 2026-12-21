@@ -26,6 +26,12 @@ public:
     }
     Rows ListStaging(const QString &view, const QVariantMap &query);
     Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);
+    QVariantMap GetPlaylist(const QString &id);
+    QDBusObjectPath SavePlaylist(const QString &id, const QString &revision, const QString &name,
+                                 const QStringList &entries);
+    void setPlaylistFixture(Rows tracks, QList<iput::core::LibraryPlaylist> playlists);
+    QList<QVariantMap> playlistSaves;
+    QString playlistReadFailure, playlistSaveFailure;
     QDBusObjectPath Stage(const QStringList &ids);
     QList<QStringList> stageRequests;
     QDBusObjectPath StagePaths(const QStringList &paths);

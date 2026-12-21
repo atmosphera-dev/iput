@@ -349,11 +349,69 @@ QString libraryFolderTarget(const QString &operand, const QString &directory) {
     return QDir::cleanPath(QDir(directory).absoluteFilePath(operand));
 }
 
+Arguments playlistArguments(const QStringList &values) {
+    if (values.size() < 3 || values.contains(QString()))
+        return {};
+    const auto action = values.first();
+    const auto operands = values.mid(2);
+    const bool valid = (action == "create") ||
+                       ((action == "show" || action == "delete") && operands.size() == 1) ||
+                       ((action == "rename" || action == "remove") && operands.size() == 2) ||
+                       (action == "move" && operands.size() == 3) ||
+                       (action == "add" && operands.size() >= 2 &&
+                        (operands[1] != "--at" || operands.size() >= 4));
+    if (!valid || values[1].startsWith("--"))
+        return {};
+    return {Command::Playlist, values[1], QStringList{action} + operands};
+}
+
+bool editPlaylist(const QStringList &operands, const QStringList &tracks, QString &name,
+                  QStringList &entries, QString &error) {
+    const auto action = operands.value(0);
+    const auto position = [&](qsizetype operand, qsizetype limit) {
+        bool ok = false;
+        const auto value = operands.value(operand).toInt(&ok);
+        return ok && value >= 1 && value <= limit ? value - 1 : -1;
+    };
+    if (action == "create") {
+        name = operands.value(1);
+        entries = tracks;
+    } else if (action == "rename") {
+        name = operands.value(2);
+    } else if (action == "add") {
+        const auto at =
+            operands.value(2) == "--at" ? position(3, entries.size() + 1) : entries.size();
+        if (at < 0) {
+            error = "Insertion position must be between 1 and the playlist length plus 1.";
+            return false;
+        }
+        for (qsizetype i = 0; i < tracks.size(); ++i)
+            entries.insert(at + i, tracks[i]);
+    } else if (action == "remove" || action == "move") {
+        const auto from = position(2, entries.size());
+        const auto to = action == "move" ? position(3, entries.size()) : from;
+        if (from < 0 || to < 0) {
+            error = "Position must be between 1 and the playlist length.";
+            return false;
+        }
+        if (action == "remove")
+            entries.removeAt(from);
+        else
+            entries.move(from, to);
+    } else {
+        error = "Unknown playlist edit.";
+        return false;
+    }
+    return true;
+}
+
 Arguments parseArguments(const QStringList &args) {
     if (args.isEmpty())
         return {};
     const auto &verb = args.first();
     const auto values = args.mid(1);
+    if (verb == "playlist")
+        return playlistArguments(values);
     if (verb == "folders") {
         if (values.size() == 3 && values[0] == "kind" && !values[1].isEmpty() &&
             canonicalChoice(Client::ChoiceKind::Folder, values[2]))

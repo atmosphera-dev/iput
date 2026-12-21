@@ -173,6 +173,8 @@ can turn a placeholder into an available artwork patch through LibraryChanged.
 | Method | `BrowseStaging` | `sa{sv}` | `aa{sv}s` | view, query -> cached rows, daemon summary of returned rows |
 | Method | `CleanUp` | `sas` | `o` | scope, ids -> Fix Metadata job (`cleanup` kind) |
 | Method | `EditItem` | `sa{sv}` | `o` | stagingId, fields -> edit job |
+| Method | `GetPlaylist` | `s` | `a{sv}` | staged playlist id -> full editable document |
+| Method | `SavePlaylist` | `sssas` | `o` | id, revision, name, ordered entries -> staging edit job |
 | Method | `Stage` | `as` | `o` | library IDs (media, playlists or folders) -> stage job; use a library group's `stageIds` |
 | Method | `StagePaths` | `as` | `o` | absolute indexed media paths -> stage job |
 | Method | `Unstage` | `as` | `o` | staging-relative paths -> Trash job; read its UndoToken |
@@ -393,6 +395,37 @@ The CLI command `iput fix-metadata` calls `CleanUp`. The method accepts `all`
 with no IDs, `category` with exactly one of `songs`,
 `music-videos`, `albums`, or `artists`, and `items` with one or more staged
 track or group IDs. Group members shared by multiple IDs are processed once.
+`GetPlaylist` returns `{id:s, name:s, revision:s, entries:as}` from the serialized
+device worker, independently of Browse's media filter. Entries are ordered,
+staging-relative media IDs and may repeat. Unresolved local occurrences are
+opaque `missing:<zero-based-source-index>` tokens; the daemon does not access
+foreign files. Tokens may be kept, moved or removed but not manufactured.
+Unsupported, damaged and HLS documents are refused without rewriting them.
+
+Preserved occurrences are matched against the source document independently of
+current media availability. A retained missing token remains valid if its media
+returns, and a retained media ID remains valid if that original occurrence becomes
+unavailable. A token must address an actual source occurrence and cannot be reused
+to invent additional missing entries. Newly added media still must resolve safely.
+
+`SavePlaylist` with empty id and revision creates `Playlists/<name>.m3u8` in
+this device's staging area. Otherwise revision must match the current bytes.
+The name and entries publish together; stale edits and normalized filename
+collisions fail without overwriting another file. Existing nested playlists
+stay in their current directory. BOM, comments, line endings, occurrence
+EXTINF and unresolved local lines survive reorder and rename. Only newly
+added entries must resolve to regular staged media inside this device.
+Writes use the normal per-device job/busy and cancellation boundary; after
+publication cancellation cannot undo a committed edit. No Library original
+or physical device is edited. The next Sync applies the list, preserving
+member order and repeats. Playlist deletion uses `Unstage([id])` and the
+existing `UndoUnstage` token, never the playlist's media members.
+
+The shared client exposes `getPlaylist(devicePath, id)` (document delivered
+by `intentFinished`) and `savePlaylist(devicePath, id, revision, name, entries)`
+(tracked job and terminal `operationFinished`). Both use generated proxies
+and the standard daemon-owner change handling.
+
 `EditItem` accepts `title`, `artist`, `album`, `albumArtist`, `coverPath` (s),
 `trackNumber` and `discNumber` (u), and `rememberArtistAlias` (b). Omitted
 fields are unchanged except for music-video album grouping rules. `coverPath`

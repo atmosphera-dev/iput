@@ -31,6 +31,8 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
+#include <QStringConverter>
 
 #include <algorithm>
 #include <cerrno>
@@ -1549,6 +1551,356 @@ std::optional<QString> StagingFolder::stagePlaylist(const QString &name, const Q
 
 bool StagingFolder::containsItem(const QString &relativePath) const {
     return !existingItem(m_root, relativePath, nullptr).isEmpty();
+}
+
+namespace {
+
+struct PlaylistOccurrence {
+    QString id;
+    QByteArray bytes;
+    QString sourceId; // Stable spelling identity, independent of present media.
+};
+
+struct PlaylistDocumentBytes {
+    QByteArray original, header, tail, ending;
+    QList<PlaylistOccurrence> occurrences;
+};
+
+// Pin every directory component without following links. Publication uses this
+// descriptor, not a pathname that can be redirected between validation and rename.
+class PlaylistDirectory {
+public:
+    PlaylistDirectory(const QString &root, const QString &relative) {
+        m_fd = ::open(QFile::encodeName(root).constData(),
+                      O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        for (const auto &part : relative.split(u'/', Qt::SkipEmptyParts)) {
+            if (m_fd < 0)
+                break;
+            const int next = part.startsWith(u'.') || part.contains(u'\0')
+                                 ? -1
+                                 : ::openat(m_fd, QFile::encodeName(part).constData(),
+                                            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+            ::close(m_fd);
+            m_fd = next;
+        }
+    }
+    ~PlaylistDirectory() {
+        if (m_fd >= 0)
+            ::close(m_fd);
+    }
+    PlaylistDirectory(const PlaylistDirectory &) = delete;
+    PlaylistDirectory &operator=(const PlaylistDirectory &) = delete;
+    bool matches(const QString &directory) const {
+        struct stat pinned{}, current{};
+        return m_fd >= 0 && ::fstat(m_fd, &pinned) == 0 &&
+               ::stat(QFile::encodeName(directory).constData(), &current) == 0 &&
+               pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino;
+    }
+    QString filePath(const QString &name) const {
+        return m_fd < 0 ? QString{} : u"/proc/%1/fd/%2/%3"_s.arg(::getpid()).arg(m_fd).arg(name);
+    }
+
+private:
+    int m_fd = -1;
+};
+
+QString playlistRevision(const QByteArray &bytes) {
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
+std::optional<PlaylistDocumentBytes> readPlaylistDocument(const QString &root, const QString &id,
+                                                          QString *error) {
+    if (!isStagingPlaylistPath(id) || existingItem(root, id, error).isEmpty()) {
+        fail(error, u"Playlist not found in this iPod folder. Reload the playlist list."_s);
+        return std::nullopt;
+    }
+    const auto path = QDir(root).filePath(id);
+    const PlaylistDirectory directory(root, parentPart(id));
+    const auto pinned = directory.filePath(QFileInfo(id).fileName());
+    const OpenMediaGeneration opened(pinned, true);
+    const auto input = opened.identity ? readPlaylistBytes(opened.descriptorPath()) : BoundedRead{};
+    if (!opened.identity || !input || !opened.unchanged() ||
+        !directory.matches(QFileInfo(path).absolutePath())) {
+        fail(error, u"Cannot read this playlist. Check the file and reload it."_s);
+        return std::nullopt;
+    }
+    const auto parsed = parseM3u8(input.bytes, QFileInfo(path).absolutePath());
+    if (!parsed.issues.isEmpty()) {
+        fail(error,
+             u"This playlist has unsupported or damaged contents and cannot be edited safely."_s);
+        return std::nullopt;
+    }
+    PlaylistDocumentBytes doc;
+    doc.original = input.bytes;
+    doc.ending = input.bytes.contains("\r\n") ? QByteArray("\r\n") : QByteArray("\n");
+    const bool bom = input.bytes.startsWith("\xef\xbb\xbf");
+    if (bom)
+        doc.header = input.bytes.first(3);
+    auto lines = (bom ? input.bytes.mid(3) : input.bytes).split('\n');
+    QByteArray pending;
+    qsizetype occurrence = 0;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        auto line = lines[i];
+        if (i + 1 < lines.size())
+            line += '\n';
+        const auto content = lines[i].startsWith("\xef\xbb\xbf") ? lines[i].mid(3) : lines[i];
+        if (occurrence < parsed.entries.size() && parsed.entries[occurrence].line == i + 1) {
+            const auto &entry = parsed.entries[occurrence];
+            const auto relative = QDir(root).relativeFilePath(QDir::cleanPath(entry.localPath));
+            // Never stat a foreign path or a link. Unresolved local lines stay opaque.
+            const auto sourceId = mediaKindForStagingPath(relative) && !relative.contains(u'\n') &&
+                                          !relative.contains(u'\r')
+                                      ? relative
+                                      : QString{};
+            const auto member =
+                !sourceId.isEmpty() && !existingMedia(root, relative, nullptr).isEmpty()
+                    ? relative
+                    : u"missing:%1"_s.arg(occurrence);
+            doc.occurrences.append({member, pending + line, sourceId});
+            pending.clear();
+            ++occurrence;
+        } else if (occurrence == 0 && !content.startsWith("#EXTINF:") && pending.isEmpty()) {
+            doc.header += line;
+        } else {
+            pending += line;
+        }
+    }
+    doc.tail = pending;
+    return doc;
+}
+
+bool validPlaylistName(const QString &name) {
+    return name.isValidUtf16() && !name.isEmpty() &&
+           stagingPlaylistPath(name, {}) == u"Playlists/"_s + name + u".m3u8"_s;
+}
+
+bool playlistTargetAvailable(const QString &root, const QString &target, const QString &source,
+                             QString *error) {
+    StagingNameAllocator names(root);
+    return (names.loadParent(target) && !names.occupied(target, source)) ||
+           fail(error, u"A file with this playlist name already exists. Choose another name."_s);
+}
+
+std::optional<QHash<QString, qsizetype>>
+reservePlaylistOccurrences(const QStringList &entries, qsizetype count, QString *error) {
+    QHash<QString, qsizetype> reserved;
+    for (const auto &id : entries) {
+        if (!id.startsWith(u"missing:"_s))
+            continue;
+        bool valid = false;
+        const auto index = id.mid(8).toLongLong(&valid);
+        if (!valid || index < 0 || index >= count || id != u"missing:%1"_s.arg(index) ||
+            reserved.contains(id)) {
+            fail(error,
+                 u"A preserved playlist occurrence is invalid or repeated. Reload the playlist."_s);
+            return std::nullopt;
+        }
+        reserved.insert(id, qsizetype(index));
+    }
+    return reserved;
+}
+
+std::optional<QByteArray> editedPlaylistBytes(const QString &root, const QString &target,
+                                              const PlaylistDocumentBytes &doc,
+                                              const QStringList &entries, QString *error) {
+    QByteArray result = doc.header;
+    const auto ending = doc.ending.isEmpty() ? QByteArray("\n") : doc.ending;
+    if (doc.original.isEmpty())
+        result = "#EXTM3U" + ending;
+    const auto references = reservePlaylistOccurrences(entries, doc.occurrences.size(), error);
+    if (!references)
+        return std::nullopt;
+    QList<bool> reserved(doc.occurrences.size(), false);
+    for (const auto index : *references)
+        reserved[index] = true;
+    QList<bool> used(doc.occurrences.size(), false);
+    QHash<QString, QList<qsizetype>> byId;
+    QHash<QString, qsizetype> next;
+    for (qsizetype i = 0; i < doc.occurrences.size(); ++i) {
+        if (!doc.occurrences[i].sourceId.isEmpty())
+            byId[doc.occurrences[i].sourceId].append(i);
+    }
+    const QDir parent(QFileInfo(QDir(root).filePath(target)).absolutePath());
+    for (const auto &id : entries) {
+        const auto originals = byId.constFind(id);
+        const auto reference = references->constFind(id);
+        auto &occurrence = next[id];
+        while (originals != byId.cend() && occurrence < originals->size() &&
+               (used[originals->at(occurrence)] || reserved[originals->at(occurrence)]))
+            ++occurrence;
+        const auto match = reference != references->cend() ? reference.value()
+                           : originals != byId.cend() && occurrence < originals->size()
+                               ? originals->at(occurrence++)
+                               : -1;
+        QByteArray bytes;
+        if (match >= 0) {
+            used[match] = true;
+            bytes = doc.occurrences[match].bytes;
+        } else {
+            const auto path = existingMedia(root, id, error);
+            if (path.isEmpty() || sidecarOrPlaylist(QFileInfo(path)) || id.contains(u'\n') ||
+                id.contains(u'\r') || !id.isValidUtf16()) {
+                fail(
+                    error,
+                    u"A new playlist entry is unavailable in this iPod folder. Reload the tracks."_s);
+                return std::nullopt;
+            }
+            bytes = parent.relativeFilePath(path).toUtf8() + ending;
+        }
+        if (!result.isEmpty() && !result.endsWith('\n'))
+            result += ending;
+        if (result.size() + bytes.size() > InputBudget::playlist) {
+            fail(error, u"This playlist is too large to save safely."_s);
+            return std::nullopt;
+        }
+        result += bytes;
+    }
+    // Preserve comments even when their occurrence was removed; never retain its EXTINF.
+    for (qsizetype i = 0; i < used.size(); ++i) {
+        if (used[i])
+            continue;
+        for (auto line : doc.occurrences[i].bytes.split('\n')) {
+            if (line.startsWith('#') && !line.startsWith("#EXTINF:")) {
+                if (!result.isEmpty() && !result.endsWith('\n'))
+                    result += ending;
+                result += line + '\n';
+            }
+        }
+    }
+    if (!doc.tail.isEmpty() && !result.isEmpty() && !result.endsWith('\n'))
+        result += ending;
+    result += doc.tail;
+    if (result.size() > InputBudget::playlist) {
+        fail(error, u"This playlist is too large to save safely."_s);
+        return std::nullopt;
+    }
+    return result;
+}
+
+} // namespace
+
+std::optional<StagedPlaylistDocument> StagingFolder::getPlaylist(const QString &id,
+                                                                 QString *error) const {
+    const auto device = readDevice(error);
+    if (!device)
+        return std::nullopt;
+    const auto doc = readPlaylistDocument(m_root, id, error);
+    if (!doc)
+        return std::nullopt;
+    if (readDevice(error) != device) {
+        fail(error, u"The staging folder identity changed. Reload this iPod before editing."_s);
+        return std::nullopt;
+    }
+    StagedPlaylistDocument result{
+        id, QFileInfo(id).completeBaseName(), playlistRevision(doc->original), {}};
+    for (const auto &entry : doc->occurrences)
+        result.entries.append(entry.id);
+    return result;
+}
+
+std::optional<QString>
+StagingFolder::savePlaylist(const QString &id, const QString &revision, const QString &name,
+                            const QStringList &entries, QString *error,
+                            const std::function<bool()> &beginPublication) const {
+    const auto device = readDevice(error);
+    if (!device || !validPlaylistName(name) || id.isEmpty() != revision.isEmpty()) {
+        fail(error,
+             u"Choose a valid playlist name and reload an existing playlist before saving."_s);
+        return std::nullopt;
+    }
+    PlaylistDocumentBytes doc;
+    if (!id.isEmpty()) {
+        const auto read = readPlaylistDocument(m_root, id, error);
+        if (!read)
+            return std::nullopt;
+        doc = *read;
+        if (playlistRevision(doc.original) != revision) {
+            fail(
+                error,
+                u"This playlist changed since it was opened. Reload it before saving; your draft is unchanged."_s);
+            return std::nullopt;
+        }
+    }
+    const auto parent = id.isEmpty() ? u"Playlists"_s : parentPart(id);
+    const auto target = parent + u'/' + name + u".m3u8"_s;
+    if (!safeDirectory(m_root, parent, true) || !playlistTargetAvailable(m_root, target, id, error))
+        return std::nullopt;
+    const auto content = editedPlaylistBytes(m_root, target, doc, entries, error);
+    if (!content)
+        return std::nullopt;
+    const QDir root(m_root);
+    const PlaylistDirectory directory(m_root, parent);
+    if (!directory.matches(root.filePath(parent))) {
+        fail(error, u"Cannot open a safe playlist directory. Reload the iPod folder."_s);
+        return std::nullopt;
+    }
+    QTemporaryFile work(directory.filePath(u".iput-playlist-XXXXXX"_s));
+    if (!work.open() || work.write(*content) != content->size() || !work.flush()) {
+        fail(error, u"Cannot prepare the playlist. Check free space and folder permissions."_s);
+        return std::nullopt;
+    }
+    work.close();
+    if (beginPublication && !beginPublication()) {
+        fail(error, u"Playlist save cancelled."_s);
+        return std::nullopt;
+    }
+    // Check the original and every destination again immediately before publication.
+    if (readDevice(error) != device) {
+        fail(error, u"The staging folder identity changed. Reload this iPod before editing."_s);
+        return std::nullopt;
+    }
+    if (!safeDirectory(m_root, parent, false) || !directory.matches(root.filePath(parent)) ||
+        !playlistTargetAvailable(m_root, target, id, error))
+        return std::nullopt;
+    if (!id.isEmpty()) {
+        const auto current = readPlaylistDocument(m_root, id, error);
+        if (!current || current->original != doc.original) {
+            fail(error, u"The playlist changed while saving. Reload it before trying again."_s);
+            return std::nullopt;
+        }
+    }
+    if (editedPlaylistBytes(m_root, target, doc, entries, error) != content)
+        return std::nullopt;
+    const auto destination = directory.filePath(QFileInfo(target).fileName());
+    const auto recovery = root.filePath(parent + u'/' + QFileInfo(work.fileName()).fileName());
+    if (id.isEmpty()) {
+        if (!renameNewFile(work.fileName(), destination, error))
+            return std::nullopt;
+    } else {
+        const auto source = directory.filePath(QFileInfo(id).fileName());
+        if (!exchangeFiles(work.fileName(), source, error))
+            return std::nullopt;
+        const OpenMediaGeneration displacedFile(work.fileName(), true);
+        const auto displaced = displacedFile.identity
+                                   ? readPlaylistBytes(displacedFile.descriptorPath())
+                                   : BoundedRead{};
+        if (!displacedFile.identity || !displaced || !displacedFile.unchanged() ||
+            displaced.bytes != doc.original) {
+            if (!exchangeFiles(work.fileName(), source, nullptr)) {
+                work.setAutoRemove(false);
+                fail(
+                    error,
+                    u"Cannot restore the changed playlist. Its displaced contents are preserved at %1."_s
+                        .arg(recovery));
+            } else {
+                fail(
+                    error,
+                    u"The playlist changed during publication. It was restored; reload before saving."_s);
+            }
+            return std::nullopt;
+        }
+        if (target != id && !renameNewFile(source, destination, error)) {
+            if (!exchangeFiles(work.fileName(), source, nullptr)) {
+                work.setAutoRemove(false);
+                fail(
+                    error,
+                    u"Cannot restore the original playlist. Original contents are preserved at %1."_s
+                        .arg(recovery));
+            }
+            return std::nullopt;
+        }
+    }
+    return target;
 }
 
 std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,

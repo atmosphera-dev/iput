@@ -42,6 +42,53 @@ QStringList jobKinds(const FakeService &service) {
 class FakeIputdTest : public QObject {
     Q_OBJECT
 private slots:
+    void playlistRevisionsAreIndependent() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"disconnected"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        const QDir root(device->property("StagingPath").toString());
+        const auto first = u"Playlists/A.m3u8"_s, second = u"Playlists/B.m3u8"_s;
+        device->setPlaylistFixture(
+            {}, {{root.filePath(first), {}, true}, {root.filePath(second), {}, true}});
+        const auto a = device->GetPlaylist(first), b = device->GetPlaylist(second);
+        const auto saveA =
+            device->SavePlaylist(first, a.value("revision").toString(), u"A edited"_s, {});
+        QTRY_COMPARE(jobProperties(service, saveA).value("State").toString(), u"done"_s);
+        const auto saveB =
+            device->SavePlaylist(second, b.value("revision").toString(), u"B edited"_s, {});
+        QTRY_COMPARE(jobProperties(service, saveB).value("State").toString(), u"done"_s);
+        const auto editedId = u"Playlists/B edited.m3u8"_s;
+        const auto edited = device->GetPlaylist(editedId);
+        device->setPlaylistFixture(
+            {}, {{root.filePath(editedId),
+                  iput::core::parseM3u8("../Music/external.mp3\n", root.filePath(u"Playlists"_s)),
+                  true}});
+        const auto stale =
+            device->SavePlaylist(editedId, edited.value("revision").toString(), u"Stale"_s, {});
+        QTRY_COMPARE(jobProperties(service, stale).value("State").toString(), u"failed"_s);
+        QCOMPARE(jobProperties(service, stale).value("ErrorCode").toString(), u"Conflict"_s);
+    }
+    void missingPlaylistCannotBeRecreatedByStaleSave() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"disconnected"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        const QDir root(device->property("StagingPath").toString());
+        const auto id = u"Playlists/A.m3u8"_s;
+        device->setPlaylistFixture({}, {{root.filePath(id), {}, true}});
+        const auto document = device->GetPlaylist(id);
+        const auto remove = device->Unstage({id});
+        QTRY_COMPARE(jobProperties(service, remove).value("State").toString(), u"done"_s);
+        const auto save =
+            device->SavePlaylist(id, document.value("revision").toString(), u"A"_s, {});
+        QTRY_COMPARE(jobProperties(service, save).value("State").toString(), u"failed"_s);
+        const auto rows = device->ListStaging(u"playlists"_s, {});
+        QVERIFY(std::none_of(rows.cbegin(), rows.cend(), [&](const auto &row) {
+            return row.value("id").toString() == id && row.value("state") != u"will-be-removed"_s;
+        }));
+    }
+
     void initTestCase() {
         qDBusRegisterMetaType<Rows>();
         qDBusRegisterMetaType<QList<QDBusObjectPath>>();

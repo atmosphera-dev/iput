@@ -116,6 +116,7 @@ struct OfflineStaging {
 struct WorkResult {
     Result result;
     QVariantMap properties;
+    QVariantMap playlist;
     Rows tracks, playlists, folders, backups;
     ProblemUpdate problems;
     core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips, syncSkips;
@@ -131,6 +132,7 @@ struct WorkResult {
     bool sameMountAfterEject = false;
     qsizetype importedCount = 0, processedCount = 0;
     bool stagingChanged = false;
+    bool stagingInvalidated = false;
     bool libraryChanged = false;
     bool libraryLinksChanged = false;
     bool hasPlan() const { return problems.plan.has_value(); }
@@ -169,6 +171,8 @@ enum class Operation {
     Unstage,
     CleanUp,
     Edit,
+    GetPlaylist,
+    SavePlaylist,
     Undo,
     Save,
     Sync,
@@ -255,6 +259,8 @@ private:
                        const std::atomic_bool &cancel, const Report &report);
     Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
+    Result reconcileStaging(const DeviceRequest &request, WorkResult &out,
+                            const std::atomic_bool &cancel, const Report &report);
     Result stage(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
     std::optional<QString> refreshLinkedArtwork(const core::LibraryItem &item,

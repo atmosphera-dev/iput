@@ -63,6 +63,9 @@ public:
     quint64 undoUnstage(const QString &device, const QString &undoToken);
     quint64 cleanUp(const QString &device, const QString &scope, const QStringList &ids);
     quint64 editItem(const QString &device, const QString &stagingId, const QVariantMap &fields);
+    quint64 getPlaylist(const QString &device, const QString &id);
+    quint64 savePlaylist(const QString &device, const QString &id, const QString &revision,
+                         const QString &name, const QStringList &entries);
     quint64 saveToLibrary(const QString &device, const QStringList &stagingIds,
                           const QString &folder);
     quint64 sync(const QString &device);

@@ -117,6 +117,18 @@
       <arg name="libraryFolder" type="s" direction="in"/>
       <arg name="job" type="o" direction="out"/>
     </method>
+    <method name="GetPlaylist">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="document" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SavePlaylist">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="revision" type="s" direction="in"/>
+      <arg name="name" type="s" direction="in"/>
+      <arg name="entries" type="as" direction="in"/>
+      <arg name="job" type="o" direction="out"/>
+    </method>
     <method name="Sync"><arg name="job" type="o" direction="out"/></method>
     <method name="SyncAndEject"><arg name="job" type="o" direction="out"/></method>
     <method name="ChooseFirstSync">

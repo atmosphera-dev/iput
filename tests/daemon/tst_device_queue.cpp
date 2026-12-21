@@ -54,6 +54,11 @@ class DeviceQueueTest : public QObject {
 private slots:
     void initTestCase() { qDBusRegisterMetaType<Rows>(); }
     void cachedArtworkInvalidatesTheStagingView();
+    void invalidatesCommittedPlaylistProjection();
+    void repairSurvivesCancelledQueuedSave_data();
+    void repairSurvivesCancelledQueuedSave();
+    void retirementClearsPendingRepair();
+    void staleSessionProbeResumesPendingRepair();
     void keepsFilesUntilSyncFinishes();
     void rejectsExcessQueuedJobsWithBusy();
     void suppressesDuplicateOpenAfterRestart();
@@ -102,6 +107,51 @@ private slots:
 private:
     static void makeReady(DeviceObject &device, JobObject &prepareJob);
 };
+
+void DeviceQueueTest::invalidatesCommittedPlaylistProjection() {
+    QTemporaryDir root;
+    const Paths paths{root.path(), root.path(), root.path(), root.path()};
+    const auto bus = QDBusConnection::sessionBus();
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(Settings(paths.deviceSettings(guid)).save({{u"setupCompleted"_s, true}}).ok());
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    callbacks.appSettings = [] { return QJsonObject{}; };
+    callbacks.pendingCalls = [](int) {};
+    callbacks.finishJob = [](JobObject *job, const Result &result) { job->finish(result); };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    JobObject prepare(bus, 900, u"backup"_s, device.path(), [] {}, &device);
+    makeReady(device, prepare);
+    QVERIFY(device.actions().canSync);
+    device.m_stagingVersion = 3;
+    device.m_stagingStamp = "old";
+    device.m_tracks = {{{u"id"_s, u"Music/old.mp3"_s}}};
+    device.m_playlists = {{{u"id"_s, u"Playlists/old.m3u8"_s}}};
+    device.m_offlineStaging.emplace();
+    device.setProperty("StagingPath", root.filePath(u"stage"_s));
+    device.m_stagingLoadEnabled = true;
+    WorkResult invalid;
+    invalid.stagingInvalidated = true;
+    invalid.problems.staging = Rows{{{u"code"_s, u"UnreadableStagingItem"_s}}};
+    device.apply(invalid);
+    QVERIFY(device.m_stagingInvalidated);
+    QCOMPARE(device.m_stagingVersion, 4ULL);
+    QVERIFY(device.m_stagingStamp.isEmpty());
+    QVERIFY(device.m_tracks.isEmpty());
+    QVERIFY(device.m_playlists.isEmpty());
+    QVERIFY(!device.m_offlineStaging);
+    QVERIFY(!device.property("CanSync").toBool());
+    QVERIFY(device.m_refreshScheduled);
+    device.m_stagingLoadEnabled = false; // Do not run a synthetic worker after this policy test.
+    WorkResult fresh;
+    fresh.stagingChanged = true;
+    fresh.playlists = {{{u"id"_s, u"Playlists/new.m3u8"_s}}};
+    fresh.problems.staging = Rows{};
+    device.apply(fresh);
+    QVERIFY(!device.m_stagingInvalidated);
+    QVERIFY(device.actions().canSync);
+    QCOMPARE(device.m_playlists.first().value(u"id"_s).toString(), u"Playlists/new.m3u8"_s);
+}
 
 void DeviceQueueTest::libraryErrorMarkerGuard_data() {
     QTest::addColumn<QString>("file");
@@ -1083,22 +1133,30 @@ void DeviceQueueTest::keepsFilesUntilSyncFinishes() {
     const auto stage = device.Stage({u"missing-library-id"_s});
     const auto remove = device.Unstage({*list});
     const auto save = device.SaveToLibrary({*list}, dir.filePath(u"library"_s));
-    QCOMPARE(jobs.size(), 4);
+    const auto document = staging.getPlaylist(*list);
+    QVERIFY(document);
+    const auto edit = device.SavePlaylist(*list, document->revision, u"Cancelled rename"_s, {});
+    QCOMPARE(jobs.size(), 5);
     QCOMPARE(stage.path(), jobs[1]->path().path());
     QCOMPARE(remove.path(), jobs[2]->path().path());
     QCOMPARE(save.path(), jobs[3]->path().path());
-    for (auto i : {1, 2, 3})
+    QCOMPARE(edit.path(), jobs[4]->path().path());
+    for (auto i : {1, 2, 3, 4})
         QCOMPARE(jobs[i]->property("State").toString(), u"queued"_s);
     jobs[1]->Cancel();
     jobs[3]->Cancel();
+    jobs[4]->Cancel();
     QVERIFY(QFile::exists(playlist));
-    QTRY_COMPARE(finished.size(), 4);
-    QCOMPARE(finished, (QStringList{u"sync"_s, u"stage"_s, u"unstage"_s, u"save-to-library"_s}));
+    QTRY_COMPARE(finished.size(), 5);
+    QCOMPARE(finished,
+             (QStringList{u"sync"_s, u"stage"_s, u"unstage"_s, u"save-to-library"_s, u"edit"_s}));
     QVERIFY(presentAtSyncFinish);
     QVERIFY(!QFile::exists(playlist));
     QCOMPARE(jobs[2]->property("State").toString(), u"done"_s);
     QCOMPARE(jobs[1]->property("State").toString(), u"cancelled"_s);
     QCOMPARE(jobs[3]->property("State").toString(), u"cancelled"_s);
+    QCOMPARE(jobs[4]->property("State").toString(), u"cancelled"_s);
+    QVERIFY(!QFile::exists(QDir(root).filePath(u"Playlists/Cancelled rename.m3u8"_s)));
     const auto token = jobs[2]->property("UndoToken").toString();
     QVERIFY(!token.isEmpty());
     QCOMPARE(device.property("UndoToken").toString(), token);
@@ -1226,6 +1284,129 @@ void DeviceQueueTest::makeReady(DeviceObject &device, JobObject &prepareJob) {
     prepare.databaseReadable = true;
     prepare.explicitPrepare = true;
     device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+}
+
+void DeviceQueueTest::repairSurvivesCancelledQueuedSave_data() {
+    QTest::addColumn<bool>("repairSucceeds");
+    QTest::newRow("fresh-projection") << true;
+    QTest::newRow("failed-repair-does-not-loop") << false;
+}
+
+void DeviceQueueTest::repairSurvivesCancelledQueuedSave() {
+    QFETCH(bool, repairSucceeds);
+    QTemporaryDir root;
+    const Paths paths{root.path(), root.path(), root.path(), root.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    saveCompletedSetup(paths, guid);
+    const auto bus = QDBusConnection::sessionBus();
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    QSemaphore firstEntered, releaseFirst, secondEntered, releaseSecond;
+    std::atomic_int saves{0}, repairs{0};
+    callbacks.runWork = [&](const DeviceRequest &request, const std::atomic_bool &cancel,
+                            const Report &) {
+        WorkResult result;
+        if (request.operation == Operation::SavePlaylist) {
+            if (++saves == 1) {
+                firstEntered.release();
+                releaseFirst.acquire();
+                result.stagingInvalidated = true;
+            } else {
+                secondEntered.release();
+                releaseSecond.acquire();
+                result.result =
+                    cancel.load() ? cancelled() : Result{u"Failed"_s, u"Expected cancellation"_s};
+            }
+        } else if (request.operation == Operation::Refresh) {
+            ++repairs;
+            if (repairSucceeds) {
+                result.stagingChanged = true;
+                result.playlists = {{{u"id"_s, u"Playlists/Committed.m3u8"_s}}};
+            } else {
+                result.result = {u"Failed"_s, u"Still unavailable"_s};
+            }
+        }
+        return result;
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] {
+        releaseFirst.release();
+        releaseSecond.release();
+    });
+    JobObject prepare(bus, 900, u"backup"_s, device.path(), [] {}, &device);
+    makeReady(device, prepare);
+    device.setProperty("StagingPath", root.path());
+    device.m_stagingLoadEnabled = true;
+    QVERIFY(device.SavePlaylist({}, {}, u"First"_s, {}) != noObject());
+    QTRY_VERIFY(firstEntered.available());
+    QVERIFY(device.SavePlaylist({}, {}, u"Second"_s, {}) != noObject());
+    releaseFirst.release();
+    QTRY_VERIFY(secondEntered.available());
+    QTRY_VERIFY(!device.m_refreshScheduled && device.m_busy);
+    QVERIFY(device.m_stagingInvalidated);
+    QCOMPARE(repairs.load(), 0);
+    log.jobs.at(1)->Cancel();
+    releaseSecond.release();
+    QTRY_COMPARE(log.jobs.at(1)->property("State").toString(), u"cancelled"_s);
+    QTRY_COMPARE(repairs.load(), 1);
+    QTRY_VERIFY(!device.m_busy && !device.m_checkingStaging);
+    QCOMPARE(device.m_stagingInvalidated, !repairSucceeds);
+    QVERIFY(!device.m_refreshScheduled);
+    if (repairSucceeds) {
+        QCOMPARE(device.m_playlists.first().value(u"id"_s).toString(),
+                 u"Playlists/Committed.m3u8"_s);
+        QVERIFY(device.actions().canSync);
+    }
+    device.m_stagingLoadEnabled = false;
+}
+
+void DeviceQueueTest::retirementClearsPendingRepair() {
+    QTemporaryDir root;
+    const Paths paths{root.path(), root.path(), root.path(), root.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    saveCompletedSetup(paths, guid);
+    JobLog log;
+    const auto bus = QDBusConnection::sessionBus();
+    QPointer<DeviceObject> device = new DeviceObject(bus, paths, guid, log.callbacks(bus), nullptr);
+    device->m_stagingInvalidated = true;
+    device->m_refreshScheduled = true;
+    device->m_stagingLoadEnabled = true;
+    device->retire();
+    QVERIFY(!device->m_stagingInvalidated);
+    QVERIFY(!device->m_refreshScheduled);
+    WorkResult late;
+    late.stagingInvalidated = true;
+    device->apply(late);
+    QVERIFY(!device->m_stagingInvalidated);
+    QVERIFY(!device->m_refreshScheduled);
+    QTRY_VERIFY(!device);
+}
+
+void DeviceQueueTest::staleSessionProbeResumesPendingRepair() {
+    QTemporaryDir root;
+    const Paths paths{root.path(), root.path(), root.path(), root.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    saveCompletedSetup(paths, guid);
+    JobLog log;
+    const auto bus = QDBusConnection::sessionBus();
+    auto callbacks = log.callbacks(bus);
+    callbacks.releaseSessionProbe = [](DeviceObject *) { return true; };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    device.setProperty("StagingPath", root.path());
+    device.m_stagingLoadEnabled = true;
+    device.m_checkingSession = true;
+    device.invalidateStaging();
+    QVERIFY(!device.m_refreshScheduled);
+    const auto version = device.m_stagingVersion;
+    WorkResult stale;
+    stale.stagingChanged = true;
+    stale.playlists = {{{u"id"_s, u"Playlists/stale.m3u8"_s}}};
+    device.sessionChecked(std::make_shared<std::atomic_bool>(true), stale);
+    QVERIFY(device.m_stagingInvalidated);
+    QVERIFY(device.m_refreshScheduled);
+    QCOMPARE(device.m_stagingVersion, version);
+    QVERIFY(device.m_playlists.isEmpty());
+    device.m_stagingLoadEnabled = false;
 }
 
 void DeviceQueueTest::cancelsWaitingFolderSelection_data() {

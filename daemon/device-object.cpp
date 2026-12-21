@@ -34,6 +34,7 @@ QString jobKind(Operation op) {
     case CleanUp:
         return u"cleanup"_s;
     case Edit:
+    case SavePlaylist:
         return u"edit"_s;
     case Sync:
         return u"sync"_s;
@@ -203,6 +204,8 @@ DeviceActions DeviceObject::actions(std::optional<bool> backupVerified) const {
                       m_syncRunning || ejectInProgress());
     if (m_backupRunning)
         result.canBackup = result.canRestore = result.canPrepare = false;
+    if (m_stagingInvalidated)
+        result.canSync = false;
     return result;
 }
 
@@ -221,6 +224,8 @@ void DeviceObject::publishActions(QVariantMap values) {
 void DeviceObject::setBusy(bool busy) {
     m_busy = busy;
     publishActions();
+    if (!busy)
+        resumeStagingRepair();
 }
 
 void DeviceObject::publishDisplay() {
@@ -372,6 +377,9 @@ void DeviceObject::showOfflineStaging() {
 }
 
 void DeviceObject::retire() {
+    m_retiring = true;
+    m_stagingInvalidated = false;
+    m_refreshScheduled = false;
     if (m_live)
         m_live->store(false);
     m_live.reset();
@@ -508,7 +516,31 @@ void DeviceObject::updateProgress(const Progress &progress) {
         emit LibraryTargetChanged();
 }
 
+void DeviceObject::invalidateStaging() {
+    if (m_retiring)
+        return;
+    m_stagingInvalidated = true;
+    ++m_stagingVersion;
+    m_stagingStamp.clear();
+    m_tracks.clear();
+    m_playlists.clear();
+    m_offlineStaging.reset();
+    m_summaryRemovals = 0;
+    emit StagingChanged();
+    emit LibraryTargetChanged();
+    scheduleStagingRefresh();
+}
+
+void DeviceObject::resumeStagingRepair() {
+    if (m_stagingInvalidated && !m_retiring)
+        scheduleStagingRefresh();
+}
+
 void DeviceObject::apply(WorkResult &out) {
+    if (out.stagingInvalidated)
+        invalidateStaging();
+    else if (out.stagingChanged)
+        m_stagingInvalidated = false;
     if (out.databaseState) {
         m_databaseState = out.databaseState;
         m_readiness.newIpod = *out.databaseState == core::DeviceDatabaseState::New;
@@ -564,6 +596,7 @@ void DeviceObject::checkSession() {
 void DeviceObject::sessionChecked(const Attachment &live, const WorkResult &out) {
     m_checkingSession = false;
     m_probeCancel.reset();
+    resumeStagingRepair();
     if (!m_callbacks.releaseSessionProbe(this))
         return;
     if (startPendingEject())
@@ -645,18 +678,23 @@ void DeviceObject::refreshStaging() {
             m_checkingStaging = false;
             m_stagingCancel.reset();
             m_callbacks.pendingCalls(-1);
+            if (m_retiring)
+                return;
             if (startPendingEject())
                 return;
             if (m_busy || m_checkingSession)
                 return;
-            if (version == m_stagingVersion && (!version || out.stagingStamp != m_stagingStamp))
+            if (version == m_stagingVersion &&
+                (m_stagingInvalidated || !version || out.stagingStamp != m_stagingStamp))
                 job(Operation::Refresh);
+            else
+                resumeStagingRepair();
         },
         m_stagingCancel);
 }
 
 void DeviceObject::scheduleStagingRefresh() {
-    if (!m_stagingLoadEnabled || m_busy || ejectInProgress() || m_refreshScheduled ||
+    if (m_retiring || !m_stagingLoadEnabled || m_busy || ejectInProgress() || m_refreshScheduled ||
         m_checkingSession || m_checkingStaging)
         return;
     m_refreshScheduled = true;
@@ -692,7 +730,8 @@ QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QS
                                   bool combined) {
     const bool queued = !ejectInProgress() && queuesBehindSync(op) &&
                         (m_syncRunning || !m_queue.isEmpty() ||
-                         (m_job && (op == Operation::CleanUp || op == Operation::Edit)));
+                         (m_job && (op == Operation::CleanUp || op == Operation::Edit ||
+                                    op == Operation::SavePlaylist)));
     if (queued) {
         if (const auto result = queuedDeviceAdmission(m_queue.size()); !result.ok()) {
             sendError(result);
@@ -748,7 +787,7 @@ void DeviceObject::startJob(QueuedJob queued) {
         publishActions();
     m_job = object;
     m_jobAttachment = m_live;
-    if (op == Operation::Sync || op == Operation::Restore)
+    if (op == Operation::Sync || op == Operation::Restore || op == Operation::SavePlaylist)
         object->enableSyncCancellation();
     if (op == Operation::Sync) {
         connect(object, &JobObject::cancelRequested, this, [this] { publishActions(); });
@@ -764,7 +803,7 @@ void DeviceObject::startJob(QueuedJob queued) {
     }
     auto req = request(op, ids, argument);
     req.edit = edit;
-    if (op == Operation::Sync)
+    if (op == Operation::Sync || op == Operation::SavePlaylist)
         req.beginSyncPublication = [object] { return object->beginSyncPublication(); };
     else if (op == Operation::Restore)
         req.beginRestorePublication = [object] { return object->beginSyncPublication(); };
@@ -1031,6 +1070,10 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         job(Operation::Eject);
     if (!startPrepareIfReady())
         startQueuedJob();
+    // A completed repair must not retry itself on failure. Other work releasing
+    // the device wakes a retained request that its earlier timer could not run.
+    if (op != Operation::Refresh)
+        resumeStagingRepair();
     if (!current)
         reconsider();
 }
@@ -1067,6 +1110,8 @@ void DeviceObject::localCall(Operation operation, const QStringList &ids, const 
                QVariantList args;
                if (operation == Operation::Backups)
                    args.append(QVariant::fromValue(out.backups));
+               else if (operation == Operation::GetPlaylist)
+                   args.append(out.playlist);
                sendReply(call, out.result, args);
                setBusy(false);
                m_callbacks.pendingCalls(-1);
@@ -1089,7 +1134,7 @@ Rows DeviceObject::browseStaging(const QString &view, const QVariantMap &query, 
     }
     if (calledFromDBus())
         scheduleStagingRefresh();
-    if (summary && !m_stagingVersion) {
+    if (summary && (!m_stagingVersion || m_stagingInvalidated)) {
         sendError({u"NotReady"_s, u"The iPod folder is still loading"_s});
         return {};
     }
@@ -1168,6 +1213,20 @@ QDBusObjectPath DeviceObject::EditItem(const QString &stagingId, const QVariantM
         return noObject();
     }
     return job(Operation::Edit, {stagingId}, {}, false, edit);
+}
+
+QVariantMap DeviceObject::GetPlaylist(const QString &id) {
+    m_callbacks.activity();
+    localCall(Operation::GetPlaylist, {id});
+    return {};
+}
+
+QDBusObjectPath DeviceObject::SavePlaylist(const QString &id, const QString &revision,
+                                           const QString &name, const QStringList &entries) {
+    m_callbacks.activity();
+    const QJsonObject document{{u"id"_s, id}, {u"revision"_s, revision}, {u"name"_s, name}};
+    return job(Operation::SavePlaylist, entries,
+               QString::fromUtf8(QJsonDocument(document).toJson(QJsonDocument::Compact)));
 }
 
 QDBusObjectPath DeviceObject::SaveToLibrary(const QStringList &ids, const QString &folder) {

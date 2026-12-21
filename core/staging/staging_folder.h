@@ -108,6 +108,11 @@ struct StagedItemChange {
     QString oldArtist, artist;
 };
 
+struct StagedPlaylistDocument {
+    QString id, name, revision;
+    QStringList entries;
+};
+
 class StagingNameAllocator {
 public:
     using Lister = std::function<std::optional<QStringList>(const QString &, bool recursive)>;
@@ -170,6 +175,12 @@ public:
                                          const QString &replace = {},
                                          QString *error = nullptr) const;
     bool containsItem(const QString &relativePath) const;
+    std::optional<StagedPlaylistDocument> getPlaylist(const QString &id,
+                                                      QString *error = nullptr) const;
+    std::optional<QString> savePlaylist(const QString &id, const QString &revision,
+                                        const QString &name, const QStringList &entries,
+                                        QString *error = nullptr,
+                                        const std::function<bool()> &beginPublication = {}) const;
 
     // Successful add/import returns the relative staging path.
     // A conversion reports its derivedRecipe; a copy reports an empty one.

@@ -33,7 +33,33 @@ private slots:
     void debugMemory();
     void waitsForBrowsePublication();
     void folderTargets();
+    void playlistCommands();
 };
+
+void CliArgumentsTest::playlistCommands() {
+    QCOMPARE(parseArguments({"playlist", "create", "dev", "Empty"}).command, Command::Playlist);
+    QCOMPARE(
+        parseArguments({"playlist", "add", "dev", "Mix", "--at", "2", "song:Music/a.mp3"}).values,
+        (QStringList{"add", "Mix", "--at", "2", "song:Music/a.mp3"}));
+    QCOMPARE(parseArguments({"playlist", "add", "dev", "Mix", "--at", "2"}).command,
+             Command::Invalid);
+    QCOMPARE(parseArguments({"playlist", "move", "dev", "Mix", "1"}).command, Command::Invalid);
+    QString name = "Mix", error;
+    QStringList entries{"a", "b", "a"};
+    QVERIFY(editPlaylist({"move", "Mix", "1", "3"}, {}, name, entries, error));
+    QCOMPARE(entries, (QStringList{"b", "a", "a"}));
+    QVERIFY(editPlaylist({"remove", "Mix", "2"}, {}, name, entries, error));
+    QCOMPARE(entries, (QStringList{"b", "a"}));
+    QVERIFY(editPlaylist({"add", "Mix", "--at", "2"}, {"c", "c"}, name, entries, error));
+    QCOMPARE(entries, (QStringList{"b", "c", "c", "a"}));
+    QVERIFY(!editPlaylist({"remove", "Mix", "0"}, {}, name, entries, error));
+    QVERIFY(!editPlaylist({"move", "Mix", "1", "5"}, {}, name, entries, error));
+    QVERIFY(editPlaylist({"rename", "Mix", "New"}, {}, name, entries, error));
+    QCOMPARE(name, QString("New"));
+    QVERIFY(editPlaylist({"create", "Empty"}, {}, name, entries, error));
+    QVERIFY(entries.isEmpty());
+    QCOMPARE(name, QString("Empty"));
+}
 
 void CliArgumentsTest::debugMemory() {
     QCOMPARE(parseArguments({"debug", "memory"}).command, Command::DebugMemory);
