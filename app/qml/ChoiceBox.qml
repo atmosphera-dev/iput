@@ -10,10 +10,8 @@ ActionButton {
     signal activated(int index)
     readonly property real menuWidth: Math.ceil(Math.max(metrics.advanceWidth(unselectedText),
         ...labels.map(label => metrics.advanceWidth(label)))) + 2 * Theme.buttonPadding
-    implicitWidth: Theme.buttonHeight
     implicitHeight: Theme.buttonHeight
     topPadding: 0
-    rightPadding: 0
     glyph: Theme.assets + "i-chev-down.svg"
     text: labels[currentIndex] ?? unselectedText
 

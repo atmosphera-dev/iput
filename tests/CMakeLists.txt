@@ -293,6 +293,10 @@ if(IPUT_BUILD_APP)
         "${CMAKE_CURRENT_SOURCE_DIR}/qml-svg-images.py" "${PROJECT_SOURCE_DIR}/app/qml")
     iput_add_isolated_test(NAME qml-svg-images-checker COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/qml-svg-images.py" --self-test)
+    iput_add_isolated_test(NAME qml-action-button-sizing COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml-action-button-sizing.py" "${PROJECT_SOURCE_DIR}/app/qml")
+    iput_add_isolated_test(NAME qml-action-button-sizing-checker COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml-action-button-sizing.py" --self-test)
     iput_add_isolated_test(NAME qml-ipod-art COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/qml-ipod-art.py" "${PROJECT_SOURCE_DIR}/app/qml")
     iput_add_isolated_test(NAME qml-ipod-art-checker COMMAND "${Python3_EXECUTABLE}"

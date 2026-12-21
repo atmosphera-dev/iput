@@ -74,7 +74,6 @@ QtObject {
     readonly property int brandTargetHeight: 30
     readonly property int wordmarkWidth: 42 // 75% of the approved mock's wordmark
     readonly property int appIconPreview: 40 // app icon choice: show artwork at a readable size
-    readonly property int appIconSlot: appIconPreview + 2 * gap
     readonly property int railIcon: 26 // .src .ico
     readonly property int railDeviceHeight: 82 // .pod
     readonly property int railArtwork: 68 // .pod svg[data-art]
@@ -121,6 +120,7 @@ QtObject {
     readonly property int buttonHeight: 35 // .rbtn, .input
     readonly property int buttonRadius: 7 // .hbtn, .rbtn
     readonly property int buttonPadding: 13 // .rbtn
+    readonly property int buttonContentPadding: gap // around an ActionButton's custom content
     readonly property int headerPadding: 15 // .hbtn, .tab vertical
     readonly property real offlineOpacity: 0.45 // .frow.offl
     readonly property real staleOpacity: 0.55 // .meter.stale

@@ -67,8 +67,6 @@ Rectangle {
             Layout.minimumWidth: strip.height
             Layout.maximumWidth: strip.height
             Layout.preferredWidth: strip.height
-            padding: Theme.zero
-            leftPadding: Theme.zero
             topPadding: Theme.zero
             text: strip.dismissText
             display: AbstractButton.IconOnly

@@ -438,7 +438,8 @@ ColumnLayout {
                     id: destination
                     required property var modelData
                     required property int index
-                    width: destinations.width
+                    anchors.left: parent?.left
+                    anchors.right: parent?.right
                     text: modelData.title
                     glyph: Theme.assets + "i-folder-down.svg"
                     enabled: saveDialog.draft.active

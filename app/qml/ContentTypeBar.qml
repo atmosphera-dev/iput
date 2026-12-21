@@ -17,7 +17,6 @@ RowLayout {
             required property var modelData
             readonly property bool selected: modelData.id === bar.selected
             objectName: "libraryType-" + modelData.id
-            implicitWidth: Theme.contentTypeTarget
             implicitHeight: Theme.contentTypeTarget
             text: modelData.title
             glyph: Theme.assets + "i-" + modelData.icon + ".svg"

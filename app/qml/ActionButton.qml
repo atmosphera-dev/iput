@@ -19,12 +19,17 @@ T.Button {
     readonly property bool usesNormalFaceColors: enabled || dimAccentWhenDisabled
     readonly property real faceOpacity: !enabled && dimAccentWhenDisabled ? Theme.disabledAccentOpacity : 1
     readonly property color displayInk: usesNormalFaceColors ? foreground : Theme.disabledInk
+    // Icon-only content wider than one glyph (a swatch and a glyph, a miniature and a
+    // name) is padded evenly on both sides; the button sizes itself around it.
+    readonly property bool composite: display === T.AbstractButton.IconOnly
+        && implicitContentWidth > icon.width
 
-    implicitWidth: display === T.AbstractButton.IconOnly ? implicitHeight
+    implicitWidth: display === T.AbstractButton.IconOnly && !composite ? implicitHeight
         : implicitContentWidth + leftPadding + rightPadding
     implicitHeight: Math.max(large ? Theme.largeButton : Theme.buttonHeight,
                              implicitContentHeight + topPadding + bottomPadding)
-    leftPadding: display === T.AbstractButton.IconOnly ? topPadding
+    leftPadding: composite ? Theme.buttonContentPadding
+        : display === T.AbstractButton.IconOnly ? topPadding
         : large ? Theme.headerPadding : Theme.buttonPadding
     rightPadding: leftPadding
     topPadding: Theme.tinyGap

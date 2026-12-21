@@ -74,9 +74,6 @@ RowLayout {
         quiet: true
         edge: Theme.clear
         Layout.maximumWidth: Theme.pickerMaxWidth
-        implicitWidth: implicitContentWidth + 2 * leftPadding
-        leftPadding: Theme.smallGap
-        rightPadding: leftPadding
         surface: menu.visible ? Theme.hover : Theme.clear
         Accessible.description: label
         contentItem: RowLayout {

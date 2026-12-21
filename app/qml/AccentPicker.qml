@@ -20,7 +20,6 @@ ColumnLayout {
                 text: modelData.name
                 enabled: picker.device?.settingsReady ?? false
                 checked: picker.device?.accent === modelData.key
-                implicitWidth: implicitContentWidth + 2 * Theme.gap
                 contentItem: RowLayout {
                     spacing: Theme.gap
                     Rectangle {

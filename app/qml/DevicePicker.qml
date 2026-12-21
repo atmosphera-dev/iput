@@ -11,7 +11,6 @@ ActionButton {
     required property DeviceListModel devices
     signal picked(int index)
     Layout.maximumWidth: Theme.pickerMaxWidth
-    implicitWidth: implicitContentWidth + 2 * Theme.gap
     text: selectedDevice?.addingToLabel ?? ""
     quiet: true
     edge: Theme.clear

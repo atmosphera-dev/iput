@@ -989,6 +989,32 @@ private slots:
             imageWithSource(fixture.page, DeviceArtwork().miniature(black, wheel, screen)));
     }
 
+    void accentPickerPadsContentEvenly() {
+        DeviceViewFixture fixture;
+        fixture.show(u"AccentPicker"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                         {u"bodyColor"_s, QColor(u"#79C6EE"_s)},
+                                         {u"wheelColor"_s, QColor(u"#F7F9FB"_s)}});
+        QVERIFY(!QTest::currentTestFailed());
+        for (const auto &label : {u"Device"_s, u"Click wheel"_s}) {
+            auto *option = button(fixture.page, label);
+            QVERIFY2(option, qPrintable(label));
+            QTRY_VERIFY(!option->size().isEmpty());
+            auto *content = option->property("contentItem").value<QQuickItem *>();
+            QVERIFY(content);
+            QRectF parts;
+            for (auto *part : content->childItems()) {
+                if (part->isVisible())
+                    parts |= part->mapRectToScene(part->boundingRect());
+            }
+            QVERIFY(!parts.isEmpty());
+            const auto face = option->mapRectToScene(option->boundingRect());
+            const auto left = parts.left() - face.left();
+            const auto right = face.right() - parts.right();
+            QVERIFY2(left > 0 && qAbs(left - right) <= 0.5,
+                     qPrintable(u"%1: left %2, right %3"_s.arg(label).arg(left).arg(right)));
+        }
+    }
+
     void storageUsesEffectiveMusicColor() {
         auto *hints = QGuiApplication::styleHints();
         hints->setColorScheme(Qt::ColorScheme::Light);

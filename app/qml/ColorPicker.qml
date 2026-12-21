@@ -122,7 +122,8 @@ RowLayout {
             delegate: App.ActionButton {
                 id: choice
                 required property var modelData
-                width: options.width
+                anchors.left: parent?.left
+                anchors.right: parent?.right
                 text: modelData.name
                 checkable: false
                 checked: Qt.color(modelData.hex) === picker.value
