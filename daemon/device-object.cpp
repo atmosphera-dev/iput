@@ -34,6 +34,7 @@ QString jobKind(Operation op) {
     case CleanUp:
         return u"cleanup"_s;
     case Edit:
+    case SavePlaylist:
         return u"edit"_s;
     case Sync:
         return u"sync"_s;
@@ -692,7 +693,8 @@ QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QS
                                   bool combined) {
     const bool queued = !ejectInProgress() && queuesBehindSync(op) &&
                         (m_syncRunning || !m_queue.isEmpty() ||
-                         (m_job && (op == Operation::CleanUp || op == Operation::Edit)));
+                         (m_job && (op == Operation::CleanUp || op == Operation::Edit ||
+                                    op == Operation::SavePlaylist)));
     if (queued) {
         if (const auto result = queuedDeviceAdmission(m_queue.size()); !result.ok()) {
             sendError(result);
@@ -748,7 +750,7 @@ void DeviceObject::startJob(QueuedJob queued) {
         publishActions();
     m_job = object;
     m_jobAttachment = m_live;
-    if (op == Operation::Sync || op == Operation::Restore)
+    if (op == Operation::Sync || op == Operation::Restore || op == Operation::SavePlaylist)
         object->enableSyncCancellation();
     if (op == Operation::Sync) {
         connect(object, &JobObject::cancelRequested, this, [this] { publishActions(); });
@@ -764,7 +766,7 @@ void DeviceObject::startJob(QueuedJob queued) {
     }
     auto req = request(op, ids, argument);
     req.edit = edit;
-    if (op == Operation::Sync)
+    if (op == Operation::Sync || op == Operation::SavePlaylist)
         req.beginSyncPublication = [object] { return object->beginSyncPublication(); };
     else if (op == Operation::Restore)
         req.beginRestorePublication = [object] { return object->beginSyncPublication(); };
@@ -1067,6 +1069,8 @@ void DeviceObject::localCall(Operation operation, const QStringList &ids, const 
                QVariantList args;
                if (operation == Operation::Backups)
                    args.append(QVariant::fromValue(out.backups));
+               else if (operation == Operation::GetPlaylist)
+                   args.append(out.playlist);
                sendReply(call, out.result, args);
                setBusy(false);
                m_callbacks.pendingCalls(-1);
@@ -1168,6 +1172,20 @@ QDBusObjectPath DeviceObject::EditItem(const QString &stagingId, const QVariantM
         return noObject();
     }
     return job(Operation::Edit, {stagingId}, {}, false, edit);
+}
+
+QVariantMap DeviceObject::GetPlaylist(const QString &id) {
+    m_callbacks.activity();
+    localCall(Operation::GetPlaylist, {id});
+    return {};
+}
+
+QDBusObjectPath DeviceObject::SavePlaylist(const QString &id, const QString &revision,
+                                           const QString &name, const QStringList &entries) {
+    m_callbacks.activity();
+    const QJsonObject document{{u"id"_s, id}, {u"revision"_s, revision}, {u"name"_s, name}};
+    return job(Operation::SavePlaylist, entries,
+               QString::fromUtf8(QJsonDocument(document).toJson(QJsonDocument::Compact)));
 }
 
 QDBusObjectPath DeviceObject::SaveToLibrary(const QStringList &ids, const QString &folder) {

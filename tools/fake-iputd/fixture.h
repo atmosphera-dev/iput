@@ -26,6 +26,12 @@ public:
     }
     Rows ListStaging(const QString &view, const QVariantMap &query);
     Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);
+    QVariantMap GetPlaylist(const QString &id);
+    QDBusObjectPath SavePlaylist(const QString &id, const QString &revision, const QString &name,
+                                 const QStringList &entries);
+    void setPlaylistFixture(Rows tracks, QList<iput::core::LibraryPlaylist> playlists);
+    QList<QVariantMap> playlistSaves;
+    QString playlistReadFailure, playlistSaveFailure;
     QDBusObjectPath Stage(const QStringList &ids);
     QList<QStringList> stageRequests;
     QDBusObjectPath StagePaths(const QStringList &paths);
@@ -96,6 +102,7 @@ private:
     QMap<QString, QStringList> m_syncedPlaylists;
     QQueue<Mutation> m_queue;
     uint m_revision = 1, m_nextUndo = 0;
+    uint m_playlistRevision = 1;
     DeviceState m_state = DeviceState::Disconnected;
     QString m_removedTitle, m_undoToken, m_copying;
     QSet<QString> m_added;

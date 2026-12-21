@@ -1468,7 +1468,8 @@ QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint
 bool queuesBehindSync(Operation operation) {
     return operation == Operation::Stage || operation == Operation::StagePaths ||
            operation == Operation::Unstage || operation == Operation::Save ||
-           operation == Operation::CleanUp || operation == Operation::Edit;
+           operation == Operation::CleanUp || operation == Operation::Edit ||
+           operation == Operation::SavePlaylist;
 }
 
 std::optional<EditFields> parseEditFields(const QVariantMap &fields) {
@@ -1912,8 +1913,13 @@ Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) cons
 }
 
 Result DeviceWork::ensureStaging(const DeviceRequest &request) {
-    if (m_staging)
-        return {};
+    if (m_staging) {
+        const auto device = m_staging->readDevice();
+        return device && device->guid == m_guid
+                   ? Result{}
+                   : failed(
+                         u"The staging folder identity changed. Reload this iPod before editing."_s);
+    }
     auto state = m_state.value;
     auto path = state.value(u"StagingPath"_s).toString();
     if (path.isEmpty()) {
@@ -3166,6 +3172,18 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         report({.phase = BackgroundPhase::UpdateStaging});
     if (operation == Operation::Stage || operation == Operation::StagePaths) {
         result = stage(request, out, cancel, report);
+    } else if (operation == Operation::SavePlaylist) {
+        const auto doc = QJsonDocument::fromJson(request.argument.toUtf8()).object();
+        const auto saved = m_staging->savePlaylist(
+            doc.value(u"id"_s).toString(), doc.value(u"revision"_s).toString(),
+            doc.value(u"name"_s).toString(), request.ids, &error, [&] {
+                return !cancel.load() &&
+                       (!request.beginSyncPublication || request.beginSyncPublication());
+            });
+        if (!saved) {
+            qWarning().noquote() << "Playlist save:" << error;
+            result = cancel.load() ? cancelled() : failed(error);
+        }
     } else if (operation == Operation::CleanUp || operation == Operation::Edit) {
         result = rewrite(request, out, cancel, report);
     } else if (operation == Operation::Unstage) {
@@ -4272,7 +4290,22 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         }
     } else if (op == Operation::Sync)
         out.result = sync(request, out, cancel, report);
-    else if (op != Operation::Backups)
+    else if (op == Operation::GetPlaylist) {
+        out.result = ensureStaging(request);
+        if (out.result.ok()) {
+            QString error;
+            const auto doc = m_staging->getPlaylist(request.ids.value(0), &error);
+            if (doc)
+                out.playlist = {{u"id"_s, doc->id},
+                                {u"name"_s, doc->name},
+                                {u"revision"_s, doc->revision},
+                                {u"entries"_s, doc->entries}};
+            else {
+                qWarning().noquote() << "Playlist read:" << error;
+                out.result = failed(error);
+            }
+        }
+    } else if (op != Operation::Backups)
         out.result = local(request, out, cancel, report);
     for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s})
         out.properties.insert(key, m_state.value.value(key).toString());

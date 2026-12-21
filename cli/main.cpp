@@ -68,6 +68,12 @@ void printUsage(FILE *stream) {
         << "       iput setup <dev> [next|back|skip|finish|step <meet|library|plug-in>]\n"
         << "       iput fix-metadata <dev> [--all | --category <cat> | <staging-ids...>]\n"
         << "       iput edit <dev> <staging-id> [--title ...] [--artist ...]\n"
+        << "       iput playlist create <dev> <name> [<track>...]\n"
+        << "       iput playlist show|delete <dev> <playlist>\n"
+        << "       iput playlist add <dev> <playlist> [--at N] <track>...\n"
+        << "       iput playlist remove <dev> <playlist> <N>\n"
+        << "       iput playlist move <dev> <playlist> <from> <to>\n"
+        << "       iput playlist rename <dev> <playlist> <new-name>\n"
         << "           [--album ...] [--album-artist ...] [--track N] [--disc N]\n"
         << "           [--cover <path>] [--remember-alias]\n"
         << "       iput backup <dev> | backups <dev> | restore <dev> <backup-id>\n"
@@ -339,6 +345,88 @@ int unsupportedOperand(const QString &operand) {
     QTextStream(stderr) << "Use <kind>:<id> from iput browse, or an absolute file path: " << operand
                         << '\n';
     return 1;
+}
+
+std::optional<QString> stagingOperand(const QString &operand, const QString &root, bool playlist) {
+    if (const auto decoded = unescapeField(operand)) {
+        if (const auto handle = parseItemHandle(*decoded)) {
+            const auto expected = playlist                             ? u"playlist"_s
+                                  : handle->id.startsWith(u"Music/"_s) ? u"song"_s
+                                                                       : u"music-video"_s;
+            return handle->kind == expected ? std::optional(handle->id) : std::nullopt;
+        }
+    } else if (operand.startsWith(u"song:"_s) || operand.startsWith(u"music-video:"_s) ||
+               operand.startsWith(u"playlist:"_s)) {
+        return std::nullopt;
+    }
+    return operand.startsWith(u'/') ? QDir(root).relativeFilePath(operand) : operand;
+}
+
+int playlistCommand(const Arguments &args, ServiceConnection &service, const QString &device) {
+    const auto action = args.values.first();
+    const auto root = service.snapshot().devices.value(device).value("StagingPath").toString();
+    const auto owner = service.owner();
+    QString id, revision, name;
+    QStringList entries;
+    if (action != "create") {
+        const auto operand = stagingOperand(args.values.value(1), root, true);
+        if (!operand)
+            return failure(u"Use a valid playlist handle from this iPod."_s);
+        const auto reply = browse(service, device, browseRequest(u"playlists"_s));
+        if (!reply.error.isEmpty())
+            return failure(reply.error, reply.message);
+        QStringList matches;
+        const auto rows = reply.result.value<BrowseResult>().rows;
+        for (const auto &row : rows) {
+            if (row.id == *operand)
+                matches = {row.id};
+        }
+        if (matches.isEmpty()) {
+            for (const auto &row : rows) {
+                if (row.title == args.values.value(1))
+                    matches.append(row.id);
+            }
+        }
+        if (matches.size() != 1)
+            return failure(u"Playlist not found or name is ambiguous; use its playlist handle."_s);
+        id = matches.first();
+        if (action == "delete")
+            return jobExitCode(
+                followJob(service, [&] { return service.unstage(device, {id}); }, true));
+        const auto document = await(service, service.getPlaylist(device, id));
+        if (!document.error.isEmpty())
+            return failure(document.error, document.message);
+        const auto map = document.result.toMap();
+        revision = map.value("revision").toString();
+        name = map.value("name").toString();
+        entries = map.value("entries").toStringList();
+        if (action == "show") {
+            QTextStream out(stdout);
+            writeTsvRow(out, {u"playlist", id, name, revision});
+            out << "POSITION\tENTRY\n";
+            for (qsizetype i = 0; i < entries.size(); ++i)
+                writeTsvRow(out, {QString::number(i + 1), entries[i]});
+            return 0;
+        }
+    }
+    QStringList tracks;
+    const auto firstTrack = action == "create" ? 2 : args.values.value(2) == "--at" ? 4 : 2;
+    if (action == "create" || action == "add") {
+        for (const auto &operand : args.values.mid(firstTrack)) {
+            const auto track = stagingOperand(operand, root, false);
+            if (!track)
+                return failure(
+                    u"Use matching staged song or music-video handles from this iPod."_s);
+            tracks.append(*track);
+        }
+    }
+    QString error;
+    if (!editPlaylist(args.values, tracks, name, entries, error))
+        return failure(error);
+    if (service.owner() != owner)
+        return failure(u"The service restarted. Reload before saving this playlist."_s);
+    return jobExitCode(followJob(
+        service, [&] { return service.savePlaylist(device, id, revision, name, entries); }));
 }
 
 int organize(const Arguments &args, ServiceConnection &service, const QString &device) {
@@ -781,6 +869,8 @@ int runCommand(const Arguments &original, ServiceConnection &service) {
         id = service.editItem(path, args.values.first(), fields);
         break;
     }
+    case Command::Playlist:
+        return playlistCommand(args, service, path);
     case Command::Backup:
         returnsJob = true;
         id = service.backup(path);

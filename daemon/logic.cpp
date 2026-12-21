@@ -941,7 +941,8 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
                                     [&](const auto &m) { return ids.contains(m); })))
                 continue;
             if ((!folder.isEmpty() || !type.isEmpty()) && view == u"playlists"_s) {
-                if (!projectScopedPlaylist(row, selected, members) && !type.isEmpty())
+                if (!projectScopedPlaylist(row, selected, members) && !type.isEmpty() &&
+                    (library || !members.isEmpty()))
                     continue;
             }
             if (!library && view == u"playlists"_s) {

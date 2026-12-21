@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "device-object.h"
 #include "device/gpod_database.h"
+#include "media/conversion_cache.h"
 #include "notice-center.h"
 #include "service-connection.h"
 #include "presentation.h"
@@ -477,18 +478,92 @@ private slots:
                       u"-metadata"_s, u"artist=Test performer"_s, song});
         QVERIFY(ffmpeg.waitForFinished(30000));
         QVERIFY2(ffmpeg.exitCode() == 0, ffmpeg.readAllStandardError().constData());
+        const auto second =
+            QDir(device.property("StagingPath").toString()).filePath(u"Music/Second.mp3"_s);
+        ffmpeg.start(u"ffmpeg"_s,
+                     {u"-v"_s, u"error"_s, u"-f"_s, u"lavfi"_s, u"-i"_s,
+                      u"sine=frequency=880:duration=1"_s, u"-metadata"_s, u"title=Second song"_s,
+                      u"-metadata"_s, u"artist=Test performer"_s, second});
+        QVERIFY(ffmpeg.waitForFinished(30000));
+        QVERIFY2(ffmpeg.exitCode() == 0, ffmpeg.readAllStandardError().constData());
+        QByteArray cliOutput;
+        const auto playlistCli = [&](const QStringList &arguments) {
+            QProcess process;
+            process.setProcessChannelMode(QProcess::MergedChannels);
+            process.start(QStringLiteral(IPUT_NEW_IPOD_CLI), arguments);
+            QTRY_COMPARE_WITH_TIMEOUT(process.state(), QProcess::NotRunning, 30000);
+            cliOutput = process.readAll();
+            QVERIFY2(process.exitCode() == 0, cliOutput.constData());
+        };
+        playlistCli({u"playlist"_s, u"create"_s, guid, u"First mix"_s, u"song:Music/First.mp3"_s,
+                     u"song:Music/Second.mp3"_s, u"song:Music/First.mp3"_s});
+        const auto beforeFirstSync = finished.size();
         QVERIFY(device.Sync() != noObject());
-        QTRY_VERIFY_WITH_TIMEOUT(finished.size() >= 3, 30000);
-        QVERIFY2(finished.at(2).ok(), qPrintable(finished.at(2).message));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.size() > beforeFirstSync, 30000);
+        QVERIFY2(finished.at(beforeFirstSync).ok(),
+                 qPrintable(finished.at(beforeFirstSync).message));
         QCOMPARE(database.open(mount), QString{});
-        QCOMPARE(database.tracks().size(), 1);
+        QCOMPARE(database.tracks().size(), 2);
         QVERIFY(database.tracks().first().filePresent);
         QVERIFY(database.tracks().first().sizeBytes > 0);
+        QMap<QString, quint64> ids;
+        QMap<quint64, QByteArray> hashes;
+        for (const auto &track : database.tracks()) {
+            ids.insert(track.tags.title, track.dbid);
+            hashes.insert(track.dbid, sha256File(track.mediaPath));
+        }
+        const auto firstId = ids.value(u"First song"_s), secondId = ids.value(u"Second song"_s);
+        QVERIFY(firstId && secondId && firstId != secondId);
+        const auto managed = [](const QList<DatabasePlaylist> &lists) {
+            QList<DatabasePlaylist> result;
+            for (const auto &list : lists) {
+                if (!list.master && !list.special)
+                    result.append(list);
+            }
+            return result;
+        };
+        auto lists = managed(database.playlists());
+        QCOMPARE(lists.size(), 1);
+        QCOMPARE(lists.first().name, u"First mix"_s);
+        QCOMPARE(lists.first().trackIds, (QList<quint64>{firstId, secondId, firstId}));
         database.close();
         QTRY_VERIFY_WITH_TIMEOUT(!device.m_busy,
                                  30000); // Finish the post-sync backup before cleanup.
-        qInfo() << "Scratch FAT: setup -> parseable empty database -> first Sync "
-                   "of one track";
+        playlistCli({u"playlist"_s, u"move"_s, guid, u"First mix"_s, u"2"_s, u"1"_s});
+        const auto syncAndCheckMedia = [&] {
+            const auto before = finished.size();
+            QVERIFY(device.Sync() != noObject());
+            QTRY_VERIFY_WITH_TIMEOUT(finished.size() > before, 30000);
+            QVERIFY2(finished.at(before).ok(), qPrintable(finished.at(before).message));
+            QTRY_VERIFY_WITH_TIMEOUT(!device.m_busy, 30000);
+            QCOMPARE(database.open(mount), QString{});
+            QCOMPARE(database.tracks().size(), 2);
+            for (const auto &track : database.tracks()) {
+                QVERIFY(hashes.contains(track.dbid));
+                QCOMPARE(sha256File(track.mediaPath), hashes.value(track.dbid));
+            }
+        };
+        syncAndCheckMedia();
+        lists = managed(database.playlists());
+        QCOMPARE(lists.size(), 1);
+        QCOMPARE(lists.first().name, u"First mix"_s);
+        QCOMPARE(lists.first().trackIds, (QList<quint64>{secondId, firstId, firstId}));
+        database.close();
+        playlistCli({u"playlist"_s, u"rename"_s, guid, u"First mix"_s, u"Renamed 日本語"_s});
+        syncAndCheckMedia();
+        lists = managed(database.playlists());
+        QCOMPARE(lists.size(), 1);
+        QCOMPARE(lists.first().name, u"Renamed 日本語"_s);
+        QCOMPARE(lists.first().trackIds, (QList<quint64>{secondId, firstId, firstId}));
+        database.close();
+        playlistCli({u"playlist"_s, u"delete"_s, guid, u"Renamed 日本語"_s});
+        QVERIFY(cliOutput.contains("undo-token\t"));
+        syncAndCheckMedia();
+        QVERIFY(managed(database.playlists()).isEmpty());
+        database.close();
+        qInfo() << "Scratch FAT: first Sync [first,second,first], membership-only Sync "
+                   "[second,first,first], rename-only Sync, delete+Sync no list; both media IDs "
+                   "and bytes unchanged";
     }
 };
 } // namespace iput::daemon

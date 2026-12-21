@@ -94,6 +94,33 @@ Jobs exit `0` on success without skips, `2` on partial success (skip details
 on stderr), or `1` on failure, cancellation or an unknown result. For an
 unknown result, check `iput status` before retrying.
 
+## Staged playlists
+
+Playlists are local `.m3u8` files in each iPod's staging `Playlists/` folder,
+not changes to Library originals. You can edit them while the iPod is offline;
+the next Sync applies the ordered list (including repeated tracks) to that iPod.
+Empty playlists are supported. External edits cause a stale save to fail rather
+than overwrite the file. Unsupported or damaged playlists are not rewritten.
+
+```sh
+iput browse "My iPod" songs
+iput playlist create "My iPod" "On the road" 'song:Music/Artist/Album/01 First.mp3'
+iput playlist add "My iPod" "On the road" --at 1 'music-video:Music Videos/Artist/Video.m4v'
+iput playlist show "My iPod" 'playlist:Playlists/On the road.m3u8'
+iput playlist move "My iPod" "On the road" 1 2
+iput playlist remove "My iPod" "On the road" 2
+iput playlist rename "My iPod" "On the road" "Road mix"
+iput sync "My iPod"
+iput playlist delete "My iPod" "Road mix"
+iput undo "My iPod" '<printed-undo-token>'
+```
+
+Positions start at 1; a move's destination is its final position. Tracks accept
+staged handles, staging-relative paths, or full paths inside this iPod's staging
+folder. Playlists accept their handle, path, or exact unambiguous name. Delete
+removes only the playlist and prints an Undo token; tracks remain staged and on
+the iPod. `create <dev> <name>` without tracks creates an empty playlist.
+
 ## License
 
 iPut is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).

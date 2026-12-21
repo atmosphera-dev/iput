@@ -54,6 +54,9 @@ public:
     QDBusObjectPath Unstage(const QStringList &ids);
     QDBusObjectPath CleanUp(const QString &scope, const QStringList &ids);
     QDBusObjectPath EditItem(const QString &stagingId, const QVariantMap &fields);
+    QVariantMap GetPlaylist(const QString &id);
+    QDBusObjectPath SavePlaylist(const QString &id, const QString &revision, const QString &name,
+                                 const QStringList &entries);
     void UndoUnstage(const QString &token);
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();

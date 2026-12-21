@@ -465,6 +465,77 @@ Rows FakeDevice::ListStaging(const QString &view, const QVariantMap &query) {
     return stagingView(view, query, false);
 }
 
+void FakeDevice::setPlaylistFixture(Rows tracks, QList<LibraryPlaylist> playlists) {
+    m_tracks = std::move(tracks);
+    m_playlists = std::move(playlists);
+    ++m_playlistRevision;
+    changedStaging();
+}
+
+QVariantMap FakeDevice::GetPlaylist(const QString &id) {
+    if (!playlistReadFailure.isEmpty()) {
+        sendError({u"Failed"_s, playlistReadFailure});
+        return {};
+    }
+    const QDir root(property("StagingPath").toString());
+    for (const auto &list : std::as_const(m_playlists)) {
+        if (root.relativeFilePath(list.path) != id)
+            continue;
+        QStringList entries;
+        for (const auto &entry : list.content.entries) {
+            const auto member = root.relativeFilePath(entry.localPath);
+            const bool exists =
+                std::any_of(m_tracks.cbegin(), m_tracks.cend(), [&](const auto &row) {
+                    return row.value(u"id"_s).toString() == member;
+                });
+            entries.append(exists ? member : u"missing:%1"_s.arg(entries.size()));
+        }
+        return {{u"id"_s, id},
+                {u"name"_s, QFileInfo(id).completeBaseName()},
+                {u"revision"_s, QString::number(m_playlistRevision)},
+                {u"entries"_s, entries}};
+    }
+    sendError({u"NotFound"_s, u"The staged playlist no longer exists."_s});
+    return {};
+}
+
+QDBusObjectPath FakeDevice::SavePlaylist(const QString &id, const QString &revision,
+                                         const QString &name, const QStringList &entries) {
+    playlistSaves.append(
+        {{u"id"_s, id}, {u"revision"_s, revision}, {u"name"_s, name}, {u"entries"_s, entries}});
+    return mutation(u"save-playlist"_s, [this, id, revision, name, entries](JobObject *) -> Result {
+        if (!playlistSaveFailure.isEmpty())
+            return {u"Conflict"_s, playlistSaveFailure};
+        if (!id.isEmpty() && revision != QString::number(m_playlistRevision))
+            return {u"Conflict"_s, u"The playlist changed. Your draft has not been saved."_s};
+        const QDir root(property("StagingPath").toString());
+        const auto target = root.filePath(u"Playlists/%1.m3u8"_s.arg(name));
+        LibraryPlaylist list{target, {}, true, {}};
+        QList<PlaylistEntry> previous;
+        for (const auto &old : std::as_const(m_playlists)) {
+            if (root.relativeFilePath(old.path) == id)
+                previous = old.content.entries;
+            else if (old.path == target)
+                return {u"Conflict"_s, u"A playlist with that name already exists."_s};
+        }
+        for (const auto &entry : entries) {
+            if (entry.startsWith(u"missing:"_s)) {
+                const int index = entry.mid(8).toInt();
+                if (index >= 0 && index < previous.size())
+                    list.content.entries.append(previous.at(index));
+            } else {
+                list.content.entries.append({{}, root.filePath(entry), {}});
+            }
+        }
+        m_playlists.removeIf(
+            [&](const auto &old) { return root.relativeFilePath(old.path) == id; });
+        m_playlists.append(list);
+        ++m_playlistRevision;
+        changedStaging();
+        return {};
+    });
+}
+
 Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool browse) {
     if (!validItemRequest(view, query, false, browse)) {
         sendError({u"InvalidArgument"_s, u"Unknown staging view or invalid query"_s});

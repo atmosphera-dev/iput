@@ -116,6 +116,7 @@ struct OfflineStaging {
 struct WorkResult {
     Result result;
     QVariantMap properties;
+    QVariantMap playlist;
     Rows tracks, playlists, folders, backups;
     ProblemUpdate problems;
     core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips, syncSkips;
@@ -169,6 +170,8 @@ enum class Operation {
     Unstage,
     CleanUp,
     Edit,
+    GetPlaylist,
+    SavePlaylist,
     Undo,
     Save,
     Sync,

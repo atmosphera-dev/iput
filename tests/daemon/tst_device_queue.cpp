@@ -1083,22 +1083,30 @@ void DeviceQueueTest::keepsFilesUntilSyncFinishes() {
     const auto stage = device.Stage({u"missing-library-id"_s});
     const auto remove = device.Unstage({*list});
     const auto save = device.SaveToLibrary({*list}, dir.filePath(u"library"_s));
-    QCOMPARE(jobs.size(), 4);
+    const auto document = staging.getPlaylist(*list);
+    QVERIFY(document);
+    const auto edit = device.SavePlaylist(*list, document->revision, u"Cancelled rename"_s, {});
+    QCOMPARE(jobs.size(), 5);
     QCOMPARE(stage.path(), jobs[1]->path().path());
     QCOMPARE(remove.path(), jobs[2]->path().path());
     QCOMPARE(save.path(), jobs[3]->path().path());
-    for (auto i : {1, 2, 3})
+    QCOMPARE(edit.path(), jobs[4]->path().path());
+    for (auto i : {1, 2, 3, 4})
         QCOMPARE(jobs[i]->property("State").toString(), u"queued"_s);
     jobs[1]->Cancel();
     jobs[3]->Cancel();
+    jobs[4]->Cancel();
     QVERIFY(QFile::exists(playlist));
-    QTRY_COMPARE(finished.size(), 4);
-    QCOMPARE(finished, (QStringList{u"sync"_s, u"stage"_s, u"unstage"_s, u"save-to-library"_s}));
+    QTRY_COMPARE(finished.size(), 5);
+    QCOMPARE(finished,
+             (QStringList{u"sync"_s, u"stage"_s, u"unstage"_s, u"save-to-library"_s, u"edit"_s}));
     QVERIFY(presentAtSyncFinish);
     QVERIFY(!QFile::exists(playlist));
     QCOMPARE(jobs[2]->property("State").toString(), u"done"_s);
     QCOMPARE(jobs[1]->property("State").toString(), u"cancelled"_s);
     QCOMPARE(jobs[3]->property("State").toString(), u"cancelled"_s);
+    QCOMPARE(jobs[4]->property("State").toString(), u"cancelled"_s);
+    QVERIFY(!QFile::exists(QDir(root).filePath(u"Playlists/Cancelled rename.m3u8"_s)));
     const auto token = jobs[2]->property("UndoToken").toString();
     QVERIFY(!token.isEmpty());
     QCOMPARE(device.property("UndoToken").toString(), token);

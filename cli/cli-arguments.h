@@ -36,6 +36,7 @@ enum class Command {
     Stage,
     FixMetadata,
     Edit,
+    Playlist,
     Backup,
     BackupPolicy,
     Prepare,
@@ -79,6 +80,9 @@ struct ResolvedDevice {
 };
 
 Arguments parseArguments(const QStringList &args);
+Arguments playlistArguments(const QStringList &values);
+bool editPlaylist(const QStringList &operands, const QStringList &tracks, QString &name,
+                  QStringList &entries, QString &error);
 // A Library folder named by its path (relative to `directory`) or by its `folder:` handle.
 QString libraryFolderTarget(const QString &operand, const QString &directory);
 // A folder named by its path (relative to `directory`), its `directory:` handle from the

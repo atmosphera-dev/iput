@@ -902,6 +902,18 @@ quint64 ServiceConnection::unstage(const QString &device, const QStringList &ids
         device, [&](auto &proxy) { return proxy.Unstage(ids); }, "unstage");
 }
 
+quint64 ServiceConnection::getPlaylist(const QString &device, const QString &id) {
+    return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.GetPlaylist(id); });
+}
+
+quint64 ServiceConnection::savePlaylist(const QString &device, const QString &id,
+                                        const QString &revision, const QString &name,
+                                        const QStringList &entries) {
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.SavePlaylist(id, revision, name, entries); },
+        "edit");
+}
+
 quint64 ServiceConnection::undoUnstage(const QString &device, const QString &token) {
     return invoke<IPutDEVICEProxy>(
         device, [&](auto &proxy) { return proxy.UndoUnstage(token); }, "unstage");

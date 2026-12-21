@@ -114,6 +114,7 @@ private slots:
     void albumGroupArtwork();
     void stageSelection();
     void playlistSelectionAndRows();
+    void emptyStagedPlaylists();
     void targetStates();
     void syncMutationAdmission();
     void stagingDictionaryAndProgress();
@@ -715,6 +716,21 @@ void LogicTest::playlistSelectionAndRows() {
     const QJsonObject link{{u"path"_s, u"Music/a.mp3"_s}, {u"fingerprint"_s, u"3031"_s}};
     QCOMPARE(linkedStagingPath(link, "01"), u"Music/a.mp3"_s);
     QVERIFY(linkedStagingPath(link, "02").isEmpty());
+}
+
+void LogicTest::emptyStagedPlaylists() {
+    const Rows playlists{{{u"id"_s, u"Playlists/Empty.m3u8"_s},
+                          {u"kind"_s, u"playlist"_s},
+                          {u"title"_s, u"Empty"_s},
+                          {u"itemIds"_s, QStringList{}},
+                          {u"count"_s, 0u},
+                          {u"state"_s, u"will-be-added"_s}}};
+    for (const auto &type : {u"music"_s, u"music-videos"_s}) {
+        const auto rows = itemView({}, playlists, {}, u"playlists"_s, {{u"contentType"_s, type}});
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().value(u"id"_s).toString(), u"Playlists/Empty.m3u8"_s);
+        QCOMPARE(rows.first().value(u"count"_s).toUInt(), 0u);
+    }
 }
 
 void LogicTest::targetStates() {
