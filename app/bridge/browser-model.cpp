@@ -538,6 +538,8 @@ void BrowserModel::act(Action action, int index, const QString &id) {
     if (action == Open) {
         if (row->kind == u"folder"_s)
             m_browser.openFolder(index, id, m_browser);
+        else if (row->kind == u"directory"_s)
+            m_browser.openDirectory(index, id);
         else
             m_browser.openGroup(index, id);
         return;

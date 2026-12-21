@@ -31,7 +31,9 @@ std::optional<LibraryTrashSelection>
 LibraryTrashSelection::fromRow(const Item &row, const RowActions &actions, quint64 context) {
     if (!actions.trash.enabled || row.id.isEmpty() || !row.path.startsWith(u'/'))
         return std::nullopt;
-    return LibraryTrashSelection{row.id, row.path, context};
+    const bool folder = row.kind == u"directory"_s;
+    return LibraryTrashSelection{row.id, row.path, context, folder,
+                                 folder ? row.subtitle : QString{}};
 }
 
 bool LibraryTrashSelection::matches(const Item &row, const RowActions &actions,
@@ -41,7 +43,7 @@ bool LibraryTrashSelection::matches(const Item &row, const RowActions &actions,
 
 bool opensGroup(const Item &row) {
     return row.kind == u"album"_s || row.kind == u"artist"_s || row.kind == u"playlist"_s ||
-           row.kind == u"folder"_s;
+           row.kind == u"folder"_s || row.kind == u"directory"_s;
 }
 
 RowActions describeRow(const Item &row, bool library, bool ready, bool target, bool destination) {

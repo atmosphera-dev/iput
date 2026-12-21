@@ -67,6 +67,8 @@ public:
     bool canOpenFolder(const Item &row) const;
     void openFolder(qsizetype index, const QString &id, const Browser &source);
     void openGroup(qsizetype index, const QString &id);
+    // Folders & Files: list a folder row's contents; its name joins the path (breadcrumbs).
+    void openDirectory(qsizetype index, const QString &id);
     void back();
     void navigateTo(qsizetype index);
 
@@ -79,6 +81,9 @@ public:
     const QString &view() const { return m_view; }
     const QList<BrowseLocation> &path() const { return m_path; }
     QString folderScope() const;
+    // Folders & Files: the folder being listed, or empty for the library folders.
+    QString directoryScope() const;
+    bool filesView() const { return m_view == u"files"; }
     QString folderScopeTitle() const;
     QString contentType() const;
     BrowseRequest currentRequest() const;

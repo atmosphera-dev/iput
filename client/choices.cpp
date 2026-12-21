@@ -30,7 +30,8 @@ const QList<Choice> &choices(ChoiceKind kind) {
                                      {u"artists"_s, u"Artists"_s, u"user"_s},
                                      {u"albums"_s, u"Albums"_s, u"disc"_s},
                                      {u"songs"_s, u"Songs"_s, u"music"_s},
-                                     {u"music-videos"_s, u"Music Videos"_s, u"movie"_s}};
+                                     {u"music-videos"_s, u"Music Videos"_s, u"movie"_s},
+                                     {u"files"_s, u"Folders & Files"_s, u"folders"_s}};
     switch (kind) {
     case ChoiceKind::Folder:
         return folders;
@@ -76,6 +77,18 @@ QString folderKindIcon(const QString &key) {
         return u"movie"_s;
     const auto index = choiceIndex(ChoiceKind::Folder, key);
     return index < 0 ? QString() : choices(ChoiceKind::Folder).at(index).detail;
+}
+
+bool libraryOnlyView(const QString &view) {
+    return view == u"files"_s;
+}
+
+QList<Choice> stagingViews() {
+    QList<Choice> result;
+    for (const auto &view : choices(ChoiceKind::MediaView))
+        if (!libraryOnlyView(view.key))
+            result.append(view);
+    return result;
 }
 
 QString defaultFolderKind() {

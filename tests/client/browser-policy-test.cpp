@@ -125,6 +125,87 @@ private slots:
         QVERIFY(!selection->matches(row, actions, 42));
     }
 
+    void foldersAndFilesNavigation() {
+        BrowseFixture library;
+        auto &browser = library.browser;
+        browser.setContext(Surface::Library, 1, true, {});
+        QTRY_COMPARE(library.calls.size(), 1);
+        const auto views = browser.viewChoices();
+        QVERIFY(std::any_of(views.cbegin(), views.cend(), [](const Choice &view) {
+            return view.key == u"files"_s && view.label == u"Folders & Files"_s &&
+                   view.detail == u"folders"_s;
+        }));
+        browser.selectViewChoice(u"files"_s);
+        QTRY_COMPARE(library.calls.size(), 2);
+        // The top level lists the library folders; no content type narrows it.
+        QCOMPARE(library.calls.last().view, u"files"_s);
+        QCOMPARE(library.calls.last().query, BrowseQuery{});
+        QVERIFY(browser.libraryFixContext().isEmpty());
+        auto rock = item(u"/Music/Russian Rock"_s, u"directory"_s);
+        rock.title = u"Russian Rock"_s;
+        library.reply({rock, item(u"song-id"_s)});
+        browser.openDirectory(1, u"song-id"_s);
+        QCOMPARE(library.calls.size(), 2);
+        browser.openDirectory(0, rock.id);
+        QTRY_COMPARE(library.calls.size(), 3);
+        QCOMPARE(library.calls.last().query.path, rock.id);
+        QVERIFY(!browser.inGroup());
+        auto decade = item(u"/Music/Russian Rock/1980s"_s, u"directory"_s);
+        decade.title = u"1980s"_s;
+        library.reply({decade});
+        browser.openDirectory(0, decade.id);
+        QTRY_COMPARE(library.calls.size(), 4);
+        QStringList crumbs;
+        for (const auto &location : browser.path())
+            crumbs.append(location.title);
+        QCOMPARE(crumbs,
+                 (QStringList{u"Music"_s, u"Folders & Files"_s, u"Russian Rock"_s, u"1980s"_s}));
+        // Switching the content type keeps the folder.
+        browser.selectContentType(u"music-videos"_s);
+        QTRY_COMPARE(library.calls.size(), 5);
+        QCOMPARE(library.calls.last().query.path, decade.id);
+        QCOMPARE(browser.path().size(), 4);
+        browser.back();
+        QTRY_COMPARE(library.calls.size(), 6);
+        QCOMPARE(library.calls.last().query.path, rock.id);
+        browser.back();
+        QTRY_COMPARE(library.calls.size(), 7);
+        QVERIFY(library.calls.last().query.path.isEmpty());
+        QCOMPARE(browseArguments({Surface::Library, {}}, {.path = rock.id}),
+                 (QVariantMap{{u"path"_s, rock.id}}));
+    }
+
+    void folderRowActionsNameTheFolder() {
+        Item folder{.id = u"/Music/Rock"_s,
+                    .kind = u"directory"_s,
+                    .state = u"none"_s,
+                    .canFix = true,
+                    .canRemove = true,
+                    .canTrash = true,
+                    .needsFix = true,
+                    .subtitle = u"3 songs, 1 playlist"_s,
+                    .path = u"/Music/Rock"_s,
+                    .stageIds = {u"/Music/Rock"_s},
+                    .memberIds = {u"/Music/Rock"_s},
+                    .add = true};
+        const auto actions = describeRow(folder, true, true, true, false);
+        QVERIFY(actions.open && actions.add.enabled && actions.remove.enabled &&
+                actions.cleanUp.enabled && actions.trash.enabled);
+        QCOMPARE(keyboardAction(actions, false), RowAction::Open);
+        for (const auto action :
+             {RowAction::Add, RowAction::Remove, RowAction::CleanUp, RowAction::Trash})
+            QCOMPARE(rowIntent(action, folder, actions)->ids, QStringList{folder.id});
+        const auto selection = LibraryTrashSelection::fromRow(folder, actions, 7);
+        QVERIFY(selection && selection->folder);
+        QCOMPARE(selection->detail, folder.subtitle);
+        QVERIFY(!LibraryTrashSelection::fromRow(item(u"x"_s), actions, 7));
+        // Staging has no Folders & Files tab.
+        QVERIFY(libraryOnlyView(u"files"_s));
+        const auto staging = stagingViews();
+        QVERIFY(std::none_of(staging.cbegin(), staging.cend(),
+                             [](const Choice &view) { return view.key == u"files"_s; }));
+    }
+
     void removeLibraryGroupsUsesMemberIds() {
         for (const auto &kind : {u"album"_s, u"artist"_s, u"playlist"_s}) {
             const QStringList members = kind == u"playlist"_s ? QStringList{u"/list.m3u8"_s}
@@ -626,7 +707,7 @@ private slots:
         QVERIFY(!choices[2].available);
         QVERIFY(!choices[3].available);
         QCOMPARE(choices[3].reason, offline.reason);
-        QCOMPARE(browser.viewChoices().size(), 4);
+        QCOMPARE(browser.viewChoices().size(), 5);
         browser.selectFolder(mixed.id, &folders.browser);
         browser.selectViewChoice(artists);
         QTRY_COMPARE(read.calls.size(), 2);
@@ -644,8 +725,8 @@ private slots:
         browser.selectContentType(videos, &folders.browser);
         browser.complete(3, {{artist}, {}}, true);
         QVERIFY(browser.rows().isEmpty());
-        QCOMPARE(browser.viewChoices().last().key, videos);
-        QCOMPARE(browser.viewChoices().size(), 3);
+        QCOMPARE(browser.viewChoices().at(2).key, videos);
+        QCOMPARE(browser.viewChoices().size(), 4);
         QTRY_COMPARE(read.calls.size(), 4);
         QCOMPARE(read.calls.last().view, playlist);
         QCOMPARE(read.calls.last().query, (BrowseQuery{.folder = mixed.id, .contentType = videos}));

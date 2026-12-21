@@ -279,7 +279,7 @@ private slots:
         view->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(&test.window, Qt::Key_Down);
         QTRY_VERIFY(popup->property("opened").toBool());
-        QCOMPARE(items->viewChoices().size(), 3);
+        QCOMPARE(items->viewChoices().size(), 4);
         auto *popupList = qvariant_cast<QQuickItem *>(popup->property("contentItem"));
         verifyReadyImage(imageWithSource(popupList, QUrl(u"qrc:/iput/assets/i-movie.svg"_s)));
         const auto menuX = popupList->mapToScene({}).x();

@@ -40,6 +40,10 @@ struct Item {
     QStringList stageIds, memberIds;
     bool canPreview = false, video = false, showSize = false, showTrackNumber = false;
     bool add = false, remove = false, save = false, canUndo = false;
+    // Folders & Files: a file's name, and a folder's counts of the files below it.
+    QString fileName;
+    bool root = false;
+    uint musicCount = 0, videoCount = 0, playlistCount = 0, needsFixCount = 0;
 
     bool operator==(const Item &) const = default;
 };
@@ -59,6 +63,7 @@ struct BrowseQuery {
     QString parent;
     std::optional<uint> offset, limit;
     QString folder, groupKind, groupId, contentType;
+    QString path; // Folders & Files: the folder to list; empty lists the library folders.
     bool operator==(const BrowseQuery &) const = default;
 };
 

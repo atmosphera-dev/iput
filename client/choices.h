@@ -15,6 +15,10 @@ QString choiceKey(ChoiceKind kind, qsizetype index);
 int choiceIndex(ChoiceKind kind, const QString &key);
 QString choiceLabel(ChoiceKind kind, const QString &key);
 QString defaultFolderKind();
+// A view only the Library browses (Folders & Files); a device's staging has no such tab.
+bool libraryOnlyView(const QString &view);
+// The view catalog without the Library-only views, for a device's staging tabs.
+QList<Choice> stagingViews();
 // Glyph for a folder kind, including the committed legacy Movies kind.
 QString folderKindIcon(const QString &key);
 
