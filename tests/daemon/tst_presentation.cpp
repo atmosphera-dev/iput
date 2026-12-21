@@ -346,16 +346,21 @@ private slots:
         for (const auto phase : {ReadBackupSource, CopyBackup}) {
             progress.phase = phase;
             QVERIFY(formatBackgroundProgress(progress).endsWith(u" -- do not unplug"_s));
-            QVERIFY(unplugWarning(u"backup"_s, progress).isEmpty());
+            QVERIFY(unplugWarning(u"backup"_s, progress, true).isEmpty());
         }
         progress.phase = VerifyBackup;
-        QCOMPARE(unplugWarning(u"backup"_s, progress), u"Do not unplug"_s);
+        QCOMPARE(unplugWarning(u"backup"_s, progress, true), u"Do not unplug"_s);
         progress.phase = Mount;
-        QCOMPARE(unplugWarning(u"prepare"_s, progress), u"Do not unplug"_s);
-        QCOMPARE(unplugWarning(u"sync"_s, {}), u"Do not unplug"_s);
-        QCOMPARE(unplugWarning(u"restore"_s, {}), u"Do not unplug"_s);
-        QVERIFY(unplugWarning(u"scan"_s, {}).isEmpty());
-        QVERIFY(unplugWarning({}, {}).isEmpty());
+        QCOMPARE(unplugWarning(u"prepare"_s, progress, true), u"Do not unplug"_s);
+        QCOMPARE(unplugWarning(u"sync"_s, {}, true), u"Do not unplug"_s);
+        QCOMPARE(unplugWarning(u"restore"_s, {}, true), u"Do not unplug"_s);
+        QVERIFY(unplugWarning(u"scan"_s, {}, true).isEmpty());
+        QVERIFY(unplugWarning({}, {}, true).isEmpty());
+        // A disconnected or ejected iPod can't be harmed by unplugging it.
+        for (const auto kind : {u"backup"_s, u"prepare"_s, u"sync"_s, u"restore"_s, u"scan"_s})
+            QVERIFY(unplugWarning(kind, {}, false).isEmpty());
+        progress.phase = ScanStaging;
+        QVERIFY(unplugWarning(u"scan"_s, progress, false).isEmpty());
     }
 
     void undo() {

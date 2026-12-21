@@ -50,7 +50,8 @@ QString folderDisplayPath(const QString &path);
 QVariantMap appearanceLabels();
 struct Progress;
 QString formatBackgroundProgress(const Progress &progress, bool shortForm = false);
-QString unplugWarning(const QString &runningJobKind, const Progress &progress);
+// Only work on a mounted iPod can be harmed by unplugging it.
+QString unplugWarning(const QString &runningJobKind, const Progress &progress, bool onMountedIpod);
 QString deviceStatus(const QString &state, uint done, uint total, bool shortForm = false,
                      const QString &background = {});
 QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,

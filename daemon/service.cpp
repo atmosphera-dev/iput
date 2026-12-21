@@ -178,6 +178,7 @@ DeviceObject *Service::addDevice(const QString &guid) {
     callbacks.finishJob = [this](auto *job, const auto &result) { finishJob(job, result); };
     callbacks.forgotten = [this](const auto &id, auto sequence) { removeDevice(id, sequence); };
     callbacks.libraryStagingRoots = [this] { return stagingLocations().keys(); };
+    callbacks.stagingLibraryJob = [this] { return m_stagingLibraryJob; };
     callbacks.indexSavedFile = [writer = m_library.get(), db = m_paths.library(),
                                 readers = m_libraryReaders](
                                    const QString &folder, const QString &path,
@@ -692,6 +693,10 @@ void Service::runLibraryTask(LibraryTask task) {
     m_libraryBusy = true;
     m_runningLibraryTask = task.key;
     m_runningLibraryCancel = job->cancel;
+    // Edits can change Library IDs referenced by staging, even when staging itself is excluded
+    // from Library folders and scans. Eject waits for a running one.
+    if (task.changesStagingLinks)
+        m_stagingLibraryJob = job;
     job->start();
     m_library->submit(
         this, task.work(),
@@ -704,6 +709,8 @@ void Service::runLibraryTask(LibraryTask task) {
             }
             if (!out.undo.isEmpty())
                 job->setUndoToken(out.undo);
+            if (m_stagingLibraryJob == job)
+                m_stagingLibraryJob = nullptr;
             finishJob(job, out.result);
             finishLibraryRefresh();
         },
@@ -1018,20 +1025,26 @@ QVariantMap Service::GetLibraryFixCounts(const QVariantMap &context) {
 
 QDBusObjectPath Service::libraryMetadataJob(const QString &kind, LibraryMetadataRequest request) {
     activity();
-    return startLibraryJob(kind, [this, request]() -> Work {
-        return
-            [paths = m_paths, settings = m_settings.value, readers = m_libraryReaders,
-             staging = stagingLocations().keys(), request](const auto &cancel, const auto &report) {
+    return startLibraryJob(
+        kind,
+        [this, request]() -> Work {
+            return [paths = m_paths, settings = m_settings.value, readers = m_libraryReaders,
+                    staging = stagingLocations().keys(),
+                    request](const auto &cancel, const auto &report) {
                 return runLibraryMetadataAction(paths, settings, readers, staging, request, cancel,
                                                 report);
             };
-    });
+        },
+        true);
 }
 
-QDBusObjectPath Service::startLibraryJob(const QString &kind, std::function<Work()> work) {
+QDBusObjectPath Service::startLibraryJob(const QString &kind, std::function<Work()> work,
+                                         bool changesStagingLinks) {
     // The work reads settings and staging roots when it starts, not when it was queued.
-    auto *job =
-        queueLibraryTask({.key = {LibraryTaskKind::Job, {}}, .work = std::move(work)}, kind);
+    auto *job = queueLibraryTask({.key = {LibraryTaskKind::Job, {}},
+                                  .work = std::move(work),
+                                  .changesStagingLinks = changesStagingLinks},
+                                 kind);
     if (!job) {
         sendError({u"Failed"_s, u"Cannot export library job"_s});
         return noObject();

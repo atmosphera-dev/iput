@@ -405,12 +405,14 @@ bool hasUnreadableStagingItems(const QList<QVariantMap> &problems) {
 }
 
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &facts,
-                            bool busy, bool cancellableSync, const DeviceProblems &problems) {
+                            bool busy, bool cancellableSync, const DeviceProblems &problems,
+                            bool ejectBlocked) {
     using S = DeviceState;
     if (!attached || state == S::Disconnected || state == S::SafeToUnplug || state == S::Ejecting)
         return {false, false};
     if (state == S::Syncing)
-        return {.canSync = false, .canEject = false, .canStopSync = busy && cancellableSync};
+        return {
+            .canSync = false, .canEject = !ejectBlocked, .canStopSync = busy && cancellableSync};
     const bool mounted = !busy && facts.mountedIdentity;
     const bool recoveryState = state == S::Ready || state == S::Problem;
     const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);
@@ -433,7 +435,7 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     return {mounted && (facts.backupVerified || facts.firstSyncPlan) && facts.importComplete &&
                 facts.databaseReadable && recoveryState && !facts.needsSetup &&
                 !facts.requiresRestore && !recovered,
-            !busy,
+            !ejectBlocked,
             mounted,
             mounted && (!recovered || facts.recoveredStateCheckFailed),
             prepare != PrepareMode::Unavailable,
@@ -591,6 +593,23 @@ Rows withSyncRows(Rows rows, const QString &copying, const QSet<QString> &added)
 bool playableStagingTrack(const core::StagingItem &track) {
     return track.filePresent && track.conversionReason.isEmpty() && track.sizeBytes > 0 &&
            track.durationMs > 0;
+}
+
+QString stagingTrackState(bool protectedTrack, bool eligible, const StagingTrackTarget &target,
+                          bool imported) {
+    if (protectedTrack)
+        return u"added"_s;
+    if (!eligible)
+        return u"needs-conversion"_s;
+    if (target.add)
+        return u"will-be-added"_s;
+    if (target.update)
+        return u"will-be-updated"_s;
+    return imported ? u"not-in-library"_s : u"none"_s;
+}
+
+bool stagingTrackSynced(bool protectedTrack, bool eligible, const StagingTrackTarget &target) {
+    return protectedTrack || (eligible && target.unchanged);
 }
 
 QString stagingGroupState(const Rows &members, const QString &fallback) {
