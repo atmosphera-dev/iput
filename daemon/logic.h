@@ -143,7 +143,8 @@ enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);
 bool hasUnreadableStagingItems(const QList<QVariantMap> &problems);
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &readiness,
-                            bool busy, bool cancellableSync, const DeviceProblems &problems = {});
+                            bool busy, bool cancellableSync, const DeviceProblems &problems = {},
+                            bool ejectBlocked = false);
 
 enum class IdleDecision { Wait, Grace, Confirm, Exit };
 IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCalls, bool discovering,
@@ -160,6 +161,13 @@ Rows withLibraryTarget(Rows rows, const Rows &staged, const QString &deviceName)
 Rows withSyncRows(Rows rows, const QString &copying, const QSet<QString> &added);
 QString stagingGroupState(const Rows &members, const QString &fallback);
 bool playableStagingTrack(const core::StagingItem &track);
+// What a staged track is compared with: the connected plan, or the last-sync record offline.
+struct StagingTrackTarget {
+    bool add = false, update = false, unchanged = false;
+};
+QString stagingTrackState(bool protectedTrack, bool eligible, const StagingTrackTarget &target,
+                          bool imported);
+bool stagingTrackSynced(bool protectedTrack, bool eligible, const StagingTrackTarget &target);
 Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, const QString &view,
               const QVariantMap &query, bool library = false, QStringList *fixIds = nullptr);
 std::optional<QStringList> libraryFixSelection(const Rows &tracks, const Rows &playlists,

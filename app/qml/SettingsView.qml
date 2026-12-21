@@ -229,6 +229,12 @@ ColumnLayout {
                 }
                 FormRow {
                     Layout.fillWidth: true
+                    label: "Backup"
+                    firstControlHeight: Theme.radioHeight
+                    controls: BackupPolicyPicker { device: screen.device }
+                }
+                FormRow {
+                    Layout.fillWidth: true
                     label: "Video framing"
                     divider: false
                     controls: VideoFramingCards {

@@ -13,6 +13,12 @@ Item {
     readonly property real stateIconSize: 720 * unit
     readonly property bool battery: glyph === "battery"
     readonly property bool syncing: glyph === "sync"
+    readonly property bool backingUp: glyph === "backup"
+    // A Tabler glyph rather than one drawn from the device artwork. Bindings pass glyph
+    // directly, so the icon never briefly asks for an artwork glyph as a file.
+    function isTablerGlyph(name: string): bool {
+        return name !== "" && name !== "battery" && name !== "sync" && name !== "backup"
+    }
     visible: glyph !== ""
     Accessible.ignored: true
 
@@ -22,8 +28,10 @@ Item {
 
         Item {
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: lcd.battery ? 606 * lcd.unit : lcd.syncing ? 526 * lcd.unit : lcd.stateIconSize
-            Layout.preferredHeight: lcd.battery ? 286 * lcd.unit : lcd.syncing ? 526 * lcd.unit : lcd.stateIconSize
+            Layout.preferredWidth: lcd.battery ? 606 * lcd.unit : lcd.syncing ? 526 * lcd.unit
+                : lcd.backingUp ? 508 * lcd.unit : lcd.stateIconSize
+            Layout.preferredHeight: lcd.battery ? 286 * lcd.unit : lcd.syncing ? 526 * lcd.unit
+                : lcd.backingUp ? 616 * lcd.unit : lcd.stateIconSize
             SvgImage {
                 anchors.fill: parent
                 visible: lcd.battery
@@ -45,9 +53,15 @@ Item {
                 }
             }
             SvgImage {
+                objectName: "lcdBackupArrow"
                 anchors.fill: parent
-                source: visible ? Theme.assets + "i-" + lcd.glyph + ".svg" : ""
-                visible: lcd.visible && !lcd.battery && !lcd.syncing
+                visible: lcd.backingUp
+                source: lcd.backingUp ? DeviceArtwork.backupArrow(Theme.lcdInk) : ""
+            }
+            SvgImage {
+                anchors.fill: parent
+                source: lcd.isTablerGlyph(lcd.glyph) ? Theme.assets + "i-" + lcd.glyph + ".svg" : ""
+                visible: lcd.isTablerGlyph(lcd.glyph)
                 color: Theme.lcdInk
             }
         }

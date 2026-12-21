@@ -160,6 +160,42 @@ ColumnLayout {
                     Layout.fillHeight: true
                     Layout.maximumHeight: Number.POSITIVE_INFINITY
                     spacing: Theme.mediumGap
+                    // Backup stands apart from the linked Sync and Eject group.
+                    Item {
+                        id: backupAction
+                        objectName: "backupAction"
+                        visible: screen.device !== null
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: Theme.largeButton
+                        implicitHeight: Theme.largeButton
+                        readonly property bool backingUp: screen.device?.backingUp ?? false
+                        onBackingUpChanged: {
+                            if (backingUp ? backupFace.focus : stopBackupFace.focus)
+                                (backingUp ? stopBackupFace : backupFace).forceActiveFocus(Qt.TabFocusReason)
+                        }
+                        ActionButton {
+                            id: backupFace
+                            anchors.fill: parent
+                            visible: !backupAction.backingUp
+                            display: AbstractButton.IconOnly
+                            large: true
+                            text: "Backup"
+                            glyph: Theme.assets + "i-arrow-down.svg"
+                            enabled: screen.device?.canBackup ?? false
+                            onClicked: screen.device?.backup()
+                        }
+                        ActionButton {
+                            id: stopBackupFace
+                            anchors.fill: parent
+                            visible: backupAction.backingUp
+                            display: AbstractButton.IconOnly
+                            large: true
+                            text: "Stop backup"
+                            glyph: Theme.assets + "i-player-stop.svg"
+                            enabled: screen.device?.canStopBackup ?? false
+                            onClicked: screen.device?.stopBackup()
+                        }
+                    }
                     FocusScope {
                         id: headerActions
                         visible: screen.device !== null
@@ -453,4 +489,5 @@ ColumnLayout {
     }
 
     EditItemDialog { draft: stagingItems.editDraft }
+    FirstSyncDialog { device: screen.device }
 }

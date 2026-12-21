@@ -19,6 +19,9 @@ ItemDelegate {
     focusPolicy: Qt.NoFocus
     padding: Theme.buttonPadding
     verticalPadding: Theme.smallGap
+    // The row's natural width: every visible slot (art, glyph, full label,
+    // check marker) plus the paddings. ChoicePopup sizes itself from this.
+    implicitWidth: Math.ceil(implicitContentWidth) + leftPadding + rightPadding
     implicitHeight: Theme.buttonHeight
     font.family: Theme.fontFamily
     font.pixelSize: Theme.labelSize

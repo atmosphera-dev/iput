@@ -105,6 +105,13 @@ Rows withConvertingTrack(Rows tracks, const QVariantMap &item);
 Rows playlistRows(const QList<core::LibraryPlaylist> &lists,
                   const QMap<QString, QVariantMap> &tracks, const QDir &root, bool library);
 
+// The staging view against the last-sync record, kept with a connected (plan) view so a
+// presence change can show it without reading staging files again.
+struct OfflineStaging {
+    Rows tracks, playlists;
+    uint adds = 0, updates = 0, removes = 0, summaryRemovals = 0;
+};
+
 struct WorkResult {
     Result result;
     QVariantMap properties;
@@ -133,6 +140,7 @@ struct WorkResult {
     bool active = false;
     bool graphical = false;
     uint summaryRemovals = 0;
+    std::optional<OfflineStaging> offlineStaging;
     QString undo;
     std::optional<std::pair<QString, QString>> unstageUndoDisplay;
     QString publicationNotice;
@@ -141,7 +149,9 @@ struct WorkResult {
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
 
-QByteArray stagingStamp(const QString &root);
+QByteArray stagingStamp(const QString &root, const std::atomic_bool *cancel = nullptr);
+// A scan that outlived its attachment describes staging against the last-sync record.
+void useOfflineStaging(WorkResult &out);
 bool recoveredDeviceChecksOut(const QString &mount);
 bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
 
@@ -185,6 +195,7 @@ struct DeviceRequest {
     std::optional<EditFields> edit;
     std::optional<QStringList> libraryStagingRoots;
     std::function<bool()> beginSyncPublication;
+    std::function<bool()> beginRestorePublication;
 };
 
 using IndexSavedFile = std::function<std::optional<core::LibraryItem>(

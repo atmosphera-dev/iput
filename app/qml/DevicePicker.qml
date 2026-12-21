@@ -38,8 +38,8 @@ ActionButton {
             source: Theme.assets + "i-chev-down.svg"
         }
     }
-    onClicked: choicesPopup.openFor(Theme.pickerMaxWidth)
-    Keys.onDownPressed: choicesPopup.openFor(Theme.pickerMaxWidth)
+    onClicked: choicesPopup.openFor()
+    Keys.onDownPressed: choicesPopup.openFor()
 
     ChoicePopup {
         id: choicesPopup

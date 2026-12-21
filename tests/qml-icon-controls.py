@@ -17,9 +17,11 @@ FACE_PROPERTIES = {'text', 'Accessible.name', 'display', 'glyph', 'contentItem'}
 # A shared control may retain text for a11y without painting it. These two
 # captions are menu/dialog choice content, not command labels.
 CUSTOM_CAPTIONS = {'ChoiceDelegate.qml', 'ColorPicker.qml'}
-# Library navigation shows current values, not command labels. Whitelist the
-# specific bindings so unrelated captions in these components still fail.
+# Library navigation and selects show current values, not command labels.
+# Whitelist the specific bindings so unrelated captions in these components
+# still fail.
 READOUTS = {'BreadcrumbBar.qml': ('crumb.label',),
+            'ChoiceBox.qml': ('box.text',),
             'DevicePicker.qml': ('picker.selectedDevice', '?', '.', 'sidebarName', '?', '?', '""')}
 TOKENS = re.compile(r'(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|'
                     r'"(?:\\[\s\S]|[^"\\])*"|'
@@ -95,12 +97,13 @@ def main():
         assert not list(violations('ColumnLayout { Text { text: "Content" } }', 'X.qml'))
         assert not list(violations('ActionButton { Text { text: crumb.label } }', 'BreadcrumbBar.qml'))
         assert list(violations('ActionButton { Text { text: "Choose" } }', 'BreadcrumbBar.qml'))
-        for file, expr in [('BreadcrumbBar.qml', 'crumb.label'),
+        for file, expr in [('BreadcrumbBar.qml', 'crumb.label'), ('ChoiceBox.qml', 'box.text'),
                            ('DevicePicker.qml', 'picker.selectedDevice?.sidebarName ?? ""')]:
             for value in [expr, expr + '; color: ink', expr + '\n color: ink']:
                 assert not list(violations('ActionButton { Text { text: ' + value + ' } }', file))
             for value in [expr + ' + "Delete"', expr + '\n ? "Choose" : "Delete"']:
                 assert list(violations('ActionButton { Text { text: ' + value + ' } }', file))
+        assert list(violations('ActionButton { Text { text: "Folder kind" } }', 'ChoiceBox.qml'))
         assert list(violations('ActionButton { Text { text: picker.selectedDevice ? "Choose" : "Delete" } }',
                                'DevicePicker.qml'))
         cases = [

@@ -78,7 +78,6 @@ QtObject {
     readonly property int railDeviceHeight: 82 // .pod
     readonly property int railArtwork: 68 // .pod svg[data-art]
     readonly property int contentTypeTarget: 48
-    readonly property int libraryViewMenuWidth: 175
     readonly property real libraryMenuTintOpacity: 0.22
     readonly property int railMiniHeight: 42 // wizard summary miniature
     readonly property int brandTop: 26 // .brand
@@ -183,6 +182,7 @@ QtObject {
     readonly property int libraryTrashPathLineHeight: 26
     readonly property int libraryTrashButtonSize: 36
     readonly property int libraryUndoGap: 32
+    readonly property int firstSyncDialogWidth: 560
     readonly property int undoInset: 18 // .undo
     readonly property int undoPadding: 7 // .undo
     readonly property int folderTitleWidth: 130 // .frow

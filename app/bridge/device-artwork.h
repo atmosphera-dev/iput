@@ -26,5 +26,6 @@ public:
                            const QColor &connector) const;
     Q_INVOKABLE QUrl battery(int percent, const QColor &ink) const;
     Q_INVOKABLE QUrl syncArrows(const QColor &ink) const;
+    Q_INVOKABLE QUrl backupArrow(const QColor &ink) const;
     Q_INVOKABLE QUrl miniature(const QColor &body, const QColor &wheel, const QColor &screen) const;
 };

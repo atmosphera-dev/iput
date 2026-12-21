@@ -455,6 +455,11 @@ void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
     if (!m_intents.contains(id))
         return;
     const auto intent = m_intents.take(id);
+    if (IPut::Client::offersFirstSyncChoice(outcome)) {
+        if (auto *device = deviceAt(intent.target))
+            device->offerFirstSync();
+        return;
+    }
     m_notices.collect(outcome, {intent.label, intent.target, kind, true}, owner);
     if (!m_service.owner().isEmpty()) {
         m_service.refresh();
