@@ -70,7 +70,7 @@ QByteArray syncsafe(int size) {
 
 // A song whose title repeats its artist, which Fix Metadata cleans up. The ID3v2.4 frames carry
 // no trailing NUL, so the preserving tag writer accepts the file.
-bool songNeedingFix(const QString &path) {
+bool songNeedingFix(const QString &path, const QString &title = u"Band - Sing"_s) {
     QByteArray error;
     if (!QDir().mkpath(QFileInfo(path).absolutePath()) ||
         !iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=frequency=530:duration=0.3"_s,
@@ -78,9 +78,10 @@ bool songNeedingFix(const QString &path) {
                             error))
         return false;
     QByteArray frames;
-    for (const auto &[key, text] : {std::pair{"TIT2", "Band - Sing"}, std::pair{"TPE1", "Band"},
-                                    std::pair{"TALB", "Album"}}) {
-        const auto payload = QByteArray(1, '\0') + text;
+    for (const auto &[key, text] :
+         {std::pair{"TIT2", title.toUtf8()}, std::pair{"TPE1", QByteArray("Band")},
+          std::pair{"TALB", QByteArray("Album")}}) {
+        const auto payload = QByteArray(1, '\x03') + text;
         frames += QByteArray(key) + syncsafe(payload.size()) + QByteArray(2, '\0') + payload;
     }
     QFile file(path);
@@ -246,6 +247,7 @@ private slots:
             QVERIFY(row.value(u"canTrash"_s).toBool());
             QCOMPARE(row.value(u"count"_s).toUInt(), 0u);
             QCOMPARE(row.value(u"needsFixCount"_s).toUInt(), 0u);
+            QVERIFY(row.value(u"canFix"_s).toBool());
             QCOMPARE(row.value(u"subtitle"_s).toString(), u"Empty folder"_s);
         }
         QCOMPARE(column(browse(paths, settings, music + u"/No media"_s), u"path"_s),
@@ -350,6 +352,50 @@ private slots:
         QTest::addColumn<QString>("scope");
         QTest::newRow("folder-row") << u"items"_s;
         QTest::newRow("files-view") << u"view"_s;
+    }
+
+    void fixesDownloadedTitlesForSongsAndMusicVideos() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto paths = pathsFor(dir);
+        const auto music = dir.filePath(u"Music"_s);
+        const auto clean = u"All I Want For Christmas is You - Mariah Carey "
+                           u"(French_Française Version by Chloé - COVER )"_s;
+        const auto raw = clean + u" [d9cdLIPERbs]"_s;
+        const auto audio = music + u"/song.mp3"_s;
+        const auto video = music + u"/video.mp4"_s;
+        QVERIFY(songNeedingFix(audio, raw));
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"color=blue:s=160x120:d=0.3"_s,
+                                     u"-c:v"_s, u"libx264"_s, u"-threads"_s, u"1"_s, u"-metadata"_s,
+                                     u"title="_s + raw, u"-metadata"_s, u"artist=Band"_s, video},
+                                    error),
+                 error.constData());
+        QVERIFY(LibraryIndex(paths.library()).scanFolder(music, FolderKind::All));
+        const auto settings = librarySettings({music});
+        const std::atomic_bool cancel{false};
+        const auto before = refreshLibrary(paths, settings, false, cancel, {});
+        QCOMPARE(before.tracks.size(), 2);
+        for (const auto &row : before.tracks) {
+            QVERIFY(row.value(u"canFix"_s).toBool());
+            QVERIFY(row.value(u"needsFix"_s).toBool());
+            QCOMPARE(row.value(u"title"_s).toString(), raw);
+        }
+        const auto fixed = runLibraryMetadataAction(paths, settings, {}, {}, {.scope = u"all"_s},
+                                                    cancel, [](const Progress &) {});
+        QVERIFY2(fixed.result.ok(), qPrintable(fixed.result.message));
+        QVERIFY2(fixed.result.skippedCount == 0, qPrintable(fixed.result.message));
+        for (const auto &path : {audio, video}) {
+            const auto tags = readTags(path);
+            QVERIFY(tags);
+            QCOMPARE(tags->tags.title, clean);
+            QCOMPARE(tags->tags.artist(), u"Band"_s);
+        }
+        const auto after = refreshLibrary(paths, settings, false, cancel, {});
+        for (const auto &row : after.tracks) {
+            QVERIFY(row.value(u"canFix"_s).toBool());
+            QVERIFY(!row.value(u"needsFix"_s).toBool());
+        }
     }
 
     void removeAndFixCountTheFilesInside() {

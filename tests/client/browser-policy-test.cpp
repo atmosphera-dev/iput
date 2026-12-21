@@ -250,6 +250,33 @@ private slots:
         QCOMPARE(browser.folderToShow({}, &catalogue.browser), rock.id);
     }
 
+    void fixCapabilityDoesNotDisappearWhenClean() {
+        for (const bool library : {false, true}) {
+            for (const auto &kind : {u"song"_s, u"music-video"_s, u"directory"_s}) {
+                Item row{.id = u"item"_s, .kind = kind, .canCleanUp = true, .canFix = true};
+                auto actions = describeRow(row, library, true, true, false);
+                QVERIFY(actions.cleanUp.visible);
+                QVERIFY(!actions.cleanUp.enabled);
+                QCOMPARE(actions.cleanUp.reason, u"Nothing to fix"_s);
+                QVERIFY(!rowIntent(RowAction::CleanUp, row, actions));
+                row.needsFix = true;
+                if (kind == u"directory"_s) {
+                    QVERIFY(!describeRow(row, library, true, true, false).cleanUp.enabled);
+                    row.needsFixCount = 1;
+                }
+                actions = describeRow(row, library, true, true, false);
+                QVERIFY(actions.cleanUp.visible && actions.cleanUp.enabled);
+                QVERIFY(actions.cleanUp.reason.isEmpty());
+                QVERIFY(rowIntent(RowAction::CleanUp, row, actions));
+                QVERIFY(!describeRow(row, library, false, false, false).cleanUp.enabled);
+                row.canFix = row.canCleanUp = false;
+                actions = describeRow(row, library, true, true, false);
+                QVERIFY(!actions.cleanUp.visible && !actions.cleanUp.enabled);
+                QVERIFY(actions.cleanUp.reason.isEmpty());
+            }
+        }
+    }
+
     void folderRowActionsNameTheFolder() {
         Item folder{.id = u"/Music/Rock"_s,
                     .kind = u"directory"_s,
@@ -262,7 +289,8 @@ private slots:
                     .path = u"/Music/Rock"_s,
                     .stageIds = {u"/Music/Rock"_s},
                     .memberIds = {u"/Music/Rock"_s},
-                    .add = true};
+                    .add = true,
+                    .needsFixCount = 1};
         const auto actions = describeRow(folder, true, true, true, false);
         QVERIFY(actions.open && actions.add.enabled && actions.remove.enabled &&
                 actions.cleanUp.enabled && actions.trash.enabled);
@@ -963,6 +991,7 @@ private slots:
         song.undoToken = u"row-token"_s;
         song.undoLabel = u"Undo row"_s;
         song.cleanUpLabel = u"Fix Metadata"_s;
+        song.needsFix = true;
         QCOMPARE(keyboardAction(describeRow(song, true, true, true, false), true), RowAction::Add);
         auto actions = describeRow(song, false, true, true, true);
         QCOMPARE(keyboardAction(actions, false), RowAction::Undo);

@@ -2488,6 +2488,7 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         row.insert(u"needsInfo"_s, assessment.needsInfo);
         row.insert(u"needsInfoReason"_s, assessment.needsInfoReason);
         row.insert(u"needsInfoLabel"_s, needsInfoLabel(assessment.infoIssues));
+        row.insert(u"needsFix"_s, !assessment.changedFields.isEmpty());
         row.insert(u"canCleanUp"_s, true);
         row.insert(u"canEdit"_s, true);
         if (!protectedTrack && !eligible)

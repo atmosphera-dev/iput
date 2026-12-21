@@ -106,6 +106,11 @@ private slots:
         QTest::newRow("clean-curated")
             << u"Три танкиста."_s << u"#МУЗЫКАВМЕСТЕ"_s << u"Три танкиста"_s;
         QTest::newRow("bare-id") << u"3n45pdZUlfg"_s << QString() << QString();
+        QTest::newRow("download-id") << u"Song [d9cdLIPERbs]"_s << QString() << u"Song"_s;
+        QTest::newRow("non-id-qualifier")
+            << u"Song [French version]"_s << QString() << u"Song [French version]"_s;
+        QTest::newRow("embedded-id")
+            << u"Song [d9cdLIPERbs] live"_s << QString() << u"Song [d9cdLIPERbs] live"_s;
     }
 
     void title() {
@@ -123,6 +128,32 @@ private slots:
         QVERIFY(isYouTubeCategoryGenre(u"music", true));
         QVERIFY(!isYouTubeCategoryGenre(u"Music"));
         QVERIFY(!isYouTubeCategoryGenre(u"Rock", true));
+    }
+
+    void downloadedCoverProposal() {
+        const auto title = u"All I Want For Christmas is You - Mariah Carey "
+                           u"(French_Française Version by Chloé - COVER )"_s;
+        for (const auto kind : {MediaKind::Music, MediaKind::MusicVideo}) {
+            for (const auto surface : {CleanupSurface::Library, CleanupSurface::Staging}) {
+                CleanupInput input;
+                input.tags.kind = kind;
+                input.tags.title = title + u" [d9cdLIPERbs]"_s;
+                input.tags.artists = {u"@uploader"_s};
+                input.fileName = input.tags.title + u".mp4"_s;
+                const auto proposal = cleanTrackTags(input, surface);
+                QCOMPARE(proposal.tags.title, title);
+                QVERIFY(proposal.changedFields.contains(u"title"_s));
+                // No existing rule infers the performer from a cover credit.
+                QCOMPARE(proposal.tags.artists, input.tags.artists);
+                QVERIFY(proposal.warnings.contains(u"Artist looks like a channel or uploader"_s));
+                QVERIFY(!cleanTrackTags({proposal.tags, input.fileName, {}, {}}, surface)
+                             .changedFields.contains(u"title"_s));
+                // The same cleanup applies when the title has to come from a filename.
+                input.tags.title.clear();
+                input.fileName = u"@uploader - "_s + title + u" [d9cdLIPERbs].mp4"_s;
+                QCOMPARE(cleanTrackTags(input, surface).tags.title, title);
+            }
+        }
     }
 
     void proposal() {

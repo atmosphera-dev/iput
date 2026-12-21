@@ -95,8 +95,9 @@ T.Button {
         }
     }
 
+    HoverHandler { id: tooltipHover }
     AppToolTip {
-        visible: control.visible && (control.hovered || control.visualFocus) && text !== ""
+        visible: control.visible && (tooltipHover.hovered || control.visualFocus) && text !== ""
         text: control.tooltip
     }
 

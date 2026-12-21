@@ -571,6 +571,24 @@ void LogicTest::cleanupRequestsAndGroups() {
     const auto albums = itemView(tracks, {}, {}, u"albums"_s, {});
     QCOMPARE(albums.size(), 1);
     QVERIFY(albums.first().value(u"canCleanUp"_s).toBool());
+    QVERIFY(!albums.first().value(u"needsFix"_s).toBool());
+    song.insert(u"needsFix"_s, true);
+    song.insert(u"canFix"_s, true);
+    for (const bool library : {false, true}) {
+        const auto dirty = itemView({song}, lists, {}, u"albums"_s, {}, library).first();
+        QVERIFY(dirty.value(u"needsFix"_s).toBool());
+        QVERIFY(dirty.value(library ? u"canFix"_s : u"canCleanUp"_s).toBool());
+        const auto dirtyList = itemView({song}, lists, {}, u"playlists"_s, {}, library).first();
+        QVERIFY(dirtyList.value(u"needsFix"_s).toBool());
+        song.insert(u"needsFix"_s, false);
+        const auto clean = itemView({song}, lists, {}, u"albums"_s, {}, library).first();
+        QVERIFY(!clean.value(u"needsFix"_s).toBool());
+        QVERIFY(clean.value(library ? u"canFix"_s : u"canCleanUp"_s).toBool());
+        const auto cleanList = itemView({song}, lists, {}, u"playlists"_s, {}, library).first();
+        QVERIFY(!cleanList.value(u"needsFix"_s).toBool());
+        QVERIFY(cleanList.value(library ? u"canFix"_s : u"canCleanUp"_s).toBool());
+        song.insert(u"needsFix"_s, true);
+    }
     QVERIFY(!albums.first().value(u"canEdit"_s).toBool());
 
     QVERIFY(!parseEditFields({{u"trackNumber"_s, 1}}));
@@ -614,6 +632,7 @@ void LogicTest::stagingCleanupAndEditJobs() {
     QCOMPARE(result.properties.value(u"NeedsInfoCount"_s).toUInt(), 1u);
     QVERIFY(result.properties.value(u"CanCleanUp"_s).toBool());
     QVERIFY(result.tracks.first().value(u"needsInfoReason"_s).toString().contains(u"channel"));
+    QVERIFY(result.tracks.first().value(u"needsFix"_s).toBool());
 
     request.operation = Operation::CleanUp;
     request.argument = u"category"_s;
@@ -627,6 +646,8 @@ void LogicTest::stagingCleanupAndEditJobs() {
     QCOMPARE(row.value(u"needsInfoReason"_s).toString(), u"Missing cover art"_s);
     QCOMPARE(row.value(u"state"_s).toString(), u"will-be-updated"_s);
     QVERIFY(row.value(u"canEdit"_s).toBool());
+    QVERIFY(row.value(u"canCleanUp"_s).toBool());
+    QVERIFY(!row.value(u"needsFix"_s).toBool());
     QVERIFY(!staging.containsItem(old));
 
     request.operation = Operation::Edit;

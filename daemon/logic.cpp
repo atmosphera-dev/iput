@@ -805,6 +805,14 @@ Rows groups(const Rows &tracks, bool artists, bool library) {
         const auto &group = members.value(row.value(u"id"_s).toString());
         if (!artists)
             row.insert(u"artwork"_s, albumGroupArtwork(group));
+        row.insert(u"needsFix"_s, std::any_of(group.cbegin(), group.cend(), [](const auto &member) {
+                       return member.value(u"needsFix"_s).toBool();
+                   }));
+        if (library)
+            row.insert(u"canFix"_s,
+                       std::any_of(group.cbegin(), group.cend(), [](const auto &member) {
+                           return member.value(u"canFix"_s).toBool();
+                       }));
         if (!library) {
             QStringList ids, flagged;
             for (const auto &member : group) {
@@ -930,8 +938,13 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
             if ((!folder.isEmpty() || !type.isEmpty()) && view == u"playlists"_s) {
                 if (!projectScopedPlaylist(row, selected, members) && !type.isEmpty())
                     continue;
-            } else if (!library && view == u"playlists"_s) {
-                const auto ordered = orderedMembers(tracks, members);
+            }
+            if (!library && view == u"playlists"_s) {
+                const auto ordered = orderedMembers(selected, members);
+                row.insert(u"needsFix"_s,
+                           std::any_of(ordered.cbegin(), ordered.cend(), [](const auto &member) {
+                               return member.value(u"needsFix"_s).toBool();
+                           }));
                 row.insert(u"canCleanUp"_s,
                            std::any_of(ordered.cbegin(), ordered.cend(), [](const auto &member) {
                                return member.value(u"canCleanUp"_s).toBool();
@@ -947,9 +960,13 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
             }
             if (library && view == u"playlists"_s) {
                 QStringList fixes;
-                for (const auto &member : orderedMembers(selected, members))
+                bool canFix = false;
+                for (const auto &member : orderedMembers(selected, members)) {
+                    canFix = canFix || member.value(u"canFix"_s).toBool();
                     if (member.value(u"needsFix"_s).toBool())
                         fixes.append(member.value(u"id"_s).toString());
+                }
+                row.insert(u"canFix"_s, canFix);
                 row.insert(u"fixIds"_s, fixes);
             }
             rows.append(row);
@@ -1091,7 +1108,7 @@ QVariantMap directoryRow(const QString &path, bool root, bool rootAvailable,
                     {u"durationMs"_s, totals.duration},
                     {u"needsFixCount"_s, totals.needsFix},
                     {u"needsFix"_s, totals.needsFix > 0},
-                    {u"canFix"_s, available && totals.needsFix > 0},
+                    {u"canFix"_s, available},
                     {u"canRemove"_s, root || count > 0},
                     // A library folder itself leaves through Remove folder, not Trash.
                     {u"canTrash"_s, !root && available},
