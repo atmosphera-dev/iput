@@ -158,7 +158,8 @@ def check_classified_skips_before_reprobe(daemon, expected, log, marker):
 
 
 def run(executable, root):
-    assert os.geteuid() != 0 and os.uname().nodename == "arch-iput"
+    # Only the project VMs carry the guarded MOCKIPOD emulator.
+    assert os.geteuid() != 0 and os.uname().nodename in {"arch-iput", "arch-iput-2"}
     assert os.environ["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:path=" + os.environ["TMPDIR"] + "/")
     assert root.parent == Path("/home/tester/iput") and (root / "original-verified").exists()
     assert command("lsblk", "-dn", "-o", "LABEL", "/dev/sda1") == "MOCKIPOD"
