@@ -8,6 +8,7 @@
 #include "udisks-watcher.h"
 #include "device/device_database.h"
 #include "device/device_identity.h"
+#include "device/new_ipod.h"
 #include "staging/staging_folder.h"
 #include "sync.h"
 
@@ -119,6 +120,8 @@ struct WorkResult {
     ProblemUpdate problems;
     core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips, syncSkips;
     bool mountedIdentity = false;
+    std::optional<core::DeviceDatabaseState> databaseState;
+    bool initialBackupSkipped = false;
     bool requiresRestore = false;
     bool recoveredStateCheckFailed = false;
     std::optional<bool> databaseReadable;
@@ -172,6 +175,7 @@ enum class Operation {
     Backup,
     Restore,
     Backups,
+    FinishSetup,
     CheckSession
 };
 inline const auto explicitPrepareArgument = QStringLiteral("mounted-only");
@@ -244,6 +248,8 @@ private:
     friend class ::LogicTest;
     Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
+    Result finishSetup(const DeviceRequest &request, WorkResult &out,
+                       const std::atomic_bool &cancel, const Report &report);
     Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                  const Report &report);
     Result stage(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,

@@ -347,6 +347,43 @@ private slots:
         QVERIFY(partial.notices().last().action.isEmpty());
     }
 
+    void newIpodNoticesHaveAttachmentLifetime() {
+        NoticeCenter notices;
+        QMap<QString, QVariantMap> devices{
+            {u"/new-ipod"_s,
+             {{u"State"_s, u"new"_s},
+              {u"StatusText"_s, u"New iPod: finish setup to prepare it"_s}}}};
+        QCOMPARE(notices.observeDeviceStates(devices).size(), 1);
+        QCOMPARE(notices.notices().size(), 1);
+        QVERIFY(!notices.notices().first().persistent); // Info, never an error notice.
+        QCOMPARE(notices.notices().first().message, u"New iPod: finish setup to prepare it"_s);
+        QCOMPARE(deviceLcd(devices.first(), {}).icon, u"sparkles"_s);
+        QVERIFY(notices.observeDeviceStates(devices).isEmpty());
+        QCOMPARE(notices.notices().first().count, 1u);
+        devices.first().insert(u"State"_s, u"ready"_s);
+        notices.observeDeviceStates(devices);
+        QVERIFY(notices.notices().isEmpty()); // Setup success is silent.
+        for (const auto &state : {u"database-missing"_s, u"database-unreadable"_s}) {
+            devices.first().insert(u"State"_s, state);
+            devices.first().insert(u"StatusText"_s, u"Restore a backup to recover it."_s);
+            notices.observeDeviceStates(devices);
+            notices.collect({u"/job/prepare"_s, u"failed"_s,
+                             state == u"database-missing"_s ? u"DeviceDatabaseMissing"_s
+                                                            : u"DeviceDatabaseUnreadable"_s,
+                             u"Restore a backup to recover it."_s},
+                            {u"Prepare"_s}, {});
+            QCOMPARE(notices.notices().size(), 1);
+            QVERIFY(notices.notices().first().persistent);
+            devices.first().insert(u"State"_s, u"ejecting"_s);
+            notices.observeDeviceStates(devices);
+            QVERIFY(notices.notices().isEmpty());
+            devices.first().insert(u"State"_s, state);
+            notices.observeDeviceStates(devices);
+            notices.observeDeviceStates({});
+            QVERIFY(notices.notices().isEmpty());
+        }
+    }
+
     void showFilesListsOnlyThatJobsRows() {
         NoticeCenter notices;
         const auto first = QString::fromLatin1(contract::Jobs) + u"7"_s;

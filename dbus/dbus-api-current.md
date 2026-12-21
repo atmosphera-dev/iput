@@ -104,7 +104,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `ModelNumber` | `s` | - | e.g. `MC297` |
 | Property | `ModelName` | `s` | - | Model display name |
 | Property | `Serial` | `s` | - | Hardware serial |
-| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `backup`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
+| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `new`, `database-missing`, `database-unreadable`, `ready`, `backup`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
 | Property | `CanSync` | `b` | - | Daemon permits Sync; false until setup is complete |
 | Property | `CanStopSync` | `b` | - | A running Sync or SyncAndEject can still be cancelled before publication |
 | Property | `RecoveryAction` | `s` | - | Empty, `retry-prepare` (call Prepare), or `restore` (choose a backup and call Restore) |
@@ -200,6 +200,8 @@ and `setupStep` (integer, clamped to 0 through 2). Older settings without
 `setupCompleted` are migrated as complete if the device has a custom name or
 its last initial import recorded a verified backup. Finish setup with
 `UpdateSettings`; the plug-in action applies on the next attachment.
+Completing setup on a new, empty iPod initializes its database before saving this flag.
+An iPod with media but no database, or an unreadable database, cannot be initialized by setup.
 `linkSyncEject` (boolean, default false) is published as `SyncEjectLinked`;
 other value types are rejected. It only changes how clients offer Sync and
 Eject; `SyncAndEject` is available whether or not it is set.

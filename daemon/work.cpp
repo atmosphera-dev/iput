@@ -1945,6 +1945,8 @@ static QVariantMap trackFacts(const QList<DatabaseTrack> &tracks) {
 
 static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, const QString &staging,
                                                       QString &error, FirstSyncReadSample &read) {
+    if (classifyDeviceDatabase(mount) == DeviceDatabaseState::New)
+        return DeviceCatalog{};
     if (!staging.isEmpty()) {
         StagingFolder state(staging);
         if (state.readDevice()) {
@@ -2053,6 +2055,9 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     auto state = m_state.value;
     if (recovered)
         clearRecoveredJournals(state);
+    const auto storage = storageFacts(QStorageInfo(m_mount));
+    for (auto it = storage.cbegin(); it != storage.cend(); ++it)
+        state.insert(it.key(), it.value().toString());
     if (!m_identity.modelNumber.isEmpty()) {
         state.insert(u"ModelNumber"_s, m_identity.modelNumber);
         state.insert(u"ModelName"_s, u"iPod Classic (7th generation)"_s);
@@ -2061,6 +2066,20 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         state.insert(u"Serial"_s, m_identity.serial);
     if (const auto saved = m_state.save(state); !saved.ok())
         return saved;
+    out.databaseState = classifyDeviceDatabase(m_mount);
+    if (*out.databaseState == DeviceDatabaseState::New) {
+        // There is no database or media to preserve. Persist the backup exemption
+        // only after initialization, so a database appearing meanwhile is protected.
+        out.initialBackupSkipped = true;
+        state.insert(u"InitialImport"_s, true);
+        if (const auto saved = m_state.save(state); !saved.ok())
+            return saved;
+        out.databaseReadable = false;
+        out.problems.plan = Rows{};
+        out.problems.imports = Rows{};
+        out.problems.staging = Rows{};
+        return ensureStaging(request);
+    }
     const auto initial = state.value(u"InitialBackup"_s).toString();
     const auto reportBackup = [&report](const BackupProgress &p) { report(backupJobProgress(p)); };
     Result verified;
@@ -2074,6 +2093,10 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     if (const auto result = recoverPublication(request, out.publicationNotice, report);
         !result.ok())
         return result;
+    if (const auto result = databaseStateResult(*out.databaseState); !result.ok()) {
+        out.requiresRestore = !listBackups(m_paths.backups(m_guid)).isEmpty();
+        return result;
+    }
     report({.current = u"iTunesDB"_s, .phase = BackgroundPhase::ReadDevice});
     out.databaseReadable = false;
     FirstSyncReadSample read;
@@ -2105,6 +2128,51 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                           .arg(out.importedCount + out.imports.skipped.size()));
     resultWithImports.message += completion.message;
     return resultWithImports;
+}
+
+Result DeviceWork::finishSetup(const DeviceRequest &request, WorkResult &out,
+                               const std::atomic_bool &cancel, const Report &report) {
+    if (const auto guarded = checkMount(request, true); !guarded.ok())
+        return guarded;
+    if (cancel.load())
+        return cancelled();
+    Settings preferences(m_paths.deviceSettings(m_guid));
+    if (const auto loaded = preferences.load(); !loaded.ok())
+        return loaded;
+    if (!revisionMatches(request.argument, preferences.revision))
+        return {u"Conflict"_s, u"Settings changed; read the current revision before editing"_s};
+    const MountHandle mount(m_mount, m_mountId);
+    if (mount.path().isEmpty())
+        return {u"NotConnected"_s, u"Cannot bind setup to the iPod mount"_s};
+    // For native Apple devices, the probed identity must be installed before
+    // libgpod reads it. The state check precedes every write, including identity
+    // files.
+    const auto current = classifyDeviceDatabase(mount.path());
+    if (current != DeviceDatabaseState::New)
+        return initializeIpodResult({InitializeIpodFailure::NotNew, current});
+    const auto initialized = initializeNewIpod(
+        mount.path(), m_guid, request.settings.value(u"name"_s).toString(),
+        [&] { return !cancel.load() && checkMount(request, true).ok(); },
+        request.disk.identitySource == IdentitySource::DeviceFiles ? QByteArray{} : m_raw);
+    if (!initialized.ok())
+        return initializeIpodResult(initialized);
+    if (!mount.flush())
+        return initializeIpodResult({InitializeIpodFailure::Write});
+    out.databaseState = DeviceDatabaseState::Ok;
+    out.databaseReadable = true;
+    auto state = m_state.value;
+    state.insert(u"InitialBackupSkipped"_s, true);
+    state.insert(u"InitialImport"_s, true);
+    if (const auto saved = m_state.saveDurable(state); !saved.ok())
+        return saved;
+    if (const auto staging = ensureStaging(request); !staging.ok())
+        return staging;
+    if (const auto planned = plan(request, out, cancel, false, {}, report); !planned.ok())
+        return planned;
+    return preferences.update(
+        request.argument,
+        QString::fromUtf8(QJsonDocument(request.settings).toJson(QJsonDocument::Compact)),
+        validDeviceSettings, normalizedDeviceSetup);
 }
 
 bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype skipped) {
@@ -2147,7 +2215,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                                     error, read);
     if (!catalog)
         return failed(error);
-    out.databaseReadable = true;
+    out.databaseState = classifyDeviceDatabase(m_mount);
+    out.databaseReadable = *out.databaseState == DeviceDatabaseState::Ok;
     auto &tracked = catalog->tracks;
     observed.insert(trackFacts(tracked));
     if (report)
@@ -3984,6 +4053,8 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
             timing.update(progress);
             report(progress);
         });
+    } else if (op == Operation::FinishSetup) {
+        out.result = finishSetup(request, out, cancel, report);
     } else if (op == Operation::Backup) {
         out.firstConnect = m_state.value.value(u"InitialBackup"_s).toString().isEmpty();
         out.result = fullBackup(request, cancel, report);
@@ -4022,9 +4093,12 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
                           m_state.value.value(u"LastSync"_s).toString().toLongLong());
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
     out.importComplete = m_state.value.value(u"InitialImport"_s).toBool();
+    out.initialBackupSkipped =
+        out.initialBackupSkipped || m_state.value.value(u"InitialBackupSkipped"_s).toBool();
     out.rememberedFirstSync =
         parseFirstSyncDecision(m_state.value.value(u"FirstSyncDecision"_s).toString());
-    if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Backup) {
+    if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Backup ||
+        op == Operation::FinishSetup) {
         out.properties.insert(u"HasInitialBackup"_s,
                               hasVerifiedInitialBackup(initial, m_verifiedInitial));
     }
@@ -4036,7 +4110,7 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         appendStageSaveOutcomes(out, out.saveSkips, u"SaveSkipped"_s);
     // Problems rows let the job's notice show exactly the files it skipped.
     out.problems.jobSkips = jobSkipUpdate(op, out);
-    out.requiresRestore = trustedRestoreRequired(m_state.value);
+    out.requiresRestore = out.requiresRestore || trustedRestoreRequired(m_state.value);
     out.recoveredStateCheckFailed = stateRecovered(m_state.value) && recoveryCheckFailed();
     if (!stateRecovered(m_state.value))
         m_failedRecoveryAttachment.reset();
