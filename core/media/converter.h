@@ -19,6 +19,7 @@ struct EncodeProgress {
     std::optional<qint64> frame;
     QString speed;
     bool endOfStream = false; // ffmpeg's marker, not successful publication.
+    std::optional<qint64> outputBytes;
 };
 
 std::optional<EncodeProgress> parseProgressBlock(const QByteArray &block);

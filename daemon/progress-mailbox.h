@@ -15,6 +15,7 @@ public:
 private:
     Report m_deliver;
     std::mutex m_mutex;
+    QList<Progress> m_transitions;
     Progress m_latest;
     bool m_pending = false;
 };

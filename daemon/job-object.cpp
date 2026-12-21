@@ -59,17 +59,22 @@ void JobObject::start() {
 void JobObject::update(const Progress &progress) {
     if (!running())
         return;
+    const auto phaseChanged = m_phase != progress.phase;
+    m_phase = progress.phase;
     m_backgroundText = formatBackgroundProgress(progress);
     const auto fraction = progress.fraction >= 0 || progress.total == 0
                               ? progress.fraction
                               : double(progress.done) / progress.total;
-    publish({{u"CurrentItem"_s, progress.current},
+    publish({{u"Phase"_s, backgroundPhaseKey(progress.phase)},
+             {u"CurrentItem"_s, progress.current},
              {u"ItemsDone"_s, progress.done},
              {u"ItemsTotal"_s, progress.total},
              {u"BytesDone"_s, progress.bytes},
              {u"BytesTotal"_s, progress.totalBytes},
              {u"Progress"_s, fraction}});
     publishProgressText();
+    if (phaseChanged)
+        flushProperties();
 }
 
 void JobObject::publishProgressText() {
@@ -91,6 +96,7 @@ void JobObject::finish(const Result &result) {
              {u"ErrorCode"_s, result.code},
              {u"Message"_s, result.message},
              {u"SkippedCount"_s, result.skippedCount},
+             {u"Phase"_s, QString()},
              {u"CurrentItem"_s, QString()}});
     if (result.ok())
         publish({{u"Progress"_s, 1.0}});

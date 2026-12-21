@@ -24,6 +24,23 @@ struct Result {
 
 inline constexpr qsizetype pendingJobsPerDevice = 8;
 Result queuedDeviceAdmission(qsizetype queued);
+
+// Library work runs one task at a time, in request order.
+enum class LibraryTaskKind { Scan, SetFolder, RemoveFolder, FolderSettings, Job };
+struct LibraryTaskKey {
+    LibraryTaskKind kind;
+    QString folder; // Empty for a scan of every folder and for item jobs.
+};
+struct LibraryQueueDecision {
+    std::optional<qsizetype> join; // Index of the queued task that absorbs the request.
+    bool cancelRunning = false;
+};
+// Tags Library problem rows with the job that skipped each path (`jobs`: path -> job path),
+// and forgets paths that are no longer problems.
+Rows withProblemJobs(Rows rows, QHash<QString, QString> &jobs);
+LibraryQueueDecision libraryQueueDecision(const QList<LibraryTaskKey> &queued,
+                                          const std::optional<LibraryTaskKey> &running,
+                                          const LibraryTaskKey &next);
 QJsonValue mergePatch(QJsonValue target, const QJsonValue &patch);
 bool revisionMatches(const QString &expected, const QString &actual);
 QVariantMap changedProperties(const QVariantMap &before, const QVariantMap &after);
@@ -120,6 +137,7 @@ struct DeviceReadiness {
     bool needsSetup = false;
     bool requiresRestore = false;
     bool recoveredStateCheckFailed = false;
+    bool firstSyncPlan = false;
 };
 enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);

@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-foreach(unit IN ITEMS logic sync presentation device_queue item_outcomes media_work_gate progress_mailbox memory_report)
+foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outcomes media_work_gate progress_mailbox memory_report staging_watcher background_progress)
     add_executable(tst_daemon_${unit} tst_${unit}.cpp)
     set_target_properties(tst_daemon_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_daemon_${unit} PRIVATE iput-daemon Qt6::Test)
     if(unit STREQUAL "device_queue")
+        target_compile_definitions(tst_daemon_device_queue PRIVATE IPUT_TEST_CLI="$<TARGET_FILE:iput>")
+        add_dependencies(tst_daemon_device_queue iput)
         # Eject unmounts the mock iPod, so it must run after prepare recovery.
         set(real_device_cases prepareRecoveryOnMockDevice ejectReachesUdisksWithDamagedState)
         iput_add_isolated_test(NAME iput-daemon-${unit} COMMAND
@@ -33,6 +35,8 @@ set_target_properties(iput-test-daemon-launch PROPERTIES AUTOMOC ON)
 target_include_directories(iput-test-daemon-launch PUBLIC ../support)
 target_link_libraries(iput-test-daemon-launch PUBLIC Qt6::DBus PRIVATE Qt6::Test iput-dbus-contract)
 target_link_libraries(tst_daemon_logic PRIVATE iput-test-daemon-launch)
+target_compile_definitions(tst_daemon_logic PRIVATE IPUT_CLI_BINARY="$<TARGET_FILE:iput>")
+add_dependencies(tst_daemon_logic iput)
 target_link_libraries(tst_daemon_library_staging PRIVATE iput-test-daemon-launch)
 target_link_libraries(tst_daemon_library_upgrade PRIVATE iput-test-daemon-launch)
 

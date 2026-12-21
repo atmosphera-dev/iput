@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "first-sync.h"
+#include "presentation.h"
+
+#include <QtTest>
+
+using namespace iput::daemon;
+using namespace iput::core;
+using namespace Qt::StringLiterals;
+
+class FirstSyncTest : public QObject {
+    Q_OBJECT
+private slots:
+    void estimatesDefaultsAndMeasuredRates() {
+        const SyncPlan plan{.adds = {u"new"_s},
+                            .updates = {{u"updated"_s, 1}},
+                            .removes = {2, 3},
+                            .problems = {{SyncProblemKind::NeedsConversion, u"convert"_s}}};
+        const StagingSnapshot staging{{u"new"_s, {.sizeBytes = 500'000'000}},
+                                      {u"updated"_s, {.sizeBytes = 100'000'000}},
+                                      {u"convert"_s, {.durationMs = 60'000}}};
+        QStringList items;
+        const auto defaults = estimateFirstSync(14'600'000'000, plan, staging, {},
+                                                [&](uint done, uint total, const QString &item) {
+                                                    QCOMPARE(total, 3u);
+                                                    QCOMPARE(done, uint(items.size()));
+                                                    if (!item.isEmpty())
+                                                        items.append(item);
+                                                });
+        QCOMPARE(items, (QStringList{u"new"_s, u"updated"_s, u"convert"_s}));
+        QCOMPARE(defaults.backupBytes, 14'600'000'000ULL);
+        QCOMPARE(defaults.backupSeconds, 1043u);
+        QCOMPARE(defaults.syncBytes, 600'000'000ULL);
+        QCOMPARE(defaults.syncSeconds, 120u);
+        QCOMPARE(defaults.removesOrReplaces, 3u);
+        const auto measured =
+            estimateFirstSync(14'600'000'000, plan, staging, {7'300'000, 20'000'000, 0.5});
+        QCOMPARE(measured.backupSeconds, 2000u);
+        QCOMPARE(measured.syncSeconds, 60u);
+        QCOMPARE(remainingBackupSeconds(defaults.backupSeconds, 50, 100), 522u);
+        QCOMPARE(measuredRate(600, std::chrono::milliseconds(1500)), 400.0);
+    }
+    void presentsExactWireShape() {
+        QCOMPARE(formatFirstSyncTime(120), u"about 2 min"_s);
+        QCOMPARE(formatFirstSyncTime(1043), u"about 17 min"_s);
+        QCOMPARE(formatFirstSyncTime(4200), u"about 1 h 10 min"_s);
+        QCOMPARE(formatFirstSyncTime(0), u"less than 1 min"_s);
+        const auto fields =
+            presentFirstSync({.backupSeconds = 1043, .syncSeconds = 120, .removesOrReplaces = 3});
+        QCOMPARE(fields.size(), 8);
+        QCOMPARE(fields.value("backupBytes").metaType(), QMetaType::fromType<quint64>());
+        QCOMPARE(fields.value("syncBytes").metaType(), QMetaType::fromType<quint64>());
+        for (auto key : {"backupSeconds", "syncSeconds", "removesOrReplaces"})
+            QCOMPARE(fields.value(key).metaType(), QMetaType::fromType<uint>());
+        QCOMPARE(fields.value("backupText").toString(),
+                 u"Back up first (about 17 min), then sync (about 2 min)."_s);
+        QVERIFY(fields.value("syncText").toString().contains(u"about 2 min"));
+        QVERIFY(fields.value("warningText").toString().contains(u"3 tracks"));
+        QVERIFY(presentFirstSync({}).value("warningText").toString().isEmpty());
+        QCOMPARE(firstSyncTitle(u"Blue iPod"_s), u"First sync on Blue iPod"_s);
+        QCOMPARE(deviceLcdState(u"ready"_s, true), u"backup"_s);
+        QCOMPARE(deviceLcdState(u"ready"_s, false), u"ready"_s);
+    }
+    void policyAndDecisionKeys() {
+        QCOMPARE(backupPolicy({}), BackupPolicy::Connect);
+        QCOMPARE(backupPolicy({{u"backupPolicy"_s, u"off"_s}}), BackupPolicy::Off);
+        QCOMPARE(backupPolicy({{u"backupPolicy"_s, u"sync"_s}}), BackupPolicy::Sync);
+        QVERIFY(!parseBackupPolicy(u"bad"_s).has_value());
+        for (auto decision : {FirstSyncDecision::BackupFirst, FirstSyncDecision::SyncNow})
+            QCOMPARE(parseFirstSyncDecision(firstSyncDecisionKey(decision)), decision);
+        QCOMPARE(parseFirstSyncDecision(u"bad"_s), FirstSyncDecision::None);
+    }
+};
+
+QTEST_GUILESS_MAIN(FirstSyncTest)
+#include "tst_first_sync.moc"

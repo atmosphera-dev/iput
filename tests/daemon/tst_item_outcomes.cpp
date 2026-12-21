@@ -144,7 +144,8 @@ private slots:
         QList<uint> ticks;
         const auto refresh = worker.run({Operation::Refresh}, cancel, [&](const Progress &p) {
             if (p.phase == BackgroundPhase::ScanStaging) {
-                ticks.append(p.done);
+                if (ticks.isEmpty() || ticks.last() != p.done)
+                    ticks.append(p.done);
                 if (p.done == 1)
                     cancel.store(true);
             }
@@ -157,9 +158,11 @@ private slots:
         DeviceRequest remove{Operation::Unstage};
         remove.ids = ids;
         const auto trash = worker.run(remove, cancel, [&](const Progress &p) {
-            moved = p.current;
-            QCOMPARE(p.done, 1u);
-            cancel.store(true);
+            if (p.phase == BackgroundPhase::UpdateStaging && !p.current.isEmpty()) {
+                moved = p.current;
+                QCOMPARE(p.done, 1u);
+                cancel.store(true);
+            }
         });
         QCOMPARE(trash.result.code, u"Cancelled"_s);
         QVERIFY(trash.result.message.contains(u"moving 1 item"_s));
@@ -348,13 +351,11 @@ private slots:
         QVERIFY(!isBlockingProblem(u"UnreadableStagingItem"_s));
         QVERIFY(!isBlockingProblem(u"StageSkipped"_s));
         items.skip(u"234"_s, u"/music/Other.mp3"_s, {}, u"Bad fingerprint"_s);
-        QVERIFY(outcomeResult(items, code, 1, problems).message.contains(u"Skipped 2 items"_s));
+        QCOMPARE(outcomeResult(items, code, 1, problems).message, u"2 files skipped"_s);
         const auto prepare = outcomeResult(items, code, 1, problems, u"Imported 1 of 3 tracks"_s);
         QVERIFY(prepare.ok());
         QCOMPARE(prepare.skippedCount, 2u);
-        QCOMPARE(
-            prepare.message,
-            u"Imported 1 of 3 tracks. Skipped 2 items; see Problems for individual paths and reasons"_s);
+        QCOMPARE(prepare.message, u"Imported 1 of 3 tracks. 2 files skipped"_s);
         const auto partial =
             outcomeResult(items, u"StageSkipped"_s, 1, OutcomeDetailDestination::Message);
         QVERIFY(partial.ok());

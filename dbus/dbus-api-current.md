@@ -21,7 +21,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Property | `DiscoveryState` | `s` | - | `ok`, `udisks-unavailable` |
 | Property | `DiscoveryText` | `s` | - | Daemon display text; empty when discovery is available |
 | Property | `LibrarySummary` | `s` | - | Configured folder count as display text |
-| Property | `LibraryProblems` | `aa{sv}` | - | Latest per-item library scan problems |
+| Property | `LibraryProblems` | `aa{sv}` | - | Latest per-item library scan problems; `job` (`s`) is the scan job that skipped the row, when this daemon process ran it |
 | Property | `SettingsProblem` | `s` | - | App settings recovery diagnostic; empty when there is none |
 | Property | `SettingsRevision` | `s` | - | Opaque app settings revision |
 | Property | `AppIconStyle` | `s` | - | Effective app icon set (`plastic`, `neon`, `drawing`) |
@@ -48,6 +48,18 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Signal | `DeviceAdded` | `o` | - | device path |
 | Signal | `DeviceRemoved` | `o` | - | device path |
 | Signal | `JobAdded` | `o` | - | job path |
+
+Library work (scan, rescan, adding, removing or changing a folder, an
+`UpdateSettings` patch that changes `libraryFolders`, and the library item
+jobs) runs one task at a time in request order and is never refused as busy.
+Each method returns its job at once, in state `queued` until its turn;
+`RemoveLibraryFolder` and a folder-changing `UpdateSettings` reply when they
+have run. `UpdateSettings` checks the expected revision when it is called. A rescan
+requested while one is queued returns that queued job. Repeated
+`AddLibraryFolder` calls for the same folder while one is queued return that
+job and apply the last kind. Changing a folder's kind while that folder's own
+scan runs cancels the scan (its job ends `cancelled`) and scans again with
+the new kind.
 
 `GetMemoryReport` returns `memory.current`, `memory.peak`, `file`, `anon`, and
 `shmem` from the daemon's cgroup v2 directory, and `RssAnon` from the daemon's
@@ -92,7 +104,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `ModelNumber` | `s` | - | e.g. `MC297` |
 | Property | `ModelName` | `s` | - | Model display name |
 | Property | `Serial` | `s` | - | Hardware serial |
-| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
+| Property | `State` | `s` | - | `disconnected`, `connected`, `first-connect`, `ready`, `backup`, `syncing`, `ejecting`, `safe-to-unplug`, `problem` |
 | Property | `CanSync` | `b` | - | Daemon permits Sync; false until setup is complete |
 | Property | `CanStopSync` | `b` | - | A running Sync or SyncAndEject can still be cancelled before publication |
 | Property | `RecoveryAction` | `s` | - | Empty, `retry-prepare` (call Prepare), or `restore` (choose a backup and call Restore) |
@@ -100,14 +112,16 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `FixAllLabel` | `s` | - | `Fix All Metadata` with a parenthesized nonzero device-wide count |
 | Property | `CanCleanUp` | `b` | - | At least one media item in staging |
 | Property | `CanEject` | `b` | - | Daemon permits Eject |
+| Property | `CanBackup` | `b` | - | Daemon permits a manual backup; false during a backup or sync |
+| Property | `BackupPolicy` | `s` | - | `off`, `connect` (default) or `sync` |
 | Property | `StatusText` | `s` | - | Display status including active sync, preparation, backup or staging scan progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
 | Property | `UnplugWarning` | `s` | - | Separate unplug warning, empty if not needed or already included in `StatusText` |
 | Property | `BatteryPercent` | `i` | - | Charge from 0 to 100, or -1 when unknown or disconnected |
-| Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging` |
+| Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging`; reported even when the charge is unknown |
 | Property | `BatteryText` | `s` | - | Compact display text, e.g. `82%`; empty if charge is unknown |
-| Property | `BatteryDetail` | `s` | - | Detail, e.g. `Charging (82%)`, `Charged (100%)`, or `Battery 82%`; empty if charge is unknown |
-| Property | `BatteryIcon` | `s` | - | Tabler icon stem: `battery-charging`, `battery-4` (80+), `battery-3` (55+), `battery-2` (30+), `battery-1` (10+), `battery` (below 10); empty if charge is unknown |
+| Property | `BatteryDetail` | `s` | - | Detail, e.g. `Charging (82%)`, `Charged (100%)`, or `Battery 82%`; `Charging` if charging with unknown charge; otherwise empty if charge is unknown |
+| Property | `BatteryIcon` | `s` | - | Tabler icon stem: `battery-charging`, `battery-4` (80+), `battery-3` (55+), `battery-2` (30+), `battery-1` (10+), `battery` (below 10); `battery-charging` if charging with unknown charge; otherwise empty if charge is unknown |
 | Property | `PlanSummary` | `s` | - | Short status while syncing; otherwise planned and live changes, including pending track and playlist removals even while disconnected |
 | Property | `ConversionProgress` | `d` | - | Batch fraction 0..1, -1 when inactive or unknown |
 | Property | `UndoText` | `s` | - | Display text for the latest Trash operation, otherwise empty |
@@ -143,6 +157,7 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Property | `LastSync` | `x` | - | Unix seconds, 0 means never |
 | Property | `LastSyncText` | `s` | - | Daemon-formatted local time or `never` |
 | Property | `HasInitialBackup` | `b` | - | Full hash verification for this attachment; failed Sync size/existence gate clears it |
+| Property | `FirstSyncChoice` | `a{sv}` | - | Empty unless Sync has requested a choice; map detailed below |
 | Property | `SettingsRevision` | `s` | - | Opaque device settings revision |
 | Property | `ActiveJob` | `o` | - | Running device job or `/` |
 | Method | `ListStaging` | `sa{sv}` | `aa{sv}` | view, query -> cached rows |
@@ -154,11 +169,13 @@ and `discNumber` (u). Omitted fields are preserved. Library rows expose
 | Method | `Unstage` | `as` | `o` | staging-relative paths -> Trash job; read its UndoToken |
 | Method | `UndoUnstage` | `s` | `-` | undo token |
 | Method | `SaveToLibrary` | `ass` | `o` | staging-relative media paths, absolute library folder -> save job; reattach verified originals without copying |
-| Method | `Sync` | `-` | `o` | sync job; successful sync leaves device mounted (`ready`) |
+| Method | `Sync` | `-` | `o` | sync job; `NeedsFirstSyncChoice` when an unbacked device needs a choice |
 | Method | `SyncAndEject` | `-` | `o` | one `sync` job covering sync and eject; admitted like `Sync`; eject runs only if sync succeeds and the job reports any eject failure |
 | Method | `StopSync` | `-` | `-` | requests cancellation of the running sync before publication; `Busy` with `No sync can be stopped now` otherwise |
+| Method | `ChooseFirstSync` | `s` | `o` | `backup-first` or `sync-now` -> queued sync job |
+| Method | `SetBackupPolicy` | `s` | `-` | Updates `backupPolicy`; unsupported values return `InvalidArgument` |
 | Method | `Eject` | `-` | `o` | returns an eject job; rejected with `Busy` while Sync or SyncAndEject is running |
-| Method | `Backup` | `-` | `o` | Full backup job, or retry preparation after an initial backup failure |
+| Method | `Backup` | `-` | `o` | Starts a full backup now, independently of automatic policy |
 | Method | `Prepare` | `-` | `o` | Retry preparation without starting Sync; resume on a mounted, identity-verified iPod, or run full preparation on an attached iPod in `problem` without verified mounted identity |
 | Method | `ListBackups` | `-` | `aa{sv}` | backup dictionaries described below |
 | Method | `Restore` | `s` | `o` | backup ID -> restore job |
@@ -187,6 +204,21 @@ its last initial import recorded a verified backup. Finish setup with
 other value types are rejected. It only changes how clients offer Sync and
 Eject; `SyncAndEject` is available whether or not it is set.
 
+`backupPolicy` is a per-device setting. `off` disables automatic full backups
+and first-sync offers. `connect` starts a cancellable background backup after
+preparation; Eject cancels that backup. `sync` starts each sync with a backup.
+A running backup reports the normal backup job phases, with device `State`
+set to `backup` for display.
+
+`NeedsFirstSyncChoice` supplies the prompt title as its error message. Read
+`FirstSyncChoice` for `backupBytes` (`t`), `backupSeconds` (`u`), `syncBytes`
+(`t`), `syncSeconds` (`u`), `removesOrReplaces` (`u`), `backupText` (`s`),
+`syncText` (`s`) and `warningText` (`s`, empty if no tracks are affected).
+Call `ChooseFirstSync` from the same connection that requested Sync.
+`backup-first` completes a verified full backup before the sync;
+`sync-now` cancels a running backup, syncs first and backs up the resulting
+device state. A choice is remembered until a verified backup exists.
+
 ## io.github.alexindigo.IPut.Job
 
 | Member | Name | In/type | Out | Meaning |
@@ -200,6 +232,7 @@ Eject; `SyncAndEject` is available whether or not it is set.
 | Property | `UndoToken` | `s` | - | Successful Unstage token; otherwise empty |
 | Property | `Progress` | `d` | - | 0..1; -1 means unknown |
 | Property | `ProgressText` | `s` | - | Readable state and progress, including the current background phase |
+| Property | `Phase` | `s` | - | Diagnostic background phase name, or empty when none is active |
 | Property | `CurrentItem` | `s` | - | Current item title, when available |
 | Property | `ItemsDone` | `u` | - | Items completed |
 | Property | `ItemsTotal` | `u` | - | Total items; 0 when unknown |
@@ -361,7 +394,8 @@ Backup keys: `id` (s), `created` (x, Unix seconds), `initial` (b), `bytes` (t),
 `text` (s, formatted for display), `scope` (s, `full` or `database`). Initial IDs end with `-initial`. Full hashes
 are verified at connection preparation. Each Sync checks presence and size
 of all entries from that verified manifest; same-size content damage is only
-detected by full hash verification. Failure blocks Sync with `NeedsInitialBackup`.
+detected by full hash verification. If verification fails, the next Sync
+requests a first-sync choice unless automatic backups are off.
 Restore reinstates iPut's sync records from the backup when present; older
 backups without those records clear the current records instead.
 
@@ -392,7 +426,7 @@ Stage and Save skips are reported by the job, not in the device's `Problems`.
 `SkippedCount` reports their count.
 
 Named errors use prefix `io.github.alexindigo.IPut.Service.Error.` plus `Conflict`, `NotFound`, `NotReady`,
-`NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`,
+`NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`, `NeedsFirstSyncChoice`,
 `DeviceIdentityMissing`, `VerifyFailed`, or `Failed`. Job cancellation uses
 the unqualified result code `Cancelled`. Standard D-Bus transport/object
 errors are independent of iPut errors.

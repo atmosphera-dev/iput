@@ -18,6 +18,8 @@ private slots:
     void lcdBatteryPresentation();
     void lcdMapping_data();
     void lcdMapping();
+    void lcdBatteryRule_data();
+    void lcdBatteryRule();
     void rowMarkerIcons();
     void rowMarkerUsesCurrentWireState();
     void restoreHintUsesGuid();
@@ -127,11 +129,13 @@ void ClientTypesTest::lcdMapping_data() {
     const QVariantMap lowSpace{
         {"Problems", QVariantList{QVariantMap{{"code", QStringLiteral("NotEnoughDeviceSpace")}}}}};
     row("disconnected", "disconnected", "unplugged", "", "", lowSpace);
-    row("connected", "connected", "lit", "battery");
+    row("connected", "connected", "lit", "plug-connected");
     row("ready", "ready", "lit", "battery", "82%", {{"BatteryPercent", 82}}, {}, 82);
     row("ready-2", "ready", "lit", "battery", "58%", {{"BatteryPercent", 58}}, {}, 58);
     row("empty-battery", "ready", "lit", "battery", "0%", {{"BatteryPercent", 0}}, {}, 0);
-    row("unknown-battery", "ready", "lit", "battery", "", {{"BatteryPercent", -1}});
+    row("unknown-battery", "ready", "lit", "plug-connected", "", {{"BatteryPercent", -1}});
+    row("charging-without-charge", "ready", "lit", "battery-charging", "",
+        {{"BatteryPercent", -1}, {"BatteryState", QStringLiteral("charging")}});
     row("first-connect", "first-connect", "lit", "database-export");
     row("syncing", "syncing", "lit", "sync", "2 of 3", lowSpace,
         {{"ItemsDone", 2u}, {"ItemsTotal", 3u}});
@@ -158,6 +162,62 @@ void ClientTypesTest::lcdMapping() {
     QCOMPARE(actual.icon, icon);
     QCOMPARE(actual.text, text);
     QCOMPARE(actual.battery.percent, charge);
+}
+
+void ClientTypesTest::lcdBatteryRule_data() {
+    QTest::addColumn<QVariantMap>("battery");
+    QTest::addColumn<QString>("icon");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<int>("charge");
+    QTest::addColumn<QString>("detail");
+    QTest::newRow("known") << QVariantMap{{"BatteryPercent", 82},
+                                          {"BatteryState", QStringLiteral("discharging")},
+                                          {"BatteryText", QStringLiteral("82%")},
+                                          {"BatteryDetail", QStringLiteral("Battery 82%")}}
+                           << QStringLiteral("battery") << QStringLiteral("82%") << 82
+                           << QStringLiteral("Battery 82%");
+    QTest::newRow("charging-unknown-level")
+        << QVariantMap{{"BatteryPercent", -1},
+                       {"BatteryState", QStringLiteral("charging")},
+                       {"BatteryDetail", QStringLiteral("Charging")},
+                       {"BatteryIcon", QStringLiteral("battery-charging")}}
+        << QStringLiteral("battery-charging") << QString() << -1 << QStringLiteral("Charging");
+    QTest::newRow("nothing-known")
+        << QVariantMap{{"BatteryPercent", -1}, {"BatteryState", QStringLiteral("unknown")}}
+        << QStringLiteral("plug-connected") << QString() << -1
+        << QStringLiteral("Battery level isn't available over USB");
+    QTest::newRow("no-battery-properties")
+        << QVariantMap{} << QStringLiteral("plug-connected") << QString() << -1
+        << QStringLiteral("Battery level isn't available over USB");
+    QTest::newRow("charged-unknown-level")
+        << QVariantMap{{"BatteryPercent", -1}, {"BatteryState", QStringLiteral("charged")}}
+        << QStringLiteral("plug-connected") << QString() << -1
+        << QStringLiteral("Battery level isn't available over USB");
+    QTest::newRow("real-zero") << QVariantMap{{"BatteryPercent", 0},
+                                              {"BatteryState", QStringLiteral("discharging")},
+                                              {"BatteryText", QStringLiteral("0%")},
+                                              {"BatteryDetail", QStringLiteral("Battery 0%")}}
+                               << QStringLiteral("battery") << QStringLiteral("0%") << 0
+                               << QStringLiteral("Battery 0%");
+}
+
+void ClientTypesTest::lcdBatteryRule() {
+    QFETCH(QVariantMap, battery);
+    QFETCH(QString, icon);
+    QFETCH(QString, text);
+    QFETCH(int, charge);
+    QFETCH(QString, detail);
+    battery.insert("State", QStringLiteral("ready"));
+    const auto lcd = deviceLcd(battery, {});
+    QCOMPARE(lcd.artwork, QStringLiteral("lit"));
+    QCOMPARE(lcd.icon, icon);
+    QCOMPARE(lcd.text, text);
+    QCOMPARE(lcd.battery.percent, charge);
+    QCOMPARE(lcd.detail, detail);
+    // Only a known level may draw the battery outline.
+    QCOMPARE(lcd.icon == QStringLiteral("battery"), charge >= 0);
+    battery.remove("State");
+    QCOMPARE(batteryLcd(decodeDeviceBattery(battery)).icon, icon);
 }
 
 void ClientTypesTest::syncEjectFacts() {

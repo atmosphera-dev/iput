@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "device/battery.h"
 #include "job-object.h"
+
+#include <optional>
 
 using iput::daemon::BusObject;
 using iput::daemon::DeviceState;
@@ -10,6 +13,9 @@ using iput::daemon::Result;
 using iput::daemon::Rows;
 
 class FakeService;
+
+// --battery: a charge from 0 to 100, "charging" without a charge, or "unknown".
+std::optional<iput::core::BatteryReading> parseBatteryOption(const QString &value);
 
 class FakeDevice : public BusObject {
     Q_OBJECT
@@ -26,6 +32,8 @@ public:
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
     QDBusObjectPath SyncAndEject();
+    QDBusObjectPath ChooseFirstSync(const QString &);
+    void SetBackupPolicy(const QString &);
     void StopSync();
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
@@ -105,6 +113,8 @@ public:
     bool start(const QString &state);
     void setCliFixture(CliFixture config) { m_cli = std::move(config); }
     const CliFixture &cliFixture() const { return m_cli; }
+    void setBattery(iput::core::BatteryReading reading) { m_battery = reading; }
+    iput::core::BatteryReading battery() const { return m_battery; }
     JobObject *startJob(const QString &kind, const QDBusObjectPath &device);
     void finishJob(JobObject *job, const Result &result = {});
     void loseJob(JobObject *job);
@@ -146,6 +156,19 @@ private:
     void removeJob(JobObject *job);
     void seedLibrary();
     void applyFolderSettings();
+    iput::daemon::Result applySettingsPatch(const QString &expected, const QString &patch);
+    // Library work queues like the daemon's: one task at a time, in request order.
+    struct LibraryTask {
+        iput::daemon::LibraryTaskKey key;
+        QString folderKind;
+        JobObject *job = nullptr;
+        QDBusMessage call;
+        QString patch;
+    };
+    JobObject *queueLibraryTask(LibraryTask task, bool withJob);
+    void advanceLibraryQueue();
+    void runLibraryTask(LibraryTask task);
+    void startScan(JobObject *job, const QString &pendingFolder);
     QDBusObjectPath scanLibrary(const QString &pendingFolder);
     Rows libraryView(const QString &view, const QVariantMap &query, bool browse);
 
@@ -158,6 +181,10 @@ private:
     uint m_revision = 1, m_nextJob = 0;
     QString m_pendingFolder;
     bool m_libraryBusy = false;
+    QList<LibraryTask> m_libraryQueue;
+    std::optional<iput::daemon::LibraryTaskKey> m_runningLibraryTask;
+    JobObject *m_runningScan = nullptr;
     int m_retentionMs;
     CliFixture m_cli;
+    iput::core::BatteryReading m_battery{82, iput::core::BatteryState::Charging};
 };

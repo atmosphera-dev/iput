@@ -21,6 +21,7 @@ core::MediaProcess::DiagnosticSink mediaDiagnostics(const QString &operation,
 Rows outcomeRows(const core::ItemOutcomes &outcomes, const QString &code);
 Rows uncertainStagingRows(const QList<core::SyncProblem> &problems);
 enum class OutcomeDetailDestination { Problems, Message };
+QString skippedFilesText(qsizetype count);
 Result outcomeResult(const core::ItemOutcomes &outcomes, const QString &code, qsizetype successful,
                      OutcomeDetailDestination details, const QString &summary = {});
 
@@ -33,6 +34,11 @@ QString discoveryText(bool available);
 
 QString formatSize(qulonglong bytes);
 QString formatDuration(qulonglong milliseconds);
+QString formatFirstSyncTime(quint64 seconds);
+struct FirstSyncEstimate;
+QVariantMap presentFirstSync(const FirstSyncEstimate &estimate);
+QString firstSyncTitle(const QString &name);
+QString deviceLcdState(const QString &state, bool backingUp);
 QString storageHeadline(qulonglong free, qulonglong capacity);
 QString batteryText(const core::BatteryReading &reading);
 QString batteryDetail(const core::BatteryReading &reading);

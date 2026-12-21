@@ -28,6 +28,7 @@
 #include <QScopeGuard>
 #include <QStyleHints>
 #include <QtTest>
+#include <functional>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -677,6 +678,60 @@ private slots:
         qInfo("partial-alpha pixels at DPR %g: sized %d, unsized %d",
               fixture.window.effectiveDevicePixelRatio(), sized, aliased);
         QVERIFY2(sized > 2 * aliased, qPrintable(u"%1 vs %2"_s.arg(sized).arg(aliased)));
+    }
+
+    void unknownBatteryNeverDrawsBatteryOutline_data() {
+        QTest::addColumn<QVariantMap>("battery");
+        QTest::addColumn<QString>("glyph");
+        QTest::addColumn<QString>("detail");
+        QTest::newRow("nothing-known")
+            << QVariantMap{{u"BatteryPercent"_s, -1}, {u"BatteryState"_s, u"unknown"_s}}
+            << u"plug-connected"_s << u"Battery level isn't available over USB"_s;
+        QTest::newRow("charging-unknown-level")
+            << QVariantMap{{u"BatteryPercent"_s, -1},
+                           {u"BatteryState"_s, u"charging"_s},
+                           {u"BatteryDetail"_s, u"Charging"_s},
+                           {u"BatteryIcon"_s, u"battery-charging"_s}}
+            << u"battery-charging"_s << u"Charging"_s;
+    }
+
+    void unknownBatteryNeverDrawsBatteryOutline() {
+        QFETCH(QVariantMap, battery);
+        QFETCH(QString, glyph);
+        QFETCH(QString, detail);
+        DeviceViewFixture fixture;
+        battery.insert(u"Guid"_s, u"000A270021000001"_s);
+        battery.insert(u"State"_s, u"ready"_s);
+        fixture.device.update(battery, {});
+        fixture.window.resize(200, 200);
+        fixture.show(u"DeviceHeaderArt"_s, {{u"device"_s, QVariant::fromValue(&fixture.device)},
+                                            {u"connector"_s, QColor(Qt::black)}});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *lcd = lcdContent(fixture.page);
+        QVERIFY(lcd);
+        QCOMPARE(lcd->property("glyph").toString(), glyph);
+        QVERIFY(lcd->property("caption").toString().isEmpty());
+        QCOMPARE(fixture.page->property("batteryDetail").toString(), detail);
+        const std::function<QQuickItem *(QQuickItem *, const std::function<bool(QUrl)> &)> find =
+            [&](QQuickItem *item, const std::function<bool(QUrl)> &matches) -> QQuickItem * {
+            if (item->isVisible() && item->metaObject()->indexOfProperty("source") >= 0 &&
+                matches(item->property("source").toUrl()))
+                return item;
+            for (auto *child : item->childItems()) {
+                if (auto *found = find(child, matches))
+                    return found;
+            }
+            return nullptr;
+        };
+        auto *icon = find(lcd, [&](const QUrl &source) {
+            return source.toString().endsWith(u"i-%1.svg"_s.arg(glyph));
+        });
+        QVERIFY(icon);
+        QTRY_VERIFY(!icon->size().isEmpty());
+        // The supplied battery outline must not be drawn for an unknown level.
+        QVERIFY(!find(fixture.page, [](const QUrl &source) {
+            return source.scheme() == u"data" && svgBytes(source).contains("battery-body");
+        }));
     }
 
     void centersLcdInFrameViewport_data() {
