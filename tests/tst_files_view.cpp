@@ -17,6 +17,7 @@
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -245,6 +246,28 @@ private slots:
             app.bus.unregisterService(u"org.freedesktop.FileManager1"_s);
         });
         app.focus(0);
+        auto *folderPath = named(app.row(0), u"fileSystemFolderPath"_s);
+        QTRY_VERIFY(folderPath);
+        const auto absoluteFolderPath = FilesDecade + u"/Аквариум"_s;
+        QCOMPARE(folderPath->property("text").toString(), u"Russian Rock/1980s/Аквариум"_s);
+        QCOMPARE(folderPath->property("absolutePath").toString(), absoluteFolderPath);
+        QCOMPARE(folderPath->property("elide").toInt(), 2); // Text.ElideMiddle
+        QCOMPARE(
+            QQmlProperty::read(folderPath, u"Accessible.name"_s, qmlContext(folderPath)).toString(),
+            absoluteFolderPath);
+        bool fullPathTooltip = false;
+        for (auto *child : folderPath->findChildren<QObject *>())
+            if (child->inherits("QQuickToolTip") &&
+                child->property("text").toString() == absoluteFolderPath)
+                fullPathTooltip = true;
+        QVERIFY(fullPathTooltip);
+        QTRY_VERIFY(folderPath->width() > 0);
+        if (folderPath->implicitWidth() <= folderPath->width())
+            QVERIFY(!folderPath->property("truncated").toBool());
+        const auto folderTrailing =
+            named(app.row(0), u"fileSystemMetric"_s)->mapToScene(QPointF()).x();
+        QTRY_VERIFY(qAbs(folderPath->mapToScene(QPointF()).x() + folderPath->width() -
+                         folderTrailing) <= 1);
         click(*app.window, named(app.row(0), u"fileSystemShow"_s));
         QTRY_COMPARE(fileManager.calls.size(), 1);
         QCOMPARE(fileManager.calls.last().first, u"ShowFolders"_s);

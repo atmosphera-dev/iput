@@ -92,16 +92,12 @@ FocusScope {
                     font.pixelSize: Theme.bodySize
                     font.bold: true
                 }
-                Text {
+                LibraryPath {
                     objectName: "fileSystemFolderPath"
                     visible: row.entry.directory && (row.entry.root || row.reveal)
                     Layout.fillWidth: true
-                    text: row.entry.path
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WrapAnywhere
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.smallSize
+                    text: row.entry.libraryPath
+                    absolutePath: row.entry.path
                 }
             }
             GridLayout {
