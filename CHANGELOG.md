@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.15] - 2026-12-21
+
+- **New iPods are recognized and set up**: plugging in an empty iPod no longer shows an error; finishing setup prepares its database for syncing (`7104912`).
+- Messages appear as one floating notice instead of bars across the top (`e6d70cc`).
+- Videos without covers show artwork from a matching image next to the file or a frame from the video. Fix can embed that artwork in the file (`f06a75a`).
+
 ## [0.1.14] - 2026-12-20
 
 - Folders & Files is the default Library view: browse a folder tree with every supported file type, act on whole folders, and use Show in folder to open the location in your desktop's file manager (`65fecee`, `9f3d45b`).
