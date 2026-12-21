@@ -110,7 +110,7 @@ struct WorkResult {
     QVariantMap properties;
     Rows tracks, playlists, folders, backups;
     ProblemUpdate problems;
-    core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips;
+    core::ItemOutcomes imports, stageSkips, saveSkips, librarySkips, syncSkips;
     bool mountedIdentity = false;
     bool requiresRestore = false;
     bool recoveredStateCheckFailed = false;
@@ -141,6 +141,8 @@ struct WorkResult {
     std::optional<QPair<QString, QString>> rememberedAlias;
 };
 
+// Paths of the items this device job skipped, matching the `path` of their problem rows.
+QStringList skippedDevicePaths(const WorkResult &out);
 QByteArray stagingStamp(const QString &root);
 bool recoveredDeviceChecksOut(const QString &mount);
 bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
@@ -164,6 +166,8 @@ enum class Operation {
 };
 inline const auto explicitPrepareArgument = QStringLiteral("mounted-only");
 inline const auto fullPrepareArgument = QStringLiteral("retry-full-prepare");
+// Problems rows for the items a Stage, Save or Sync job skipped; nothing for other operations.
+std::optional<JobSkipUpdate> jobSkipUpdate(Operation operation, const WorkResult &out);
 bool queuesBehindSync(Operation operation);
 Progress initialBackgroundProgress(Operation operation);
 WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool checkGui);

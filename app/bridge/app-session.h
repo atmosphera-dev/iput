@@ -146,7 +146,7 @@ public:
 
     Q_INVOKABLE DeviceHandle *deviceAt(const QString &path) const;
     Q_INVOKABLE DeviceHandle *selectedDevice(const QString &guid) const;
-    // Library Problems rows behind a notice's "show files" action.
+    // Library and iPod Problems rows behind a notice's "show files" action.
     Q_INVOKABLE QVariantList noticeFiles(quint64 noticeId) const;
     Q_INVOKABLE void reconnect();
     Q_INVOKABLE void setAppIconStyle(const QString &style);

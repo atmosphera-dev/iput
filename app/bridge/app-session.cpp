@@ -400,7 +400,11 @@ QVariantList AppSession::noticeFiles(quint64 noticeId) const {
     const auto *notice = m_notices.notice(noticeId);
     if (!notice || !ready())
         return {};
-    return noticeProblemRows(*notice, m_service.snapshot().root.value("LibraryProblems").toList());
+    const auto &snapshot = m_service.snapshot();
+    auto problems = snapshot.root.value("LibraryProblems").toList();
+    for (const auto &device : snapshot.devices)
+        problems.append(device.value("Problems").toList());
+    return noticeProblemRows(*notice, problems);
 }
 
 DeviceHandle *AppSession::selectedDevice(const QString &guid) const {

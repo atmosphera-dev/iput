@@ -88,6 +88,7 @@ private slots:
     void deviceActionFlags();
     void independentDeviceReadiness();
     void mergesDeviceProblemCategories();
+    void deviceSkipRowsLastUntilJobRunsAgain();
     void setupBlocksSyncOnly();
     void prepareRecoveryModes();
     void managedObjects();
@@ -904,6 +905,39 @@ void LogicTest::mergesDeviceProblemCategories() {
                                   .imports = Rows{},
                                   .failure = JobProblemUpdate{ProblemJob::Prepare, {}}});
     QCOMPARE(current.rows(), Rows{sync});
+}
+
+void LogicTest::deviceSkipRowsLastUntilJobRunsAgain() {
+    const QVariantMap staged{{u"code"_s, u"StageSkipped"_s}, {u"path"_s, u"/a.mp3"_s}};
+    const QVariantMap admitted{{u"code"_s, u"DeviceAdmissionSkipped"_s}, {u"path"_s, u"/b.mp3"_s}};
+    const QVariantMap playlist{{u"code"_s, u"PlaylistEntrySkipped"_s}};
+    DeviceProblems current;
+    mergeDeviceProblems(current, {.staging = Rows{playlist},
+                                  .jobSkips = JobSkipUpdate{u"StageSkipped"_s, {staged}}});
+    mergeDeviceProblems(current,
+                        {.jobSkips = JobSkipUpdate{u"DeviceAdmissionSkipped"_s, {admitted}}});
+    QCOMPARE(current.rows(), (Rows{playlist, admitted, staged}));
+    // A staging scan or another operation leaves them; the same operation replaces its own.
+    mergeDeviceProblems(current, {.staging = Rows{}});
+    QCOMPARE(current.rows(), (Rows{admitted, staged}));
+    mergeDeviceProblems(current, {.jobSkips = JobSkipUpdate{u"StageSkipped"_s, {}}});
+    QCOMPARE(current.rows(), Rows{admitted});
+
+    WorkResult out;
+    out.imports.skip(u"42"_s, u"/ipod/import.mp3"_s, u"Import"_s, u"Bad"_s);
+    out.stageSkips.skip(u"song:1"_s, u"/music/stage.mp3"_s, u"Stage"_s, u"Gone"_s);
+    out.saveSkips.skip(u"Music/save.mp3"_s, u"/stage/save.mp3"_s, u"Save"_s, u"Gone"_s);
+    out.syncSkips.skip(u"Music/sync.mp3"_s, u"/stage/sync.mp3"_s, u"Sync"_s, u"Too large"_s);
+    out.librarySkips.skip(u"x"_s, u"/library/scan.flac"_s, u"Scan"_s, u"Unsupported"_s);
+    QCOMPARE(skippedDevicePaths(out), (QStringList{u"/ipod/import.mp3"_s, u"/music/stage.mp3"_s,
+                                                   u"/stage/save.mp3"_s, u"/stage/sync.mp3"_s}));
+    const auto sync = jobSkipUpdate(Operation::Sync, out);
+    QVERIFY(sync && sync->code == u"DeviceAdmissionSkipped"_s && sync->rows.size() == 1);
+    QCOMPARE(sync->rows.first().value(u"path"_s).toString(), u"/stage/sync.mp3"_s);
+    QCOMPARE(jobSkipUpdate(Operation::StagePaths, out)->code, u"StageSkipped"_s);
+    QCOMPARE(jobSkipUpdate(Operation::Save, out)->rows.size(), 1);
+    QVERIFY(jobSkipUpdate(Operation::Stage, WorkResult{})->rows.isEmpty());
+    QVERIFY(!jobSkipUpdate(Operation::Prepare, out));
 }
 
 void LogicTest::setupBlocksSyncOnly() {

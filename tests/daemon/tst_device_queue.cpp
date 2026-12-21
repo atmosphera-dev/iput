@@ -48,6 +48,7 @@ private slots:
     void sessionProbeHold_data();
     void sessionProbeHold();
     void problemsSurviveUnrelatedJobs();
+    void importSkipRowsRecordTheirJob();
     void successfulRestoreSupersedesJobFailures();
     void recoveryMatchesProblemCategories();
     void recoveredStateSurvivesStagingRefresh();
@@ -182,6 +183,46 @@ void DeviceQueueTest::recoveryMatchesProblemCategories() {
     prepare.problems.staging = Rows{};
     device.jobFinished(Operation::Prepare, prepare, &job, true, false);
     check({});
+}
+
+void DeviceQueueTest::importSkipRowsRecordTheirJob() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    DeviceCallbacks callbacks;
+    callbacks.finishJob = [](JobObject *, const Result &) {};
+    const QDBusConnection bus(u"import-skip-jobs"_s);
+    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.changeState(DeviceEvent::Attach);
+    JobObject first(bus, 1, u"backup"_s, device.path(), [] {}, nullptr);
+    JobObject second(bus, 2, u"backup"_s, device.path(), [] {}, nullptr);
+    // What Prepare's import returns: this run's skips, and the rows of every recorded skip.
+    ImportSkips recorded;
+    const auto prepare = [&](quint64 id, const QString &path) {
+        WorkResult out;
+        out.mountedIdentity = out.active = true;
+        out.databaseReadable = true;
+        out.imports.skip(QString::number(id), path, u"Track %1"_s.arg(id), u"Unreadable"_s);
+        recorded.insert(id, out.imports.skipped.last());
+        out.problems.imports = importSkipRows(recorded);
+        out.result =
+            outcomeResult(out.imports, u"ImportSkipped"_s, 1, OutcomeDetailDestination::Problems);
+        return out;
+    };
+    const auto jobs = [&] {
+        QMap<QString, QString> byPath;
+        for (const auto &row : device.property("Problems").value<Rows>()) {
+            if (row.value(u"code"_s) == u"ImportSkipped"_s)
+                byPath.insert(row.value(u"path"_s).toString(), row.value(u"job"_s).toString());
+        }
+        return byPath;
+    };
+    device.jobFinished(Operation::Prepare, prepare(7, u"/ipod/F00/A.mp3"_s), &first, true, false);
+    QCOMPARE(jobs(), (QMap<QString, QString>{{u"/ipod/F00/A.mp3"_s, first.path().path()}}));
+    device.jobFinished(Operation::Prepare, prepare(8, u"/ipod/F01/B.mp3"_s), &second, true, false);
+    QCOMPARE(jobs(), (QMap<QString, QString>{{u"/ipod/F00/A.mp3"_s, first.path().path()},
+                                             {u"/ipod/F01/B.mp3"_s, second.path().path()}}));
 }
 
 void DeviceQueueTest::recoveredStateSurvivesStagingRefresh() {

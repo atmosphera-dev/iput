@@ -421,9 +421,13 @@ clear as the corresponding tracks are imported. The skip codes and the library's
 Independent work can succeed despite skips. Skipped imports do not authorize
 removals. Unreadable staging media and playlists retain their existing device
 associations; unreadable playlist members preserve the existing playlist order.
-Stage and Save skips are reported by the job, not in the device's `Problems`.
-`Message` includes the name, reason and available path for each skipped item;
-`SkippedCount` reports their count.
+Stage, Save and Sync skips are reported by the job: `Message` includes the
+name, reason and available path for each skipped item, and `SkippedCount`
+reports their count. They also appear in the device's `Problems` as
+`StageSkipped`, `SaveSkipped` and `DeviceAdmissionSkipped` rows until that
+operation runs again. Skip rows (these, `ImportSkipped` and
+`LibraryScanSkipped`) carry `job` (s), the job that skipped the item, when this
+daemon process ran it.
 
 Named errors use prefix `io.github.alexindigo.IPut.Service.Error.` plus `Conflict`, `NotFound`, `NotReady`,
 `NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`, `NeedsFirstSyncChoice`,
