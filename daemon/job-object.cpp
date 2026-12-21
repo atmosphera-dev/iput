@@ -31,6 +31,13 @@ void JobObject::Cancel() {
     requestCancel();
 }
 
+void JobObject::AcknowledgeResult() {
+    if (running() || std::exchange(m_resultAcknowledged, true))
+        return;
+    m_activity();
+    emit resultAcknowledged();
+}
+
 bool JobObject::requestCancel() {
     if (!running())
         return false;

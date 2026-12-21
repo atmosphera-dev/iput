@@ -35,7 +35,24 @@ private slots:
     void detectTerminalJobs();
     void decodeJobResultProperties();
     void missingJobIsNotAnError();
+    void operationEffects();
 };
+
+void ClientTypesTest::operationEffects() {
+    const QVariantMap ready{{"State", "ready"}, {"NeedsSetup", false}};
+    QVERIFY(operationEffectObserved(u"setup"_s, ready));
+    QVERIFY(!operationEffectObserved(u"setup"_s, {{"State", "ready"}}));
+    QVERIFY(!operationEffectObserved(u"setup"_s, {{"State", "ready"}, {"NeedsSetup", true}}));
+    QVERIFY(!operationEffectObserved(u"setup"_s, {{"State", "new"}, {"NeedsSetup", true}}));
+    QVERIFY(operationEffectObserved(u"prepare"_s, ready));
+    QVERIFY(operationEffectObserved(u"prepare"_s, {{"State", "new"}}));
+    QVERIFY(operationEffectObserved(u"eject"_s, {{"State", "safe-to-unplug"}}));
+    QVERIFY(!operationEffectObserved(u"eject"_s, ready));
+    QVERIFY(!operationEffectObserved(u"sync"_s, ready));
+    QVERIFY(!operationEffectObserved(u"backup"_s, ready));
+    QVERIFY(!operationEffectObserved(u"edit"_s, ready));
+    QVERIFY(!operationEffectObserved(u"setup"_s, {}));
+}
 
 void ClientTypesTest::unpackWireTypes() {
     const QList<QDBusObjectPath> paths{QDBusObjectPath("/devices/A"),

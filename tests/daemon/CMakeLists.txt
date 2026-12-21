@@ -26,7 +26,8 @@ set_target_properties(tst_new_ipod_setup PROPERTIES AUTOMOC ON)
 target_link_libraries(tst_new_ipod_setup PRIVATE iput-daemon iput-client Qt6::Test)
 target_compile_definitions(tst_new_ipod_setup PRIVATE IPUT_NEW_IPOD_CLI="$<TARGET_FILE:iput>")
 add_dependencies(tst_new_ipod_setup iput)
-iput_add_isolated_test(NAME iput-new-ipod-setup COMMAND $<TARGET_FILE:tst_new_ipod_setup> typedStates)
+iput_add_isolated_test(NAME iput-new-ipod-setup COMMAND $<TARGET_FILE:tst_new_ipod_setup>
+    typedStates jobLifetime runningJobSurvivesDeviceReplacement)
 add_test(NAME iput-new-ipod-scratch COMMAND tst_new_ipod_setup scratchSetupAndFirstSync)
 set_tests_properties(iput-new-ipod-scratch PROPERTIES LABELS real-device RUN_SERIAL TRUE)
 

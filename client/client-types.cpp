@@ -389,4 +389,17 @@ OperationOutcome intentOutcome(const QString &error, const QString &message, boo
     return {{}, unknown ? unknownJobResult().state : QStringLiteral("failed"), error, message};
 }
 
+bool operationEffectObserved(const QString &kind, const QVariantMap &device) {
+    const auto state = device.value("State").toString();
+    if (kind == "setup")
+        return state == "ready" && device.contains("NeedsSetup") &&
+               !device.value("NeedsSetup").toBool();
+    if (kind == "prepare")
+        return state == "ready" || state == "new";
+    if (kind == "eject")
+        return state == "safe-to-unplug";
+    // Ready alone cannot prove that a Sync, backup or item edit took effect.
+    return false;
+}
+
 } // namespace IPut::Client

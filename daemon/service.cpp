@@ -311,6 +311,9 @@ JobObject *Service::addJob(const QString &kind, const QDBusObjectPath &device) {
         return nullptr;
     }
     m_jobs.insert(job->path().path(), job);
+    connect(job, &JobObject::resultAcknowledged, this, [this, job] {
+        retireManaged(job, m_jobRetentionMs, [this, job] { m_jobs.remove(job->path().path()); });
+    });
     addManaged(job);
     publishSummary();
     activity();
@@ -323,7 +326,6 @@ void Service::finishJob(JobObject *job, const Result &result) {
         qWarning().noquote() << job->path().path() << result.code << result.message;
     job->finish(result);
     publishSummary();
-    retireManaged(job, jobRetentionMs, [this, job] { m_jobs.remove(job->path().path()); });
     decideIdle();
 }
 

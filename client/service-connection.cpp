@@ -10,6 +10,8 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusVariant>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 #include <memory>
 #include <type_traits>
@@ -244,6 +246,7 @@ void ServiceConnection::adopt(const QString &owner, const QString &error) {
         reportJobOutcome(path, result, oldOwner);
         emit jobFinished(path, result.state, result.errorCode, result.message);
     }
+    m_jobContexts.clear();
     m_reportedJobs.clear();
     m_jobIntents.clear();
     const auto abandoned = m_intents.keys();
@@ -334,6 +337,7 @@ void ServiceConnection::readProperties(const QString &path) {
                 if (!job.applyReply(props))
                     return;
                 m_snapshot.jobs.insert(path, props);
+                rememberJobContext(path, props);
                 const auto terminal = job.result();
                 if (!terminal.state.isEmpty()) {
                     rememberTerminal(path);
@@ -393,6 +397,11 @@ void ServiceConnection::reconcileInventory() {
 
 void ServiceConnection::observeDeviceJob(const QVariantMap &device) {
     const auto path = device.value("ActiveJob").toString();
+    if (isJobPath(path) && !device.value("Guid").toString().isEmpty()) {
+        auto &context = m_jobContexts[path];
+        context.devicePath = QString::fromLatin1(Devices) + device.value("Guid").toString();
+        context.deviceName = device.value("Name").toString();
+    }
     if (isJobPath(path) && !m_followedJobs.contains(path) && !m_retainedJobs.contains(path))
         watchJob(path);
 }
@@ -406,6 +415,8 @@ void ServiceConnection::propertiesChanged(const QString &interface, const QVaria
     const bool job = isJobPath(path) && interface == IPutJOBProxy::staticInterfaceName();
     if (job && m_jobs.value(path).removed())
         return;
+    if (job)
+        rememberJobContext(path, changed);
     const bool root = path == Root && interface == IPutROOTProxy::staticInterfaceName();
     QVariantMap *props = nullptr;
     if (root) {
@@ -513,9 +524,11 @@ void ServiceConnection::removeJob(const QString &path, const QVariantMap &observ
         return;
     const auto result = job.result();
     const bool tracked = m_followedJobs.contains(path) || m_retainedJobs.contains(path);
+    rememberJobContext(path, m_snapshot.jobs.value(path));
     m_snapshot.jobs.remove(path);
     m_readErrors.remove(path);
-    rememberTerminal(path);
+    if (tracked)
+        rememberTerminal(path);
     scheduleRemovedJobExpiry(path);
     // A retained job may have finished before this client connected. Cache a
     // tombstone for later watches, but don't announce an unobserved job.
@@ -542,6 +555,7 @@ void ServiceConnection::scheduleRemovedJobExpiry(const QString &path) {
             return;
         m_retainedJobs.remove(path);
         m_jobs.remove(path);
+        m_jobContexts.remove(path);
         m_reportedJobs.remove(path);
         // Expiry only evicts a cached result. A stale root Jobs list is not a
         // reason to read the removed object again and report a second outcome.
@@ -551,14 +565,62 @@ void ServiceConnection::scheduleRemovedJobExpiry(const QString &path) {
 
 void ServiceConnection::reportJobOutcome(const QString &path, const JobResult &result,
                                          const QString &owner) {
+    if (isTerminalJobState(result.state)) {
+        // Start the daemon's retention clock only after consuming its result.
+        IPutJOBProxy proxy(owner, path, m_bus);
+        proxy.setTimeout(TimeoutMs);
+        proxy.AcknowledgeResult();
+    }
     const auto intents = m_jobIntents.take(path);
     const bool first = !m_reportedJobs.contains(path);
     m_reportedJobs.insert(path);
-    const auto outcome = jobOutcome(path, result);
+    rememberJobContext(path, m_snapshot.jobs.value(path));
+    auto outcome = jobOutcome(path, result);
+    const auto context = m_jobContexts.value(path);
+    outcome.jobKind = context.jobKind;
+    outcome.devicePath = context.devicePath;
+    outcome.deviceName = context.deviceName;
     if (intents.isEmpty() && first)
-        emit operationFinished(0, outcome, owner);
+        deliverOperationOutcome(0, outcome, owner);
     for (const auto id : intents)
+        deliverOperationOutcome(id, outcome, owner);
+}
+
+void ServiceConnection::rememberJobContext(const QString &path, const QVariantMap &properties) {
+    auto &context = m_jobContexts[path];
+    if (properties.contains("Kind"))
+        context.jobKind = properties.value("Kind").toString();
+    if (properties.contains("Device"))
+        context.devicePath = unpack(properties.value("Device")).toString();
+    const auto name = m_snapshot.devices.value(context.devicePath).value("Name").toString();
+    if (!name.isEmpty())
+        context.deviceName = name;
+}
+
+void ServiceConnection::deliverOperationOutcome(quint64 id, OperationOutcome outcome,
+                                                const QString &owner) {
+    if (outcome.state != unknownJobResult().state || !outcome.devicePath.startsWith(Devices)) {
         emit operationFinished(id, outcome, owner);
+        return;
+    }
+    // Subscribe-before-query inventory tracking is independent of this recovery
+    // read. Do not publish an error against a stale pre-operation snapshot.
+    auto request = QDBusMessage::createMethodCall(m_owner.isEmpty() ? QString(Service) : m_owner,
+                                                  outcome.devicePath, Properties, "GetAll");
+    request << QString(IPutDEVICEProxy::staticInterfaceName());
+    watch(m_bus.asyncCall(request, TimeoutMs),
+          [this, id, outcome = std::move(outcome), owner](const QDBusMessage &message) mutable {
+              const QDBusPendingReply<QVariantMap> reply(message);
+              if (!reply.isError()) {
+                  const auto device = unpack(reply.value()).toMap();
+                  if (device.value("Guid").toString() == outcome.devicePath.section('/', -1)) {
+                      outcome.effectObserved = operationEffectObserved(outcome.jobKind, device);
+                      if (!device.value("Name").toString().isEmpty())
+                          outcome.deviceName = device.value("Name").toString();
+                  }
+              }
+              emit operationFinished(id, outcome, owner);
+          });
 }
 
 void ServiceConnection::onJobFinished(const QString &state, const QString &errorCode,
@@ -597,12 +659,17 @@ void ServiceConnection::finish(quint64 id, const QVariant &value, const QString 
     if (!m_intents.contains(id))
         return;
     const auto sent = m_intents.take(id);
+    const auto context = m_intentContexts.take(id);
     const auto owner = m_owner;
     if (!job.isEmpty())
         m_jobIntents[job].append(id);
     emit intentFinished(id, value, error, text);
     if (job.isEmpty()) {
-        emit operationFinished(id, intentOutcome(error, text, sent), owner);
+        auto outcome = intentOutcome(error, text, sent);
+        outcome.jobKind = context.jobKind;
+        outcome.devicePath = context.devicePath;
+        outcome.deviceName = context.deviceName;
+        deliverOperationOutcome(id, outcome, owner);
     } else if (!m_reads.contains(job)) {
         const auto terminal = jobResult(job, owner);
         if (!terminal.state.isEmpty())
@@ -611,9 +678,15 @@ void ServiceConnection::finish(quint64 id, const QVariant &value, const QString 
 }
 
 template <typename Proxy, typename Call>
-quint64 ServiceConnection::invoke(const QString &path, Call call) {
+quint64 ServiceConnection::invoke(const QString &path, Call call, const QString &kind) {
     const auto id = ++m_nextIntent;
     m_intents.insert(id, false);
+    auto &context = m_intentContexts[id];
+    context.jobKind = kind;
+    if constexpr (std::is_same_v<Proxy, IPutDEVICEProxy>) {
+        context.devicePath = path;
+        context.deviceName = m_snapshot.devices.value(path).value("Name").toString();
+    }
     const bool validPath =
         (std::is_same_v<Proxy, IPutROOTProxy> && path == Root) ||
         (std::is_same_v<Proxy, IPutDEVICEProxy> && m_snapshot.devices.contains(path)) ||
@@ -645,6 +718,14 @@ quint64 ServiceConnection::invoke(const QString &path, Call call) {
                 return;
             }
             watchJob(path);
+            const auto context = m_intentContexts.value(id);
+            auto &jobContext = m_jobContexts[path];
+            if (jobContext.jobKind.isEmpty())
+                jobContext.jobKind = context.jobKind;
+            if (jobContext.devicePath.isEmpty())
+                jobContext.devicePath = context.devicePath;
+            if (jobContext.deviceName.isEmpty())
+                jobContext.deviceName = context.deviceName;
             finish(id, path, {}, {}, path);
         } else if constexpr (std::is_same_v<Reply, QDBusPendingReply<QString, QString>>) {
             finish(id, QVariantMap{{"json", reply.template argumentAt<0>()},
@@ -784,50 +865,54 @@ quint64 ServiceConnection::listStaging(const QString &device, const QString &vie
 }
 
 quint64 ServiceConnection::stage(const QString &device, const QStringList &ids) {
-    return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.Stage(ids); });
+    return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.Stage(ids); }, "stage");
 }
 
 quint64 ServiceConnection::stagePaths(const QString &device, const QStringList &absolutePaths) {
-    return invoke<IPutDEVICEProxy>(device,
-                                   [&](auto &proxy) { return proxy.StagePaths(absolutePaths); });
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.StagePaths(absolutePaths); }, "stage");
 }
 
 quint64 ServiceConnection::cleanUp(const QString &device, const QString &scope,
                                    const QStringList &ids) {
-    return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.CleanUp(scope, ids); });
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.CleanUp(scope, ids); }, "cleanup");
 }
 
 quint64 ServiceConnection::editItem(const QString &device, const QString &stagingId,
                                     const QVariantMap &fields) {
-    return invoke<IPutDEVICEProxy>(device,
-                                   [&](auto &proxy) { return proxy.EditItem(stagingId, fields); });
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.EditItem(stagingId, fields); }, "edit");
 }
 
 quint64 ServiceConnection::unstage(const QString &device, const QStringList &ids) {
-    return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.Unstage(ids); });
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.Unstage(ids); }, "unstage");
 }
 
 quint64 ServiceConnection::undoUnstage(const QString &device, const QString &token) {
-    return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.UndoUnstage(token); });
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.UndoUnstage(token); }, "unstage");
 }
 
 quint64 ServiceConnection::saveToLibrary(const QString &device, const QStringList &ids,
                                          const QString &folder) {
-    return invoke<IPutDEVICEProxy>(device,
-                                   [&](auto &proxy) { return proxy.SaveToLibrary(ids, folder); });
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.SaveToLibrary(ids, folder); }, "save-to-library");
 }
 
 quint64 ServiceConnection::sync(const QString &device) {
-    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Sync(); });
+    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Sync(); }, "sync");
 }
 
 quint64 ServiceConnection::syncAndEject(const QString &device) {
-    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.SyncAndEject(); });
+    return invoke<IPutDEVICEProxy>(
+        device, [](auto &proxy) { return proxy.SyncAndEject(); }, "sync");
 }
 
 quint64 ServiceConnection::chooseFirstSync(const QString &device, const QString &choice) {
-    return invoke<IPutDEVICEProxy>(device,
-                                   [&](auto &proxy) { return proxy.ChooseFirstSync(choice); });
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.ChooseFirstSync(choice); }, "sync");
 }
 
 quint64 ServiceConnection::setBackupPolicy(const QString &device, const QString &policy) {
@@ -840,15 +925,15 @@ quint64 ServiceConnection::stopSync(const QString &device) {
 }
 
 quint64 ServiceConnection::eject(const QString &device) {
-    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Eject(); });
+    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Eject(); }, "eject");
 }
 
 quint64 ServiceConnection::backup(const QString &device) {
-    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Backup(); });
+    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Backup(); }, "backup");
 }
 
 quint64 ServiceConnection::prepare(const QString &device) {
-    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Prepare(); });
+    return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Prepare(); }, "prepare");
 }
 
 quint64 ServiceConnection::listBackups(const QString &device) {
@@ -856,7 +941,8 @@ quint64 ServiceConnection::listBackups(const QString &device) {
 }
 
 quint64 ServiceConnection::restore(const QString &device, const QString &backupId) {
-    return invoke<IPutDEVICEProxy>(device, [&](auto &proxy) { return proxy.Restore(backupId); });
+    return invoke<IPutDEVICEProxy>(
+        device, [&](auto &proxy) { return proxy.Restore(backupId); }, "restore");
 }
 
 quint64 ServiceConnection::getDeviceSettings(const QString &device) {
@@ -865,8 +951,12 @@ quint64 ServiceConnection::getDeviceSettings(const QString &device) {
 
 quint64 ServiceConnection::updateDeviceSettings(const QString &device, const QString &revision,
                                                 const QString &patch) {
+    const auto kind =
+        QJsonDocument::fromJson(patch.toUtf8()).object().value("setupCompleted").toBool()
+            ? QStringLiteral("setup")
+            : QStringLiteral("settings");
     return invoke<IPutDEVICEProxy>(
-        device, [&](auto &proxy) { return proxy.UpdateSettings(revision, patch); });
+        device, [&](auto &proxy) { return proxy.UpdateSettings(revision, patch); }, kind);
 }
 
 quint64 ServiceConnection::forget(const QString &device) {

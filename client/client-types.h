@@ -91,6 +91,9 @@ struct OperationOutcome {
     QString jobPath, state, errorCode, message;
     uint skippedCount = 0;
     QString undoToken = {};
+    // Captured with the operation, not looked up after its job has disappeared.
+    QString jobKind, devicePath, deviceName;
+    bool effectObserved = false;
 };
 
 struct DeviceBattery {
@@ -138,6 +141,7 @@ bool isMissingJobReply(const QString &errorName, bool emptyProperties);
 JobResult unknownJobResult();
 OperationOutcome jobOutcome(const QString &path, const JobResult &result);
 OperationOutcome intentOutcome(const QString &errorName, const QString &message, bool sent);
+bool operationEffectObserved(const QString &kind, const QVariantMap &device);
 
 } // namespace IPut::Client
 

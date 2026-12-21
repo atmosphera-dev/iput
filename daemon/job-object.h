@@ -28,6 +28,7 @@ public:
     JobObject(const QDBusConnection &bus, quint64 id, const QString &kind,
               const QDBusObjectPath &device, std::function<void()> activity, QObject *parent);
     void Cancel();
+    void AcknowledgeResult();
     void enableSyncCancellation() { m_syncStop = SyncStop::Open; }
     bool canStopSync() const { return m_syncStop.load() == SyncStop::Open; }
     bool beginSyncPublication();
@@ -41,6 +42,7 @@ public:
 
 signals:
     void cancelRequested();
+    void resultAcknowledged();
     void Finished(const QString &state, const QString &errorCode, const QString &message);
 
 private:
@@ -48,6 +50,7 @@ private:
     std::atomic<SyncStop> m_syncStop = SyncStop::Unrestricted;
     void publishProgressText();
     JobState m_state = JobState::Queued;
+    bool m_resultAcknowledged = false;
     QString m_backgroundText;
     BackgroundPhase m_phase = BackgroundPhase::None;
     std::function<void()> m_activity;

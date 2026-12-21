@@ -243,6 +243,23 @@ private slots:
         QCOMPARE(notices.count(), 1); // A completion elsewhere keeps its own timer.
     }
 
+    void unknownDeviceOutcomeIsContextualEvenAfterDeparture() {
+        NoticeModel notices;
+        OperationOutcome unknown = jobOutcome(u"/jobs/setup"_s, unknownJobResult());
+        unknown.jobKind = u"setup"_s;
+        unknown.deviceName = u"Blue iPod"_s;
+        unknown.effectObserved = true;
+        const NoticeSource source{u"Set up iPod"_s, u"/devices/blue"_s, u"setup"_s};
+        notices.collectDevice(unknown, source, u":1.2"_s, u"Blue iPod"_s, true, true);
+        QCOMPARE(notices.count(), 0);
+        unknown.effectObserved = false;
+        notices.collectDevice(unknown, source, u":1.2"_s, u"Blue iPod"_s, true, false);
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.current().value("text").toString(),
+                 u"Couldn't confirm that Blue iPod was set up. Check it and try again."_s);
+        QCOMPARE(notices.current().value("severity").toInt(), int(Notice::Error));
+    }
+
     void noticeActionsDispatchByKind() {
         NoticeModel notices;
         QSignalSpy devices(&notices, &NoticeModel::deviceRequested);
