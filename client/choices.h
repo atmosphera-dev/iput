@@ -15,6 +15,8 @@ QString choiceKey(ChoiceKind kind, qsizetype index);
 int choiceIndex(ChoiceKind kind, const QString &key);
 QString choiceLabel(ChoiceKind kind, const QString &key);
 QString defaultFolderKind();
+// Glyph for a folder kind, including the committed legacy Movies kind.
+QString folderKindIcon(const QString &key);
 
 // Keep retained devices in place, appending new ones in inventory order.
 QStringList stableDeviceOrder(const QStringList &previous, const QStringList &inventory);

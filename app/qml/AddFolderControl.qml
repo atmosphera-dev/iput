@@ -1,33 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
 import IPut.App
 
-RowLayout {
-    id: control
+// Add folder: ask for the kind first, then open the system folder chooser.
+FolderAction {
+    id: add
     required property BrowserModel folders
-    spacing: Theme.gap
+    property bool centered: false
+    readonly property bool pending: chooser.pending
+    readonly property int glyphSize: centered ? Theme.folderEmptyGlyph : Theme.folderAddIcon
+
+    target: centered ? Theme.folderEmptyTarget : Theme.folderTarget
+    icon.width: glyphSize
+    icon.height: glyphSize
+    foreground: Theme.ink
+    text: "Add folder"
+    glyph: Theme.assets + "i-folder-plus.svg"
+    expanded: menu.opened
+    enabled: chooser.canChoose
+    onClicked: menu.openMenu()
+    Keys.onDownPressed: menu.openMenu()
 
     ChooserControl {
         id: chooser
-        folders: control.folders
-        shown: control.visible
+        folders: add.folders
+        shown: add.visible
     }
-
-    ActionButton {
-        text: "Add folder..."
-        glyph: Theme.assets + "i-folder-plus.svg"
-        surface: palette.highlight
-        foreground: palette.highlightedText
-        edge: AccentColors.line(palette.highlight)
-        font.bold: true
-        enabled: chooser.canChoose
-        onClicked: chooser.choose()
-    }
-    FolderKindPicker {
-        committedKind: chooser.folderKind
-        enabled: chooser.ready && !chooser.pending
-        onPicked: value => chooser.pickFolderKind(value)
+    FolderKindMenu {
+        id: menu
+        objectName: "addFolderKindMenu"
+        trigger: add
+        onPicked: key => {
+            chooser.pickFolderKind(key)
+            chooser.choose()
+        }
     }
 }

@@ -77,6 +77,8 @@ public:
     QList<Choice> viewChoices() const;
     QList<BrowseFolderChoice> folderChoices(const Browser *folders, bool forOpening = false) const;
     QString folderToOpen(const QString &id, const Browser *folders) const;
+    // An available folder row of this Library folders catalogue.
+    QString libraryFolderToOpen(const QString &id) const;
     bool canBack() const { return m_path.size() > 1; }
     bool inGroup() const;
     QString groupTitle() const { return inGroup() ? m_path.last().title : QString(); }

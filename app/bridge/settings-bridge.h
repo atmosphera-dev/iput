@@ -18,14 +18,14 @@ class ChoiceCatalog : public QObject {
 
 public:
     using QObject::QObject;
-    Q_INVOKABLE QStringList folderLabels(const QString &committedKind) const;
+    // { key, label, icon } rows, including a committed legacy kind.
+    Q_INVOKABLE QVariantList folderChoices(const QString &committedKind) const;
     QVariantList accents() const;
     QVariantList appIcons() const;
     QVariantList plugActions() const;
     QVariantList framing() const;
     QVariantList mediaTabs() const;
     Q_INVOKABLE int folderIndex(const QString &key) const;
-    Q_INVOKABLE QString folderKey(const QString &committedKind, int index) const;
 };
 
 class SettingsPanel : public QObject {

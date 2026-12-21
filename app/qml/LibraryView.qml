@@ -101,10 +101,11 @@ ColumnLayout {
                         detailed: true
                         trigger: addButton
                         readonly property string kind: chooser.folderKind
-                        options: ChoiceCatalog.folderLabels(kind).map(label => ({label: label}))
+                        readonly property var choices: ChoiceCatalog.folderChoices(kind)
+                        options: choices.map(choice => ({label: choice.label}))
                         currentIndex: ChoiceCatalog.folderIndex(kind)
                         onActivated: index => {
-                            chooser.pickFolderKind(ChoiceCatalog.folderKey(kind, index))
+                            chooser.pickFolderKind(addMenu.choices[index]?.key ?? "")
                             chooser.choose()
                         }
                     }

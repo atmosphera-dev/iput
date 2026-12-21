@@ -7,9 +7,10 @@ using namespace Qt::StringLiterals;
 const QList<Choice> &choices(ChoiceKind kind) {
     // Keys match the daemon's settings and browse vocabulary. The GUI folder
     // menu deliberately does not offer the separately accepted legacy Movies kind.
-    static const QList<Choice> folders{{u"music"_s, u"Music"_s, {}},
-                                       {u"music-videos"_s, u"Music videos"_s, {}},
-                                       {u"all"_s, u"Music & Videos"_s, {}}};
+    // A folder choice's detail names its glyph.
+    static const QList<Choice> folders{{u"music"_s, u"Music"_s, u"music"_s},
+                                       {u"music-videos"_s, u"Music videos"_s, u"movie"_s},
+                                       {u"all"_s, u"Music & Videos"_s, u"music-movie"_s}};
     static const QList<Choice> accents{{u"body"_s, u"Device"_s, {}},
                                        {u"wheel"_s, u"Click wheel"_s, {}}};
     static const QList<Choice> icons{{u"plastic"_s, u"Plastic"_s, {}},
@@ -63,6 +64,13 @@ QString choiceLabel(ChoiceKind kind, const QString &key) {
         return u"Movies"_s;
     const auto index = choiceIndex(kind, key);
     return index < 0 ? QString() : choices(kind).at(index).label;
+}
+
+QString folderKindIcon(const QString &key) {
+    if (key == u"movies"_s)
+        return u"movie"_s;
+    const auto index = choiceIndex(ChoiceKind::Folder, key);
+    return index < 0 ? QString() : choices(ChoiceKind::Folder).at(index).detail;
 }
 
 QString defaultFolderKind() {

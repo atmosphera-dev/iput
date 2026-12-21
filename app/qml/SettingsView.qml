@@ -146,6 +146,12 @@ ColumnLayout {
             }
         }
         Item { Layout.fillWidth: true }
+        AddFolderControl {
+            objectName: "settingsAddFolder"
+            Layout.alignment: Qt.AlignVCenter
+            visible: screen.device === null && folderList.showsHeaderAdd
+            folders: screen.folders
+        }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
 
@@ -264,37 +270,16 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         contentWidth: availableWidth
-        contentHeight: folderForm.implicitHeight
+        contentHeight: folderList.height + Theme.folderListTop
         clip: true
-        ColumnLayout {
-            id: folderForm
-            width: folderScroll.availableWidth
-            spacing: Theme.gap
-            EmptyState {
-                Layout.fillWidth: true
-                title: screen.folders.readError
-                description: screen.folders.empty ? "No library folders yet." : ""
-                action: AddFolderControl { folders: screen.folders }
-            }
-            Repeater {
-                model: screen.folders
-                FolderRow {
-                    id: folder
-                    required property browserRow rowInfo
-                    Layout.fillWidth: true
-                    Layout.leftMargin: Theme.contentInset
-                    Layout.rightMargin: Theme.contentInset
-                    entry: rowInfo
-                    showKindBadge: false
-                    actions: [
-                        FolderKindPicker {
-                            committedKind: folder.entry.folderKind
-                            onPicked: value => screen.folders.changeVideoKind(folder.entry.id, value)
-                        },
-                        ActionButton { text: "Remove"; glyph: Theme.assets + "i-folder-minus.svg"; quiet: true; onClicked: screen.folders.removeFolder(folder.entry.id) }
-                    ]
-                }
-            }
+        LibraryFolderList {
+            id: folderList
+            objectName: "settingsFolders"
+            x: Theme.contentInset
+            y: Theme.folderListTop
+            width: folderScroll.availableWidth - 2 * Theme.contentInset
+            height: Math.max(implicitHeight, folderScroll.availableHeight - Theme.folderListTop)
+            folders: screen.folders
         }
     }
 }

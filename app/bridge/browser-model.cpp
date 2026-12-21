@@ -496,8 +496,8 @@ void BrowserModel::navigateTo(int index) {
 }
 
 void BrowserModel::openInFileManager(const QString &id) {
-    const auto path =
-        m_browser.folderToOpen(id, m_folderSource ? &m_folderSource->browser() : nullptr);
+    const auto path = m_folderSource ? m_browser.folderToOpen(id, &m_folderSource->browser())
+                                     : m_browser.libraryFolderToOpen(id);
     if (!path.isEmpty() && !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
         m_session.notify(u"Open folder"_s, u"Could not open %1 in the file manager."_s.arg(path));
 }

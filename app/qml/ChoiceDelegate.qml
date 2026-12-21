@@ -11,6 +11,10 @@ ItemDelegate {
     property bool detailed: false
     property bool softSelection: false
     property url glyph
+    property size glyphSize: Qt.size(Theme.markerIcon, Theme.markerIcon)
+    property real glyphColumn: 0 // 0: the glyph's own width
+    property real glyphGap: Theme.gap
+    property bool boldCommitted: false
     property DeviceHandle device: null
     property string reason
     readonly property bool emphasized: pressed || highlighted
@@ -23,7 +27,7 @@ ItemDelegate {
     implicitHeight: Theme.buttonHeight
     font.family: Theme.fontFamily
     font.pixelSize: Theme.labelSize
-    font.bold: detailed && committed
+    font.bold: (detailed || boldCommitted) && committed
     Accessible.selected: committed
     Accessible.description: reason
 
@@ -38,7 +42,7 @@ ItemDelegate {
             : choice.hovered ? Theme.hover : Theme.field
     }
     contentItem: RowLayout {
-        spacing: Theme.gap
+        spacing: choice.glyphGap
         DeviceMiniature {
             visible: choice.device !== null
             Layout.preferredWidth: Theme.tabMiniWidth
@@ -46,12 +50,17 @@ ItemDelegate {
             bodyColor: choice.device?.bodyColor || Theme.defaultBody
             wheelColor: choice.device?.wheelColor || Theme.wheel
         }
-        Impl.IconImage {
+        Item {
             visible: choice.glyph.toString() !== ""
-            Layout.preferredWidth: Theme.markerIcon
-            Layout.preferredHeight: Theme.markerIcon
-            source: choice.glyph
-            color: choice.ink
+            Layout.preferredWidth: Math.max(choice.glyphColumn, choice.glyphSize.width)
+            Layout.preferredHeight: choice.glyphSize.height
+            Impl.IconImage {
+                anchors.centerIn: parent
+                width: choice.glyphSize.width
+                height: choice.glyphSize.height
+                source: choice.glyph
+                color: choice.ink
+            }
         }
         Text {
             Layout.fillWidth: true

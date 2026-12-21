@@ -96,6 +96,12 @@ ColumnLayout {
         }
         Item { Layout.fillWidth: true }
         LabelText { text: "Step " + (wizard.step + 1) + " of 3" }
+        AddFolderControl {
+            objectName: "wizardAddFolder"
+            Layout.alignment: Qt.AlignVCenter
+            visible: wizard.step === 1 && wizard.hasFolders
+            folders: wizard.folders
+        }
     }
     Rule {}
 
@@ -209,55 +215,17 @@ ColumnLayout {
 
     Component {
         id: library
-        GridLayout {
+        ColumnLayout {
             id: libraryForm
-            columns: width >= Theme.wizardLibraryTwoColumnWidth ? 2 : 1
-            columnSpacing: Theme.settingsGap
-            rowSpacing: Theme.settingsGap
-            ColumnLayout {
+            spacing: Theme.settingsGap
+            LibraryFolderList {
+                objectName: "wizardFolders"
                 Layout.alignment: Qt.AlignTop
                 Layout.fillWidth: true
-                spacing: Theme.largeGap
-                LabelText { text: "Library folders"; font.pixelSize: Theme.statusSize }
-                Repeater {
-                    model: wizard.folders
-                    delegate: FolderRow {
-                        id: folder
-                        required property browserRow rowInfo
-                        Layout.fillWidth: true
-                        entry: rowInfo
-                        actions: ActionButton {
-                            text: "Remove"
-                            glyph: Theme.assets + "i-folder-minus.svg"
-                            quiet: true
-                            onClicked: wizard.folders.removeFolder(folder.entry.id)
-                        }
-                    }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: adder.implicitWidth + 2 * Theme.pageBottom
-                    implicitHeight: adder.implicitHeight + 2 * Theme.pageBottom
-                    color: Theme.field
-                    radius: Theme.buttonRadius
-                    border.color: Theme.buttonLine
-                    border.width: Theme.ruleWidth
-                    ColumnLayout {
-                        id: adder
-                        anchors.fill: parent
-                        anchors.margins: Theme.pageBottom
-                        spacing: Theme.largeGap
-                        BodyText {
-                            Layout.fillWidth: true
-                            text: wizard.folders.readError || (wizard.hasFolders ? "Add another folder" : "No Library folders yet.")
-                            elide: Text.ElideRight
-                        }
-                        AddFolderControl { folders: wizard.folders }
-                    }
-                }
+                folders: wizard.folders
             }
             ColumnLayout {
-                Layout.alignment: Qt.AlignTop
+                Layout.alignment: Qt.AlignTop | Qt.AlignLeft
                 Layout.preferredWidth: Theme.wizardFramingWidth
                 Layout.maximumWidth: Theme.wizardFramingWidth
                 spacing: Theme.largeGap

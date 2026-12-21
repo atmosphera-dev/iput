@@ -12,6 +12,10 @@ Popup {
     property bool detailed: false
     property bool softSelection: false
     property real preferredWidth: Theme.folderTitleWidth
+    property real itemHeight: Theme.buttonHeight
+    property real glyphColumn: 0 // 0: the glyph's own width
+    property real glyphGap: Theme.gap
+    property bool boldCommitted: false
     signal activated(int index)
     property int keyboardIndex: -1
     readonly property Item overlay: Overlay.overlay
@@ -28,7 +32,7 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     padding: Theme.smallGap
     margins: Theme.smallGap
-    implicitHeight: options.length * Theme.buttonHeight + topPadding + bottomPadding
+    implicitHeight: options.length * itemHeight + topPadding + bottomPadding
     width: Math.max(0, Math.min(preferredWidth, (overlay?.width ?? 0) - 2 * margins))
     height: Math.max(0, Math.min(implicitHeight, below ? spaceBelow : spaceAbove))
     x: 0
@@ -92,11 +96,16 @@ Popup {
             required property int index
             required property var modelData
             width: list.width - (list.contentHeight > list.height ? Theme.gap : 0)
+            implicitHeight: popup.itemHeight
             text: modelData.label
             enabled: modelData.enabled !== false
             detailed: popup.detailed
             softSelection: popup.softSelection
             glyph: modelData.icon ? Theme.assets + "i-" + modelData.icon + ".svg" : ""
+            glyphSize: modelData.glyphSize ?? Qt.size(Theme.markerIcon, Theme.markerIcon)
+            glyphColumn: popup.glyphColumn
+            glyphGap: popup.glyphGap
+            boldCommitted: popup.boldCommitted
             device: modelData.device ?? null
             reason: modelData.reason ?? ""
             committed: index === popup.currentIndex

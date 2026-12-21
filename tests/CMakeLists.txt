@@ -246,6 +246,22 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-app-sync-eject-focus PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
 
+    add_executable(tst_library_folders tst_library_folders.cpp ../app/app-icon.cpp ../app/app-icon.h
+        ../app/bridge/device-artwork.cpp ../app/bridge/device-artwork.h)
+    qt_add_resources(tst_library_folders app-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_library_folders app-icons PREFIX /iput/icons BASE "${app_dir}/icons"
+        FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_library_folders PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_library_folders PRIVATE "${PROJECT_BINARY_DIR}/app")
+    target_compile_definitions(tst_library_folders PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
+    target_link_libraries(tst_library_folders PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-dbus-contract Qt6::DBus Qt6::Test)
+    add_dependencies(tst_library_folders iput-app)
+    iput_add_isolated_test(NAME iput-library-folders COMMAND $<TARGET_FILE:tst_library_folders>)
+    set_tests_properties(iput-library-folders PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
+
     add_executable(tst_app_switch tst_app_switch.cpp)
     set_target_properties(tst_app_switch PROPERTIES AUTOMOC ON)
     target_compile_definitions(tst_app_switch PRIVATE
@@ -296,7 +312,7 @@ if(IPUT_BUILD_APP)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
     foreach(unit IN ITEMS accent_bridge app_switch av_buffers av_owners preview_570_autoplay
-            preview_autoplay_soak preview_player scaled_frame_bounds sync_eject_focus
+            library_folders preview_autoplay_soak preview_player scaled_frame_bounds sync_eject_focus
             video_card_geometry video_surface_handoff volume_popup worker_supervisor)
         target_link_libraries(tst_${unit} PRIVATE iput-qml-warning-test)
     endforeach()

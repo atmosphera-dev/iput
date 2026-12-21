@@ -235,6 +235,38 @@ QtObject {
     readonly property int wizardTitleSize: 26
     readonly property int wizardSectionGap: 28
     readonly property int wizardFramingWidth: 440
-    readonly property int wizardLibraryTwoColumnWidth: 1020
+
+    // Library folders (astra-folders design plan)
+    readonly property int folderListTop: 10 // content below the header
+    readonly property int folderRowHeight: 65 // one line per row
+    readonly property int folderGap: 14 // between row columns
+    readonly property int folderNameWidth: 195
+    readonly property int folderNamePathGap: 16
+    readonly property int folderTarget: 36 // Open and Remove targets
+    readonly property int folderOpenIcon: 23
+    readonly property int folderIcon: 19 // trailing icons
+    readonly property int folderAddIcon: 21
+    readonly property int folderNameSize: 15
+    readonly property int folderPathSize: 14
+    readonly property int folderKindSize: 15
+    readonly property int folderChevron: 16
+    readonly property int folderChevronGap: 6
+    readonly property int folderKindLeft: 8
+    readonly property int folderKindRight: 10
+    readonly property real folderWashOpacity: 0.19 // hover and expanded controls
+    readonly property int folderEmptyGlyph: 42
+    readonly property int folderEmptyTarget: 60
+    readonly property int folderEmptyGap: 10
+    readonly property int kindMenuMinWidth: 202
+    readonly property int kindMenuInset: 5
+    readonly property int kindMenuItem: 38
+    readonly property int kindMenuRadius: 9
+    readonly property int kindMenuOffset: 6
+    readonly property int kindMenuShadow: 12
+    readonly property int kindIconColumn: 38
+    readonly property int kindGlyph: 17
+    readonly property real kindPairWidth: 36 * kindGlyph / 24 // i-music-movie.svg viewBox
+    readonly property real kindPairHeight: 32 * kindGlyph / 24
+    readonly property int kindLabelGap: 10
 
 }
