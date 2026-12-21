@@ -132,6 +132,8 @@ void PlaylistDraft::completeRead(quint64 request, const QVariant &reply, const Q
     const auto kind = m_reads.take(request);
     if (kind != u"document"_s && error.endsWith(u"NotReady"_s)) {
         m_waitingForStaging = true;
+        m_inventoryError =
+            u"Staged tracks are not ready. Retry to check this iPod's staging area again."_s;
     } else if (!error.isEmpty()) {
         auto &destination = kind == u"document"_s ? m_error : m_inventoryError;
         destination = playlistError(error, message,
@@ -329,6 +331,7 @@ void PlaylistDraft::choosePlaylist(const QString &id) {
 void PlaylistDraft::retry() {
     if (!canRetry())
         return;
+    m_waitingForStaging = false;
     if (!m_loaded)
         m_error.clear();
     m_inventoryError.clear();

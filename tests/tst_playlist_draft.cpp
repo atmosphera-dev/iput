@@ -73,8 +73,10 @@ private slots:
         f.draft.completeRead(1, {}, u"io.github.alexindigo.IPut.Error.NotReady"_s,
                              u"The iPod folder is still loading"_s);
         f.draft.completeRead(2, browseRows(), {}, {});
-        QVERIFY(f.draft.loading());
-        QVERIFY(f.draft.error().isEmpty());
+        QVERIFY(!f.draft.loading());
+        QVERIFY(f.draft.canRetry());
+        QVERIFY(f.draft.error().contains(u"Retry"_s));
+        QVERIFY(!f.draft.editable());
         QCOMPARE(f.draft.emptyCandidateText(), u"Staged tracks are not loaded."_s);
         f.draft.refreshStaging(u"/device/other"_s);
         QCOMPARE(f.request, quint64(2));
@@ -92,6 +94,64 @@ private slots:
         QVERIFY(!f.draft.emptyOrderText().contains(u"from the right"_s));
         f.draft.setSearch(u"not present"_s);
         QCOMPARE(f.draft.emptyCandidateText(), u"No staged tracks on this iPod."_s);
+    }
+    void unavailableInventoryHasExplicitRecoveryWithoutAReadLoop() {
+        Draft f;
+        f.begin();
+        f.draft.setName(u"Keep my draft"_s);
+        const auto entries = f.draft.entryIds();
+        f.draft.refreshStaging(u"/device/one"_s);
+        f.draft.completeRead(4, {}, u"io.github.alexindigo.IPut.Error.NotReady"_s, {});
+        f.draft.completeRead(5, browseRows(), {}, {});
+        QVERIFY(!f.draft.loading());
+        QVERIFY(f.draft.canRetry());
+        QVERIFY(f.draft.error().contains(u"Retry"_s));
+        QCOMPARE(f.request, quint64(5));
+        f.draft.retry();
+        QCOMPARE(f.request, quint64(7));
+        QVERIFY(f.draft.loading() && !f.draft.canRetry());
+        f.draft.retry(); // An explicit second click cannot duplicate active reads.
+        QCOMPARE(f.request, quint64(7));
+        f.draft.completeRead(6, {}, u"io.github.alexindigo.IPut.Error.NotReady"_s, {});
+        f.draft.completeRead(7, {}, u"io.github.alexindigo.IPut.Error.NotReady"_s, {});
+        QVERIFY(!f.draft.loading() && f.draft.canRetry());
+        QCOMPARE(f.request, quint64(7)); // Completing NotReady never schedules another read.
+        QCOMPARE(f.draft.name(), u"Keep my draft"_s);
+        QCOMPARE(f.draft.entryIds(), entries);
+        f.draft.refreshStaging(u"/device/other"_s);
+        QCOMPARE(f.request, quint64(7));
+        f.draft.refreshStaging(u"/device/one"_s); // A real readiness event still resumes.
+        QCOMPARE(f.request, quint64(9));
+        f.draft.completeRead(8,
+                             browseRows({QVariantMap{{u"id"_s, u"Music/a.mp3"_s},
+                                                     {u"kind"_s, u"song"_s},
+                                                     {u"title"_s, u"Available again"_s}}}),
+                             {}, {});
+        f.draft.completeRead(9, browseRows(), {}, {});
+        QVERIFY(!f.draft.loading() && !f.draft.canRetry());
+        QVERIFY(f.draft.error().isEmpty() && f.draft.editable());
+        QCOMPARE(f.draft.candidates().size(), 1);
+        QCOMPARE(f.draft.name(), u"Keep my draft"_s);
+        QCOMPARE(f.draft.entryIds(), entries);
+    }
+    void unavailableInventoryRetryCannotCrossAGeneration() {
+        Draft f;
+        f.begin();
+        f.draft.setName(u"Retained after restart"_s);
+        const auto entries = f.draft.entryIds();
+        f.draft.refreshStaging(u"/device/one"_s);
+        f.draft.completeRead(4, {}, u"io.github.alexindigo.IPut.Error.NotReady"_s, {});
+        f.draft.completeRead(5, browseRows(), {}, {});
+        QVERIFY(f.draft.canRetry());
+        f.draft.revalidate(u"/device/one"_s, 5, true, false);
+        QVERIFY(!f.draft.canRetry());
+        f.draft.retry();
+        f.draft.refreshStaging(u"/device/one"_s);
+        QCOMPARE(f.request, quint64(5));
+        f.draft.completeRead(4, browseRows(), {}, {});
+        QVERIFY(!f.draft.canSave() && !f.draft.editable());
+        QCOMPARE(f.draft.name(), u"Retained after restart"_s);
+        QCOMPARE(f.draft.entryIds(), entries);
     }
     void candidateRefreshReplacesInventoryButNeverTheDocument() {
         Draft f;

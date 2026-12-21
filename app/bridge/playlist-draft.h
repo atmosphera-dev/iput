@@ -49,10 +49,11 @@ public:
                       const QString &message);
     void completeSave(quint64 request, const IPut::Client::OperationOutcome &outcome);
     bool active() const { return m_active; }
-    bool loading() const { return !m_reads.isEmpty() || m_waitingForStaging; }
+    bool loading() const { return !m_reads.isEmpty(); }
     bool saving() const { return m_saveRequest != 0; }
     bool editable() const {
-        return m_active && m_valid && (m_loaded || m_picking) && !loading() && !saving() && !m_busy;
+        return m_active && m_valid && (m_loaded || m_picking) && !loading() &&
+               !m_waitingForStaging && !saving() && !m_busy;
     }
     bool dirty() const;
     bool canSave() const;
