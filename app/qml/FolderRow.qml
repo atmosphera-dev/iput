@@ -15,6 +15,8 @@ Item {
     signal openRequested()
     signal kindPicked(string key)
     signal removeRequested()
+    function focusKind() { kind.forceActiveFocus(Qt.OtherFocusReason) }
+    function focusRemove() { remove.forceActiveFocus(Qt.OtherFocusReason) }
 
     implicitHeight: Theme.folderRowHeight
 
@@ -92,6 +94,7 @@ Item {
             }
         }
         FolderKindPicker {
+            id: kind
             objectName: "folderKind"
             Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
             committedKind: folder.entry.folderKind
@@ -99,6 +102,7 @@ Item {
             onPicked: key => folder.kindPicked(key)
         }
         FolderAction {
+            id: remove
             objectName: "folderRemove"
             Layout.alignment: Qt.AlignVCenter
             text: "Remove " + folder.path + " from Library"

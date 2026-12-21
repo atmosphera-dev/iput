@@ -96,6 +96,7 @@ ColumnLayout {
                 Layout.alignment: Qt.AlignVCenter
                 visible: screen.foldersTab && folderList.showsHeaderAdd
                 folders: screen.folders
+                onKindPicked: folderList.expectNewFolder()
             }
         }
     }

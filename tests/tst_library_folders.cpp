@@ -391,6 +391,53 @@ private slots:
         QTRY_COMPARE(folderRows(test.page).size(), 2);
     }
 
+    void focusFollowsAddAndRemove() {
+        SettingsFixture test;
+        QVERIFY(test.start({QDir::home().filePath(u"Videos only"_s)}));
+        test.show(1280, 800);
+        QTRY_COMPARE(folderRows(test.page).size(), 3);
+        const auto focused = [&](const QString &folder, const QString &part) {
+            auto *found = row(test.page, folder);
+            auto *target = found ? named(found, part) : nullptr;
+            return target && target->hasActiveFocus();
+        };
+
+        // Remove moves focus to the next row's Remove.
+        click(test.window, named(row(test.page, u"Music"_s), u"folderRemove"_s));
+        QTRY_COMPARE(folderRows(test.page).size(), 2);
+        QTRY_VERIFY(focused(u"Music videos"_s, u"folderRemove"_s));
+
+        // After Add, the new row's kind select has focus.
+        auto *add = named(test.page, u"settingsAddFolder"_s);
+        QTRY_VERIFY(add->isEnabled());
+        click(test.window, add);
+        QObject *menu = nullptr;
+        QTRY_VERIFY((menu = openMenu(add, u"addFolderKindMenu"_s)));
+        QQuickItem *music = nullptr;
+        QTRY_VERIFY((music = menuItem(menu, u"Music"_s)));
+        click(test.window, music);
+        QTRY_VERIFY(!menu->property("opened").toBool());
+        QVERIFY(test.addFolders({QDir::home().filePath(u"Recordings"_s)}));
+        QTRY_VERIFY(row(test.page, u"Recordings"_s));
+        QTRY_VERIFY(focused(u"Recordings"_s, u"folderKind"_s));
+
+        // Removing the last row focuses the previous row; removing all focuses Add.
+        click(test.window, named(row(test.page, u"Recordings"_s), u"folderRemove"_s));
+        QTRY_VERIFY(!row(test.page, u"Recordings"_s));
+        QTRY_VERIFY(focused(u"Videos only"_s, u"folderRemove"_s));
+        while (!folderRows(test.page).isEmpty()) {
+            const auto before = folderRows(test.page).size();
+            auto *first = folderRows(test.page).first();
+            click(test.window, named(first, u"folderRemove"_s));
+            QTRY_COMPARE(folderRows(test.page).size(), before - 1);
+            if (before > 1)
+                QTRY_VERIFY(
+                    named(folderRows(test.page).first(), u"folderRemove"_s)->hasActiveFocus());
+        }
+        auto *empty = named(test.page, u"folderEmptyAdd"_s);
+        QTRY_VERIFY(empty && empty->hasActiveFocus());
+    }
+
     void geometryKeepsLongFoldersWhole_data() {
         QTest::addColumn<QSize>("window");
         QTest::addColumn<bool>("whole");

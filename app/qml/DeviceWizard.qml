@@ -15,6 +15,7 @@ ColumnLayout {
     readonly property color bodyColor: device?.bodyColor || Theme.defaultBody
     readonly property color wheelColor: device?.wheelColor || Theme.wheel
     readonly property bool hasFolders: folders.hasRows
+    signal addKindPicked()
     spacing: Theme.zero
 
     SetupWizard {
@@ -101,6 +102,7 @@ ColumnLayout {
             Layout.alignment: Qt.AlignVCenter
             visible: wizard.step === 1 && wizard.hasFolders
             folders: wizard.folders
+            onKindPicked: wizard.addKindPicked()
         }
     }
     Rule {}
@@ -219,7 +221,12 @@ ColumnLayout {
             id: libraryForm
             spacing: Theme.settingsGap
             LibraryFolderList {
+                id: wizardFolders
                 objectName: "wizardFolders"
+                Connections {
+                    target: wizard
+                    function onAddKindPicked() { wizardFolders.expectNewFolder() }
+                }
                 Layout.alignment: Qt.AlignTop
                 Layout.fillWidth: true
                 folders: wizard.folders

@@ -8,6 +8,7 @@ FolderAction {
     required property BrowserModel folders
     property bool centered: false
     readonly property bool pending: chooser.pending
+    signal kindPicked()
     readonly property int glyphSize: centered ? Theme.folderEmptyGlyph : Theme.folderAddIcon
 
     target: centered ? Theme.folderEmptyTarget : Theme.folderTarget
@@ -32,6 +33,7 @@ FolderAction {
         trigger: add
         onPicked: key => {
             chooser.pickFolderKind(key)
+            add.kindPicked()
             chooser.choose()
         }
     }
