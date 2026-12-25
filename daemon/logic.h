@@ -5,6 +5,7 @@
 #include "device/plug_action.h"
 
 #include <QJsonValue>
+#include <QJsonObject>
 #include <QMap>
 #include <QSet>
 #include <QStringList>
@@ -147,7 +148,11 @@ struct DeviceReadiness {
     bool firstSyncPlan = false;
     bool initialBackupSkipped = false;
     bool newIpod = false;
+    bool waitingForSetup = false;
+    bool waitingForFirstImport = false;
 };
+bool waitForSetupBeforeImport(const QJsonObject &settings);
+QString setupFinishBlockedReason(bool attached, bool databaseKnown, bool busy, bool newIpod);
 enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);
 bool hasUnreadableStagingItems(const QList<QVariantMap> &problems);

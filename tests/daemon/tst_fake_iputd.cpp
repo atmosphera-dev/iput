@@ -123,9 +123,8 @@ private slots:
         QCOMPARE(setup.value(u"SetupStep"_s), 0u);
         QCOMPARE(setup.value(u"SuggestedName"_s), u"My iPod"_s);
         const auto active = device->property("ActiveJob").value<QDBusObjectPath>();
-        QCOMPARE(jobProperties(service, active).value(u"BytesDone"_s).toULongLong(), 1800000000ULL);
-        QCOMPARE(jobProperties(service, active).value(u"BytesTotal"_s).toULongLong(),
-                 14600000000ULL);
+        QCOMPARE(active, noObject());
+        QVERIFY(setup.value(u"SetupBlockedReason"_s).toString().isEmpty());
         QString revision;
         device->GetSettings(revision);
         QVERIFY(!device->UpdateSettings(revision, uR"({"setupStep":2,"setupCompleted":true})"_s)
@@ -133,6 +132,16 @@ private slots:
         QCOMPARE(device->property("SetupStep"), 2u);
         QCOMPARE(device->property("NeedsSetup"), false);
         QCOMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), active);
+    }
+
+    void checkingWizardHasAReason() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"wizard-checking"_s));
+        const auto devices = service.findChildren<FakeDevice *>();
+        QCOMPARE(devices.size(), 1);
+        QVERIFY(devices.first()->property("NeedsSetup").toBool());
+        QCOMPARE(devices.first()->property("SetupBlockedReason").toString(),
+                 setupFinishBlockedReason(true, false, true, false));
     }
 
     void batteryPropertiesByState() {

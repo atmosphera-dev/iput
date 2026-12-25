@@ -218,7 +218,64 @@ void DeviceObject::publishActions(QVariantMap values) {
     values.insert(u"CanBackup"_s, current.canBackup);
     values.insert(u"CanStopSync"_s, current.canStopSync);
     values.insert(u"RecoveryAction"_s, current.recoveryAction);
+    values.insert(u"SetupBlockedReason"_s, setupBlockedReason());
+    values.insert(u"FirstImportChoice"_s,
+                  m_firstImportEstimate && m_readiness.waitingForFirstImport &&
+                          !property("NeedsSetup").toBool() && m_live && m_live->load() &&
+                          !m_ejected && !m_busy
+                      ? presentFirstImport(*m_firstImportEstimate, property("Name").toString(),
+                                           backupPolicy(m_settings.value) == BackupPolicy::Connect)
+                      : QVariantMap{});
     publish(values);
+}
+
+QString DeviceObject::setupBlockedReason() const {
+    return setupFinishBlockedReason(m_live && m_live->load() && !m_ejected,
+                                    m_databaseState.has_value(), m_busy, m_readiness.newIpod);
+}
+
+void DeviceObject::offerFirstImportAfterSetup() {
+    m_readiness.waitingForSetup = false;
+    m_readiness.waitingForFirstImport = m_firstImportEstimate.has_value();
+    m_autoSyncOnAttachment = false;
+    publishActions();
+    if (!m_readiness.waitingForFirstImport && m_live && m_live->load() && !m_ejected)
+        job(Operation::Prepare, {}, explicitPrepareArgument);
+}
+
+QDBusObjectPath DeviceObject::StartFirstImport() {
+    m_callbacks.activity();
+    if (m_busy) {
+        sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
+        return noObject();
+    }
+    if (property("FirstImportChoice").toMap().isEmpty()) {
+        sendError({u"NotFound"_s, u"No first import choice is pending"_s});
+        return noObject();
+    }
+    if (const auto admitted = available(Operation::Prepare); !admitted.ok()) {
+        sendError(admitted);
+        return noObject();
+    }
+    Settings state(m_paths.deviceState(m_guid), SettingsFile::DeviceState);
+    if (const auto loaded = state.load(); !loaded.ok()) {
+        sendError(loaded);
+        return noObject();
+    }
+    auto consent = state.value;
+    consent.insert(u"FirstImportStarted"_s, true);
+    if (const auto saved = state.saveDurable(consent); !saved.ok()) {
+        sendError(saved);
+        return noObject();
+    }
+    m_autoSyncOnAttachment = false;
+    const auto started = job(Operation::Prepare);
+    if (started != noObject()) {
+        m_readiness.waitingForFirstImport = false;
+        m_firstImportEstimate.reset();
+        publishActions();
+    }
+    return started;
 }
 
 void DeviceObject::setBusy(bool busy) {
@@ -304,6 +361,7 @@ void DeviceObject::updateDisk(const Disk &disk) {
         clearBattery();
         m_live = std::make_shared<std::atomic_bool>(true);
         m_readiness = {};
+        m_firstImportEstimate.reset();
         m_databaseState.reset();
         resetBackupAttachment();
         m_ejected = false;
@@ -347,6 +405,7 @@ void DeviceObject::detach(const QString &objectPath) {
     clearBattery();
     m_waitForSeat = m_waitForGui = m_seatReady = m_ejected = false;
     m_readiness = {};
+    m_firstImportEstimate.reset();
     resetBackupAttachment();
     publish({{u"HasInitialBackup"_s, false}});
     changeState(DeviceEvent::Detach);
@@ -659,7 +718,8 @@ void DeviceObject::setDiscoveryAvailable(bool available) {
 void DeviceObject::refreshStaging() {
     const auto root = property("StagingPath").toString();
     if (!m_stagingLoadEnabled || m_busy || ejectInProgress() || m_checkingSession ||
-        m_checkingStaging || root.isEmpty())
+        m_checkingStaging || root.isEmpty() ||
+        (m_live && waitForSetupBeforeImport(m_settings.value)))
         return;
     m_checkingStaging = true;
     m_stagingCancel = std::make_shared<std::atomic_bool>(false);
@@ -991,6 +1051,9 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             m_readiness.mountedIdentity = out.mountedIdentity;
             m_readiness.databaseReadable = out.databaseReadable.value_or(false);
             m_readiness.importComplete = out.importComplete;
+            m_readiness.waitingForSetup = out.waitingForSetup;
+            m_readiness.waitingForFirstImport = out.waitingForFirstImport;
+            m_firstImportEstimate = out.firstImportEstimate;
         } else if (op == Operation::Sync || op == Operation::Restore) {
             if (out.databaseReadable)
                 m_readiness.databaseReadable = *out.databaseReadable;
@@ -1059,7 +1122,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     m_callbacks.finishJob(object, out.result);
     if (startPendingEject())
         return;
-    if (current && out.result.ok() && op == Operation::Prepare && !out.explicitPrepare) {
+    if (current && out.result.ok() && op == Operation::Prepare && !out.explicitPrepare &&
+        !out.waitingForSetup && !out.waitingForFirstImport) {
         if (!out.firstSyncEstimate || !startConnectBackup())
             syncAndEjectAfterPrepare(out);
     } else if (current && out.result.ok() && op == Operation::Backup && automatic &&
@@ -1266,6 +1330,8 @@ QDBusObjectPath DeviceObject::Backup() {
 
 QDBusObjectPath DeviceObject::Prepare() {
     m_callbacks.activity();
+    if (!property("FirstImportChoice").toMap().isEmpty())
+        return StartFirstImport();
     if (const auto result = available(Operation::Prepare); !result.ok()) {
         sendError(result);
         return noObject();
@@ -1318,11 +1384,14 @@ QString DeviceObject::UpdateSettings(const QString &expected, const QString &pat
         return {};
     }
     const auto next = patchedSettings(m_settings.value, patch);
-    if (QJsonDocument::fromJson(patch.toUtf8()).object().value(u"setupCompleted"_s).toBool() &&
-        m_live && !m_databaseState) {
-        sendError(
-            {u"Busy"_s, u"Wait for iPut to finish checking the iPod before finishing setup."_s});
-        return {};
+    const bool finishing =
+        QJsonDocument::fromJson(patch.toUtf8()).object().value(u"setupCompleted"_s).toBool();
+    const bool wasCompleted = m_settings.value.value(u"setupCompleted"_s).toBool();
+    if (finishing) {
+        if (const auto reason = setupBlockedReason(); !reason.isEmpty()) {
+            sendError({u"Busy"_s, reason});
+            return {};
+        }
     }
     if (next &&
         QJsonDocument::fromJson(patch.toUtf8()).object().value(u"setupCompleted"_s).toBool() &&
@@ -1353,6 +1422,11 @@ QString DeviceObject::UpdateSettings(const QString &expected, const QString &pat
         m_callbacks.pendingCalls(1);
         submit(req, object, [this, call, live, object](WorkResult out) {
             if (live == m_live) {
+                if (out.result.ok()) {
+                    m_readiness.waitingForSetup = false;
+                    m_readiness.waitingForFirstImport = false;
+                    m_firstImportEstimate.reset();
+                }
                 if (out.databaseReadable)
                     m_readiness.databaseReadable = *out.databaseReadable;
                 m_readiness.importComplete = out.importComplete;
@@ -1377,6 +1451,8 @@ QString DeviceObject::UpdateSettings(const QString &expected, const QString &pat
     sendError(result);
     const auto previous = property("Name");
     applySettings();
+    if (result.ok() && finishing && !wasCompleted)
+        offerFirstImportAfterSetup();
     if (previous != property("Name"))
         emit LibraryTargetChanged();
     return result.ok() ? m_settings.revision : QString();

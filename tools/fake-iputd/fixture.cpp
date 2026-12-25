@@ -183,8 +183,12 @@ bool mounted(DeviceState state) {
 }
 } // namespace
 
+static bool wizardFixture(const QString &state) {
+    return state == u"wizard"_s || state == u"wizard-checking"_s || state == u"scanning-library"_s;
+}
+
 static QString fixtureGuid(bool blue, const QString &state) {
-    const bool wizard = state == u"wizard"_s || state == u"scanning-library"_s;
+    const bool wizard = wizardFixture(state);
     return QString::fromLatin1(wizard ? WizardGuid : blue ? BlueGuid : TestGuid);
 }
 
@@ -206,7 +210,7 @@ FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool bl
       m_service(service) {
     new FakeDeviceAdaptor(this);
     const auto guid = fixtureGuid(blue, state);
-    const bool wizard = state == u"wizard"_s || state == u"scanning-library"_s;
+    const bool wizard = wizardFixture(state);
     m_settings = {{u"setupCompleted"_s, !wizard},
                   {u"setupStep"_s, state == u"scanning-library"_s ? 1 : 0},
                   {u"bodyColor"_s, blue ? u"#79C6EE"_s : u"#26272B"_s},
@@ -231,6 +235,8 @@ FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool bl
          {u"HasInitialBackup"_s, blue && state != u"disconnected"_s && state != u"first-sync"_s},
          {u"BackupPolicy"_s, m_backupPolicy},
          {u"FirstSyncChoice"_s, QVariantMap{}}});
+    publish({{u"SetupBlockedReason"_s,
+              setupFinishBlockedReason(true, state != u"wizard-checking"_s, true, false)}});
     m_failedImport = blue && state == u"failed-import"_s;
     if (m_failedImport) {
         ItemOutcomes skipped;
@@ -1176,6 +1182,11 @@ QDBusObjectPath FakeDevice::Backup() {
     return startBackup();
 }
 
+QDBusObjectPath FakeDevice::StartFirstImport() {
+    sendError({u"NotFound"_s, u"No first import choice is pending"_s});
+    return noObject();
+}
+
 QDBusObjectPath FakeDevice::Prepare() {
     if (m_active) {
         sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
@@ -1210,6 +1221,11 @@ QString FakeDevice::GetSettings(QString &revision) {
 }
 
 QString FakeDevice::UpdateSettings(const QString &expected, const QString &patch) {
+    if (QJsonDocument::fromJson(patch.toUtf8()).object().value(u"setupCompleted"_s).toBool() &&
+        !property("SetupBlockedReason").toString().isEmpty()) {
+        sendError({u"Busy"_s, property("SetupBlockedReason").toString()});
+        return {};
+    }
     const auto result = updateFixtureSettings(m_settings, m_revision, expected, patch,
                                               validDeviceSettings, normalizedDeviceSetup);
     if (!result.ok()) {
@@ -1377,7 +1393,7 @@ bool FakeService::start(const QString &state) {
         return device;
     };
     const bool scanning = state == u"scanning-library"_s;
-    const bool wizard = state == u"wizard"_s || scanning;
+    const bool wizard = wizardFixture(state);
     const bool empty = state == u"null"_s;
     if (wizard || empty) {
         m_library = {};
@@ -1423,8 +1439,6 @@ bool FakeService::start(const QString &state) {
         blue->startBackupPreview();
     else if (scanning)
         AddLibraryFolder(music, u"music"_s);
-    else if (wizard)
-        blue->startBackupPreview(1800000000ULL);
     return true;
 }
 

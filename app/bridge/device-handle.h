@@ -66,6 +66,7 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(QString, fixAllLabel)
     IPUT_DEVICE_ROLE(int, needsInfoCount)
     IPUT_DEVICE_ROLE(bool, needsSetup)
+    IPUT_DEVICE_ROLE(QString, setupBlockedReason)
     IPUT_DEVICE_ROLE(QString, bodyColor)
     IPUT_DEVICE_ROLE(QString, wheelColor)
     IPUT_DEVICE_ROLE(QString, accentColor)
@@ -150,6 +151,7 @@ public:
     IPUT_DEVICE_STRING(plugAction, "PlugAction")
     IPUT_DEVICE_STRING(videoFraming, "VideoFraming")
     IPUT_DEVICE_STRING(recoveryAction, "RecoveryAction")
+    IPUT_DEVICE_STRING(setupBlockedReason, "SetupBlockedReason")
     IPUT_DEVICE_STRING(backupPolicy, "BackupPolicy")
 #undef IPUT_DEVICE_STRING
     QString batteryDetail() const { return m_lcd.detail; }

@@ -138,6 +138,9 @@ struct WorkResult {
     bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;
+    bool waitingForSetup = false;
+    bool waitingForFirstImport = false;
+    std::optional<FirstImportEstimate> firstImportEstimate;
     std::optional<FirstSyncEstimate> firstSyncEstimate;
     std::optional<FirstSyncDecision> rememberedFirstSync;
     bool needsPostSyncBackup = false;

@@ -48,6 +48,7 @@ public:
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
     QDBusObjectPath Prepare();
+    QDBusObjectPath StartFirstImport();
     QDBusObjectPath startBackupPreview(quint64 bytes = 4200000000ULL);
     Rows ListBackups();
     QDBusObjectPath Restore(const QString &);

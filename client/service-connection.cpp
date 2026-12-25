@@ -760,6 +760,14 @@ quint64 ServiceConnection::invoke(const QString &path, Call call, const QString 
 }
 
 quint64 ServiceConnection::readFirstSyncChoice(const QString &path) {
+    return readDeviceChoice(path, QStringLiteral("FirstSyncChoice"));
+}
+
+quint64 ServiceConnection::readFirstImportChoice(const QString &path) {
+    return readDeviceChoice(path, QStringLiteral("FirstImportChoice"));
+}
+
+quint64 ServiceConnection::readDeviceChoice(const QString &path, const QString &property) {
     const auto id = ++m_nextIntent;
     m_intents.insert(id, false);
     if (!ready() || !m_snapshot.devices.contains(path)) {
@@ -770,23 +778,26 @@ quint64 ServiceConnection::readFirstSyncChoice(const QString &path) {
     }
     const auto epoch = m_generation;
     auto request = QDBusMessage::createMethodCall(m_owner, path, Properties, "Get");
-    request << IPutDEVICEProxy::staticInterfaceName() << QStringLiteral("FirstSyncChoice");
+    request << IPutDEVICEProxy::staticInterfaceName() << property;
     m_intents[id] = true;
-    watch(m_bus.asyncCall(request, TimeoutMs), [this, id, epoch](const QDBusMessage &message) {
-        if (epoch != m_generation)
-            return;
-        const QDBusPendingReply<QDBusVariant> reply(message);
-        if (reply.isError()) {
-            finish(id, {}, reply.error().name(), reply.error().message());
-            return;
-        }
-        const auto choice = unpack(reply.value().variant()).toMap();
-        if (choice.isEmpty())
-            finish(id, {}, iput::dbus::InvalidReply,
-                   "The first sync choice is no longer available.");
-        else
-            finish(id, choice);
-    });
+    watch(m_bus.asyncCall(request, TimeoutMs),
+          [this, id, epoch, property](const QDBusMessage &message) {
+              if (epoch != m_generation)
+                  return;
+              const QDBusPendingReply<QDBusVariant> reply(message);
+              if (reply.isError()) {
+                  finish(id, {}, reply.error().name(), reply.error().message());
+                  return;
+              }
+              const auto choice = unpack(reply.value().variant()).toMap();
+              if (choice.isEmpty())
+                  finish(id, {}, iput::dbus::InvalidReply,
+                         property == QStringLiteral("FirstSyncChoice")
+                             ? QStringLiteral("The first sync choice is no longer available.")
+                             : QStringLiteral("The first import choice is no longer available."));
+              else
+                  finish(id, choice);
+          });
     return id;
 }
 
@@ -958,6 +969,11 @@ quint64 ServiceConnection::backup(const QString &device) {
 
 quint64 ServiceConnection::prepare(const QString &device) {
     return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Prepare(); }, "prepare");
+}
+
+quint64 ServiceConnection::startFirstImport(const QString &device) {
+    return invoke<IPutDEVICEProxy>(
+        device, [](auto &proxy) { return proxy.StartFirstImport(); }, "prepare");
 }
 
 quint64 ServiceConnection::listBackups(const QString &device) {

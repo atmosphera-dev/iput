@@ -67,6 +67,7 @@ public:
     QDBusObjectPath Eject();
     QDBusObjectPath Backup();
     QDBusObjectPath Prepare();
+    QDBusObjectPath StartFirstImport();
     Rows ListBackups();
     QDBusObjectPath Restore(const QString &backupId);
     QString GetSettings(QString &revision);
@@ -114,6 +115,8 @@ private:
     void publishActions(QVariantMap values = {});
     void publishDisplay();
     void setBusy(bool busy);
+    QString setupBlockedReason() const;
+    void offerFirstImportAfterSetup();
     void syncAndEjectAfterPrepare(const WorkResult &out);
     void sessionChecked(const Attachment &live, const WorkResult &out);
     void openAppIfReady(const WorkResult &session);
@@ -177,6 +180,7 @@ private:
     bool m_syncRunning = false, m_ejectRunning = false;
     bool m_backupRunning = false, m_connectBackupStarted = false;
     std::optional<FirstSyncEstimate> m_firstSyncEstimate;
+    std::optional<FirstImportEstimate> m_firstImportEstimate;
     FirstSyncDecision m_rememberedFirstSync = FirstSyncDecision::None;
     QHash<QString, bool> m_firstSyncRequests; // sender -> requested eject after sync
     void clearFirstSyncChoice();

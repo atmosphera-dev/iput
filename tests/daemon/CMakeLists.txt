@@ -29,7 +29,12 @@ add_dependencies(tst_new_ipod_setup iput)
 iput_add_isolated_test(NAME iput-new-ipod-setup COMMAND $<TARGET_FILE:tst_new_ipod_setup>
     typedStates managedRetirementResetsOneTimer jobLifetime terminalReclamation acknowledgementExtendsOnlyOnce
     cachedResultSurvivesReclamationAndOwnerLoss runningJobSurvivesDeviceReplacement
-    setupAdvancesQueue)
+    setupAdvancesQueue setupReasonTracksPrepare setupImportFollowsAttachment
+    setupDefersExistingStagingScan)
+add_test(NAME iput-setup-first-import COMMAND tst_new_ipod_setup firstImportAfterSetup:dbus)
+set_tests_properties(iput-setup-first-import PROPERTIES LABELS real-device RUN_SERIAL TRUE)
+add_test(NAME iput-setup-first-import-cli COMMAND tst_new_ipod_setup firstImportAfterSetup:cli)
+set_tests_properties(iput-setup-first-import-cli PROPERTIES LABELS real-device RUN_SERIAL TRUE)
 add_test(NAME iput-new-ipod-scratch COMMAND tst_new_ipod_setup scratchSetupAndFirstSync)
 set_tests_properties(iput-new-ipod-scratch PROPERTIES LABELS real-device RUN_SERIAL TRUE)
 

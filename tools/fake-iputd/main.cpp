@@ -12,7 +12,7 @@ int main(int argc, char **argv) {
     parser.addHelpOption();
     const QCommandLineOption mode(QStringLiteral("state"),
                                   QStringLiteral("idle, syncing, backup, first-sync, disconnected, "
-                                                 "null, wizard, failed-import, or "
+                                                 "null, wizard, wizard-checking, failed-import, or "
                                                  "scanning-library"),
                                   QStringLiteral("state"), QStringLiteral("idle"));
     parser.addOption(mode);
@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
     const auto state = parser.value(mode);
     if (state != "idle" && state != "syncing" && state != "backup" && state != "first-sync" &&
         state != "disconnected" && state != "null" && state != "wizard" &&
-        state != "failed-import" && state != "scanning-library")
+        state != "failed-import" && state != "scanning-library" && state != "wizard-checking")
         parser.showHelp(2);
 
     qDBusRegisterMetaType<Rows>();
