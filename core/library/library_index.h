@@ -78,6 +78,7 @@ QString libraryItemId(const QByteArray &contentHash, const QString &absolutePath
 std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind);
 bool folderAllowsLibraryKind(FolderKind folder, LibraryKind item);
 bool unsupportedLibraryAudioSuffix(const QString &suffix);
+bool libraryMusicSuffix(const QString &suffix);
 QString libraryScanIssueReason(QStringView key);
 
 struct LibraryScanProgress {

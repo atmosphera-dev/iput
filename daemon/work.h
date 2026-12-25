@@ -162,6 +162,8 @@ QByteArray stagingStamp(const QString &root, const std::atomic_bool *cancel = nu
 void useOfflineStaging(WorkResult &out);
 bool recoveredDeviceChecksOut(const QString &mount);
 bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
+QStringList convertibleMusicFolders(const QSet<QString> &unsupportedPaths,
+                                    const QList<core::LibraryFolder> &folders);
 
 enum class Operation {
     Prepare,

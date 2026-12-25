@@ -13,6 +13,11 @@ browse. Hover or focus a row to see its path and available actions. Removing a
 row leaves the file on disk; deleting it asks for confirmation with the exact
 path, moves it to Trash, and offers Undo.
 
+The Music Library accepts MP3, supported AAC-LC M4A, and FLAC songs. FLAC is
+converted to AAC when added to an iPod, or MP3 if selected in that iPod's
+settings. Existing iPod copies and Library files are never changed by that
+setting.
+
 ## Command line
 
 Use `iput devices` to find a device GUID, or use its exact name. Quote names,

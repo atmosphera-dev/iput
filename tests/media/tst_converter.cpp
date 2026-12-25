@@ -2,6 +2,7 @@
 #include "ffmpeg_fixture.h"
 #include "media/converter.h"
 #include "media/probe.h"
+#include "staging/staging_folder.h"
 
 #include <QFileInfo>
 #include <QProcess>
@@ -16,6 +17,53 @@ class ConverterTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void audioValidationAndEffectiveRecipe() {
+        auto source = parseProbeJson(
+            R"({"format":{"format_name":"flac","duration":"3","size":"1000"},"streams":[{"index":2,"codec_type":"audio","codec_name":"flac","sample_rate":"44100","channels":2}]})");
+        source.inputPath = u"/Music/song.flac"_s;
+        const auto aac =
+            effectiveAudioEncodeRecipe(source, MusicAudioFormat::AacM4a, u"ffmpeg test"_s);
+        const auto mp3 =
+            effectiveAudioEncodeRecipe(source, MusicAudioFormat::Mp3, u"ffmpeg test"_s);
+        QVERIFY(!aac.isEmpty() && aac != mp3);
+        auto renamed = source;
+        renamed.inputPath = u"/Elsewhere/another.flac"_s;
+        QCOMPARE(effectiveAudioEncodeRecipe(renamed, MusicAudioFormat::AacM4a, u"ffmpeg test"_s),
+                 aac);
+        QVERIFY(effectiveAudioEncodeRecipe(source, MusicAudioFormat::AacM4a, {}).isEmpty());
+        QVERIFY(effectiveAudioEncodeRecipe(source, MusicAudioFormat::AacM4a, u"ffmpeg new"_s) !=
+                aac);
+        QCOMPARE(audioConversionRecipeId(MusicAudioFormat::AacM4a), u"classic-audio-v1/aac-256"_s);
+        QCOMPARE(audioConversionRecipeId(MusicAudioFormat::Mp3), u"classic-audio-v1/mp3-256"_s);
+        QCOMPARE(decideStagingAction(source, MediaKind::Music), StageAction::Convert);
+        auto output = parseProbeJson(
+            R"({"format":{"format_name":"mp3","duration":"3","size":"1000"},"streams":[{"index":0,"codec_type":"audio","codec_name":"mp3","sample_rate":"44100","channels":2,"bit_rate":"256000"}]})");
+        output.streams[0].mpegVersion = MpegVersion::V1;
+        output.streams[0].mpegLayer = 3;
+        QVERIFY(isClassicAudioDerivative(output, MusicAudioFormat::Mp3, 3000));
+        QVERIFY(!isClassicAudioDerivative(output, MusicAudioFormat::AacM4a, 3000));
+        QVERIFY(!isClassicAudioDerivative(output, MusicAudioFormat::Mp3, 4001));
+        QVERIFY(!isClassicAudioDerivative(output, MusicAudioFormat::Mp3, 0));
+        output.streams[0].channels = 6;
+        QVERIFY(!isClassicAudioDerivative(output, MusicAudioFormat::Mp3, 3000));
+    }
+
+    void audioCancelsAndDoesNotReplace() {
+        const QTemporaryDir dir;
+        const auto path = dir.filePath(u"song.m4a"_s);
+        std::atomic_bool cancel{true};
+        const auto stopped =
+            runAudioConversion({}, MusicAudioFormat::AacM4a, path, {.cancel = &cancel});
+        QVERIFY(stopped.cancelled && !stopped.ok);
+        QVERIFY(!QFileInfo::exists(path));
+        QFile existing(path);
+        QVERIFY(existing.open(QIODevice::WriteOnly));
+        QCOMPARE(existing.write("keep"), 4);
+        existing.close();
+        QVERIFY(!runAudioConversion({}, MusicAudioFormat::Mp3, path).ok);
+        QCOMPARE(QFileInfo(path).size(), 4);
+    }
+
     void progress() {
         const auto sample = parseProgressBlock("frame= 17\r\nout_time_us=500000\r\nspeed=1.2x\r\n"
                                                "progress=continue\r\n");

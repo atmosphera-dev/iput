@@ -136,6 +136,16 @@ MusicAudioDecision musicAudioFormat(const ProbeResult &probe) {
             result};
 }
 
+bool convertibleMusic(const ProbeResult &probe) {
+    const auto audio = selectPrimaryStream(probe, StreamType::Audio);
+    return probe.container == Container::Other && probe.durationMs > 0 && probe.sizeBytes > 0 &&
+           audio && audio->codec == u"flac"_s && !hasMovingVideo(probe);
+}
+
+bool convertibleMusicSuffix(const QString &suffix) {
+    return suffix.compare(u"flac"_s, Qt::CaseInsensitive) == 0;
+}
+
 CompatibilityResult ipodCompatibility(const ProbeResult &probe) {
     if (probe.sizeBytes <= 0 || probe.durationMs <= 0 || probe.container == Container::Unknown)
         return {Unknown, u"Missing container, duration or file size"_s};
