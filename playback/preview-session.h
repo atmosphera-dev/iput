@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include <functional>
 #include <memory>
 
 namespace iput::preview {
@@ -95,6 +96,7 @@ private:
     void applySnapshot();
     void startWatch();
     void cancelWatch();
+    bool applyMissingSource();
     void notifyPosition(qint64 oldPosition);
     qint64 scrubPosition(double value) const;
     void setGain(bool muted, double volume);
@@ -108,6 +110,8 @@ private:
     std::unique_ptr<PreviewWorker> m_worker;
     bool m_pendingStart = false;
     std::shared_ptr<std::atomic<bool>> m_watchCancelled;
+    std::function<void()> m_beforeWatchRegistration;
+    bool m_sourceMissing = false;
     QTimer m_updates;
     PlaybackRequest m_request;
     QString m_resolution, m_error, m_audioUnavailableReason;

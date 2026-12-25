@@ -21,11 +21,14 @@ class PreviewWatch : public QThread {
     Q_OBJECT
 
 public:
-    PreviewWatch(QString path, std::shared_ptr<std::atomic<bool>> cancelled)
-        : m_path(std::move(path)), m_cancelled(std::move(cancelled)) {}
+    PreviewWatch(QString path, std::shared_ptr<std::atomic<bool>> cancelled,
+                 std::function<void()> beforeRegistration)
+        : m_path(std::move(path)), m_cancelled(std::move(cancelled)),
+          m_beforeRegistration(std::move(beforeRegistration)) {}
 
 signals:
     void removed();
+    void missing();
 
 private:
     void run() override {
@@ -36,6 +39,8 @@ private:
         if (*cancelled)
             return;
         QFileSystemWatcher watcher;
+        if (m_beforeRegistration)
+            m_beforeRegistration();
         watcher.addPaths({path, QFileInfo(path).absolutePath()});
         if (*cancelled)
             return;
@@ -48,6 +53,8 @@ private:
             if (!*cancelled && !QFileInfo(path).isFile() && !*cancelled)
                 emit removed();
         });
+        if (!*cancelled && !QFileInfo(path).isFile() && !*cancelled)
+            emit missing();
         QTimer checkCancellation;
         connect(&checkCancellation, &QTimer::timeout, &watcher, [this, cancelled] {
             if (*cancelled)
@@ -60,6 +67,7 @@ private:
 
     const QString m_path;
     const std::shared_ptr<std::atomic<bool>> m_cancelled;
+    const std::function<void()> m_beforeRegistration;
 };
 
 } // namespace
@@ -196,6 +204,7 @@ void PreviewSession::startEntry(int index) {
 void PreviewSession::startPlayback(bool play) {
     const auto &entry = *currentEntry();
     cancelWatch();
+    m_sourceMissing = false;
     if (m_worker)
         m_supervisor->retire(m_worker);
     const PlaybackRequest request{m_request.media + 1,     0, entry.path, 0, entry.video, play,
@@ -372,6 +381,7 @@ void PreviewSession::setAutoplay(bool enabled) {
 }
 
 void PreviewSession::stop() {
+    m_sourceMissing = false;
     if (source().isEmpty())
         return;
     m_updates.stop();
@@ -415,7 +425,7 @@ void PreviewSession::notifyPosition(qint64 oldPosition) {
 
 void PreviewSession::startWatch() {
     m_watchCancelled = std::make_shared<std::atomic<bool>>(false);
-    auto *watch = new PreviewWatch(source(), m_watchCancelled);
+    auto *watch = new PreviewWatch(source(), m_watchCancelled, m_beforeWatchRegistration);
     connect(watch, &QThread::finished, watch, &QObject::deleteLater);
     connect(
         watch, &PreviewWatch::removed, this,
@@ -424,7 +434,24 @@ void PreviewSession::startWatch() {
                 stop();
         },
         Qt::QueuedConnection);
+    connect(
+        watch, &PreviewWatch::missing, this,
+        [this, media = m_request.media] {
+            if (media == m_request.media) {
+                m_sourceMissing = true;
+                applyMissingSource();
+            }
+        },
+        Qt::QueuedConnection);
     watch->start();
+}
+
+bool PreviewSession::applyMissingSource() {
+    if (!m_sourceMissing ||
+        missingSourceAction(m_loading, !m_error.isEmpty()) != MissingSourceAction::Stop)
+        return false;
+    stop();
+    return true;
 }
 
 void PreviewSession::cancelWatch() {
@@ -478,6 +505,8 @@ void PreviewSession::applySnapshot() {
         emit metaLineChanged();
     if (announceState || announceDuration)
         emit stateChanged();
+    if (!isCurrent() || applyMissingSource())
+        return;
     if (naturalEnd && isCurrent()) {
         emit playbackEnded();
         // A synchronous observer may stop, seek, switch context or request another item.

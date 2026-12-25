@@ -52,11 +52,12 @@ struct ReadGate {
 };
 
 struct OpenGate {
+    explicit OpenGate(std::chrono::seconds timeout = std::chrono::seconds(5)) : timeout(timeout) {}
     void wait() {
         std::unique_lock lock(mutex);
         ++entered;
         changed.notify_all();
-        changed.wait_for(lock, std::chrono::seconds(5), [this] { return released; });
+        changed.wait_for(lock, timeout, [this] { return released; });
     }
     bool waitEntered(int count) {
         std::unique_lock lock(mutex);
@@ -73,6 +74,7 @@ struct OpenGate {
     std::condition_variable changed;
     int entered = 0;
     bool released = false;
+    const std::chrono::seconds timeout;
 };
 
 class ScopedNprocZero {
@@ -112,6 +114,20 @@ bool nprocBlocksThreadCreation() {
         return true;
     }
 }
+
+class GatedOpenFile : public QFile {
+public:
+    GatedOpenFile(const QString &path, std::shared_ptr<OpenGate> gate)
+        : QFile(path), m_gate(std::move(gate)) {}
+    bool open(OpenMode mode) override {
+        const bool opened = QFile::open(mode);
+        m_gate->wait();
+        return opened;
+    }
+
+private:
+    std::shared_ptr<OpenGate> m_gate;
+};
 
 class GatedFile : public QFile {
 public:
@@ -163,6 +179,13 @@ struct PreviewSessionTestAccess {
     static void replaceAudio(PreviewSession &session, std::shared_ptr<PreviewAudio> audio) {
         session.m_audio = std::move(audio);
     }
+    static void holdWatch(PreviewSession &session, const std::shared_ptr<OpenGate> &gate) {
+        session.m_beforeWatchRegistration = [gate] { gate->wait(); };
+    }
+    static bool sourceMissing(const PreviewSession &session) { return session.m_sourceMissing; }
+    static std::weak_ptr<std::atomic<bool>> watchCancellation(const PreviewSession &session) {
+        return session.m_watchCancelled;
+    }
 };
 } // namespace iput::preview
 
@@ -209,6 +232,13 @@ private slots:
     void audioFirstVideo();
     void missingAudioOutput();
     void missingFile();
+    void missingSourceRule();
+    void removedBeforeWatch_data();
+    void removedBeforeWatch();
+    void missingBeforeWatch_data();
+    void missingBeforeWatch();
+    void heldWatchOutlivesSession();
+    void cancelledWatchDoesNotStopReplacement();
     void throwingOpenIsContained();
     void retryFailedPreview();
 
@@ -1583,6 +1613,171 @@ void PreviewPlayerTest::missingFile() {
     QTRY_VERIFY(!player.loading());
     QVERIFY(!player.errorText().isEmpty());
     QVERIFY(!player.playing());
+}
+
+void PreviewPlayerTest::missingSourceRule() {
+    QCOMPARE(missingSourceAction(false, false), MissingSourceAction::Stop);
+    QCOMPARE(missingSourceAction(true, false), MissingSourceAction::Wait);
+    QCOMPARE(missingSourceAction(false, true), MissingSourceAction::KeepError);
+    QCOMPARE(missingSourceAction(true, true), MissingSourceAction::KeepError);
+}
+
+void PreviewPlayerTest::removedBeforeWatch_data() {
+    QTest::addColumn<bool>("loading");
+    QTest::newRow("playing") << false;
+    QTest::newRow("loading") << true;
+}
+
+void PreviewPlayerTest::removedBeforeWatch() {
+    QFETCH(bool, loading);
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"removed.wav"_s);
+    const auto replacement = scratch.filePath(u"replacement.wav"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=2"_s, path}, error),
+             error.constData());
+    QVERIFY(QFile::copy(path, replacement));
+    const auto watchGate = std::make_shared<OpenGate>();
+    const auto openGate = std::make_shared<OpenGate>(std::chrono::seconds(30));
+    const auto release = qScopeGuard([&] {
+        watchGate->release();
+        openGate->release();
+    });
+    PreviewSession player(nullptr,
+                          [openGate, loading](const QString &source) -> std::unique_ptr<QFile> {
+                              if (loading)
+                                  return std::make_unique<GatedOpenFile>(source, openGate);
+                              return std::make_unique<QFile>(source);
+                          });
+    PreviewSessionTestAccess::holdWatch(player, watchGate);
+    QStringList events;
+    int stops = 0;
+    const auto recordStateTransition = [&] {
+        const auto state = player.source().isEmpty() ? u"stopped"_s
+                           : player.loading()        ? u"loading"_s
+                                                     : u"ready"_s;
+        if (state == u"stopped"_s)
+            ++stops;
+        if (events.isEmpty() || events.last() != state)
+            events.append(state);
+    };
+    connect(&player, &PreviewSession::stateChanged, &player, recordStateTransition);
+    player.playFrom(context, {entry(path)}, 0);
+    QVERIFY(watchGate->waitEntered(1));
+    if (loading) {
+        QVERIFY(openGate->waitEntered(1));
+        QVERIFY(player.loading());
+    } else {
+        QTRY_VERIFY(player.playing());
+    }
+    QVERIFY(QFile::remove(path));
+    watchGate->release();
+    bool missingWhileLoading = false;
+    if (loading) {
+        missingWhileLoading =
+            QTest::qWaitFor([&] { return PreviewSessionTestAccess::sourceMissing(player); });
+        QCOMPARE(player.source(), path);
+        QVERIFY(player.loading());
+        QCOMPARE(events, QStringList{u"loading"_s});
+        openGate->release();
+    }
+    QTRY_VERIFY(player.source().isEmpty());
+    QVERIFY(!player.playing());
+    if (loading)
+        QVERIFY(missingWhileLoading);
+    qInfo() << "removedBeforeWatch state transitions:" << events;
+    QCOMPARE(events, (QStringList{u"loading"_s, u"ready"_s, u"stopped"_s}));
+    QCOMPARE(stops, 1);
+    // A remembered missing path belongs only to its old playback request.
+    player.playFrom(context, {entry(replacement)}, 0);
+    QTRY_VERIFY(player.playing());
+    QVERIFY(!PreviewSessionTestAccess::sourceMissing(player));
+    player.stop();
+}
+
+void PreviewPlayerTest::missingBeforeWatch_data() {
+    QTest::addColumn<bool>("loading");
+    QTest::newRow("error-before-watch") << false;
+    QTest::newRow("watch-before-error") << true;
+}
+
+void PreviewPlayerTest::missingBeforeWatch() {
+    QFETCH(bool, loading);
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"never-existed.wav"_s);
+    const auto watchGate = std::make_shared<OpenGate>();
+    const auto openGate = std::make_shared<OpenGate>();
+    const auto release = qScopeGuard([&] {
+        watchGate->release();
+        openGate->release();
+    });
+    PreviewSession player(nullptr, [openGate, loading](const QString &source) {
+        if (loading)
+            openGate->wait();
+        return std::make_unique<QFile>(source);
+    });
+    PreviewSessionTestAccess::holdWatch(player, watchGate);
+    player.playFrom(context, {entry(path)}, 0);
+    QVERIFY(watchGate->waitEntered(1));
+    if (loading)
+        QVERIFY(openGate->waitEntered(1));
+    else
+        QTRY_VERIFY(!player.errorText().isEmpty());
+    watchGate->release();
+    QTRY_VERIFY(PreviewSessionTestAccess::sourceMissing(player));
+    if (loading) {
+        QVERIFY(player.loading());
+        QCOMPARE(player.source(), path);
+        openGate->release();
+    }
+    QTRY_VERIFY(!player.loading());
+    QVERIFY(!player.errorText().isEmpty());
+    QCOMPARE(player.source(), path);
+    QVERIFY(!player.playing());
+}
+
+void PreviewPlayerTest::heldWatchOutlivesSession() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto gate = std::make_shared<OpenGate>();
+    const auto release = qScopeGuard([&] { gate->release(); });
+    auto player = std::make_unique<PreviewSession>();
+    PreviewSessionTestAccess::holdWatch(*player, gate);
+    player->playFrom(context, {entry(scratch.filePath(u"missing.wav"_s))}, 0);
+    QVERIFY(gate->waitEntered(1));
+    const auto cancellation = PreviewSessionTestAccess::watchCancellation(*player);
+    player.reset();
+    QVERIFY(!cancellation.expired());
+    gate->release();
+    QTRY_VERIFY(cancellation.expired());
+}
+
+void PreviewPlayerTest::cancelledWatchDoesNotStopReplacement() {
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath(u"replacement.wav"_s);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=2"_s, path}, error),
+             error.constData());
+    const auto gate = std::make_shared<OpenGate>();
+    const auto release = qScopeGuard([&] { gate->release(); });
+    PreviewSession player;
+    PreviewSessionTestAccess::holdWatch(player, gate);
+    player.playFrom(context, {entry(scratch.filePath(u"missing.wav"_s))}, 0);
+    QVERIFY(gate->waitEntered(1));
+    const auto cancellation = PreviewSessionTestAccess::watchCancellation(player);
+    player.playFrom(otherContext, {entry(path)}, 0);
+    QVERIFY(gate->waitEntered(2));
+    QTRY_VERIFY(player.playing());
+    gate->release();
+    QTRY_VERIFY(cancellation.expired());
+    // The old watch and its queued callbacks cannot invalidate the new request.
+    QTRY_VERIFY(player.positionMs() > 0);
+    QCOMPARE(player.source(), path);
+    QVERIFY(!PreviewSessionTestAccess::sourceMissing(player));
+    player.stop();
 }
 
 void PreviewPlayerTest::throwingOpenIsContained() {
