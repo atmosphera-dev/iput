@@ -8,6 +8,9 @@
 
 namespace iput::core {
 
+enum class VolumeHealth { NotReported, Ok, WrongFormat, Corrupt };
+VolumeHealth parseVolumeHealth(const QByteArray &rawSysInfoExtended);
+
 struct ClassicArtworkFormat {
     int id;
     int side;

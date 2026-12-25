@@ -218,7 +218,9 @@ bool isBlockingProblem(core::SyncProblemKind kind) {
 bool isBlockingProblem(const QString &code) {
     using enum core::SyncProblemKind;
     if (code == u"DeviceIdentityMissing"_s ||
-        code == core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable))
+        code == core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable) ||
+        code == core::deviceFailureKey(core::DeviceFailure::VolumeCorrupt) ||
+        code == core::deviceFailureKey(core::DeviceFailure::VolumeWrongFormat))
         return true;
     for (const auto kind : {MissingStagingFile, MissingDeviceTrack, MissingDeviceFile,
                             NeedsConversion, NotEnoughDeviceSpace, FileTooLarge}) {

@@ -55,6 +55,10 @@ QString deviceReason(core::DeviceFailure failure) {
         return u"iPut couldn't save its settings or device records. Check available storage and access permissions, then try again."_s;
     case EjectFailed:
         return u"iPut couldn't eject this iPod. Keep it connected and try again."_s;
+    case VolumeCorrupt:
+        return u"This iPod reports that its storage is damaged or not recognized, so iPut won't write to it. Nothing was changed."_s;
+    case VolumeWrongFormat:
+        return u"This iPod isn't formatted as FAT32, so iPut can't sync it. Nothing was changed."_s;
     case PowerOffFailed:
         return u"This iPod was unmounted, but iPut couldn't power it off. Keep it connected and try ejecting again."_s;
     case FileUnavailable:
