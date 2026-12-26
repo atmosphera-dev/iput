@@ -1710,18 +1710,16 @@ void applyCopyProgress(Progress &progress, const QString &path, CopyEvent event,
     }
 }
 
-QStringList convertibleMusicFolders(const QSet<QString> &unsupportedPaths,
-                                    const QList<LibraryFolder> &folders) {
+QStringList returnedFolders(const QStringList &folders, const Rows &before, const Rows &now) {
+    const auto available = [](const Rows &rows, const QString &folder) {
+        return std::ranges::any_of(rows, [&](const auto &row) {
+            return row.value(u"id"_s) == folder && row.value(u"available"_s).toBool();
+        });
+    };
     QStringList result;
-    for (const auto &folder : folders) {
-        if (!folder.available)
-            continue;
-        if (std::ranges::any_of(unsupportedPaths, [&](const auto &path) {
-                return convertibleMusicSuffix(QFileInfo(path).suffix()) &&
-                       !libraryDirectoryRelativePath(folder.path, path).isEmpty();
-            }))
-            result.append(folder.path);
-    }
+    for (const auto &folder : folders)
+        if (available(now, folder) && !available(before, folder))
+            result.append(folder);
     return result;
 }
 
@@ -1800,6 +1798,7 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
             out.result = failed(error);
         return out;
     }
+    out.convertibleFolders = snapshot->convertibleFolders;
     if (!scan && !verifyRoots.isEmpty()) {
         const auto changed = index.changedFolders(
             &error, [&] { return cancel.load(); }, verifyRoots, &out.libraryObservedPaths);
@@ -1824,8 +1823,6 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
         }
     }
     if (reconcile) {
-        out.pendingLibraryScans.append(
-            convertibleMusicFolders(snapshot->unsupportedPaths, snapshot->folders));
         QSet<QString> complete;
         for (const auto &folder : snapshot->folders)
             if (folder.covered || !folder.available)

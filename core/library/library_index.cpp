@@ -1434,9 +1434,11 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
                                       "scan_issues ORDER BY folder,path,reason");
     ItemOutcomes outcomes;
     QSet<QString> unsupportedPaths;
+    QStringList convertibleFolders;
     int rc = SQLITE_ERROR;
     while (stmt && (rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
-        if (!foldersById.contains(SqliteStore::text(stmt.get(), 0)))
+        const auto folder = SqliteStore::text(stmt.get(), 0);
+        if (!foldersById.contains(folder))
             continue;
         const auto path = SqliteStore::text(stmt.get(), 1);
         const auto unsupported = sqlite3_column_int(stmt.get(), 5) != 0;
@@ -1446,15 +1448,20 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
         const auto kind = SqliteStore::text(stmt.get(), 2);
         outcomes.skip(path, path, QFileInfo(path).completeBaseName(),
                       scanIssueReason(kind, classification), {}, kind);
-        if (unsupported)
-            unsupportedPaths.insert(path);
+        if (!unsupported)
+            continue;
+        unsupportedPaths.insert(path);
+        if (convertibleMusicSuffix(QFileInfo(path).suffix()) &&
+            !convertibleFolders.contains(folder))
+            convertibleFolders.append(folder);
     }
     if (rc != SQLITE_DONE) {
         fail(error, db.error());
         return std::nullopt;
     }
-    return LibrarySnapshot{std::move(*folders), std::move(*items), std::move(*lists),
-                           std::move(outcomes), std::move(unsupportedPaths)};
+    return LibrarySnapshot{std::move(*folders),         std::move(*items),
+                           std::move(*lists),           std::move(outcomes),
+                           std::move(unsupportedPaths), std::move(convertibleFolders)};
 }
 
 } // namespace iput::core

@@ -155,6 +155,7 @@ struct WorkResult {
     std::optional<std::pair<QString, QString>> unstageUndoDisplay;
     QString publicationNotice;
     QStringList pendingLibraryScans;
+    QStringList convertibleFolders;
     QMap<QString, QStringList> libraryObservedPaths;
     QByteArray stagingStamp;
     std::optional<QPair<QString, QString>> rememberedAlias;
@@ -167,8 +168,8 @@ QByteArray stagingStamp(const QString &root, const std::atomic_bool *cancel = nu
 void useOfflineStaging(WorkResult &out);
 bool recoveredDeviceChecksOut(const QString &mount);
 bool libraryAvailabilityChanged(const Rows &cached, const QList<core::LibraryFolder> &folders);
-QStringList convertibleMusicFolders(const QSet<QString> &unsupportedPaths,
-                                    const QList<core::LibraryFolder> &folders);
+// The given folders that are available in `now` and were not in `before`.
+QStringList returnedFolders(const QStringList &folders, const Rows &before, const Rows &now);
 
 enum class Operation {
     Prepare,

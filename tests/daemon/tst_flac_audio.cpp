@@ -124,25 +124,65 @@ QMap<QString, QByteArray> treeInventory(const QString &root) {
     return result;
 }
 
+// What a version without FLAC support left behind for one file.
+bool recordAsUnsupported(const Paths &paths, const QString &folder, const QString &source) {
+    const SqliteStore db(paths.library());
+    if (!db.exec("DELETE FROM items"))
+        return false;
+    auto issue = db.prepare("INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
+                            "generation) VALUES(?,?,'Unsupported audio format',0,0,1,0)");
+    return issue && SqliteStore::bind(issue.get(), 1, folder) &&
+           SqliteStore::bind(issue.get(), 2, source) && sqlite3_step(issue.get()) == SQLITE_DONE;
+}
+
+bool saveMusicFolders(const Paths &paths, const QStringList &folders) {
+    QJsonArray rows;
+    for (const auto &folder : folders)
+        rows.append(QJsonObject{{u"path"_s, folder}, {u"kind"_s, u"music"_s}});
+    return Settings(paths.config + u"/settings.json"_s).save({{u"libraryFolders"_s, rows}}).ok();
+}
+
 } // namespace
 
 class FlacAudioTest : public QObject {
     Q_OBJECT
 private slots:
-    void convertibleFoldersRespectAvailabilityAndDirectoryBoundaries() {
-        const QList<LibraryFolder> folders{{u"/Music"_s, FolderKind::Music, true},
-                                           {u"/Music/nested"_s, FolderKind::All, true},
-                                           {u"/Music 2"_s, FolderKind::Music, true},
-                                           {u"/Offline"_s, FolderKind::Music, false}};
-        QCOMPARE(convertibleMusicFolders(
-                     {u"/Music/nested/song.FLAC"_s, u"/Offline/song.flac"_s, u"/Music 2/old.mp3"_s},
-                     folders),
-                 QStringList({u"/Music"_s, u"/Music/nested"_s}));
-        QCOMPARE(convertibleMusicFolders({u"/Music 2/song.flac"_s}, folders),
-                 QStringList{u"/Music 2"_s});
-        QVERIFY(convertibleMusicFolders({u"/Musical/song.flac"_s, u"/Music/song.ogg"_s}, folders)
-                    .isEmpty());
-        QVERIFY(convertibleMusicFolders({}, folders).isEmpty());
+    void convertibleFoldersOwnTheirRecords() {
+        const QTemporaryDir dir;
+        const auto paths = pathsFor(dir);
+        const auto music = dir.filePath(u"Music"_s);
+        const auto nested = music + u"/Nested"_s;
+        const auto sibling = dir.filePath(u"Music 2"_s);
+        const LibraryIndex index(paths.library());
+        for (const auto &folder : {music, nested, sibling}) {
+            QVERIFY(QDir().mkpath(folder));
+            QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        }
+        QVERIFY(index.snapshot()->convertibleFolders.isEmpty());
+        QVERIFY(recordAsUnsupported(paths, music, music + u"/Old.ogg"_s));
+        QVERIFY(recordAsUnsupported(paths, sibling, sibling + u"/Old.mp3"_s));
+        QVERIFY(index.snapshot()->convertibleFolders.isEmpty());
+        QVERIFY(recordAsUnsupported(paths, nested, nested + u"/One.FLAC"_s));
+        QVERIFY(recordAsUnsupported(paths, nested, nested + u"/Two.flac"_s));
+        QCOMPARE(index.snapshot()->convertibleFolders, QStringList{nested});
+        QVERIFY(recordAsUnsupported(paths, music, music + u"/Three.flac"_s));
+        QCOMPARE(index.snapshot()->convertibleFolders, QStringList({music, nested}));
+        QVERIFY(index.scanFolder(nested, FolderKind::Music));
+        QCOMPARE(index.snapshot()->convertibleFolders, QStringList{music});
+    }
+
+    void returnedFoldersBecameAvailable() {
+        const auto row = [](const QString &path, bool available) {
+            return QVariantMap{{u"id"_s, path}, {u"available"_s, available}};
+        };
+        const Rows before{row(u"/stays"_s, true), row(u"/returns"_s, false),
+                          row(u"/offline"_s, false), row(u"/leaves"_s, true)};
+        const Rows now{row(u"/stays"_s, true), row(u"/returns"_s, true), row(u"/offline"_s, false),
+                       row(u"/leaves"_s, false), row(u"/new"_s, true)};
+        const QStringList all{u"/stays"_s, u"/returns"_s, u"/offline"_s, u"/leaves"_s, u"/new"_s};
+        QCOMPARE(returnedFolders(all, before, now), QStringList({u"/returns"_s, u"/new"_s}));
+        QCOMPARE(returnedFolders({u"/stays"_s, u"/unknown"_s}, before, now), QStringList{});
+        QCOMPARE(returnedFolders({}, before, now), QStringList{});
     }
 
     void settingsValidation() {
@@ -555,21 +595,8 @@ private slots:
         const LibraryIndex index(paths.library(), {}, {}, false, {paths.staging});
         QVERIFY(index.scanFolder(music, FolderKind::Music));
         QVERIFY(index.scanFolder(empty, FolderKind::Music));
-        {
-            const SqliteStore db(paths.library());
-            QVERIFY(db.exec("DELETE FROM items"));
-            auto issue = db.prepare(
-                "INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,generation)"
-                " VALUES(?,?,'Unsupported audio format',0,0,1,0)");
-            QVERIFY(issue && SqliteStore::bind(issue.get(), 1, music) &&
-                    SqliteStore::bind(issue.get(), 2, source));
-            QCOMPARE(sqlite3_step(issue.get()), SQLITE_DONE);
-        }
-        QVERIFY(Settings(paths.config + u"/settings.json"_s)
-                    .save({{u"libraryFolders"_s,
-                            QJsonArray{QJsonObject{{u"path"_s, music}, {u"kind"_s, u"music"_s}},
-                                       QJsonObject{{u"path"_s, empty}, {u"kind"_s, u"music"_s}}}}})
-                    .ok());
+        QVERIFY(recordAsUnsupported(paths, music, source));
+        QVERIFY(saveMusicFolders(paths, {music, empty}));
         for (int start = 0; start < 2; ++start) {
             auto bus = QDBusConnection::sessionBus();
             std::atomic_uint scans{0};
@@ -603,6 +630,82 @@ private slots:
                 QCOMPARE(scans.load(), 0u);
                 QCOMPARE(jobs.count(), 0);
             }
+        }
+    }
+
+    void upgradeWaitsForAnOfflineFolder_data() {
+        QTest::addColumn<bool>("nested");
+        QTest::addColumn<bool>("duringScan");
+        QTest::newRow("inside an available folder") << true << false;
+        QTest::newRow("noticed when browsing") << false << false;
+        QTest::newRow("noticed by another folder's scan") << false << true;
+    }
+
+    void upgradeWaitsForAnOfflineFolder() {
+        QFETCH(bool, nested);
+        QFETCH(bool, duringScan);
+        const QTemporaryDir dir;
+        const auto paths = pathsFor(dir);
+        const auto music = dir.filePath(u"music"_s);
+        const auto external = nested ? music + u"/External"_s : dir.filePath(u"external"_s);
+        const auto other = dir.filePath(u"other"_s);
+        QVERIFY(QDir().mkpath(music) && QDir().mkpath(external) && QDir().mkpath(other));
+        const auto source = external + u"/Song.flac"_s;
+        QVERIFY(flacFixture(source));
+        const LibraryIndex index(paths.library(), {}, {}, false, {paths.staging});
+        QVERIFY(index.scanFolder(music, FolderKind::Music));
+        QVERIFY(index.scanFolder(external, FolderKind::Music));
+        QVERIFY(recordAsUnsupported(paths, external, source));
+        QVERIFY(saveMusicFolders(paths, {music, external}));
+        std::atomic_bool online{false};
+        std::atomic_uint scans{0};
+        const LibraryReaders readers{
+            .available = [&](const QString &path,
+                             const QString &) { return path != external || online; },
+            .afterEnumeration =
+                [&] {
+                    ++scans;
+                    online = true;
+                }};
+        const auto name = u"flac-offline-client"_s;
+        const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
+        const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(name); });
+        for (const bool returns : {false, true}) {
+            auto bus = QDBusConnection::sessionBus();
+            Service service(paths, bus, readers);
+            const auto unregister = qScopeGuard(
+                [&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
+            QSignalSpy jobs(&service, &Service::JobAdded);
+            QVERIFY(service.start());
+            const auto browse = [&] {
+                return iput::test::waitForLibrary(client, bus.baseService()).type();
+            };
+            // Wait in-process: a wire browse would start a check that can swallow the next one.
+            QTRY_VERIFY(
+                std::ranges::any_of(service.ListLibrary(u"folders"_s, {}), [&](const auto &row) {
+                    return row.value(u"id"_s) == music && row.value(u"available"_s).toBool();
+                }));
+            QCOMPARE(jobs.count(), 0);
+            QCOMPARE(scans.load(), 0u);
+            if (!returns)
+                continue;
+            if (duringScan) {
+                QVERIFY(service.AddLibraryFolder(other, u"music"_s) != noObject());
+            } else {
+                online = true;
+                QCOMPARE(browse(), QDBusMessage::ReplyMessage);
+            }
+            QTRY_COMPARE(scans.load(), duringScan ? 2u : 1u);
+            QTRY_VERIFY(!index.snapshot()->unsupportedPaths.contains(source));
+            const auto listed = [&] {
+                const auto rows = service.ListLibrary(u"songs"_s, {});
+                return std::ranges::any_of(rows, [&](const auto &row) {
+                    return row.value(u"path"_s) == source && row.value(u"available"_s).toBool();
+                });
+            };
+            QTRY_VERIFY(listed());
+            QCOMPARE(browse(), QDBusMessage::ReplyMessage);
+            QCOMPARE(jobs.count(), duringScan ? 2 : 1);
         }
     }
 };
