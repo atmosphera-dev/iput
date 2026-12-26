@@ -31,18 +31,21 @@ bool writeFile(const QString &path, const QByteArray &bytes) {
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
 }
 
+constexpr qint64 fixtureMs = 2000;
+
 bool flacFixture(const QString &path, int rate = 44100, const QString &layout = u"stereo"_s,
                  bool highDepth = false, bool cover = false) {
     QByteArray error;
     // A non-silent test signal keeps AAC's average bitrate measurable.
-    QStringList args{
-        u"-f"_s, u"lavfi"_s, u"-i"_s,
-        u"anoisesrc=r=%1:d=2:a=0.1, aformat=channel_layouts=%2"_s.arg(rate).arg(layout)};
+    QStringList args{u"-f"_s, u"lavfi"_s, u"-i"_s,
+                     u"anoisesrc=r=%1:d=%2:a=0.1, aformat=channel_layouts=%3"_s.arg(rate)
+                         .arg(fixtureMs / 1000)
+                         .arg(layout)};
     if (cover)
         args += {u"-f"_s,
                  u"lavfi"_s,
                  u"-i"_s,
-                 u"color=red:s=32x32"_s,
+                 u"color=red:s=32x32:r=1:d=1"_s,
                  u"-map"_s,
                  u"0:a"_s,
                  u"-map"_s,
@@ -50,8 +53,6 @@ bool flacFixture(const QString &path, int rate = 44100, const QString &layout = 
                  u"-c:v"_s,
                  u"png"_s,
                  u"-threads:v"_s,
-                 u"1"_s,
-                 u"-frames:v"_s,
                  u"1"_s,
                  u"-disposition:v"_s,
                  u"attached_pic"_s};
@@ -74,10 +75,15 @@ bool flacFixture(const QString &path, int rate = 44100, const QString &layout = 
              u"-metadata"_s,
              u"genre=Jazz"_s,
              path};
-    const auto ok = iput::test::ffmpeg(args, error);
-    if (!ok)
+    if (!iput::test::ffmpeg(args, error)) {
         qWarning() << error;
-    return ok;
+        return false;
+    }
+    // A cover stream must not cut the audio short.
+    const auto duration = runProbe(path).durationMs;
+    if (duration != fixtureMs)
+        qWarning() << "FLAC fixture lasts" << duration << "ms, expected" << fixtureMs;
+    return duration == fixtureMs;
 }
 
 Paths pathsFor(const QTemporaryDir &dir) {
@@ -237,7 +243,8 @@ private slots:
         QVERIFY(audio);
         QCOMPARE(audio->sampleRate, rate % 48000 == 0 ? 48000 : 44100);
         QCOMPARE(audio->channels, 2);
-        QVERIFY(qAbs(probe.durationMs - items->first().durationMs) <= 1000);
+        QCOMPARE(items->first().durationMs, fixtureMs);
+        QVERIFY(qAbs(probe.durationMs - fixtureMs) <= 100);
         const auto tags = readTags(output);
         QVERIFY(tags);
         QCOMPARE(tags->tags.title, u"Song"_s);
