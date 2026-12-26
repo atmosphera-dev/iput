@@ -9,7 +9,7 @@ merges and releases: it builds from scratch without ccache, fully optimized, and
 every test. Run it inside the project VM, like every build.
 
 Everything goes into build-check, or $IPUT_CHECK_DIR: src is a copy of the checked files,
-app and cli are the builds, logs has one log per step.
+app and cli are the builds, logs has a folder for each of the last runs.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +31,7 @@ VARIANTS = {"app": [], "cli": ["-DIPUT_BUILD_APP=OFF"]}
 # Plays in real time, so it fails when other work takes its CPUs.
 PREVIEW_TEST = "iput-preview-player-dummy"
 PREVIEW_CPUS = 2
+KEPT_LOGS = 10
 
 
 class CheckError(Exception):
@@ -143,10 +144,21 @@ def split_cpus(cpus):
 
 # --- The check -------------------------------------------------------------------------
 
+def new_logs(logs):
+    """A folder for the logs of this run. The logs of a failure survive the next runs."""
+    runs = sorted(logs.iterdir()) if logs.exists() else []
+    for old in runs[:-(KEPT_LOGS - 1)]:
+        remove(old)
+    folder = logs / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09}"
+    folder.mkdir(parents=True)
+    return folder
+
+
 class Check:
     def __init__(self, root, full):
         self.root, self.full = root, full
-        self.source, self.logs, self.scratch = root / "src", root / "logs", root / "tmp"
+        self.source, self.scratch = root / "src", root / "tmp"
+        self.logs = new_logs(root / "logs")
         # The selection needs the same environment as the tests: it's one of their inputs.
         self.environment = {**os.environ, "TMPDIR": str(self.scratch)}
         self.environment.pop("IPUT_CACHE_TESTS", None)
@@ -246,8 +258,7 @@ class Check:
             self.problems += self.suite("preview-test", "app", preview, 1, cpus)
 
     def run(self, revision):
-        for directory in (self.logs, self.scratch):
-            directory.mkdir(parents=True, exist_ok=True)
+        self.scratch.mkdir(exist_ok=True)
         started = time.monotonic()
         copy_revision(PROJECT, revision, self.source, self.scratch)
         self.record("source", started)
