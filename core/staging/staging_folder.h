@@ -199,6 +199,8 @@ public:
     // Call before anything records these files (paths relative to staging). A record or a cached
     // hash that outlives its file after a power loss would look like an edit by the user.
     bool flushFiles(const QStringList &paths) const;
+    // Whether the file at this path is still the very file that a scan described.
+    bool isScannedFile(const QString &relativePath, const StagingItem &scanned) const;
     // Free bytes for one more file of this kind, or -1 if unknown. A typed folder can be on
     // another drive than the work directory.
     qint64 availableBytes(MediaKind kind) const;

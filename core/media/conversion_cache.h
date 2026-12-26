@@ -30,6 +30,8 @@ enum class CopyResult { Failed, Copied, Reflinked };
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false,
                          int *publishError = nullptr, const ReportReadBytes &report = {});
 
+// Whether an error text from Qt means a full disk or quota. Qt keeps no error number.
+bool isDiskFullError(const QString &error);
 enum class CopyFailure { None, Read, Changed, Write, NoSpace, Cancelled };
 struct HashedCopy {
     CopyFailure failure = CopyFailure::None;

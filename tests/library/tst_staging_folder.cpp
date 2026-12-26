@@ -1272,6 +1272,25 @@ private slots:
         QCOMPARE(StagingFolder(root.filePath(u"missing"_s)).availableBytes(MediaKind::Music), -1);
     }
 
+    void recognizesTheFileItScanned() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = u"Music/a.mp3"_s;
+        const auto file = dir.filePath(path);
+        QVERIFY(QDir(dir.path()).mkdir(u"Music"_s) && writeFile(file, "music"));
+        const StagingFolder stage(dir.path(), {{fakeProbe, fakeTags}, {}});
+        QVERIFY(stage.initialize(device));
+        const auto item = stage.scan()->value(path);
+        QVERIFY(stage.isScannedFile(path, item));
+        QVERIFY(!stage.isScannedFile(u"Music/b.mp3"_s, item));
+        QVERIFY(!stage.isScannedFile(path, {}));
+        // Another file with the same bytes is not the one that was scanned.
+        QVERIFY(QFile::rename(file, dir.filePath(u"old"_s)) && writeFile(file, "music"));
+        QVERIFY(!stage.isScannedFile(path, item));
+        QVERIFY(QFile::remove(file) && QFile::link(dir.filePath(u"old"_s), file));
+        QVERIFY(!stage.isScannedFile(path, item));
+    }
+
     void removesOnlyUnfinishedImports() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

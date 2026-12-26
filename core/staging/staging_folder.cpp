@@ -1379,6 +1379,11 @@ bool StagingFolder::flushFiles(const QStringList &paths) const {
     return true;
 }
 
+bool StagingFolder::isScannedFile(const QString &relativePath, const StagingItem &scanned) const {
+    const OpenMediaGeneration file(QDir(m_root).filePath(relativePath), true);
+    return file.identity && file.identity->key() == scanned.generation;
+}
+
 qint64 StagingFolder::availableBytes(MediaKind kind) const {
     const auto available = [](const QString &path) -> qint64 {
         struct statvfs info{};

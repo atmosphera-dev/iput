@@ -172,6 +172,13 @@ private slots:
                  QStringList{});
     }
 
+    void recognizesAFullDisk() {
+        QVERIFY(isDiskFullError(qt_error_string(ENOSPC)));
+        QVERIFY(isDiskFullError(qt_error_string(EDQUOT)));
+        QVERIFY(!isDiskFullError(qt_error_string(EACCES)));
+        QVERIFY(!isDiskFullError({}));
+    }
+
     void actualReflink() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

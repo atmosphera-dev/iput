@@ -276,6 +276,8 @@ private slots:
     void importAdoptsAnUnrecordedCopy_data();
     void importAdoptsAnUnrecordedCopy();
     void importKeepsLibraryCopies();
+    void adoptsOnlyFilesThatAreStillThere_data();
+    void adoptsOnlyFilesThatAreStillThere();
     void importSkipsOnlyTheFailingTrack_data();
     void importSkipsOnlyTheFailingTrack();
     void importStopsWhenTheIpodIsGone();
@@ -996,6 +998,73 @@ void LogicTest::importKeepsLibraryCopies() {
         const auto record = StagingFolder(ipod.staging.path()).readLastSync();
         QVERIFY(record && record->size() == 1 && !record->contains(path));
         QCOMPARE(out.properties.value(u"PendingAdds"_s).toUInt(), 0u); // It is already there.
+    }
+}
+
+void LogicTest::adoptsOnlyFilesThatAreStillThere_data() {
+    QTest::addColumn<bool>("ready");
+    QTest::addColumn<bool>("removed");
+    QTest::addColumn<bool>("syncing");
+    for (const bool ready : {true, false})
+        for (const bool removed : {true, false})
+            for (const bool syncing : {false, true})
+                QTest::addRow("%s, %s, %s", ready ? "ready" : "not ready",
+                              removed ? "removed" : "edited", syncing ? "sync" : "connection")
+                    << ready << removed << syncing;
+}
+
+// A record for a file that is gone would count as a removal by the user, and a sync would then
+// delete the track on the iPod.
+void LogicTest::adoptsOnlyFilesThatAreStillThere() {
+    QFETCH(bool, ready);
+    QFETCH(bool, removed);
+    QFETCH(bool, syncing);
+    ImportFixture ipod;
+    const auto bytes = (ready ? QByteArray{} : QByteArray("broken")) + QByteArray(3000, 'a');
+    QVERIFY(ipod.create({bytes, QByteArray(4000, 'b')}));
+    const auto path = u"Music/published.mp3"_s;
+    const auto file = ipod.staging.filePath(path);
+    QVERIFY(writeBytes(file, bytes));
+    const auto adopted =
+        ipod.hashes.key(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256));
+    QVERIFY(adopted);
+    // The last moment before the record is saved, after the scan has seen the file.
+    bool changed = false;
+    ipod.flush = [&](const QString &directory) {
+        if (!std::exchange(changed, true) &&
+            !(removed ? QFile::remove(file) : writeBytes(file, QByteArray(3500, 'n'))))
+            return false;
+        return flushFilesystem(directory);
+    };
+    if (syncing)
+        ipod.operation = Operation::Sync;
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    const auto result = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
+        // A sync records what the plan calls unchanged.
+        return work.m_plan.unchanged.contains(path) || work.m_plan.removes.contains(adopted)
+                   ? Result{u"Failed"_s, u"The plan still trusts the file"_s}
+                   : Result{};
+    });
+    QVERIFY(changed);
+    QVERIFY2(result.ok(), qPrintable(result.message));
+    const auto recorded = [&](quint64 id) {
+        const auto record = StagingFolder(ipod.staging.path()).readLastSync();
+        return record && std::ranges::any_of(*record, [id](const auto &e) { return e.dbid == id; });
+    };
+    QVERIFY(!recorded(adopted));
+    Settings state(ipod.paths.deviceState(ipod.guid));
+    QVERIFY(state.load().ok());
+    QVERIFY(!state.value.value(u"Imported"_s).toArray().contains(path));
+
+    ipod.operation = Operation::Prepare;
+    WorkResult next;
+    const auto again = connectOnce(ipod, next, cancel);
+    QVERIFY2(again.ok(), qPrintable(again.message));
+    QCOMPARE(next.properties.value(u"PendingRemoves"_s).toUInt(), 0u);
+    if (ready) { // The fixture's probe refuses the other one, so it can't be imported.
+        QVERIFY(recorded(adopted));
+        QCOMPARE(ipod.stagedFiles().size(), removed ? 2 : 3);
     }
 }
 

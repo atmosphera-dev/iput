@@ -2660,6 +2660,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         QSet<QString> ownCopies;
         uint unsaved = 0;
         QStringList unflushed; // Staged files whose records are not saved yet.
+        QStringList adopted;   // Those of them that an earlier run published.
+        bool lostAdopted = false;
         // A kill loses at most the tracks since the last save. Their files are found again by size
         // and hash, so they are neither imported twice nor lost.
         const auto saveRecords = [&] {
@@ -2668,6 +2670,16 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             // The files must survive a power loss before anything says that they are here.
             if (!m_staging->flushFiles(std::exchange(unflushed, {})))
                 return importStorageResult(stagingPath);
+            // A record for a file that is gone by now would count as a removal by the user.
+            // Without one, the next connection matches or imports the track again.
+            for (const auto &path : std::exchange(adopted, {})) {
+                if (m_staging->isScannedFile(path, m_snapshot.value(path)))
+                    continue;
+                m_previous.remove(path);
+                imported.remove(path);
+                m_plan.unchanged.remove(path);
+                lostAdopted = true;
+            }
             m_staging->rememberImports(files);
             for (const auto &file : std::as_const(files)) {
                 if (!file.copy.generation.isEmpty())
@@ -2698,6 +2710,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             m_previous.insert(it.key(), {it.value(), m_snapshot.value(it.key()).fingerprint});
             imported.insert(it.key());
             unflushed.append(it.key());
+            adopted.append(it.key());
             ++unsaved;
         }
         if (const auto saved = saveRecords(); !saved.ok())
@@ -2738,6 +2751,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                     if (it->fingerprint == fingerprint && !m_previous.contains(it.key()) &&
                         !m_plan.unchanged.contains(it.key())) {
                         relative = it.key();
+                        adopted.append(relative);
                         break;
                     }
                 }
@@ -2832,7 +2846,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             if (const auto saved = m_state.save(state); !saved.ok())
                 return saved;
         }
-        if (successful) {
+        if (successful || lostAdopted) {
             scan = scanStaging(out, error, report, false, stagingMedia, dedupSizes, ownCopies);
             if (!scan)
                 return cancel.load() ? cancelled() : failed(error);

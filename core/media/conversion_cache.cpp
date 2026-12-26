@@ -226,10 +226,12 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
     return renameNewFile(out.fileName(), dst, nullptr, publishError) ? result : CopyResult::Failed;
 }
 
-// Qt keeps only the text of the error. Its ResourceError is not limited to ENOSPC.
+bool isDiskFullError(const QString &error) {
+    return error == qt_error_string(ENOSPC) || error == qt_error_string(EDQUOT);
+}
+
 static bool diskFull(const QFileDevice &file) {
-    return file.error() != QFileDevice::NoError && (file.errorString() == qt_error_string(ENOSPC) ||
-                                                    file.errorString() == qt_error_string(EDQUOT));
+    return file.error() != QFileDevice::NoError && isDiskFullError(file.errorString());
 }
 
 HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
@@ -281,8 +283,11 @@ std::optional<FileGeneration> publishWorkCopy(const QString &copy, const QByteAr
     if (!finished || *publishError != EXDEV)
         return std::nullopt;
     QTemporaryDir stage(QFileInfo(destination).absoluteDir().filePath(u".iput-copy-XXXXXX"_s));
-    if (!stage.isValid())
+    if (!stage.isValid()) {
+        if (isDiskFullError(stage.errorString()))
+            *publishError = ENOSPC;
         return std::nullopt;
+    }
     const auto staged = stage.filePath(u"media"_s);
     const auto copied = copyAndHash(OpenMediaGeneration(copy, true), staged);
     if (copied.failure == CopyFailure::NoSpace)
