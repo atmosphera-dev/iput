@@ -5,6 +5,8 @@ project(iPut VERSION 0.1.18 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# No source file is a C++ module, so don't scan each one for imports.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 include(CTest)
 set(IPUT_SANITIZE "" CACHE STRING "Sanitizer lane: address (with UBSan) or thread")
@@ -54,5 +56,8 @@ include(GNUInstallDirs)
 install(FILES LICENSE LICENSES/MIT-tabler-icons.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/iput")
 
 if(BUILD_TESTING)
+    include(cmake/test-data-directories.cmake)
+    iput_hide_test_data_directories()
     add_subdirectory(tests)
+    iput_show_test_data_directories("${PROJECT_SOURCE_DIR}/tests")
 endif()
