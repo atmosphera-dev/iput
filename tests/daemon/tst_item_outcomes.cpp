@@ -273,7 +273,7 @@ private slots:
     void importProgressKeepsCandidateOrder() {
         QList<Progress> events;
         const QStringList titles{u"First"_s, u"Second"_s, u"Third"_s};
-        DeviceImportProgress import(uint(titles.size()),
+        DeviceImportProgress import(uint(titles.size()), 0,
                                     [&](const Progress &progress) { events.append(progress); });
         for (const auto &title : titles)
             import.next(title);
@@ -283,6 +283,34 @@ private slots:
             QCOMPARE(events[i].done, uint(i));
             QCOMPARE(events[i].total, uint(titles.size()));
             QCOMPARE(events[i].current, titles[i]);
+        }
+    }
+    void importProgressReportsBytesReadOnce() {
+        QList<Progress> events;
+        DeviceImportProgress import(3, 60,
+                                    [&](const Progress &progress) { events.append(progress); });
+        import.next(u"Copied"_s, 10);
+        import.copied(4);
+        import.copied(6);
+        import.next(u"Already here"_s, 20); // Adopted: done, but nothing was read.
+        import.next(u"Grew"_s, 30);
+        import.copied(35); // More than planned never overruns the bar.
+        import.finish();
+        QVERIFY(events.size() >= 4);
+        QCOMPARE(events.first().current, u"Copied"_s);
+        QCOMPARE(events.first().totalBytes, 60ULL);
+        const auto last = events.last();
+        QCOMPARE(last.phase, BackgroundPhase::ImportDevice);
+        QCOMPARE(last.done, 3u);
+        QCOMPARE(last.total, 3u);
+        QCOMPARE(last.bytes, 60ULL);
+        QCOMPARE(last.bytesRead, 45ULL);
+        QCOMPARE(last.fraction, 1.0);
+        QVERIFY(last.current.isEmpty());
+        quint64 bytes = 0;
+        for (const auto &event : events) {
+            QVERIFY(event.bytes >= bytes && event.bytes <= event.totalBytes);
+            bytes = event.bytes;
         }
     }
     void classifiesPlaylistEvidence() {

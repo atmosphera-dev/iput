@@ -18,6 +18,9 @@ QSet<quint64> confirmedStagingRemovals(const LastSyncRecord &lastSync,
                                        const UncertainStagingRegions &regions);
 QList<SyncProblem> uncertainStagingProblems(const LastSyncRecord &lastSync,
                                             const UncertainStagingRegions &regions);
+// Sizes of the staged files without a record. An unrecorded iPod track can only be a copy of one
+// of them if it has one of these sizes; no other track has to be read to rule that out.
+QSet<qint64> unrecordedStagingSizes(const StagingSnapshot &staging, const LastSyncRecord &lastSync);
 SyncPlan planSync(const LastSyncRecord &lastSync, const StagingSnapshot &staging,
                   const DeviceSnapshot &device, const UncertainStagingRegions &regions = {});
 

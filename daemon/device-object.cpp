@@ -334,10 +334,9 @@ void DeviceObject::publishDisplay() {
                                  : QString();
     const bool onMountedIpod =
         m_job && m_jobAttachment == m_live && m_live && m_live->load() && !m_ejected;
-    const bool backingUp = runningKind == u"backup" ||
-                           (m_job && (background.phase == BackgroundPhase::ReadBackupSource ||
-                                      background.phase == BackgroundPhase::CopyBackup ||
-                                      background.phase == BackgroundPhase::VerifyBackup));
+    const bool backingUp =
+        runningKind == u"backup" || (m_job && (background.phase == BackgroundPhase::CopyBackup ||
+                                               background.phase == BackgroundPhase::VerifyBackup));
     publish(
         {{u"State"_s, deviceLcdState(state, backingUp)},
          {u"StatusText"_s,

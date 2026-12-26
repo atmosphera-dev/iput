@@ -53,26 +53,35 @@ private slots:
     }
 
     void firstImportEstimates() {
-        const auto estimate = estimateFirstImport(1020, 12'600'000'000);
-        QCOMPARE(estimate.importSeconds, 2700u);
-        QCOMPARE(estimate.backupSeconds, 1800u);
-        QCOMPARE(estimateFirstImport(1020, 12'600'000'000, {7'000'000}).importSeconds, 5400u);
+        const auto estimate = estimateFirstImport(1020, 12'600'000'000, 13'020'000'000);
+        QCOMPARE(estimate.importSeconds, 900u);
+        QCOMPARE(estimate.backupSeconds, 30u); // Only what the import didn't read.
+        const auto slow = estimateFirstImport(1020, 12'600'000'000, 13'020'000'000, {7'000'000});
+        QCOMPARE(slow.importSeconds, 1800u);
+        QCOMPARE(slow.backupSeconds, 60u);
+        // A backup that follows is always mentioned, whatever the iPod reports as used.
+        QCOMPARE(estimateFirstImport(1, 5000, 5000).backupSeconds, 1u);
+        QCOMPARE(estimateFirstImport(1, 5000, 0).backupSeconds, 1u);
+        QCOMPARE(bytesLeftForBackup(10, 4), 6ULL);
+        QCOMPARE(bytesLeftForBackup(4, 10), 0ULL);
         for (const auto policy : {BackupPolicy::Off, BackupPolicy::Sync})
-            QCOMPARE(estimateFirstImport(1020, 12'600'000'000, {}, policy).backupSeconds, 0u);
-        QCOMPARE(estimateFirstImport(0, 1000).importSeconds, 0u);
-        QCOMPARE(estimateFirstImport(0, 1000).backupSeconds, 0u);
+            QCOMPARE(
+                estimateFirstImport(1020, 12'600'000'000, 13'020'000'000, {}, policy).backupSeconds,
+                0u);
+        QCOMPARE(estimateFirstImport(0, 1000, 2000).importSeconds, 0u);
+        QCOMPARE(estimateFirstImport(0, 1000, 2000).backupSeconds, 0u);
         QVERIFY(presentFirstImport({}, u"Empty iPod"_s, true).isEmpty());
-        QCOMPARE(estimateFirstImport(1, std::numeric_limits<quint64>::max()).importSeconds,
+        QCOMPARE(estimateFirstImport(1, std::numeric_limits<quint64>::max(), 0).importSeconds,
                  std::numeric_limits<uint>::max());
-        QCOMPARE(estimateFirstImport(1, 140, {-1}).importSeconds, 1u);
+        QCOMPARE(estimateFirstImport(1, 140, 140, {-1}).importSeconds, 1u);
         const auto fields = presentFirstImport(estimate, u"Gift iPod"_s, true);
         QCOMPARE(fields.value("tracks").toULongLong(), 1020ULL);
         QCOMPARE(fields.value("bytes").toULongLong(), 12'600'000'000ULL);
         QCOMPARE(fields.value("summary").toString(),
-                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
-        QCOMPARE(fields.value("backup").toString(), u"Then a backup. About 30 min more."_s);
-        const auto one =
-            presentFirstImport(estimateFirstImport(1, 14'000'000), u"Gift iPod"_s, true);
+                 u"1,020 songs and videos (12.6 GB). About 15 min."_s);
+        QCOMPARE(fields.value("backup").toString(), u"Then a backup. About 1 min more."_s);
+        const auto one = presentFirstImport(estimateFirstImport(1, 14'000'000, 15'000'000),
+                                            u"Gift iPod"_s, true);
         QCOMPARE(one.value("summary").toString(), u"1 song or video (14 MB). Less than 1 min."_s);
         QCOMPARE(one.value("backup").toString(), u"Then a backup. Less than 1 min more."_s);
         const auto off = presentFirstImport(estimate, u"Gift iPod"_s, false);
@@ -89,7 +98,7 @@ private slots:
                                       {u"updated"_s, {.sizeBytes = 100'000'000}},
                                       {u"convert"_s, {.durationMs = 60'000}}};
         QStringList items;
-        const auto defaults = estimateFirstSync(14'600'000'000, plan, staging, {},
+        const auto defaults = estimateFirstSync(14'600'000'000, 0, plan, staging, {},
                                                 [&](uint done, uint total, const QString &item) {
                                                     QCOMPARE(total, 3u);
                                                     QCOMPARE(done, uint(items.size()));
@@ -103,8 +112,11 @@ private slots:
         QCOMPARE(defaults.syncSeconds, 120u);
         QCOMPARE(defaults.removesOrReplaces, 3u);
         const auto measured =
-            estimateFirstSync(14'600'000'000, plan, staging, {7'300'000, 20'000'000, 0.5});
+            estimateFirstSync(14'600'000'000, 0, plan, staging, {7'300'000, 20'000'000, 0.5});
         QCOMPARE(measured.backupSeconds, 2000u);
+        const auto imported = estimateFirstSync(14'600'000'000, 14'180'000'000, plan, staging);
+        QCOMPARE(imported.backupSeconds, 30u);
+        QCOMPARE(imported.backupBytes, 14'600'000'000ULL);
         QCOMPARE(measured.syncSeconds, 60u);
         QCOMPARE(remainingBackupSeconds(defaults.backupSeconds, 50, 100), 522u);
         QCOMPARE(measuredRate(600, std::chrono::milliseconds(1500)), 400.0);

@@ -94,7 +94,13 @@ QString importFailureKey(MediaFailure kind, bool music) {
     return mediaFailureKey(kind);
 }
 
+QString stagingFullKey() {
+    return u"staging-full"_s;
+}
+
 QString importFailureReason(QStringView key) {
+    if (key == stagingFullKey())
+        return u"The disk with this iPod's folder is full"_s;
     if (key == u"music-unreadable")
         return userReason(MediaFailure::Unreadable, MediaOperation::ImportMusic);
     if (key == u"music-unknown-container")

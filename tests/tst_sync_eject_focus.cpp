@@ -2025,11 +2025,11 @@ private slots:
         auto *backupLine = itemNamed(overlay, u"firstImportBackup"_s);
         QVERIFY(summary && backupLine);
         QCOMPARE(summary->property("text").toString(),
-                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
+                 u"1,020 songs and videos (12.6 GB). About 15 min."_s);
         QCOMPARE(backupLine->isVisible(), backup);
         if (backup)
             QCOMPARE(backupLine->property("text").toString(),
-                     u"Then a backup. About 30 min more."_s);
+                     u"Then a backup. About 1 min more."_s);
         QTest::keyClick(&window, Qt::Key_Return);
         QTRY_VERIFY(!device->firstImportOpen());
         auto *progress = itemNamed(overlay, u"backgroundProgressText"_s);

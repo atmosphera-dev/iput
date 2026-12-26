@@ -8,12 +8,16 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <csignal>
+#include <functional>
 #include <memory>
 #include <fcntl.h>
 #include <optional>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 using namespace iput::core;
@@ -53,6 +57,16 @@ std::optional<qsizetype> residentPages(const QFile &file, qint64 offset = 0,
 
 qsizetype pagesIn(qint64 bytes) {
     return qsizetype(bytes / ::sysconf(_SC_PAGESIZE));
+}
+
+// Makes writes past a size fail with EFBIG, the way a full disk fails them.
+bool limitFileSize(rlim_t bytes) {
+    ::signal(SIGXFSZ, SIG_IGN);
+    struct rlimit limit{};
+    if (::getrlimit(RLIMIT_FSIZE, &limit) != 0)
+        return false;
+    limit.rlim_cur = qMin(bytes, limit.rlim_max);
+    return ::setrlimit(RLIMIT_FSIZE, &limit) == 0;
 }
 
 // Checks support independently of the implementation under test: a freshly
@@ -210,6 +224,87 @@ private slots:
             QSKIP("The fixture filesystem does not discard clean pages after the cache hint");
         QVERIFY2(*after <= *before / 20, qPrintable(QString::number(*after)));
         QVERIFY(*outside >= begin / ::sysconf(_SC_PAGESIZE) * 9 / 10);
+    }
+
+    void copyHashesTheBytesItCopies() {
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(QStringLiteral("source"));
+        const auto target = dir.filePath(QStringLiteral("target"));
+        constexpr qint64 bytes = 2 * chunkBytes + 7;
+        QVERIFY(writeFixture(source, 2 * chunkBytes));
+        QFile tail(source);
+        QVERIFY(tail.open(QIODevice::Append));
+        QCOMPARE(tail.write("the end"), 7);
+        tail.close();
+        qint64 read = 0;
+        const auto count = [&](QByteArrayView chunk) {
+            read += chunk.size();
+            return true;
+        };
+        const auto copied = copyAndHash(OpenMediaGeneration(source, true), target, count);
+        QCOMPARE(copied.failure, CopyFailure::None);
+        QCOMPARE(read, bytes);
+        QCOMPARE(copied.sha256, sha256File(source));
+        QCOMPARE(sha256File(target), copied.sha256);
+        // An existing file is never replaced.
+        QVERIFY(writeFixture(source, chunkBytes));
+        QCOMPARE(copyAndHash(OpenMediaGeneration(source, true), target).failure,
+                 CopyFailure::Write);
+        QCOMPARE(sha256File(target), copied.sha256);
+    }
+
+    void copyReportsWhyItFailed() {
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(QStringLiteral("source"));
+        const auto target = [&](const char *name) {
+            return dir.filePath(QString::fromLatin1(name));
+        };
+        QCOMPARE(copyAndHash(OpenMediaGeneration(source, true), target("missing")).failure,
+                 CopyFailure::Read);
+        QVERIFY(!QFile::exists(target("missing")));
+        QVERIFY(writeFixture(source, 3 * chunkBytes));
+
+        const auto change = [&](const std::function<bool()> &apply) {
+            return [&, apply, done = false](QByteArrayView) mutable {
+                return std::exchange(done, true) || apply();
+            };
+        };
+        QFile writer(source);
+        QVERIFY(writer.open(QIODevice::Append));
+        const auto grown =
+            copyAndHash(OpenMediaGeneration(source, true), target("grown"),
+                        change([&] { return writer.write("more") == 4 && writer.flush(); }));
+        QCOMPARE(grown.failure, CopyFailure::Changed);
+        QVERIFY(grown.sha256.isEmpty());
+
+        const auto removed = copyAndHash(OpenMediaGeneration(source, true), target("removed"),
+                                         change([&] { return QFile::remove(source); }));
+        QCOMPARE(removed.failure, CopyFailure::Read); // Gone, not changed.
+
+        QVERIFY(writeFixture(source, 3 * chunkBytes));
+        const auto stopped = copyAndHash(OpenMediaGeneration(source, true), target("stopped"),
+                                         [](QByteArrayView) { return false; });
+        QCOMPARE(stopped.failure, CopyFailure::Cancelled);
+        QVERIFY(stopped.sha256.isEmpty());
+
+        QCOMPARE(copyAndHash(OpenMediaGeneration(source, true), target("no-folder/file")).failure,
+                 CopyFailure::Write);
+        // A full disk is the target's failure, never a reason to blame the iPod.
+        QVERIFY(limitFileSize(chunkBytes));
+        const auto full = copyAndHash(OpenMediaGeneration(source, true), target("full"));
+        QVERIFY(limitFileSize(RLIM_INFINITY));
+        QCOMPARE(full.failure, CopyFailure::Write);
+    }
+
+    void copyToAFullDiskSaysSo() {
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(QStringLiteral("source"));
+        QVERIFY(writeFixture(source, 2 * chunkBytes));
+        QFile full(QStringLiteral("/dev/full")); // The kernel's own ENOSPC.
+        QVERIFY(full.open(QIODevice::WriteOnly));
+        const auto copied = copyAndHashInto(OpenMediaGeneration(source, true), full);
+        QCOMPARE(copied.failure, CopyFailure::NoSpace);
+        QVERIFY(copied.sha256.isEmpty());
     }
 
     void copyDropsDestinationCacheWhenQueueFlushes() {

@@ -13,6 +13,8 @@ public:
     explicit ConnectTiming(const QString &guid);
     ~ConnectTiming();
     void update(const Progress &progress);
+    // Forwards every report after logging it; valid while this object lives.
+    Report observe(const Report &report);
 
 private:
     void logPhase();

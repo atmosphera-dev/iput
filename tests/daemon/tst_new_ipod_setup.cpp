@@ -100,7 +100,7 @@ private slots:
                 out.importComplete = out.initialBackupSkipped = true;
             }
             if (!started)
-                out.firstImportEstimate = estimateFirstImport(1, 1000);
+                out.firstImportEstimate = estimateFirstImport(1, 1000, 1000);
             return out;
         };
         const auto join = qScopeGuard([&] { device->m_worker.reset(); });
@@ -296,7 +296,7 @@ private slots:
             if (!out.waitingForSetup)
                 out.firstSyncEstimate.emplace(); // A full check also plans the first sync.
             else if (estimate)
-                out.firstImportEstimate = estimateFirstImport(1, 1000);
+                out.firstImportEstimate = estimateFirstImport(1, 1000, 1000);
             return out;
         };
         const auto unblock = qScopeGuard([&] {
@@ -670,8 +670,12 @@ private slots:
                 ++ejects;
             auto out = device->m_work->run(request, cancel, [&](const Progress &progress) {
                 report(progress);
-                if (!noQuestion && !completed && progress.phase == BackgroundPhase::CheckDevice &&
-                    progress.total && !checking.exchange(true))
+                // The first phase that reads tracks: the check, or the import when nothing staged
+                // could be a copy.
+                const bool readsTracks = progress.phase == BackgroundPhase::CheckDevice ||
+                                         progress.phase == BackgroundPhase::ImportDevice;
+                if (!noQuestion && !completed && readsTracks && progress.total &&
+                    !checking.exchange(true))
                     release.acquire();
             });
             if (out.importedCount)

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "files/media_generation.h"
 #include "files/rename.h"
+#include "io/one-pass-io.h"
 
 #include <QByteArray>
 #include <QString>
 #include <functional>
 #include <atomic>
+#include <optional>
 
 namespace iput::core {
 
@@ -26,5 +29,25 @@ bool copyCachedDerivative(const QString &directory, const QByteArray &sourceSha2
 enum class CopyResult { Failed, Copied, Reflinked };
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false,
                          int *publishError = nullptr, const ReportReadBytes &report = {});
+
+// Whether an error text from Qt means a full disk or quota. Qt keeps no error number.
+bool isDiskFullError(const QString &error);
+enum class CopyFailure { None, Read, Changed, Write, NoSpace, Cancelled };
+struct HashedCopy {
+    CopyFailure failure = CopyFailure::None;
+    QByteArray sha256; // Of the bytes read, which are the bytes written.
+};
+// Reads the source once, into a new file. `consumed` sees each chunk; false cancels. On failure an
+// unfinished target may remain, so the target belongs in a work directory.
+HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
+                       const ConsumeChunk &consumed = {});
+// The same, into a new file that the caller has opened.
+HashedCopy copyAndHashInto(const OpenMediaGeneration &source, QFileDevice &target,
+                           const ConsumeChunk &consumed = {});
+// Moves a finished work copy to a new path without replacing anything. On another filesystem it is
+// copied beside the destination and checked against its hash before it appears. Returns the file
+// it moved, as it was just before the move.
+std::optional<FileGeneration> publishWorkCopy(const QString &copy, const QByteArray &sha256,
+                                              const QString &destination, int *publishError);
 
 } // namespace iput::core
