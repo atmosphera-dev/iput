@@ -100,6 +100,21 @@ private slots:
         QVERIFY(plan.problems.isEmpty());
     }
 
+    void onlyUnrecordedStagedFilesCanBeCopiesOfAnUnrecordedTrack() {
+        auto unreadable = readyItem({}, 0);
+        unreadable.uncertain = true;
+        auto blocked = readyItem("blocked", 30);
+        blocked.conversionReason = u"Not ready"_s;
+        const StagingSnapshot staging{{u"Music/Recorded.mp3"_s, readyItem("a", 10)},
+                                      {u"Music/New.mp3"_s, readyItem("b", 20)},
+                                      {u"Music/Blocked.mp3"_s, blocked},
+                                      {u"Music/Unreadable.mp3"_s, unreadable}};
+        const LastSyncRecord lastSync{{u"Music/Recorded.mp3"_s, {1, "a"}}};
+        QCOMPARE(unrecordedStagingSizes(staging, lastSync), (QSet<qint64>{20, 30}));
+        QVERIFY(unrecordedStagingSizes({}, lastSync).isEmpty());
+        QCOMPARE(unrecordedStagingSizes(staging, {}), (QSet<qint64>{10, 20, 30}));
+    }
+
     void keepsBlockedStagingItemsAndReportsMissingFiles() {
         const QString conversion = u"Music/A.mp3"_s;
         const QString missing = u"Music/B.mp3"_s;

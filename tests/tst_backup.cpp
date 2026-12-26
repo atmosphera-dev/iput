@@ -83,6 +83,9 @@ private slots:
     void remountStopsRestoreBeforeDeletingExtras();
     void incrementalBackupReadsOnlyChangedMedia();
     void legacyFullBackupServesAsBase();
+    void firstBackupTakesStoredCopies();
+    void sourceChangeStopsBackup_data();
+    void sourceChangeStopsBackup();
 };
 
 void BackupTest::incrementalBackupReadsOnlyChangedMedia() {
@@ -106,7 +109,7 @@ void BackupTest::incrementalBackupReadsOnlyChangedMedia() {
     const auto one = backups.filePath(u"1"_s);
     QCOMPARE(createInitialBackup(mount.path(), one, "raw", {}, {}, std::nullopt, first.counter()),
              QString{});
-    QCOMPARE(first.total(), quint64(4096 + 2048 + 1024) * 2); // Hashed, then copied.
+    QCOMPARE(first.total(), quint64(4096 + 2048 + 1024)); // Hashed while copied.
 
     MediaReads second;
     const auto two = backups.filePath(u"2"_s);
@@ -123,7 +126,7 @@ void BackupTest::incrementalBackupReadsOnlyChangedMedia() {
     QCOMPARE(second.total(), quint64(0));
     QVERIFY(compared.contains(kept));
     QVERIFY(progress.value(u"find-base"_s).bytesRead > 0);
-    QCOMPARE(progress.value(u"read"_s).bytesRead, quint64(4 + 7)); // DB and artwork only.
+    QCOMPARE(progress.value(u"copy"_s).bytesRead, quint64(4 + 7)); // DB and artwork only.
     QCOMPARE(verifyBackup(two), QString{});
     QCOMPARE(readFile(QDir(two), kept), QByteArray(4096, 'k'));
 
@@ -152,6 +155,133 @@ void BackupTest::incrementalBackupReadsOnlyChangedMedia() {
     QCOMPARE(readFile(mount, changed), QByteArray(2048, 'C'));
     QCOMPARE(readFile(mount, db), QByteArray("db 2"));
     QVERIFY(!mount.exists(deleted));
+}
+
+void BackupTest::firstBackupTakesStoredCopies() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s)), staged(temp.filePath(u"staged"_s));
+    const auto song = [](const QString &name) { return u"iPod_Control/Music/F00/"_s + name; };
+    const QMap<QString, QByteArray> originals{
+        {song(u"good.mp3"_s), QByteArray(3 * 1024 * 1024, 'g')},
+        {song(u"edited.mp3"_s), QByteArray(4096, 'e')},
+        {song(u"damaged.mp3"_s), QByteArray(2048, 'd')},
+        {song(u"deleted.mp3"_s), QByteArray(1024, 'x')},
+        {song(u"unknown.mp3"_s), QByteArray(512, 'u')},
+        {artwork, "artwork"},
+        {db, "database"}};
+    QMap<QString, StoredCopy> copies;
+    for (auto it = originals.cbegin(); it != originals.cend(); ++it) {
+        QVERIFY(putFile(mount, it.key(), it.value()));
+        const auto name = QFileInfo(it.key()).fileName();
+        QVERIFY(putFile(staged, name, it.value()));
+        if (!name.startsWith(u"unknown"))
+            copies.insert(it.key().toCaseFolded(),
+                          {QCryptographicHash::hash(it.value(), QCryptographicHash::Sha256),
+                           staged.filePath(name)});
+    }
+    // Between the import and the backup.
+    QVERIFY(putFile(staged, u"edited.mp3"_s, "new tags" + QByteArray(4096, 'e')));
+    QVERIFY(putFile(staged, u"damaged.mp3"_s, QByteArray(2047, 'd') + '?'));
+    QVERIFY(QFile::remove(staged.filePath(u"deleted.mp3"_s)));
+    // Never asked for, even if someone offers one.
+    QVERIFY(putFile(staged, u"iTunesDB"_s, "another database"));
+
+    MediaReads reads;
+    quint64 bytesRead = 0;
+    const auto backup = temp.filePath(u"backup"_s);
+    QCOMPARE(createInitialBackup(
+                 mount.path(), backup, "raw", {},
+                 [&](const BackupProgress &p) {
+                     if (p.phase == u"copy"_s)
+                         bytesRead = p.bytesRead;
+                     QVERIFY(p.bytesDone <= p.bytesTotal);
+                 },
+                 std::nullopt, reads.counter(),
+                 [&](const MountedFileGeneration &file) -> std::optional<StoredCopy> {
+                     const auto copy = copies.constFind(file.path);
+                     return copy == copies.cend() ? std::nullopt : std::optional(*copy);
+                 }),
+             QString{});
+    QVERIFY(!reads.bytes.contains(song(u"good.mp3"_s)));
+    QCOMPARE(reads.total(), quint64(4096 + 2048 + 1024 + 512)); // Each of the others once.
+    QCOMPARE(bytesRead, reads.total() + 7 + 8);                 // And artwork and the database.
+    QCOMPARE(verifyBackup(backup), QString{});
+    const auto exact = [&](const QDir &where) {
+        for (auto it = originals.cbegin(); it != originals.cend(); ++it)
+            if (readFile(where, it.key()) != it.value())
+                return it.key();
+        return QString{};
+    };
+    QCOMPARE(exact(QDir(backup)), QString{});
+
+    // Staged files are edited in place later. The backup must not follow.
+    const auto good = staged.filePath(u"good.mp3"_s);
+    QVERIFY(FileGeneration::read(good)->inode !=
+            FileGeneration::read(QDir(backup).filePath(song(u"good.mp3"_s)))->inode);
+    QFile edit(good);
+    QVERIFY(edit.open(QIODevice::ReadWrite));
+    QCOMPARE(edit.write("edited in place"), 15);
+    edit.close();
+    QCOMPARE(exact(QDir(backup)), QString{});
+    QCOMPARE(verifyBackup(backup), QString{});
+
+    for (auto it = originals.cbegin(); it != originals.cend(); ++it)
+        QVERIFY(putFile(mount, it.key(), "lost"));
+    QCOMPARE(restoreBackup(backup, mount.path()), QString{});
+    QCOMPARE(exact(mount), QString{});
+}
+
+void BackupTest::sourceChangeStopsBackup_data() {
+    QTest::addColumn<QString>("when");
+    QTest::newRow("while it is copied") << u"during"_s;
+    QTest::newRow("after it was copied") << u"after"_s;
+    QTest::newRow("before it is copied") << u"before"_s;
+    QTest::newRow("removed after it was copied") << u"removed"_s;
+    QTest::newRow("after its stored copy was taken") << u"stored"_s;
+}
+
+// One read can't be compared with a second one, so size and time must show any change.
+void BackupTest::sourceChangeStopsBackup() {
+    QFETCH(QString, when);
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s)), staged(temp.filePath(u"staged"_s));
+    const auto first = u"iPod_Control/Music/F00/a.mp3"_s, last = u"iPod_Control/Music/F01/b.mp3"_s;
+    const QByteArray bytes(2 * 1024 * 1024, 'a');
+    QVERIFY(putFile(mount, db, "database"));
+    QVERIFY(putFile(mount, first, bytes));
+    QVERIFY(putFile(mount, last, QByteArray(1024, 'b')));
+    for (const auto &path : {db, first, last})
+        QVERIFY(age(mount, path, 3600));
+    QVERIFY(putFile(staged, u"a.mp3"_s, bytes));
+    const auto change = [&] { return putFile(mount, first, QByteArray(bytes.size(), 'z')); };
+    bool changed = false;
+    const CountSourceRead hook = [&](const QString &relative, quint64) {
+        if (changed)
+            return;
+        if (when == u"during" && relative == first)
+            changed = change();
+        else if ((when == u"after" || when == u"stored") && relative == last)
+            changed = change();
+        else if (when == u"removed" && relative == last)
+            changed = QFile::remove(mount.filePath(first));
+        else if (when == u"before" && relative == first)
+            changed = putFile(mount, last, QByteArray(1024, 'z'));
+    };
+    const FindStoredCopy stored =
+        [&](const MountedFileGeneration &file) -> std::optional<StoredCopy> {
+        if (when != u"stored" || file.path != first.toCaseFolded())
+            return std::nullopt;
+        return StoredCopy{QCryptographicHash::hash(bytes, QCryptographicHash::Sha256),
+                          staged.filePath(u"a.mp3"_s)};
+    };
+    const auto backup = temp.filePath(u"backup"_s);
+    const auto error =
+        createInitialBackup(mount.path(), backup, "raw", {}, {}, std::nullopt, hook, stored);
+    QVERIFY(changed);
+    QVERIFY2(!error.isEmpty(), "A backup of a changing iPod must not be published");
+    QVERIFY(!QFileInfo::exists(backup));
 }
 
 void BackupTest::legacyFullBackupServesAsBase() {
@@ -194,7 +324,7 @@ void BackupTest::legacyFullBackupServesAsBase() {
     QCOMPARE(createInitialBackup(mount.path(), backups.filePath(u"other"_s), "other raw", {}, {},
                                  std::nullopt, other.counter()),
              QString{});
-    QCOMPARE(other.total(), quint64(4096 + 1024) * 2);
+    QCOMPARE(other.total(), quint64(4096 + 1024));
 }
 
 void BackupTest::restorePreservesOnDeviceIdentity() {
@@ -307,8 +437,8 @@ void BackupTest::initialBackupProgress() {
             order.append(p.phase);
     };
     QCOMPARE(createInitialBackup(mount.path(), backup, capture, {}, report), QString());
-    QCOMPARE(order, (QStringList{u"list"_s, u"inspect-source"_s, u"find-base"_s, u"read"_s,
-                                 u"copy"_s, u"list"_s, u"verify"_s, u"publish"_s}));
+    QCOMPARE(order, (QStringList{u"list"_s, u"inspect-source"_s, u"find-base"_s, u"copy"_s,
+                                 u"list"_s, u"verify"_s, u"publish"_s}));
     const auto assertPhase = [&](const QString &phase, quint32 files, quint64 bytes) {
         const auto updates = phases.value(phase);
         QVERIFY(!updates.isEmpty());
@@ -331,7 +461,6 @@ void BackupTest::initialBackupProgress() {
         QCOMPARE(bytesDone, bytes);
         QVERIFY(updates.last().currentItem.isEmpty());
     };
-    assertPhase(u"read"_s, 3, song.size() + 2);
     const auto bytes = song.size() + 2 + capture.size();
     assertPhase(u"copy"_s, 4, bytes);
     assertPhase(u"verify"_s, 4, bytes);

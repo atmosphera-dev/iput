@@ -13,6 +13,8 @@ namespace iput::daemon {
 
 using ImportSkips = QMap<quint64, core::ItemOutcome>;
 ImportSkips loadImportSkips(const QJsonObject &state);
+// Why a track wasn't imported. A full disk is named by the staging folder on it.
+QString importSkipReason(const QString &kind, const QString &staging);
 void storeImportSkips(QJsonObject &state, const ImportSkips &skips);
 Rows importSkipRows(const ImportSkips &skips);
 

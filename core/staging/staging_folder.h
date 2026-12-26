@@ -6,6 +6,7 @@
 #include "device/device_database.h"
 #include "library/library_index.h"
 #include "media/cleanup.h"
+#include "media/conversion_cache.h"
 #include "media/converter.h"
 #include "model/sync_types.h"
 
@@ -40,6 +41,11 @@ using CoverNormalizer = std::function<QByteArray(const QByteArray &, int, const 
 using FingerprintProgress = std::function<bool(qint64)>; // Cumulative bytes; false cancels.
 using ScanFingerprint = std::function<QByteArray(int, qint64, const FingerprintProgress &)>;
 QByteArray scanFingerprint(int fd, qint64 size, const FingerprintProgress &report);
+// Waits until everything written to the filesystem of a directory is on the disk.
+bool flushFilesystem(const QString &directory);
+using FlushFilesystem = std::function<bool(const QString &directory)>;
+using CopyDeviceMedia = std::function<HashedCopy(const OpenMediaGeneration &, const QString &target,
+                                                 const ConsumeChunk &)>;
 
 struct StageOptions {
     QString cacheDirectory;
@@ -60,6 +66,32 @@ struct StagingMedia {
     std::function<std::optional<quint64>(const QString &, std::error_code &)> filesystemDevice;
     ScanFingerprint fingerprint = scanFingerprint;
     QString artworkCache;
+    CopyDeviceMedia copy = copyAndHash;
+    FlushFilesystem flush = flushFilesystem;
+};
+
+// What the plan already knows about an iPod track; its copy must still match it.
+struct DeviceTrackCheck {
+    std::optional<MountedFileGeneration> generation;
+    QByteArray fingerprint; // Empty when the track didn't have to be hashed.
+    ReportReadBytes read;   // Called for each chunk read from the iPod.
+};
+struct ImportedCopy {
+    QByteArray fingerprint; // Of the bytes copied to staging.
+    quint64 bytesRead = 0;  // From the iPod, also when the import failed.
+    qint64 readNsecs = 0;
+    qint64 readAt = 0; // When reading from the iPod started, in seconds since 1970.
+    // Staging can't be written, for another reason than a lack of space. No other track can be
+    // imported either.
+    bool stagingFailed = false;
+    // What a staging scan would find out about the published file; empty when it isn't certain.
+    QString generation;
+    QByteArray inspection;
+};
+struct ImportedFile {
+    QString path; // Relative to staging.
+    ImportedCopy copy;
+    MountedFileGeneration source; // The iPod track the copy was made from.
 };
 
 struct ScanProgress {
@@ -164,6 +196,19 @@ public:
     std::optional<QHash<QString, QByteArray>>
     scanDeviceFingerprints(const QString &mount, const QStringList &paths,
                            const ReportDeviceScan &report, const MediaProcess &process) const;
+    // Call before anything records these files (paths relative to staging). A record or a cached
+    // hash that outlives its file after a power loss would look like an edit by the user.
+    bool flushFiles(const QStringList &paths) const;
+    // Whether the file at this path is still the very file that a scan described.
+    bool isScannedFile(const QString &relativePath, const StagingItem &scanned) const;
+    // Free bytes for one more file of this kind, or -1 if unknown. A typed folder can be on
+    // another drive than the work directory.
+    qint64 availableBytes(MediaKind kind) const;
+    // Saves what the import learned, so the next scan and track check read none of these files.
+    void rememberImports(const QList<ImportedFile> &files) const;
+    // Removes the work directories that a killed import left behind. Call only when no import into
+    // this folder runs.
+    void removeUnfinishedImports() const;
     std::optional<DeviceCatalog> readDeviceCatalog(const QString &mount) const;
     void saveDeviceCatalog(const QString &mount, const DeviceCatalog &catalog) const;
     QString deviceTrackThumbnail(const QString &mount, const QString &path, MediaKind kind,
@@ -226,11 +271,14 @@ public:
                                             const LibraryIndex &index, QString *error = nullptr,
                                             StagingNameAllocator *batch = nullptr,
                                             const MediaProcess &process = {}) const;
+    // Reads the source once, into a work copy inside staging that is inspected and published.
     std::optional<QString> importDeviceTrack(const QString &sourcePath, TrackTags tags,
                                              bool sourceIsBackup, QString *error = nullptr,
                                              StagingNameAllocator *batch = nullptr,
                                              const MediaProcess &process = {},
-                                             QString *failureKind = nullptr) const;
+                                             QString *failureKind = nullptr,
+                                             const DeviceTrackCheck &expected = {},
+                                             ImportedCopy *imported = nullptr) const;
 
 private:
     bool storeLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,

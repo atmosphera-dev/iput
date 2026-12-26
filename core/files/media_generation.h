@@ -57,6 +57,15 @@ struct MountedFileGeneration {
     // The persisted generation; the path is persisted beside it.
     QString key() const { return QStringLiteral("fat:%1:%2").arg(size).arg(mtimeSeconds); }
 
+    // Whether a file opened later is still the one this identity was read from.
+    bool sameFile(const FileGeneration &now) const {
+        return now.size == size && fatSeconds(now.mtimeSeconds) == mtimeSeconds;
+    }
+
+    // FAT keeps times in 2 s steps, so a file written again right after it was read can look
+    // unchanged. Only a file older than that when it was read is known by its identity.
+    bool settledAt(qint64 seconds) const { return mtimeSeconds + 2 < seconds; }
+
     static qint64 fatSeconds(qint64 seconds) { return seconds - ((seconds % 2) + 2) % 2; }
 
     static std::optional<MountedFileGeneration> of(const QString &mount, const QString &file,
@@ -69,6 +78,12 @@ struct MountedFileGeneration {
             return std::nullopt;
         return MountedFileGeneration{relative.toCaseFolded(), generation.size,
                                      fatSeconds(generation.mtimeSeconds)};
+    }
+
+    // The file as it is now, without opening it.
+    static std::optional<MountedFileGeneration> find(const QString &mount, const QString &file) {
+        const auto generation = FileGeneration::read(file);
+        return generation ? of(mount, file, *generation) : std::nullopt;
     }
 };
 
@@ -106,6 +121,9 @@ public:
         return identity && FileGeneration::read(m_path, m_file.handle()) == identity &&
                FileGeneration::read(m_path) == identity;
     }
+
+    // Nothing is at the path any more, although the open file can still be read.
+    bool gone() const { return !FileGeneration::read(m_path); }
 
     bool matchesMovedPath(const QString &path) const {
         if (!identity)

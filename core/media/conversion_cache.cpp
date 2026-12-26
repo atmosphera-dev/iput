@@ -226,4 +226,77 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
     return renameNewFile(out.fileName(), dst, nullptr, publishError) ? result : CopyResult::Failed;
 }
 
+bool isDiskFullError(const QString &error) {
+    return error == qt_error_string(ENOSPC) || error == qt_error_string(EDQUOT);
+}
+
+static bool diskFull(const QFileDevice &file) {
+    return file.error() != QFileDevice::NoError && isDiskFullError(file.errorString());
+}
+
+HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
+                       const ConsumeChunk &consumed) {
+    if (!source.identity)
+        return {CopyFailure::Read, {}};
+    QFile out(target);
+    if (target.contains(u'\0') || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        return {diskFull(out) ? CopyFailure::NoSpace : CopyFailure::Write, {}};
+    return copyAndHashInto(source, out, consumed);
+}
+
+HashedCopy copyAndHashInto(const OpenMediaGeneration &source, QFileDevice &out,
+                           const ConsumeChunk &consumed) {
+    if (!source.identity)
+        return {CopyFailure::Read, {}};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qint64 copied = 0;
+    bool stopped = false;
+    const bool complete = copyFile(source.descriptorPath(), out, [&](QByteArrayView chunk) {
+        hash.addData(chunk);
+        copied += chunk.size();
+        stopped = consumed && !consumed(chunk);
+        return !stopped;
+    });
+    if (stopped)
+        return {CopyFailure::Cancelled, {}};
+    // A chunk is consumed only after it was written, so anything past `copied` failed locally.
+    if (diskFull(out))
+        return {CopyFailure::NoSpace, {}};
+    if (out.error() != QFileDevice::NoError || out.pos() != copied)
+        return {CopyFailure::Write, {}};
+    if (!source.unchanged())
+        return {source.gone() ? CopyFailure::Read : CopyFailure::Changed, {}};
+    if (!complete || copied != source.identity->size)
+        return {CopyFailure::Read, {}};
+    const auto written = FileGeneration::read({}, out.handle());
+    out.close();
+    if (!written || written->size != copied || out.error() != QFileDevice::NoError)
+        return {CopyFailure::Write, {}};
+    return {CopyFailure::None, hash.result()};
+}
+
+std::optional<FileGeneration> publishWorkCopy(const QString &copy, const QByteArray &sha256,
+                                              const QString &destination, int *publishError) {
+    const auto finished = FileGeneration::read(copy);
+    if (finished && renameNewFile(copy, destination, nullptr, publishError))
+        return finished;
+    if (!finished || *publishError != EXDEV)
+        return std::nullopt;
+    QTemporaryDir stage(QFileInfo(destination).absoluteDir().filePath(u".iput-copy-XXXXXX"_s));
+    if (!stage.isValid()) {
+        if (isDiskFullError(stage.errorString()))
+            *publishError = ENOSPC;
+        return std::nullopt;
+    }
+    const auto staged = stage.filePath(u"media"_s);
+    const auto copied = copyAndHash(OpenMediaGeneration(copy, true), staged);
+    if (copied.failure == CopyFailure::NoSpace)
+        *publishError = ENOSPC;
+    const auto checked = FileGeneration::read(staged);
+    return checked && !sha256.isEmpty() && copied.sha256 == sha256 &&
+                   renameNewFile(staged, destination, nullptr, publishError)
+               ? checked
+               : std::nullopt;
+}
+
 } // namespace iput::core

@@ -27,7 +27,9 @@ struct FirstSyncEstimate {
 };
 
 using ReportFirstSyncEstimate = std::function<void(uint, uint, const QString &)>;
-FirstSyncEstimate estimateFirstSync(quint64 usedBytes, const core::SyncPlan &plan,
+// `copiedBytes` of the used bytes have a local copy that a backup can use.
+FirstSyncEstimate estimateFirstSync(quint64 usedBytes, quint64 copiedBytes,
+                                    const core::SyncPlan &plan,
                                     const core::StagingSnapshot &staging,
                                     const FirstSyncRates &rates = {},
                                     const ReportFirstSyncEstimate &report = {});
@@ -40,13 +42,15 @@ bool firstImportStarted(const QJsonObject &state, bool setupCompleted, bool hasS
 // Saves the user's consent before any import work. A marker that is already set may come from
 // a write whose flush failed, so it is saved again.
 Result confirmFirstImport(Settings &state);
-inline constexpr uint firstImportUsbPasses = 3;
-inline constexpr uint firstImportBackupUsbPasses = 2;
+inline constexpr uint firstImportUsbPasses = 1;
+// The backup reads only what the import didn't: the database, artwork and other files.
+inline constexpr uint firstImportBackupUsbPasses = 1;
+quint64 bytesLeftForBackup(quint64 usedBytes, quint64 copiedBytes);
 struct FirstImportEstimate {
     quint64 tracks = 0, bytes = 0;
     uint importSeconds = 0, backupSeconds = 0;
 };
-FirstImportEstimate estimateFirstImport(quint64 tracks, quint64 bytes,
+FirstImportEstimate estimateFirstImport(quint64 tracks, quint64 bytes, quint64 usedBytes,
                                         const FirstSyncRates &rates = {},
                                         BackupPolicy policy = BackupPolicy::Connect);
 enum class FirstSyncDecision { None, BackupFirst, SyncNow };

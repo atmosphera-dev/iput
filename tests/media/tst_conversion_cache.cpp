@@ -7,6 +7,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <cerrno>
+#include <sys/stat.h>
+
 using namespace iput::core;
 using namespace Qt::StringLiterals;
 
@@ -123,6 +126,57 @@ private slots:
         QCOMPARE(edited.write("changed"), 7);
         edited.close();
         QVERIFY(sha256File(src) != sha256File(dst));
+    }
+
+    void workCopyIsPublishedOnceAndNeverReplaces_data() {
+        QTest::addColumn<bool>("otherFilesystem");
+        QTest::newRow("same filesystem") << false;
+        QTest::newRow("another filesystem") << true;
+    }
+
+    void workCopyIsPublishedOnceAndNeverReplaces() {
+        QFETCH(bool, otherFilesystem);
+        const QTemporaryDir dir;
+        const QTemporaryDir work(otherFilesystem ? u"/dev/shm/iput-XXXXXX"_s
+                                                 : dir.filePath(u"work-XXXXXX"_s));
+        QVERIFY(dir.isValid() && work.isValid());
+        struct stat a{}, b{};
+        QCOMPARE(::stat(QFile::encodeName(dir.path()).constData(), &a), 0);
+        QCOMPARE(::stat(QFile::encodeName(work.path()).constData(), &b), 0);
+        QCOMPARE(a.st_dev != b.st_dev, otherFilesystem);
+        const auto put = [](const QString &path, const QByteArray &bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const auto copy = work.filePath(u"media.mp3"_s), taken = dir.filePath(u"taken.mp3"_s),
+                   free = dir.filePath(u"free.mp3"_s);
+        QVERIFY(put(copy, "music") && put(taken, "other"));
+        const auto hash = sha256File(copy);
+        int error = 0;
+        QVERIFY(!publishWorkCopy(copy, hash, taken, &error));
+        QCOMPARE(error, EEXIST);
+        QCOMPARE(QFileInfo(taken).size(), 5);
+        QVERIFY(sha256File(taken) != hash);
+        // The work copy survives a name conflict, so the next name needs no second read.
+        const auto moved = publishWorkCopy(copy, hash, free, &error);
+        QVERIFY(moved);
+        QVERIFY(moved->sameMovedObject(*FileGeneration::read(free)));
+        QCOMPARE(error, 0);
+        QCOMPARE(sha256File(free), hash);
+        if (otherFilesystem) {
+            const auto wrong = dir.filePath(u"wrong.mp3"_s);
+            QVERIFY(!publishWorkCopy(copy, QByteArray(32, 'x'), wrong, &error));
+            QVERIFY(!QFile::exists(wrong));
+        }
+        QCOMPARE(QDir(dir.path()).entryList({u".iput-copy-*"_s}, QDir::AllEntries | QDir::Hidden),
+                 QStringList{});
+    }
+
+    void recognizesAFullDisk() {
+        QVERIFY(isDiskFullError(qt_error_string(ENOSPC)));
+        QVERIFY(isDiskFullError(qt_error_string(EDQUOT)));
+        QVERIFY(!isDiskFullError(qt_error_string(EACCES)));
+        QVERIFY(!isDiskFullError({}));
     }
 
     void actualReflink() {

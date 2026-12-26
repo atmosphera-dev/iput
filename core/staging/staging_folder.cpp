@@ -21,11 +21,14 @@
 #include "staging/staging_path.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QDebug>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QSet>
@@ -36,7 +39,10 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
 #include <utility>
 
 namespace iput::core {
@@ -202,6 +208,14 @@ private:
     QList<Entry> m_pending;
 };
 
+QString scanToolKey(const StagingMedia &media) {
+    if (media.readers.probe)
+        return u"injected reader"_s;
+    const auto tool = QStandardPaths::findExecutable(u"ffprobe"_s);
+    const auto file = FileGeneration::read(tool);
+    return file ? tool + u':' + file->key() : QString{};
+}
+
 QString devicePath(const QString &root) {
     return QDir(root).filePath(u".iput/device.json"_s);
 }
@@ -223,6 +237,70 @@ QString mediaProblem(const ProbeResult &probe, MediaKind kind, const QString &na
     if (kind == MediaKind::MusicVideo && !isClassicVideoDerivative(probe))
         return u"Video needs baked rotation, square pixels and a legacy fast-start MP4 layout"_s;
     return {};
+}
+
+// Everything a scan needs to know about a staged file besides its hash.
+struct StagingInspection {
+    ProbeResult probe;
+    TrackTags tags;
+    bool hasCover = false;
+    QString compatibility, admission, sidecars, thumbnail;
+    QByteArray payload; // For the scan cache; empty when the inspection must be repeated.
+};
+
+// `readPath` names the same file as `path`, usually through an open descriptor.
+StagingInspection inspectStagingMedia(const StagingMedia &media, const QString &path,
+                                      const QString &readPath, MediaKind kind, qint64 size,
+                                      ProbeResult probe,
+                                      const std::optional<MediaError> &probeError,
+                                      const QString &toolKey, const MediaProcess &process) {
+    StagingInspection result;
+    probe.inputPath = readPath;
+    probe.sizeBytes = size;
+    result.compatibility = probeError ? userReason(probeError->kind, MediaOperation::Scan)
+                                      : mediaProblem(probe, kind, path);
+    probe.inputPath = path;
+    const auto metadata = media.readers.tags(path, probe.container);
+    result.tags = metadata ? metadata->tags : TrackTags{};
+    result.hasCover = metadata && coverFormat(metadata->cover) != CoverFormat::Unknown &&
+                      !isDummyCoverHash(metadata->cover);
+    result.sidecars = !result.hasCover && !media.artworkCache.isEmpty()
+                          ? artworkSidecarGeneration(path)
+                          : QString{};
+    result.thumbnail =
+        media.artworkCache.isEmpty()
+            ? QString{}
+            : cacheArtworkThumbnail(
+                  media.artworkCache,
+                  readArtworkCover(path, kind, result.hasCover ? metadata->cover : QByteArray{},
+                                   process, media.artworkCache, &probe),
+                  process, path);
+    if (result.compatibility.isEmpty() || probeError) {
+        if (!probeError) {
+            result.admission =
+                deviceAdmission(path, probe, kind, metadata ? metadata->cover : QByteArray{});
+            if (result.admission.isEmpty() && !metadata)
+                result.admission = u"Cannot read staged track metadata: "_s + path;
+        } else if (metadata) {
+            // ffprobe can fail on an attached picture before returning audio metadata.
+            result.admission = deviceArtworkAdmission(path, metadata->cover);
+        }
+    }
+    // A transient probe/tag read failure must not become a permanent rejection.
+    if (!probeError && (metadata || !result.compatibility.isEmpty()) && !toolKey.isEmpty() &&
+        detail::reusableProbe(probe))
+        result.payload = QJsonDocument(QJsonObject{{u"tool"_s, toolKey},
+                                                   {u"probe"_s, detail::encodeProbeResult(probe)},
+                                                   {u"compatibility"_s, result.compatibility},
+                                                   {u"admission"_s, result.admission},
+                                                   {u"tags"_s, detail::encodeScanTags(result.tags)},
+                                                   {u"hasCover"_s, result.hasCover},
+                                                   {u"sidecars"_s, result.sidecars},
+                                                   {u"thumbnail"_s, result.thumbnail},
+                                                   {u"artworkCache"_s, media.artworkCache}})
+                             .toJson(QJsonDocument::Compact);
+    result.probe = std::move(probe);
+    return result;
 }
 
 bool sidecarOrPlaylist(const QFileInfo &info) {
@@ -1036,11 +1114,7 @@ StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outc
         stagingScanEntries(QDir(m_root), *rootDevice, *record, *mounts, observed,
                            m_media.filesystemDevice ? m_media.filesystemDevice : filesystemDevice);
     MediaScanCache cache(m_root, u"staging"_s);
-    const auto tool = QStandardPaths::findExecutable(u"ffprobe"_s);
-    const auto toolFile = FileGeneration::read(tool);
-    const auto toolKey = m_media.readers.probe ? u"injected reader"_s
-                         : toolFile            ? tool + u':' + toolFile->key()
-                                               : QString{};
+    const auto toolKey = scanToolKey(m_media);
     StagingSnapshot result;
     ScanProgress progress{0, quint32(entries.size()), {}};
     for (const auto &[file, relative, kind] : entries) {
@@ -1100,9 +1174,9 @@ StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outc
         auto tags = detail::decodeScanTags(payload.value(u"tags"_s).toObject());
         bool hasCover = payload.value(u"hasCover"_s).toBool();
         auto thumbnail = payload.value(u"thumbnail"_s).toString();
-        auto sidecars = !hasCover && !m_media.artworkCache.isEmpty()
-                            ? artworkSidecarGeneration(path)
-                            : QString{};
+        const auto sidecars = !hasCover && !m_media.artworkCache.isEmpty()
+                                  ? artworkSidecarGeneration(path)
+                                  : QString{};
         const bool artworkCached =
             payload.value(u"artworkCache"_s).toString() == m_media.artworkCache &&
             (thumbnail.isEmpty() || QFileInfo(thumbnail).isFile());
@@ -1143,51 +1217,15 @@ StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outc
                 fail(error, userReason(MediaFailure::Cancelled, MediaOperation::StagingScan));
                 return std::nullopt;
             }
-            probe->inputPath = opened.descriptorPath();
-            probe->sizeBytes = size;
-            compatibility = probeError ? userReason(probeError->kind, MediaOperation::Scan)
-                                       : mediaProblem(*probe, kind, path);
-            probe->inputPath = path;
-            const auto metadata = m_media.readers.tags(path, probe->container);
-            tags = metadata ? metadata->tags : TrackTags{};
-            hasCover = metadata && coverFormat(metadata->cover) != CoverFormat::Unknown &&
-                       !isDummyCoverHash(metadata->cover);
-            sidecars = !hasCover && !m_media.artworkCache.isEmpty() ? artworkSidecarGeneration(path)
-                                                                    : QString{};
-            thumbnail =
-                m_media.artworkCache.isEmpty()
-                    ? QString{}
-                    : cacheArtworkThumbnail(
-                          m_media.artworkCache,
-                          readArtworkCover(path, kind, hasCover ? metadata->cover : QByteArray{},
-                                           process, m_media.artworkCache, &*probe),
-                          process, path);
-            if (compatibility.isEmpty() || probeError) {
-                if (!probeError) {
-                    admission = deviceAdmission(path, *probe, kind,
-                                                metadata ? metadata->cover : QByteArray{});
-                    if (admission.isEmpty() && !metadata)
-                        admission = u"Cannot read staged track metadata: "_s + path;
-                } else if (metadata) {
-                    // ffprobe can fail on an attached picture before returning audio metadata.
-                    admission = deviceArtworkAdmission(path, metadata->cover);
-                }
-            }
-            // A transient probe/tag read failure must not become a permanent rejection.
-            cached.inspection.clear();
-            if (!probeError && (metadata || !compatibility.isEmpty()) && !toolKey.isEmpty() &&
-                detail::reusableProbe(*probe))
-                cached.inspection =
-                    QJsonDocument(QJsonObject{{u"tool"_s, toolKey},
-                                              {u"probe"_s, detail::encodeProbeResult(*probe)},
-                                              {u"compatibility"_s, compatibility},
-                                              {u"admission"_s, admission},
-                                              {u"tags"_s, detail::encodeScanTags(*tags)},
-                                              {u"hasCover"_s, hasCover},
-                                              {u"sidecars"_s, sidecars},
-                                              {u"thumbnail"_s, thumbnail},
-                                              {u"artworkCache"_s, m_media.artworkCache}})
-                        .toJson(QJsonDocument::Compact);
+            auto inspected = inspectStagingMedia(m_media, path, opened.descriptorPath(), kind, size,
+                                                 std::move(*probe), probeError, toolKey, process);
+            probe = std::move(inspected.probe);
+            tags = std::move(inspected.tags);
+            hasCover = inspected.hasCover;
+            compatibility = inspected.compatibility;
+            admission = inspected.admission;
+            thumbnail = inspected.thumbnail;
+            cached.inspection = inspected.payload;
         }
         if (!opened.unchanged()) {
             skip(u"Staging media changed while scanning"_s);
@@ -1312,6 +1350,83 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
         report(progress);
     cache.save();
     return fingerprints;
+}
+
+bool flushFilesystem(const QString &directory) {
+    const int fd =
+        ::open(QFile::encodeName(directory).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    const bool flushed = ::syncfs(fd) == 0;
+    ::close(fd);
+    return flushed;
+}
+
+bool StagingFolder::flushFiles(const QStringList &paths) const {
+    QSet<quint64> flushed;
+    for (const auto &path : paths) {
+        const auto directory = QFileInfo(QDir(m_root).filePath(path)).path();
+        std::error_code error;
+        const auto device = filesystemDevice(directory, error);
+        if (!device)
+            return false;
+        if (flushed.contains(*device))
+            continue;
+        if (!m_media.flush(directory))
+            return false;
+        flushed.insert(*device);
+    }
+    return true;
+}
+
+bool StagingFolder::isScannedFile(const QString &relativePath, const StagingItem &scanned) const {
+    const OpenMediaGeneration file(QDir(m_root).filePath(relativePath), true);
+    return file.identity && file.identity->key() == scanned.generation;
+}
+
+qint64 StagingFolder::availableBytes(MediaKind kind) const {
+    const auto available = [](const QString &path) -> qint64 {
+        struct statvfs info{};
+        if (::statvfs(QFile::encodeName(path).constData(), &info) != 0)
+            return -1;
+        return qint64(info.f_bavail) * qint64(info.f_frsize);
+    };
+    const auto work = available(QDir(m_root).filePath(u".iput"_s));
+    const auto typed =
+        available(QDir(m_root).filePath(kind == MediaKind::Music ? u"Music"_s : u"Music Videos"_s));
+    return typed < 0 ? work : work < 0 ? typed : std::min(work, typed);
+}
+
+void StagingFolder::rememberImports(const QList<ImportedFile> &files) const {
+    MediaScanCache staged(m_root, u"staging"_s), device(m_root, u"device"_s);
+    for (const auto &file : files) {
+        if (!file.copy.generation.isEmpty())
+            staged.remember(QDir(m_root).filePath(file.path), file.copy.generation,
+                            {file.copy.fingerprint, file.copy.inspection});
+        device.remember(file.source, {file.copy.fingerprint, {}});
+    }
+    staged.save();
+    device.save();
+}
+
+void StagingFolder::removeUnfinishedImports() const {
+    namespace fs = std::filesystem;
+    if (!safeDirectory(m_root, u".iput"_s, false))
+        return;
+    // Exactly the names QTemporaryDir makes from "import-XXXXXX".
+    static const QRegularExpression unfinished(u"\\Aimport-[A-Za-z]{6}\\z"_s);
+    const QDir work(QDir(m_root).filePath(u".iput"_s));
+    for (const auto &name : work.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden)) {
+        const fs::path path(QFile::encodeName(work.filePath(name)).constData());
+        std::error_code error;
+        if (!unfinished.match(name).hasMatch() ||
+            !fs::is_directory(fs::symlink_status(path, error)))
+            continue;
+        fs::remove_all(path, error); // Removes links inside, never their targets.
+        if (error)
+            qWarning().noquote() << "Cannot remove an unfinished import:" << work.filePath(name)
+                                 << detail::localScanError(error);
+    }
 }
 
 static QString verifiedDeviceMediaGeneration(const QString &mount, const QString &path) {
@@ -2540,31 +2655,134 @@ std::optional<QString> StagingFolder::publishToLibrary(const QString &relativePa
     return std::nullopt;
 }
 
-std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags,
-                                                        bool sourceIsBackup, QString *error,
-                                                        StagingNameAllocator *batch,
-                                                        const MediaProcess &process,
-                                                        QString *failureKind) const {
+namespace {
+
+QString copyFailureKey(CopyFailure failure) {
+    switch (failure) {
+    case CopyFailure::Read:
+        return u"fingerprint-unreadable"_s;
+    case CopyFailure::Changed:
+        return u"fingerprint-changed"_s;
+    case CopyFailure::Cancelled:
+        return mediaFailureKey(MediaFailure::Cancelled);
+    case CopyFailure::NoSpace:
+        return stagingFullKey();
+    case CopyFailure::Write:
+        return mediaFailureKey(MediaFailure::Io);
+    case CopyFailure::None:
+        break;
+    }
+    return {};
+}
+
+// A backup is on the local disk, where a reflink saves the space of a second copy.
+HashedCopy copyBackupMedia(const QString &source, const QString &target) {
+    if (reflinkOrCopy(source, target) == CopyResult::Failed)
+        return {CopyFailure::Read, {}};
+    const auto hash = sha256File(target);
+    return {hash.isEmpty() ? CopyFailure::Read : CopyFailure::None, hash};
+}
+
+HashedCopy copyDeviceMedia(const QString &source, const QString &target,
+                           const DeviceTrackCheck &expected, const CopyDeviceMedia &copy,
+                           const MediaProcess &process, ImportedCopy &result) {
+    const OpenMediaGeneration opened(source, true);
+    if (opened.identity && expected.generation && !expected.generation->sameFile(*opened.identity))
+        return {CopyFailure::Changed, {}};
+    result.readAt = QDateTime::currentSecsSinceEpoch();
+    QElapsedTimer timer;
+    timer.start();
+    const auto copied = copy(opened, target, [&](QByteArrayView chunk) {
+        result.bytesRead += quint64(chunk.size());
+        if (expected.read)
+            expected.read(quint64(chunk.size()));
+        return !process.cancelled();
+    });
+    if (result.bytesRead)
+        result.readNsecs = timer.nsecsElapsed();
+    return copied;
+}
+
+// Inspects a published file like a staging scan would. The result belongs to exactly the file that
+// was moved there: anything else at that path is left for the scan.
+void inspectImportedFile(const QString &path, const FileGeneration &moved, MediaKind kind,
+                         ProbeResult probe, const StagingMedia &media, const MediaProcess &process,
+                         ImportedCopy &result) {
+    const OpenMediaGeneration opened(path, true);
+    if (!opened.identity || !moved.sameMovedObject(*opened.identity))
+        return;
+    const auto inspected =
+        inspectStagingMedia(media, path, opened.descriptorPath(), kind, opened.identity->size,
+                            std::move(probe), std::nullopt, scanToolKey(media), process);
+    if (!opened.unchanged())
+        return;
+    result.generation = opened.identity->key();
+    if (!process.cancelled()) // A cancelled inspection may lack its cover.
+        result.inspection = inspected.payload;
+}
+
+// The work copy has a temporary name, so its probe is not worth a row in the shared cache.
+ProbeResult probeWorkCopy(const LibraryReaders &readers, const QString &copy, const QString &source,
+                          std::optional<MediaError> &error, const MediaProcess &process) {
+    if (readers.probe)
+        return readMediaProbe(readers, copy, &error, process);
+    auto probe = probeMedia(copy, error, process);
+    if (error)
+        process.logFailure(source, *error);
+    return probe;
+}
+
+} // namespace
+
+std::optional<QString>
+StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool sourceIsBackup,
+                                 QString *error, StagingNameAllocator *batch,
+                                 const MediaProcess &process, QString *failureKind,
+                                 const DeviceTrackCheck &expected, ImportedCopy *imported) const {
     const bool music = tags.kind == MediaKind::Music;
-    const auto reject = [&](MediaFailure failure, bool unknownContainer = false) {
-        const auto key = importFailureKey(failure, music && unknownContainer);
+    const auto rejectKey = [&](const QString &key) {
         if (failureKind)
             *failureKind = key;
         fail(error, importFailureReason(key));
         return std::optional<QString>{};
     };
+    const auto reject = [&](MediaFailure failure, bool unknownContainer = false) {
+        return rejectKey(importFailureKey(failure, music && unknownContainer));
+    };
+    ImportedCopy local;
+    auto &result = imported ? *imported : local;
+    result = {};
     if (failureKind)
         *failureKind = mediaFailureKey(MediaFailure::Io);
     if (!readDevice(error))
         return std::nullopt;
+    if (process.cancelled())
+        return reject(MediaFailure::Cancelled);
     const auto source = absolute(sourcePath);
+    const QTemporaryDir work(QDir(m_root).filePath(u".iput/import-XXXXXX"_s));
+    if (!work.isValid()) {
+        result.stagingFailed = true;
+        return reject(MediaFailure::Io);
+    }
+    const auto suffix = QFileInfo(source).suffix();
+    const auto copy = work.filePath(suffix.isEmpty() ? u"media"_s : u"media."_s + suffix);
+    const auto copied =
+        sourceIsBackup ? copyBackupMedia(source, copy)
+                       : copyDeviceMedia(source, copy, expected, m_media.copy, process, result);
+    result.stagingFailed = copied.failure == CopyFailure::Write;
+    if (copied.failure != CopyFailure::None)
+        return rejectKey(copyFailureKey(copied.failure));
+    if (!expected.fingerprint.isEmpty() && copied.sha256 != expected.fingerprint)
+        return rejectKey(copyFailureKey(CopyFailure::Changed));
+
+    // From here on only the local copy is read.
     std::optional<MediaError> probeError;
-    auto probe = readMediaProbe(m_media.readers, source, &probeError, process);
+    auto probe = probeWorkCopy(m_media.readers, copy, source, probeError, process);
     if (process.cancelled())
         return reject(MediaFailure::Cancelled);
     if (probeError)
         return reject(probeError->kind, true);
-    probe.inputPath = source;
+    probe.inputPath = copy;
     const auto audio = musicAudioFormat(probe);
     if (music && !audio.format) {
         if (probe.container == Container::Unknown)
@@ -2579,8 +2797,8 @@ std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePat
         (tags.kind == MediaKind::MusicVideo && probe.container != Container::Mp4)) {
         return reject(MediaFailure::Unreadable);
     }
-    StagingNameAllocator local(m_root);
-    auto &names = batch ? *batch : local;
+    StagingNameAllocator localNames(m_root);
+    auto &names = batch ? *batch : localNames;
     tags = normalizedTags(tags, source, tags.kind);
     auto relative = targetFor(names, m_root, tags, false, error, probe);
     while (relative) {
@@ -2588,13 +2806,17 @@ std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePat
         if (process.cancelled())
             return reject(MediaFailure::Cancelled);
         int failure = 0;
-        if (reflinkOrCopy(source, destination, !sourceIsBackup, &failure) != CopyResult::Failed) {
+        if (const auto moved = publishWorkCopy(copy, copied.sha256, destination, &failure)) {
             relative->finish(true);
+            result.fingerprint = copied.sha256;
+            inspectImportedFile(destination, *moved, tags.kind, std::move(probe), m_media, process,
+                                result);
             return relative->relative;
         }
         relative->finish(false);
         if (!refreshPublishConflict(names, relative->relative, failure)) {
-            return reject(MediaFailure::Io);
+            return failure == ENOSPC || failure == EDQUOT ? rejectKey(stagingFullKey())
+                                                          : reject(MediaFailure::Io);
         }
         relative = targetFor(names, m_root, tags, false, error, probe);
     }
