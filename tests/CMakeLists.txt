@@ -467,6 +467,9 @@ add_subdirectory(library)
 add_subdirectory(client)
 add_subdirectory(daemon)
 
+iput_add_isolated_test(NAME check-script COMMAND $<TARGET_FILE:Python3::Interpreter>
+    "${CMAKE_CURRENT_SOURCE_DIR}/check-script-test.py")
+
 set(IPUT_DBUS_API_CURRENT "${PROJECT_SOURCE_DIR}/dbus/dbus-api-current.md" CACHE FILEPATH
     "Current iPut API Markdown reference checked against the XML")
 add_test(NAME iput-dbus-contract COMMAND "${CMAKE_COMMAND}"

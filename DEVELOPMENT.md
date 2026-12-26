@@ -45,6 +45,21 @@ user mount only `MOCKIPOD0001` over SSH, which the remount test needs.
 Before running the standalone Python VM harnesses, source
 `build-dev/dbus/iput-test-dbus.env` from the CMake build.
 
+### Check a change
+
+```sh
+scripts/check WORKTREE        # the files as they are now
+scripts/check COMMIT          # one commit
+scripts/check --full COMMIT   # before a merge or release
+```
+
+This builds iPut with and without the app, runs the tests that the change can
+affect, and prints the time of each step. Builds, logs and a copy of the checked
+files are in `build-check`, or in `$IPUT_CHECK_DIR`. Install `ccache` to share
+compiled files between checkouts. `--full` uses neither ccache nor kept test
+results, and compiles with the flags of a release. On a shared machine, limit
+the CPUs with `taskset`, for example `taskset -c 0-5 scripts/check WORKTREE`.
+
 ### Sanitizer lane
 
 The sanitizer lane runs in the project VM, never on the host. It builds into

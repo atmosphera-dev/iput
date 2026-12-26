@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Build iPut with and without the app, then run the tests that a change can affect.
+
+usage: scripts/check [--full] COMMIT|WORKTREE
+
+WORKTREE checks the files as they are now, with uncommitted and new ones. --full is for
+merges and releases: it builds from scratch without ccache, with the flags of a release,
+and runs every test. Run it inside the project VM, like every build.
+
+Everything goes into build-check, or $IPUT_CHECK_DIR: src is a copy of the checked files,
+app and cli are the builds, logs has one log per step.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+PROJECT = Path(__file__).resolve().parent.parent
+VARIANTS = {"app": [], "cli": ["-DIPUT_BUILD_APP=OFF"]}
+# Plays in real time, so it fails when other work takes its CPUs.
+PREVIEW_TEST = "iput-preview-player-dummy"
+PREVIEW_CPUS = 2
+
+
+class CheckError(Exception):
+    pass
+
+
+# --- The files to check ----------------------------------------------------------------
+
+def worktree_files(project):
+    """Every file of a worktree that Git doesn't ignore. A copy without .git has no
+    ignored files other than builds and bytecode."""
+    if (project / ".git").exists():
+        listed = subprocess.run(["git", "-C", str(project), "ls-files", "-z", "--cached", "--others",
+                                 "--exclude-standard"], check=True, stdout=subprocess.PIPE).stdout
+        names = {os.fsdecode(name) for name in listed.split(b"\0") if name}
+        return sorted(name for name in names if os.path.lexists(project / name))
+    names = []
+    for directory, folders, files in os.walk(project):
+        here = Path(directory).relative_to(project)
+        folders[:] = [folder for folder in folders if folder != "__pycache__"
+                      and not (here == Path(".") and folder.startswith("build"))]
+        names += [str(here / name) for name in files]
+    return sorted(names)
+
+
+def same_file(old, new):
+    if old.is_symlink() or new.is_symlink():
+        return old.is_symlink() and new.is_symlink() and os.readlink(old) == os.readlink(new)
+    return (new.is_file() and old.stat().st_mode == new.stat().st_mode
+            and old.read_bytes() == new.read_bytes())
+
+
+def remove(path):
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        path.unlink()
+
+
+def copy_files(source, names, target):
+    """Make target hold exactly these files. Unchanged ones keep their time, so that builds
+    stay incremental."""
+    target.mkdir(parents=True, exist_ok=True)
+    wanted = {target / name for name in names}
+    parents = {parent for path in wanted for parent in path.parents}
+    for directory, folders, files in os.walk(target):
+        here = Path(directory)
+        for path in [here / name for name in files if here / name not in wanted] + \
+                [here / name for name in folders if here / name not in parents]:
+            remove(path)
+        folders[:] = [name for name in folders if here / name in parents]
+    for name in names:
+        old, new = source / name, target / name
+        if not same_file(old, new):
+            remove(new)
+            new.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(old, new, follow_symlinks=False)
+
+
+def copy_revision(project, revision, target, scratch):
+    if revision == "WORKTREE":
+        checks = target.parent  # may be below the project
+        copy_files(project, [name for name in worktree_files(project)
+                             if not (project / name).is_relative_to(checks)], target)
+        return
+    with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        archive, tree = Path(directory, "tree.tar"), Path(directory, "tree")
+        subprocess.run(["git", "-C", str(project), "archive", "--format=tar", f"--output={archive}",
+                        f"{revision}^{{commit}}"], check=True)
+        with tarfile.open(archive) as tar:
+            tar.extractall(tree, filter="tar")
+        copy_files(tree, worktree_files(tree), target)
+
+
+# --- The tests to run ------------------------------------------------------------------
+
+def without_real_device(listing):
+    """Test names from CTest's JSON listing, without those that need a real iPod."""
+    def labels(test):
+        return [label for item in test.get("properties", []) if item["name"] == "LABELS"
+                for label in item["value"]]
+    return [test["name"] for test in listing["tests"] if "real-device" not in labels(test)]
+
+
+def select_tests(printed, listing):
+    """The tests to run, given what scripts/affected-tests printed."""
+    names, runnable = printed.split(), without_real_device(listing)
+    if names == ["ALL"]:
+        return runnable
+    if unknown := sorted(set(names) - {test["name"] for test in listing["tests"]}):
+        raise CheckError(f"scripts/affected-tests named unknown tests: {', '.join(unknown)}")
+    return [name for name in runnable if name in names]
+
+
+def suite_problems(junit, selected):
+    """Failed tests, and selected tests without a result."""
+    status = {case.get("name"): case.get("status") for case in ET.parse(junit).iter("testcase")}
+    words = {"run": None, "fail": "failed"}
+    return [f"{name} {words.get(status.get(name), 'did not run')}" for name in selected
+            if words.get(status.get(name), "did not run")]
+
+
+def split_cpus(cpus):
+    """CPUs for the suites, and CPUs for the preview player test alone if there are enough."""
+    cpus = sorted(cpus)
+    if len(cpus) < 4 * PREVIEW_CPUS:
+        return cpus, []
+    return cpus[:-PREVIEW_CPUS], cpus[-PREVIEW_CPUS:]
+
+
+# --- The check -------------------------------------------------------------------------
+
+class Check:
+    def __init__(self, root, full):
+        self.root, self.full = root, full
+        self.source, self.logs, self.scratch = root / "src", root / "logs", root / "tmp"
+        # The selection needs the same environment as the tests: it's one of their inputs.
+        self.environment = {**os.environ, "TMPDIR": str(self.scratch)}
+        self.environment.pop("IPUT_CACHE_TESTS", None)
+        if not full:
+            self.environment["IPUT_CACHE_TESTS"] = "1"  # record the passes
+        self.problems = []
+
+    def build_dir(self, variant):
+        return self.root / (f"{variant}-full" if self.full else variant)
+
+    def record(self, name, started, code=0):
+        seconds = time.monotonic() - started
+        print(f"{name:<14} {seconds:6.1f} s  {'ok' if code == 0 else f'exit {code}'}", flush=True)
+        return code == 0
+
+    def step(self, name, command, cpus=()):
+        """Run a command with its own log. True if it ended with 0."""
+        if cpus:
+            command = ["taskset", "--cpu-list", ",".join(map(str, cpus)), *command]
+        started = time.monotonic()
+        with (self.logs / f"{name}.log").open("w") as log:
+            result = subprocess.run(command, cwd=self.root, env=self.environment, stdout=log,
+                                    stderr=subprocess.STDOUT)
+        return self.record(name, started, result.returncode)
+
+    def options(self):
+        options = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON"]
+        if not self.full and shutil.which("ccache"):
+            # Paths below the base directory count as relative, so all checkouts share hits.
+            options.append(f"-DCMAKE_CXX_COMPILER_LAUNCHER=env;CCACHE_BASEDIR={self.root};ccache")
+        return options
+
+    def build(self, variant):
+        build = self.build_dir(variant)
+        if self.full:
+            remove(build)
+        built = self.step(f"{variant}-configure", ["cmake", "-S", str(self.source), "-B", str(build),
+                                                   *self.options(), *VARIANTS[variant]]) \
+            and self.step(f"{variant}-build", ["cmake", "--build", str(build),
+                                               f"-j{len(os.sched_getaffinity(0))}"])
+        if not built:
+            self.problems.append(f"{variant}: the build failed")
+        return built
+
+    def select(self, variant):
+        build = self.build_dir(variant)
+        listing = json.loads(subprocess.run(["ctest", "--test-dir", str(build), "--show-only=json-v1"],
+                                            check=True, stdout=subprocess.PIPE).stdout)
+        selector, printed = self.source / "scripts/affected-tests", "ALL"
+        if not self.full and selector.exists():
+            started = time.monotonic()
+            with (self.logs / f"{variant}-select.log").open("w") as log:
+                result = subprocess.run([str(selector), str(build)], text=True, env=self.environment,
+                                        stdout=subprocess.PIPE, stderr=log)
+            if not self.record(f"{variant}-select", started, result.returncode):
+                raise CheckError("scripts/affected-tests failed")
+            printed = result.stdout
+        selected = select_tests(printed, listing)
+        print(f"{variant}: {len(selected)} of {len(without_real_device(listing))} tests", flush=True)
+        return selected
+
+    def suite(self, name, variant, selected, jobs, cpus):
+        """Run the selected tests and return the problems."""
+        if not selected:
+            return []
+        junit = self.logs / f"{name}.xml"
+        remove(junit)
+        passed = self.step(name, ["ctest", "--test-dir", str(self.build_dir(variant)),
+                                  "--output-on-failure", "--no-tests=error", f"-j{jobs}",
+                                  "--output-junit", str(junit),
+                                  "-R", f"^({'|'.join(map(re.escape, selected))})$"], cpus)
+        problems = suite_problems(junit, selected) if junit.exists() else ["no results"]
+        if not passed and not problems:
+            problems = ["ctest failed"]
+        return [f"{variant}: {problem}" for problem in problems]
+
+    def test(self):
+        selected = {variant: self.select(variant) for variant in VARIANTS}
+        cpus, reserved = split_cpus(os.sched_getaffinity(0))
+        preview = [name for name in selected["app"] if name == PREVIEW_TEST]
+        selected["app"] = [name for name in selected["app"] if name != PREVIEW_TEST]
+        jobs = max(1, len(cpus) // 2)
+        with ThreadPoolExecutor() as pool:
+            suites = [pool.submit(self.suite, f"{variant}-tests", variant, names, jobs, cpus)
+                      for variant, names in selected.items()]
+            if reserved:
+                suites.append(pool.submit(self.suite, "preview-test", "app", preview, 1, reserved))
+        self.problems += [problem for suite in suites for problem in suite.result()]
+        if not reserved:
+            self.problems += self.suite("preview-test", "app", preview, 1, cpus)
+
+    def run(self, revision):
+        for directory in (self.logs, self.scratch):
+            directory.mkdir(parents=True, exist_ok=True)
+        started = time.monotonic()
+        copy_revision(PROJECT, revision, self.source, self.scratch)
+        self.record("source", started)
+        # One after the other: the second build finds what the first one compiled in ccache.
+        if all([self.build(variant) for variant in VARIANTS]):
+            self.test()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--full", action="store_true",
+                        help="no ccache, no cached test results, release flags, every test")
+    parser.add_argument("revision", metavar="COMMIT|WORKTREE")
+    args = parser.parse_args()
+    root = Path(os.environ.get("IPUT_CHECK_DIR") or PROJECT / "build-check").resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    with (root / "lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"Another check is running in {root}") from None
+        check = Check(root, args.full)
+        try:
+            check.run(args.revision)
+        except (CheckError, subprocess.CalledProcessError) as error:
+            check.problems.append(str(error))
+    print(f"{'total':<14} {time.monotonic() - started:6.1f} s", flush=True)
+    for problem in check.problems:
+        print(f"FAILED {problem}")
+    print(f"{'FAILED' if check.problems else 'PASSED'}, logs in {check.logs}")
+    return 1 if check.problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
