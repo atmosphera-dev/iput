@@ -9,6 +9,7 @@
 #include <QString>
 #include <functional>
 #include <atomic>
+#include <optional>
 
 namespace iput::core {
 
@@ -29,7 +30,7 @@ enum class CopyResult { Failed, Copied, Reflinked };
 CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy = false,
                          int *publishError = nullptr, const ReportReadBytes &report = {});
 
-enum class CopyFailure { None, Read, Changed, Write, Cancelled };
+enum class CopyFailure { None, Read, Changed, Write, NoSpace, Cancelled };
 struct HashedCopy {
     CopyFailure failure = CopyFailure::None;
     QByteArray sha256; // Of the bytes read, which are the bytes written.
@@ -39,8 +40,9 @@ struct HashedCopy {
 HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
                        const ConsumeChunk &consumed = {});
 // Moves a finished work copy to a new path without replacing anything. On another filesystem it is
-// copied beside the destination and checked against its hash before it appears.
-bool publishWorkCopy(const QString &copy, const QByteArray &sha256, const QString &destination,
-                     int *publishError);
+// copied beside the destination and checked against its hash before it appears. Returns the file
+// it moved, as it was just before the move.
+std::optional<FileGeneration> publishWorkCopy(const QString &copy, const QByteArray &sha256,
+                                              const QString &destination, int *publishError);
 
 } // namespace iput::core

@@ -74,6 +74,16 @@ struct ImportedCopy {
     QByteArray fingerprint; // Of the bytes copied to staging.
     quint64 bytesRead = 0;  // From the iPod, also when the import failed.
     qint64 readNsecs = 0;
+    // Staging itself could not be written, so no other track can be imported either.
+    std::optional<CopyFailure> stagingFailure;
+    // What a staging scan would find out about the published file; empty when it isn't certain.
+    QString generation;
+    QByteArray inspection;
+};
+struct ImportedFile {
+    QString path; // Relative to staging.
+    ImportedCopy copy;
+    MountedFileGeneration source; // The iPod track the copy was made from.
 };
 
 struct ScanProgress {
@@ -178,6 +188,11 @@ public:
     std::optional<QHash<QString, QByteArray>>
     scanDeviceFingerprints(const QString &mount, const QStringList &paths,
                            const ReportDeviceScan &report, const MediaProcess &process) const;
+    // Saves what the import learned, so the next scan and track check read none of these files.
+    void rememberImports(const QList<ImportedFile> &files) const;
+    // Removes the work directories that a killed import left behind. Call only when no import into
+    // this folder runs.
+    void removeUnfinishedImports() const;
     std::optional<DeviceCatalog> readDeviceCatalog(const QString &mount) const;
     void saveDeviceCatalog(const QString &mount, const DeviceCatalog &catalog) const;
     QString deviceTrackThumbnail(const QString &mount, const QString &path, MediaKind kind,

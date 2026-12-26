@@ -158,7 +158,9 @@ private slots:
         QCOMPARE(QFileInfo(taken).size(), 5);
         QVERIFY(sha256File(taken) != hash);
         // The work copy survives a name conflict, so the next name needs no second read.
-        QVERIFY(publishWorkCopy(copy, hash, free, &error));
+        const auto moved = publishWorkCopy(copy, hash, free, &error);
+        QVERIFY(moved);
+        QVERIFY(moved->sameMovedObject(*FileGeneration::read(free)));
         QCOMPARE(error, 0);
         QCOMPARE(sha256File(free), hash);
         if (otherFilesystem) {

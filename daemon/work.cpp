@@ -2368,6 +2368,12 @@ bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype 
     return imported + skipped == candidates;
 }
 
+Result importStorageResult(CopyFailure failure) {
+    if (failure == CopyFailure::NoSpace)
+        return {u"NoSpace"_s, u"Not enough storage space to import the iPod's music"_s};
+    return failed(importFailureReason(mediaFailureKey(MediaFailure::Io)));
+}
+
 DeviceImportProgress::DeviceImportProgress(uint total, quint64 totalBytes, Report report)
     : m_total(total), m_report(std::move(report)) {
     m_progress.phase = BackgroundPhase::ImportDevice;
@@ -2568,10 +2574,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                               const QString &kind) {
             out.imports.skip(QString::number(id), track.mediaPath, title, importFailureReason(kind),
                              track.tags.artist(), kind);
-            if (!preparing)
-                return Result{};
-            importSkips.insert(id, out.imports.skipped.last());
-            return saveSkips();
+            if (preparing)
+                importSkips.insert(id, out.imports.skipped.last());
         };
         if (preparing) {
             // A previous attempt may have committed the staged association before
@@ -2584,6 +2588,49 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                 return saved;
         }
         auto imported = stringSet(m_state.value.value(u"Imported"_s));
+        QList<ImportedFile> files; // Not yet in the scan caches.
+        QSet<QString> ownCopies;
+        uint unsaved = 0;
+        // A kill loses at most the tracks since the last save. Their files are found again by size
+        // and hash, so they are neither imported twice nor lost.
+        const auto saveRecords = [&] {
+            if (!std::exchange(unsaved, 0))
+                return Result{};
+            m_staging->rememberImports(files);
+            for (const auto &file : std::as_const(files)) {
+                if (!file.copy.generation.isEmpty())
+                    ownCopies.insert(file.path);
+            }
+            files.clear();
+            // Store import associations without invalidating the active instance's Trash undo.
+            auto next = m_state.value;
+            next.insert(u"Imported"_s, strings(imported));
+            if (preparing) {
+                storeImportSkips(next, importSkips);
+                out.problems.imports = importSkipRows(importSkips);
+            }
+            StagingFolder recordStore(next.value(u"StagingPath"_s).toString());
+            // Persist the annotation first: if interrupted, the next run can adopt the copies.
+            if (next != m_state.value) {
+                if (const auto saved = m_state.save(next); !saved.ok())
+                    return saved;
+            }
+            return recordStore.writeLastSync(m_previous, &error) ? Result{} : failed(error);
+        };
+        if (preparing && !m_state.value.value(u"InitialImport"_s).toBool()) {
+            // What an interrupted first import published but did not record. A file that came from
+            // the Library keeps its own link instead.
+            const auto links = reverseStagingLinks(m_state.value);
+            for (auto it = m_plan.unchanged.cbegin(); it != m_plan.unchanged.cend(); ++it) {
+                if (m_previous.contains(it.key()) || links.contains(it.key()))
+                    continue;
+                m_previous.insert(it.key(), {it.value(), m_snapshot.value(it.key()).fingerprint});
+                imported.insert(it.key());
+                ++unsaved;
+            }
+            if (const auto saved = saveRecords(); !saved.ok())
+                return saved;
+        }
         auto candidates = m_plan.imports;
         candidates.removeIf([this](quint64 id) { return !supported(m_tracks.value(id)); });
         quint64 importBytes = 0;
@@ -2592,7 +2639,10 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         DeviceImportProgress importProgress(uint(candidates.size()), importBytes, report);
         qsizetype successful = 0;
         StagingNameAllocator names(m_state.value.value(u"StagingPath"_s).toString());
-        for (const auto id : candidates) {
+        if (!candidates.isEmpty())
+            m_staging->removeUnfinishedImports();
+        bool stagingFailed = false;
+        const auto importTrack = [&](quint64 id) -> Result {
             if (cancel.load())
                 return cancelled();
             const auto track = m_tracks.value(id);
@@ -2602,6 +2652,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             const auto now = MountedFileGeneration::find(m_mount, track.mediaPath);
             auto fingerprint = track.fingerprint;
             QString relative, kind;
+            ImportedCopy copied;
             if (!now || planned == unrecorded.cend() ||
                 (needsFingerprint(track) && fingerprint.isEmpty())) {
                 // Without the hash a staged copy could go unnoticed and be imported twice.
@@ -2623,7 +2674,6 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                                                  QString::number(id));
                 const DeviceTrackCheck expected{
                     *planned, fingerprint, [&](quint64 bytes) { importProgress.copied(bytes); }};
-                ImportedCopy copied;
                 const auto copyFrom = [&](const QString &source, bool backup) {
                     const auto path =
                         m_staging->importDeviceTrack(source, track.tags, backup, &error, &names,
@@ -2645,35 +2695,50 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                         true);
                 if (relative.isEmpty() && (kind.isEmpty() || kind.startsWith(u"fingerprint-")))
                     copyFrom(track.mediaPath, false);
+                if (!relative.isEmpty())
+                    files.append({relative, copied, *planned});
             }
             if (relative.isEmpty()) {
                 if (cancel.load())
                     return cancelled();
                 if (const auto mounted = checkMount(request); !mounted.ok())
                     return mounted;
-                if (const auto saved = skip(id, track, title, kind); !saved.ok())
-                    return saved;
-                continue;
+                // Every other track would be read from the iPod only to fail in the same place.
+                stagingFailed = copied.stagingFailure.has_value();
+                if (stagingFailed && preparing)
+                    return importStorageResult(*copied.stagingFailure);
+                skip(id, track, title, kind);
+                ++unsaved;
+                return {};
             }
             m_tracks[id].fingerprint = device.tracks[id].fingerprint = fingerprint;
             m_previous.insert(relative, {id, fingerprint});
             imported.insert(relative);
-            // Store import associations without invalidating the active instance's Trash undo.
-            state = m_state.value;
-            state.insert(u"Imported"_s, strings(imported));
-            StagingFolder recordStore(state.value(u"StagingPath"_s).toString());
-            // Persist the annotation first: if interrupted, the next run can adopt the copy.
-            if (const auto saved = m_state.save(state); !saved.ok())
-                return saved;
-            if (!recordStore.writeLastSync(m_previous, &error))
-                return failed(error);
-            if (preparing && importSkips.remove(id)) {
-                if (const auto saved = saveSkips(); !saved.ok())
-                    return saved;
-            }
+            importSkips.remove(id);
+            ++unsaved;
             ++successful;
             ++out.importedCount;
+            return {};
+        };
+        Result importResult;
+        for (const auto id : std::as_const(candidates)) {
+            importResult = importTrack(id);
+            if (!importResult.ok() || stagingFailed)
+                break;
+            if (unsaved >= importRecordBatch) {
+                if (const auto saved = saveRecords(); !saved.ok())
+                    return saved;
+            }
         }
+        // However the import ended, what it finished is recorded.
+        const auto saved = saveRecords();
+        if (!importResult.ok()) {
+            if (!saved.ok()) // On a full disk both fail; the reason the import stopped comes first.
+                qWarning().noquote() << "Import records:" << saved.message;
+            return importResult;
+        }
+        if (!saved.ok())
+            return saved;
         if (!candidates.isEmpty())
             importProgress.finish();
         state = m_state.value;
@@ -2686,7 +2751,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                 return saved;
         }
         if (successful) {
-            scan = scanStaging(out, error, report, false, stagingMedia, dedupSizes);
+            scan = scanStaging(out, error, report, false, stagingMedia, dedupSizes, ownCopies);
             if (!scan)
                 return cancel.load() ? cancelled() : failed(error);
             m_snapshot = std::move(scan->tracks);
@@ -2708,19 +2773,21 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
     return result;
 }
 
-std::optional<DeviceWork::StagingScan> DeviceWork::scanStaging(WorkResult &out, QString &error,
-                                                               const Report &report,
-                                                               bool requireReadablePlaylists,
-                                                               const MediaProcess &process,
-                                                               const QSet<qint64> &dedupSizes) {
+std::optional<DeviceWork::StagingScan>
+DeviceWork::scanStaging(WorkResult &out, QString &error, const Report &report,
+                        bool requireReadablePlaylists, const MediaProcess &process,
+                        const QSet<qint64> &dedupSizes, const QSet<QString> &ownCopies) {
     ItemOutcomes mediaProblems, playlistProblems, entrySkips;
     StagingScan scan;
     const auto record = m_staging->readLastSync(&error);
     if (!record)
         return std::nullopt;
     const auto links = reverseStagingLinks(m_state.value);
-    const auto changed =
-        m_stagingWatcher.beginScan(m_state.value.value(u"StagingPath"_s).toString());
+    auto changed = m_stagingWatcher.beginScan(m_state.value.value(u"StagingPath"_s).toString());
+    // The import's own writes. The caches hold the identity each file had once it was published,
+    // so a later edit is still noticed.
+    if (changed)
+        changed->subtract(ownCopies);
     auto tracks = m_staging->scan(
         &error,
         [&](const ScanProgress &p) {

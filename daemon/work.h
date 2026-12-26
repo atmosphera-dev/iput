@@ -220,6 +220,11 @@ using IndexSavedFile = std::function<std::optional<core::LibraryItem>(
 
 using Report = std::function<void(const Progress &)>;
 
+// Import records are saved after this many tracks, and whenever the import ends.
+inline constexpr uint importRecordBatch = 50;
+// The result of an import that stopped because staging can't be written.
+Result importStorageResult(core::CopyFailure failure);
+
 class DeviceImportProgress {
 public:
     DeviceImportProgress(uint total, quint64 totalBytes, Report report);
@@ -330,11 +335,10 @@ private:
         QString playlistError;
         QSet<QString> uncertainPlaylists;
     };
-    std::optional<StagingScan> scanStaging(WorkResult &out, QString &error,
-                                           const Report &report = {},
-                                           bool requireReadablePlaylists = false,
-                                           const core::MediaProcess &process = {},
-                                           const QSet<qint64> &dedupSizes = {});
+    std::optional<StagingScan>
+    scanStaging(WorkResult &out, QString &error, const Report &report = {},
+                bool requireReadablePlaylists = false, const core::MediaProcess &process = {},
+                const QSet<qint64> &dedupSizes = {}, const QSet<QString> &ownCopies = {});
     Result readStaging(WorkResult &out, const StagingScan &scan,
                        const core::MediaProcess &process = {});
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;

@@ -245,6 +245,8 @@ HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
     if (stopped)
         return {CopyFailure::Cancelled, {}};
     // A chunk is consumed only after it was written, so anything past `copied` failed locally.
+    if (out.error() == QFileDevice::ResourceError) // How Qt reports ENOSPC.
+        return {CopyFailure::NoSpace, {}};
     if (out.error() != QFileDevice::NoError || out.pos() != copied)
         return {CopyFailure::Write, {}};
     if (!source.unchanged())
@@ -258,19 +260,25 @@ HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
     return {CopyFailure::None, hash.result()};
 }
 
-bool publishWorkCopy(const QString &copy, const QByteArray &sha256, const QString &destination,
-                     int *publishError) {
-    if (renameNewFile(copy, destination, nullptr, publishError))
-        return true;
-    if (*publishError != EXDEV)
-        return false;
+std::optional<FileGeneration> publishWorkCopy(const QString &copy, const QByteArray &sha256,
+                                              const QString &destination, int *publishError) {
+    const auto finished = FileGeneration::read(copy);
+    if (finished && renameNewFile(copy, destination, nullptr, publishError))
+        return finished;
+    if (!finished || *publishError != EXDEV)
+        return std::nullopt;
     QTemporaryDir stage(QFileInfo(destination).absoluteDir().filePath(u".iput-copy-XXXXXX"_s));
     if (!stage.isValid())
-        return false;
+        return std::nullopt;
     const auto staged = stage.filePath(u"media"_s);
-    return !sha256.isEmpty() &&
-           copyAndHash(OpenMediaGeneration(copy, true), staged).sha256 == sha256 &&
-           renameNewFile(staged, destination, nullptr, publishError);
+    const auto copied = copyAndHash(OpenMediaGeneration(copy, true), staged);
+    if (copied.failure == CopyFailure::NoSpace)
+        *publishError = ENOSPC;
+    const auto checked = FileGeneration::read(staged);
+    return checked && !sha256.isEmpty() && copied.sha256 == sha256 &&
+                   renameNewFile(staged, destination, nullptr, publishError)
+               ? checked
+               : std::nullopt;
 }
 
 } // namespace iput::core

@@ -1108,6 +1108,7 @@ private slots:
         QTest::newRow("grows while read") << u"grows"_s << changed;
         QTest::newRow("removed while read") << u"removed"_s << changed;
         QTest::newRow("local disk") << u"write"_s << mediaFailureKey(MediaFailure::Io);
+        QTest::newRow("local disk is full") << u"space"_s << mediaFailureKey(MediaFailure::Io);
         QTest::newRow("cancelled while read")
             << u"cancel"_s << mediaFailureKey(MediaFailure::Cancelled);
         QTest::newRow("not playable") << u"probe"_s << mediaFailureKey(MediaFailure::Unreadable);
@@ -1131,8 +1132,11 @@ private slots:
                                        fakeTags}};
         media.copy = [&](const OpenMediaGeneration &from, const QString &target,
                          const ConsumeChunk &consumed) {
-            if (fault == u"read" || fault == u"write")
-                return HashedCopy{fault == u"read" ? CopyFailure::Read : CopyFailure::Write, {}};
+            if (fault == u"read")
+                return HashedCopy{CopyFailure::Read, {}};
+            if (fault == u"write" || fault == u"space")
+                return HashedCopy{fault == u"write" ? CopyFailure::Write : CopyFailure::NoSpace,
+                                  {}};
             return copyAndHash(from, target, [&](QByteArrayView chunk) {
                 if (fault == u"grows") {
                     QFile file(source);
@@ -1167,7 +1171,123 @@ private slots:
         QCOMPARE(actual, kind);
         QCOMPARE(error, importFailureReason(kind));
         QVERIFY(imported.fingerprint.isEmpty());
+        const auto disk = fault == u"write"   ? std::optional(CopyFailure::Write)
+                          : fault == u"space" ? std::optional(CopyFailure::NoSpace)
+                                              : std::nullopt;
+        QVERIFY(imported.stagingFailure == disk);
         QCOMPARE(leftovers(root), QStringList{});
+    }
+
+    void importedFilesNeedNoFurtherReading_data() {
+        QTest::addColumn<bool>("edited");
+        QTest::newRow("untouched") << false;
+        QTest::newRow("edited after the import") << true;
+    }
+
+    void importedFilesNeedNoFurtherReading() {
+        QFETCH(bool, edited);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkdir(u"iPod"_s));
+        const auto mount = dir.filePath(u"iPod"_s), source = mount + u"/F01.mp3"_s;
+        const auto root = dir.filePath(u"staging"_s);
+        QVERIFY(writeFile(source, "from the iPod"));
+        int probes = 0, tagReads = 0, hashes = 0;
+        const StagingMedia media{
+            .readers = {[&](const QString &path) {
+                            ++probes;
+                            return fakeProbe(path);
+                        },
+                        [&](const QString &path, Container container) {
+                            ++tagReads;
+                            return fakeTags(path, container);
+                        }},
+            .fingerprint = [&](int fd, qint64 size, const FingerprintProgress &report) {
+                ++hashes;
+                return scanFingerprint(fd, size, report);
+            }};
+        const StagingFolder stage(root, media);
+        QVERIFY(stage.initialize(device));
+        const auto planned = MountedFileGeneration::find(mount, source);
+        QVERIFY(planned);
+        ImportedCopy copy;
+        const auto path = stage.importDeviceTrack(source, songTags(), false, nullptr, nullptr, {},
+                                                  nullptr, {planned, {}, {}}, &copy);
+        QVERIFY(path);
+        QVERIFY(!copy.generation.isEmpty() && !copy.inspection.isEmpty());
+        stage.rememberImports({{*path, copy, *planned}});
+        QCOMPARE(probes, 1);
+        QCOMPARE(tagReads, 1);
+        if (edited)
+            QVERIFY(writeFile(QDir(root).filePath(*path), "edited, by the user"));
+
+        const StagingFolder later(root, media);
+        const auto scan = later.scan();
+        QVERIFY(scan && scan->contains(*path));
+        const auto &item = scan->value(*path);
+        QCOMPARE(item.fingerprint, sha256File(QDir(root).filePath(*path)));
+        QCOMPARE(probes, edited ? 2 : 1);
+        QCOMPARE(tagReads, edited ? 2 : 1);
+        QCOMPARE(hashes, edited ? 1 : 0);
+        // The remembered inspection is what a scan finds out by itself.
+        const QTemporaryDir other;
+        QVERIFY(QDir(other.path()).mkpath(QFileInfo(*path).path()));
+        const StagingFolder fresh(other.path(), media);
+        QVERIFY(fresh.initialize(device));
+        QVERIFY(QFile::copy(QDir(root).filePath(*path), other.filePath(*path)));
+        auto expected = fresh.scan()->value(*path);
+        expected.generation = item.generation;
+        expected.probe.inputPath = item.probe.inputPath;
+        QCOMPARE(item, expected);
+
+        // The iPod track's hash is known too.
+        const auto before = hashes;
+        const auto onDevice = later.scanDeviceFingerprints(mount, {source}, {}, {});
+        QVERIFY(onDevice);
+        QCOMPARE(onDevice->value(source), copy.fingerprint);
+        QCOMPARE(hashes, before);
+    }
+
+    void removesOnlyUnfinishedImports() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.filePath(u"staging"_s)), work(root.filePath(u".iput"_s));
+        const StagingFolder stage(root.path());
+        QVERIFY(stage.initialize(device));
+        const auto outside = dir.filePath(u"outside"_s);
+        QVERIFY(QDir().mkpath(outside));
+        QVERIFY(writeFile(outside + u"/keep.mp3"_s, "keep"));
+        const auto put = [&](const QString &relative) {
+            return QDir().mkpath(QFileInfo(root.filePath(relative)).path()) &&
+                   writeFile(root.filePath(relative), "x");
+        };
+        QVERIFY(put(u".iput/import-AbCdEf/media.mp3"_s));
+        QVERIFY(QFile::link(outside, work.filePath(u"import-AbCdEf/link"_s)));
+        QVERIFY(QDir().mkpath(work.filePath(u"import-emptyX"_s)));
+        const QStringList kept{
+            u".iput/import-AbCdE/media.mp3"_s,  u".iput/import-AbCdEfG/media.mp3"_s,
+            u".iput/import-AbCd1f/media.mp3"_s, u".iput/import/media.mp3"_s,
+            u".iput/art-AbCdEf/cover.jpg"_s,    u".iput/import-FileAB"_s,
+            u"import-AbCdEf/media.mp3"_s,       u"Music/import-AbCdEf/a.mp3"_s};
+        for (const auto &path : kept)
+            QVERIFY2(put(path), qPrintable(path));
+        QVERIFY(QFile::link(outside, work.filePath(u"import-LinkAB"_s)));
+        stage.removeUnfinishedImports();
+        QVERIFY(!work.exists(u"import-AbCdEf"_s));
+        QVERIFY(!work.exists(u"import-emptyX"_s));
+        for (const auto &path : kept)
+            QVERIFY2(QFileInfo(root.filePath(path)).isFile(), qPrintable(path));
+        QVERIFY(QFileInfo(work.filePath(u"import-LinkAB"_s)).isSymLink());
+        QVERIFY(QFile::exists(outside + u"/keep.mp3"_s));
+        QVERIFY(stage.readDevice() && stage.readLastSync());
+
+        // Never through a link in place of .iput itself.
+        const QDir linked(dir.filePath(u"linked"_s));
+        QVERIFY(QDir().mkpath(linked.path()));
+        QVERIFY(QDir().mkpath(outside + u"/import-AbCdEf"_s));
+        QVERIFY(QFile::link(outside, linked.filePath(u".iput"_s)));
+        StagingFolder(linked.path()).removeUnfinishedImports();
+        QVERIFY(QFileInfo(outside + u"/import-AbCdEf"_s).isDir());
     }
 
     void importNeverReplacesAFileThatAppears() {
