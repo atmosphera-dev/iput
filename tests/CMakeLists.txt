@@ -229,6 +229,15 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-preview-570-autoplay PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
+    add_executable(tst_preview_source_order tst_preview_source_order.cpp)
+    set_target_properties(tst_preview_source_order PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_preview_source_order PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(tst_preview_source_order PRIVATE iput-playback Qt6::Test)
+    iput_add_isolated_test(NAME iput-preview-source-order COMMAND
+        $<TARGET_FILE:tst_preview_source_order>)
+    set_tests_properties(iput-preview-source-order PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
+
     add_executable(tst_video_surface_handoff tst_video_surface_handoff.cpp
         ../app/preview/video-surface.cpp)
     set_target_properties(tst_video_surface_handoff PROPERTIES AUTOMOC ON)
@@ -509,7 +518,8 @@ if(IPUT_BUILD_APP)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
     foreach(unit IN ITEMS accent_bridge app_switch app_tooltip av_buffers av_owners no_truncation preview_570_autoplay
-            choice_menus library_folders preview_autoplay_soak preview_player scaled_frame_bounds
+            choice_menus library_folders preview_autoplay_soak preview_player preview_source_order
+            scaled_frame_bounds
             sync_eject_focus
             video_card_geometry video_surface_handoff volume_popup worker_supervisor)
         target_link_libraries(tst_${unit} PRIVATE iput-qml-warning-test)

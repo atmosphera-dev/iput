@@ -98,7 +98,7 @@ private:
     void applySnapshot();
     void startWatch();
     void cancelWatch();
-    void recheckMissingSource();
+    void announceOpenedSource();
     void notifyPosition(qint64 oldPosition);
     qint64 scrubPosition(double value) const;
     void setGain(bool muted, double volume);
@@ -113,8 +113,9 @@ private:
     bool m_pendingStart = false;
     QPointer<PreviewWatch> m_watch;
     std::shared_ptr<std::atomic<bool>> m_watchCancelled;
+    std::shared_ptr<std::atomic<bool>> m_sourceOpened;
     std::function<void()> m_beforeWatchRegistration;
-    bool m_sourceMissing = false;
+    std::function<void()> m_afterWatchLook;
     QTimer m_updates;
     PlaybackRequest m_request;
     QString m_resolution, m_error, m_audioUnavailableReason;

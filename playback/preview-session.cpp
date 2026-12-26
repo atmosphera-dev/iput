@@ -20,15 +20,17 @@ class PreviewWatch : public QThread {
 
 public:
     PreviewWatch(QString path, std::shared_ptr<std::atomic<bool>> cancelled,
-                 std::function<void()> beforeRegistration)
-        : m_path(std::move(path)), m_cancelled(std::move(cancelled)),
-          m_beforeRegistration(std::move(beforeRegistration)) {}
+                 std::shared_ptr<std::atomic<bool>> opened,
+                 std::function<void()> beforeRegistration, std::function<void()> afterLook)
+        : m_path(std::move(path)), m_cancelled(std::move(cancelled)), m_opened(std::move(opened)),
+          m_beforeRegistration(std::move(beforeRegistration)), m_afterLook(std::move(afterLook)) {}
 
 signals:
     void removed();
+    // The file was absent after the preview had opened it.
     void missing();
     // Emitted by the session, handled on this thread.
-    void recheckRequested();
+    void lookRequested();
 
 private:
     void run() override {
@@ -50,16 +52,22 @@ private:
             if (!*cancelled && !QFileInfo(path).isFile() && !*cancelled)
                 emit removed();
         });
-        // Paths absent at the first check may have appeared since: watch them too.
-        const auto watchAndCheck = [this, cancelled, path, &watcher] {
+        // Only a look that begins after the open can say that the opened file is gone.
+        // An absence seen earlier may be over by then, so it is never reported.
+        const auto look = [this, cancelled, opened = m_opened, path, &watcher] {
             if (*cancelled)
                 return;
+            const bool wasOpened = *opened;
+            // Paths absent at an earlier look may have appeared since: watch them too.
             watcher.addPaths({path, QFileInfo(path).absolutePath()});
-            if (!*cancelled && !QFileInfo(path).isFile() && !*cancelled)
+            const bool absent = !*cancelled && !QFileInfo(path).isFile();
+            if (m_afterLook)
+                m_afterLook();
+            if (wasOpened && absent && !*cancelled)
                 emit missing();
         };
-        connect(this, &PreviewWatch::recheckRequested, &watcher, watchAndCheck);
-        watchAndCheck();
+        connect(this, &PreviewWatch::lookRequested, &watcher, look);
+        look();
         QTimer checkCancellation;
         connect(&checkCancellation, &QTimer::timeout, &watcher, [this, cancelled] {
             if (*cancelled)
@@ -72,7 +80,9 @@ private:
 
     const QString m_path;
     const std::shared_ptr<std::atomic<bool>> m_cancelled;
+    const std::shared_ptr<std::atomic<bool>> m_opened;
     const std::function<void()> m_beforeRegistration;
+    const std::function<void()> m_afterLook;
 };
 
 PreviewSession::PreviewSession(QObject *parent, OpenMediaFile openMedia)
@@ -207,7 +217,6 @@ void PreviewSession::startEntry(int index) {
 void PreviewSession::startPlayback(bool play) {
     const auto &entry = *currentEntry();
     cancelWatch();
-    m_sourceMissing = false;
     if (m_worker)
         m_supervisor->retire(m_worker);
     const PlaybackRequest request{m_request.media + 1,     0, entry.path, 0, entry.video, play,
@@ -384,7 +393,6 @@ void PreviewSession::setAutoplay(bool enabled) {
 }
 
 void PreviewSession::stop() {
-    m_sourceMissing = false;
     if (source().isEmpty())
         return;
     m_updates.stop();
@@ -428,7 +436,9 @@ void PreviewSession::notifyPosition(qint64 oldPosition) {
 
 void PreviewSession::startWatch() {
     m_watchCancelled = std::make_shared<std::atomic<bool>>(false);
-    auto *watch = new PreviewWatch(source(), m_watchCancelled, m_beforeWatchRegistration);
+    m_sourceOpened = std::make_shared<std::atomic<bool>>(false);
+    auto *watch = new PreviewWatch(source(), m_watchCancelled, m_sourceOpened,
+                                   m_beforeWatchRegistration, m_afterWatchLook);
     connect(watch, &QThread::finished, watch, &QObject::deleteLater);
     connect(
         watch, &PreviewWatch::removed, this,
@@ -440,26 +450,22 @@ void PreviewSession::startWatch() {
     connect(
         watch, &PreviewWatch::missing, this,
         [this, media = m_request.media] {
-            if (media == m_request.media) {
-                m_sourceMissing = true;
-                if (missingSourceAction(m_loading, !m_error.isEmpty()) == MissingSourceAction::Stop)
-                    stop();
-            }
+            if (media == m_request.media && m_error.isEmpty())
+                stop();
         },
         Qt::QueuedConnection);
     m_watch = watch;
     watch->start();
 }
 
-// The file may have been missing only until the worker opened it. Ask the watch
-// again: it reports missing() once more if the file is still gone.
-void PreviewSession::recheckMissingSource() {
-    if (!m_sourceMissing ||
-        missingSourceAction(m_loading, !m_error.isEmpty()) != MissingSourceAction::Stop)
+// Once per preview, when it is ready: from now on a missing file stops it, and the
+// watch looks once for a removal it could not have seen yet.
+void PreviewSession::announceOpenedSource() {
+    if (!m_watch || !m_sourceOpened ||
+        missingSourceAction(m_loading, !m_error.isEmpty()) != MissingSourceAction::Stop ||
+        m_sourceOpened->exchange(true))
         return;
-    m_sourceMissing = false;
-    if (m_watch)
-        emit m_watch->recheckRequested();
+    emit m_watch->lookRequested();
 }
 
 void PreviewSession::cancelWatch() {
@@ -515,7 +521,7 @@ void PreviewSession::applySnapshot() {
         emit stateChanged();
     if (!isCurrent())
         return;
-    recheckMissingSource();
+    announceOpenedSource();
     if (naturalEnd && isCurrent()) {
         emit playbackEnded();
         // A synchronous observer may stop, seek, switch context or request another item.

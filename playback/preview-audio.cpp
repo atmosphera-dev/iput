@@ -25,6 +25,12 @@ namespace {
 // SDL's audio stream lock lives in uninstrumented libSDL3 (through sdl2-compat), so
 // ThreadSanitizer cannot see that the SDL callback and SDL_LockAudioDevice exclude
 // each other. Model that lock for TSan without hiding app races outside it.
+//
+// The device token models SDL's other promise: callbacks run only between opening and
+// closing the device. Creating SDL's thread doesn't show that order, because SDL runs
+// one thread per output device and a new stream may join a thread that is already
+// running. Only what happened before the open, or in callbacks before the close, is
+// ordered. Everything in between still needs the lock.
 #if defined(IPUT_THREAD_SANITIZER)
 void streamLockCreate(void *token) {
     __tsan_mutex_create(token, 0);
@@ -40,11 +46,27 @@ void streamLockRelease(void *token) {
     __tsan_mutex_pre_unlock(token, 0);
     __tsan_mutex_post_unlock(token, 0);
 }
+void deviceOpening(void *token) {
+    __tsan_release(token);
+}
+void deviceClosed(void *token) {
+    __tsan_acquire(token);
+}
+void callbackBegins(void *token) {
+    __tsan_acquire(token);
+}
+void callbackEnds(void *token) {
+    __tsan_release(token);
+}
 #else
 void streamLockCreate(void *) {}
 void streamLockDestroy(void *) {}
 void streamLockAcquire(void *) {}
 void streamLockRelease(void *) {}
+void deviceOpening(void *) {}
+void deviceClosed(void *) {}
+void callbackBegins(void *) {}
+void callbackEnds(void *) {}
 #endif
 
 #undef IPUT_THREAD_SANITIZER
@@ -55,6 +77,17 @@ public:
     ~StreamLockGuard() { streamLockRelease(m_token); }
     StreamLockGuard(const StreamLockGuard &) = delete;
     StreamLockGuard &operator=(const StreamLockGuard &) = delete;
+
+private:
+    void *m_token;
+};
+
+class CallbackGuard {
+public:
+    explicit CallbackGuard(void *token) : m_token(token) { callbackBegins(m_token); }
+    ~CallbackGuard() { callbackEnds(m_token); }
+    CallbackGuard(const CallbackGuard &) = delete;
+    CallbackGuard &operator=(const CallbackGuard &) = delete;
 
 private:
     void *m_token;
@@ -73,6 +106,7 @@ PreviewAudio::~PreviewAudio() {
 
 void PreviewAudio::close() {
     m_device.reset();
+    deviceClosed(&m_deviceToken);
     if (m_initialized) {
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         m_initialized = false;
@@ -130,6 +164,7 @@ PreviewAudio::OpenResult PreviewAudio::open() {
     wanted.callback = callback;
     wanted.userdata = this;
     SDL_AudioSpec obtained{};
+    deviceOpening(&m_deviceToken);
     const Uint32 device = m_openDevice ? m_openDevice(nullptr, 0, &wanted, &obtained, 0)
                                        : SDL_OpenAudioDevice(nullptr, 0, &wanted, &obtained, 0);
     m_device = makeSdlDevice(device);
@@ -207,6 +242,7 @@ void PreviewAudio::callback(void *userdata, uint8_t *bytes, int count) {
     if (!userdata || !bytes || count <= 0)
         return;
     auto &self = *static_cast<PreviewAudio *>(userdata);
+    const CallbackGuard duringCallback(&self.m_deviceToken);
     const StreamLockGuard streamLock(&self.m_streamLockToken);
     auto *samples = reinterpret_cast<float *>(bytes);
     const size_t requested = size_t(count) / (sizeof(float) * size_t(channels));
