@@ -310,7 +310,14 @@ QString Browser::viewLocationKind() const {
 }
 
 void Browser::invalidateLists(const QString &device) {
-    if (device.isEmpty() || (!library() && device == m_device.path))
+    const bool changedHere = !library() && !device.isEmpty() && device == m_device.path;
+    if (changedHere) {
+        const bool wasCurrent = rowsCurrent();
+        ++m_listRevision;
+        if (wasCurrent)
+            emit rowsCurrentChanged();
+    }
+    if (device.isEmpty() || changedHere)
         reload();
 }
 
@@ -359,6 +366,7 @@ void Browser::startRead() {
                                                                  : QDBusObjectPath(m_device.path)};
     const auto request = currentRequest();
     m_requestContext = m_context;
+    m_requestRevision = m_listRevision;
     m_request = m_read(target, request.view, request.query);
 }
 
@@ -370,7 +378,11 @@ void Browser::complete(quint64 request, BrowseResult result, bool ok, bool notRe
         publish(m_result, State::Loading);
         return;
     }
+    const bool wasCurrent = rowsCurrent();
+    m_rowsRevision = m_requestRevision;
     publish(ok ? std::move(result) : BrowseResult{}, ok ? State::Ready : State::Failed);
+    if (rowsCurrent() != wasCurrent)
+        emit rowsCurrentChanged();
 }
 
 bool Browser::canOpenFolder(const Item &row) const {

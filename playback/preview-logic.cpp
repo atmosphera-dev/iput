@@ -6,6 +6,12 @@
 #include <algorithm>
 
 namespace iput::preview {
+MissingSourceAction missingSourceAction(bool loading, bool failed) {
+    if (failed)
+        return MissingSourceAction::KeepError;
+    return loading ? MissingSourceAction::Wait : MissingSourceAction::Stop;
+}
+
 PrerollAction previewPreroll(bool hasVideo, bool firstVideoDecoded, qint64 queuedAudioUs) {
     constexpr qint64 prerollWindowUs = 2'000'000;
     if (!hasVideo || firstVideoDecoded)

@@ -421,6 +421,40 @@ private slots:
         QCOMPARE(staging.calls.first().view, u"songs"_s);
     }
 
+    void rowsAreCurrentOnlyAfterAReadThatFollowsTheChange() {
+        BrowseFixture read;
+        auto &browser = read.browser;
+        browser.setContext(Surface::Staging, 1, true, Device);
+        browser.selectView(u"playlists"_s);
+        QTRY_COMPARE(read.calls.size(), 1);
+        read.reply({item(u"old"_s, u"playlist"_s)});
+        QVERIFY(browser.rowsCurrent());
+        QSignalSpy changed(&browser, &Browser::rowsCurrentChanged);
+
+        browser.invalidateLists(u"/device/other"_s);
+        browser.invalidateLists({}); // The Library changed, not this iPod.
+        QVERIFY(browser.rowsCurrent());
+        QTRY_COMPARE(read.calls.size(), 2);
+
+        // This change arrives while the read before it is still running.
+        browser.invalidateLists(Device.path);
+        QVERIFY(!browser.rowsCurrent());
+        QCOMPARE(changed.size(), 1);
+        browser.complete(2, {{item(u"old"_s, u"playlist"_s)}, {}}, true);
+        QCOMPARE(browser.rows().first().id, u"old"_s);
+        QVERIFY(!browser.rowsCurrent());
+        QTRY_COMPARE(read.calls.size(), 3);
+        browser.complete(3, {}, false, true);
+        QVERIFY(!browser.rowsCurrent()); // Not ready: the old rows are kept.
+        browser.invalidateLists(Device.path);
+        QCOMPARE(changed.size(), 1);
+        QTRY_COMPARE(read.calls.size(), 4);
+        read.reply({item(u"renamed"_s, u"playlist"_s)});
+        QCOMPARE(browser.rows().first().id, u"renamed"_s);
+        QVERIFY(browser.rowsCurrent());
+        QCOMPARE(changed.size(), 2);
+    }
+
     void reloadCoalescesAndKeepsRowsUntilReply() {
         BrowseFixture read;
         auto &browser = read.browser;

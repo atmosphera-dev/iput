@@ -150,6 +150,7 @@ struct DeviceReadiness {
     bool newIpod = false;
     bool waitingForSetup = false;
     bool waitingForFirstImport = false;
+    bool setupCheckRefused = false;
 };
 bool waitForSetupBeforeImport(const QJsonObject &settings);
 // What comes after waiting for setup, by the setting as it is now. A Prepare started before

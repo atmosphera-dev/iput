@@ -14,6 +14,18 @@
 using namespace iput::core;
 using namespace Qt::StringLiterals;
 
+namespace {
+
+// Offers the samples one by one, as cover art extraction does.
+std::optional<FrameSample> retained(const QList<FrameSample> &samples) {
+    std::optional<FrameSample> best;
+    for (const auto &sample : samples)
+        retainFrame(best, sample);
+    return best;
+}
+
+} // namespace
+
 class FrameArtTest : public QObject {
     Q_OBJECT
 
@@ -83,6 +95,29 @@ private slots:
         QCOMPARE(best->jpeg.at(3), '2');
     }
 
+    void goodFirstQuarterFrameEndsSampling() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ProbeResult source{.inputPath = dir.filePath(u"source.mp4"_s), .durationMs = 1000};
+        source.streams.append({.index = 0, .type = StreamType::Video});
+        int count = 0;
+        // Every later sample would rank higher.
+        const ProcessRunner runner([&](QProcess &child, const auto &, const auto &args) {
+            ++count;
+            const auto body = u"printf '\\377\\330\\377\\377\\331' > \"$1\"; "
+                              u"printf 'lavfi.signalstats.YLOW=10\\nlavfi.signalstats.YAVG=%s\\n"
+                              u"lavfi.signalstats.YHIGH=%s\\n' \"$2\" \"$3\""_s;
+            child.start(u"/bin/sh"_s,
+                        {u"-c"_s, body, u"fixture"_s, args.last(), count == 1 ? u"25"_s : u"90"_s,
+                         count == 1 ? u"30"_s : u"100"_s});
+        });
+        std::optional<MediaError> error;
+        const auto frame = readFrameArt(source, dir.path(), {nullptr, &runner}, error);
+        QVERIFY(frame && !error);
+        QCOMPARE(count, 1);
+        QCOMPARE(frame->stats.average, 25.0);
+    }
+
     void missingFfmpegIsMissingTool() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -130,9 +165,18 @@ private slots:
                                          {{32, 19, 39}, "tie"},   {{90, 0, 100}, {}}};
         QVERIFY(!passesFrameThresholds(samples[0].stats));
         QVERIFY(!passesFrameThresholds(samples[1].stats));
-        QCOMPARE(pickBestFrame(samples).value_or(-1), 3);
-        QCOMPARE(pickBestFrame(samples.first(2)).value_or(-1), 0);
-        QVERIFY(!pickBestFrame({}));
+        const auto best = retained(samples);
+        QVERIFY(best);
+        QCOMPARE(best->jpeg, QByteArray("winner"));
+        const auto dim = retained(samples.first(2));
+        QVERIFY(dim);
+        QCOMPARE(dim->jpeg, QByteArray("dark"));
+        QVERIFY(!retained({}));
+        const auto tied = retained({{{32, 20, 40}, "first"}, {{32, 20, 40}, "second"}});
+        QVERIFY(tied);
+        QCOMPARE(tied->jpeg, QByteArray("first"));
+        QVERIFY(!retained({{{90, 0, 100}, {}}}));
+        QVERIFY(!retained({{{90, 100, 0}, "invalid stats"}}));
     }
 
     void extractFromOriginal() {

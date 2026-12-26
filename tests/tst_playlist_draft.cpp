@@ -327,6 +327,32 @@ private slots:
         f.draft.revalidate(u"/device/one"_s, 5, true, false);
         QVERIFY(!f.draft.editable());
     }
+    void unreadPlaylistNeverLooksEmptyOrSaves() {
+        Draft f;
+        f.draft.begin(u"/device/one"_s, 4, u"Athena"_s, u"/staging/Athena"_s,
+                      u"Playlists/Drive.m3u8"_s);
+        const auto unread = [&f] {
+            f.draft.setName(u"Overwrite"_s);
+            f.draft.save();
+            return f.saved.isEmpty() && !f.draft.canSave() &&
+                   f.draft.orderTitle() == u"Playlist"_s &&
+                   f.draft.emptyOrderText() == u"Playlist contents are not loaded."_s;
+        };
+        QVERIFY(unread());
+        f.draft.completeRead(1, browseRows(), {}, {});
+        f.draft.completeRead(2, browseRows(), {}, {});
+        QVERIFY(f.draft.loading() && unread());
+        f.draft.completeRead(3, {}, u"NotFound"_s, u"The playlist is gone."_s);
+        QVERIFY(!f.draft.loading() && unread());
+        f.draft.retry();
+        f.draft.completeRead(4, browseRows(), {}, {});
+        f.draft.completeRead(5, browseRows(), {}, {});
+        f.document(6);
+        QCOMPARE(f.draft.orderTitle(), u"Playlist   3 tracks"_s);
+        f.draft.discard();
+        f.begin({});
+        QCOMPARE(f.draft.orderTitle(), u"Playlist   0 tracks"_s);
+    }
     void readErrorCanRetryWithoutDroppingDraft() {
         Draft f;
         f.draft.begin(u"/device/one"_s, 4, u"Athena"_s, u"/staging/Athena"_s,
