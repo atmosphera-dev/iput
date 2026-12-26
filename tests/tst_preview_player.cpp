@@ -20,6 +20,7 @@
 #include <QtTest>
 #include <algorithm>
 #include <condition_variable>
+#include <dlfcn.h>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -51,6 +52,14 @@ struct ReadGate {
     std::atomic<bool> closed = false;
     bool released = false;
 };
+
+// sdl2-compat runs on SDL3, native SDL2 never loads it.
+bool sdl3Loaded() {
+    void *library = dlopen("libSDL3.so.0", RTLD_LAZY | RTLD_NOLOAD);
+    if (library)
+        dlclose(library);
+    return library;
+}
 
 class ScopedNprocZero {
 public:
@@ -574,6 +583,16 @@ void PreviewPlayerTest::sharedAudioThread() {
     start(first);
     QVERIFY(first.state(1)->available);
     QTRY_COMPARE(first.state(1)->queued, size_t(0));
+    {
+        PreviewAudio second;
+        start(second);
+        const auto state = second.state(1);
+        if (!state->available) {
+            QVERIFY2(!sdl3Loaded(), qPrintable(u"sdl2-compat must open two: "_s + state->error));
+            QSKIP(qPrintable(u"Native SDL2's dummy driver opens one device at a time: "_s +
+                             state->error));
+        }
+    }
     for (int i = 0; i < 5; ++i) {
         // Destroyed while playing: the thread goes on for the first stream.
         PreviewAudio later;

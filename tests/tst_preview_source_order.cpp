@@ -29,8 +29,10 @@ struct PreviewSessionTestAccess {
 class PreviewSourceOrderTest : public iput::test::QmlWarningTest {
     Q_OBJECT
 
+protected:
+    void setUpTestCase() override;
+
 private slots:
-    void makeSong();
     void sourceEventOrder_data();
     void sourceEventOrder();
 
@@ -39,7 +41,7 @@ private:
     QString m_song;
 };
 
-void PreviewSourceOrderTest::makeSong() {
+void PreviewSourceOrderTest::setUpTestCase() {
     QVERIFY(m_scratch.isValid());
     m_song = m_scratch.filePath(u"song.wav"_s);
     QByteArray error;
