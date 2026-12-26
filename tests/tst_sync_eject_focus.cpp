@@ -299,6 +299,16 @@ struct DeviceViewFixture {
     }
 };
 
+// The other iPod of a two-iPod fixture, once the client has read every iPod it lists.
+DeviceHandle *otherDevice(DeviceViewFixture &test, const DeviceHandle *device) {
+    if (!test.connection.ready())
+        return nullptr;
+    for (const auto &path : test.session.devices()->paths())
+        if (path != device->objectPath())
+            return test.session.deviceAt(path);
+    return nullptr;
+}
+
 } // namespace
 
 class SyncEjectFocusTest : public iput::test::QmlWarningTest {
@@ -2038,14 +2048,11 @@ private slots:
         DeviceHandle *device = nullptr;
         QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
                     device->firstImportOpen());
+        DeviceHandle *other = nullptr;
+        QTRY_VERIFY((other = otherDevice(test, device)));
         auto values = test.connection.snapshot().devices.value(device->objectPath());
         values.insert("NeedsSetup", true);
         device->update(values, {});
-        DeviceHandle *other = nullptr;
-        for (const auto &path : test.session.devices()->paths())
-            if (path != device->objectPath())
-                other = test.session.deviceAt(path);
-        QVERIFY(other);
         auto otherValues = test.connection.snapshot().devices.value(other->objectPath());
         otherValues.insert("State", "ready");
         otherValues.insert("NeedsSetup", false);
@@ -2097,11 +2104,7 @@ private slots:
         QTRY_VERIFY((first = test.session.selectedDevice(u"000A270021000001"_s)) &&
                     first->firstImportOpen());
         DeviceHandle *second = nullptr;
-        for (const auto &path : test.session.devices()->paths()) {
-            if (path != first->objectPath())
-                second = test.session.deviceAt(path);
-        }
-        QVERIFY(second);
+        QTRY_VERIFY((second = otherDevice(test, first)));
         auto values = test.connection.snapshot().devices.value(second->objectPath());
         auto choice = first->firstImportDialog();
         choice.insert("title", u"Copy the music from the other iPod to this computer?"_s);
