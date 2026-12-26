@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.20] - 2026-12-26
+
+- **Play button in Library > Folders & Files.** Every song and video has one, always visible. It turns into Pause while the file plays (`2e5a071`).
+- Songs on the iPod that iPut can't import, like Apple Lossless, are read once instead of at every connection (`70edbc9`, `45f3537`).
+- The time shown for a backup now includes the work on this computer's disk (`1a11919`).
+- If a song's copy on this computer disappears while it is being imported, iPut imports the song again. Before, the next sync could delete it from the iPod (`5b62a12`).
+- If the check or the automatic sync after connecting an iPod can't start, iPut tries it again (`667bc08`).
+
 ## [0.1.19] - 2026-12-26
 
 - **A new iPod is ready sooner.** The first import and the first backup together read each song from the iPod once instead of five times (`4cc0e78`, `3833184`, `a2e001c`).
