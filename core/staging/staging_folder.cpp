@@ -206,11 +206,12 @@ QString devicePath(const QString &root) {
     return QDir(root).filePath(u".iput/device.json"_s);
 }
 
-QString mediaProblem(const ProbeResult &probe, MediaKind kind) {
+// `name` is the file's real path when the probe refers to it by descriptor.
+QString mediaProblem(const ProbeResult &probe, MediaKind kind, const QString &name = {}) {
     if (kind == MediaKind::Music) {
         const auto music = musicAudioFormat(probe);
         if (!music.format && !convertibleMusic(probe) &&
-            convertibleMusicSuffix(QFileInfo(probe.inputPath).suffix()))
+            convertibleMusicSuffix(QFileInfo(name.isEmpty() ? probe.inputPath : name).suffix()))
             return userReason(MediaFailure::Unreadable, MediaOperation::Inspect);
         return music.compatibility.reason;
     }
@@ -1145,7 +1146,7 @@ StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outc
             probe->inputPath = opened.descriptorPath();
             probe->sizeBytes = size;
             compatibility = probeError ? userReason(probeError->kind, MediaOperation::Scan)
-                                       : mediaProblem(*probe, kind);
+                                       : mediaProblem(*probe, kind, path);
             probe->inputPath = path;
             const auto metadata = m_media.readers.tags(path, probe->container);
             tags = metadata ? metadata->tags : TrackTags{};

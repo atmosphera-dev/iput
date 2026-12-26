@@ -346,6 +346,35 @@ private slots:
         QCOMPARE(sha256File(source), hash);
     }
 
+    void stagingScanUsesTheFileNameForUnusableFlac() {
+        const QTemporaryDir dir;
+        const auto music = dir.filePath(u"stage/Music"_s);
+        StagingFolder staging(dir.filePath(u"stage"_s));
+        QVERIFY(staging.initialize({guid, u"MC297"_s, {}}));
+        QVERIFY(QDir().mkpath(music));
+        QVERIFY(flacFixture(music + u"/Whole.flac"_s));
+        // ffprobe reads both copies, so only the name says that one should have been FLAC.
+        const auto wave = dir.filePath(u"wave.wav"_s);
+        QByteArray error;
+        QVERIFY2(
+            iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=1"_s, wave}, error),
+            error.constData());
+        QVERIFY(QFile::copy(wave, music + u"/Damaged.flac"_s));
+        QVERIFY(QFile::copy(wave, music + u"/Other.wav"_s));
+        QString problem;
+        const auto snapshot = staging.scan(&problem);
+        QVERIFY2(snapshot, qPrintable(problem));
+        QCOMPARE(snapshot->size(), 3);
+        const auto reason = [&](const QString &name) {
+            return snapshot->value(u"Music/"_s + name).conversionReason;
+        };
+        QCOMPARE(reason(u"Damaged.flac"_s),
+                 userReason(MediaFailure::Unreadable, MediaOperation::Inspect));
+        const auto unsupported = u"Music requires MP3 or AAC-LC in M4A"_s;
+        QCOMPARE(reason(u"Other.wav"_s), unsupported);
+        QCOMPARE(reason(u"Whole.flac"_s), unsupported);
+    }
+
     void settingAffectsNextSongOnlyAndKeepsVideoRate() {
         const QTemporaryDir dir;
         const auto paths = pathsFor(dir);
