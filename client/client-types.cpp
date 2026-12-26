@@ -290,6 +290,34 @@ bool offersFirstSyncChoice(const OperationOutcome &outcome) {
     return outcome.errorCode == QLatin1StringView(iput::dbus::NeedsFirstSyncChoice);
 }
 
+bool offersFirstImportChoice(const OperationOutcome &outcome) {
+    return outcome.errorCode == QLatin1StringView(iput::dbus::NeedsFirstImportChoice);
+}
+
+void FirstImportPrompt::observe(const QVariantMap &device) {
+    const auto state = device.value("State").toString();
+    const bool eligible = !device.value("NeedsSetup").toBool() && !state.isEmpty() &&
+                          state != QStringLiteral("disconnected") &&
+                          state != QStringLiteral("safe-to-unplug");
+    if (!eligible) {
+        m_seenOffer = false;
+        m_requested = false;
+    }
+    m_available = eligible && !device.value("FirstImportChoice").toMap().isEmpty();
+    if (m_available && !m_seenOffer) {
+        m_seenOffer = true;
+        m_requested = true;
+    }
+}
+
+void FirstImportPrompt::request() {
+    m_requested = m_available;
+}
+
+void FirstImportPrompt::dismiss() {
+    m_requested = false;
+}
+
 QString restoreHint(const QVariantMap &device) {
     const auto guid = device.value("Guid").toString();
     if (guid.isEmpty() || device.value("RecoveryAction").toString() != "restore")

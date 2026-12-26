@@ -1,10 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings-writer.h"
 #include "service-connection.h"
+#include "iput-dbus-contract.h"
 
 #include <QJsonDocument>
+#include <algorithm>
+#include <array>
 
 namespace IPut::Client {
+
+QString settingsWriteError(const QString &error, const QString &message) {
+    static constexpr std::array allowed{"Busy",
+                                        "NotConnected",
+                                        "DeviceDatabaseMissing",
+                                        "DeviceDatabaseUnreadable",
+                                        "DeviceUnsupportedLayout",
+                                        "DeviceWriteFailed",
+                                        "DeviceMountNotReady",
+                                        "DevicePermissionDenied",
+                                        "DeviceIdentityUnavailable",
+                                        "DeviceUnsafePath",
+                                        "DeviceInvalidMedia",
+                                        "DeviceInvalidRequest",
+                                        "DeviceVerificationFailed",
+                                        "DeviceBackupFailed",
+                                        "DeviceRestoreFailed",
+                                        "DeviceRecordsUnreadable",
+                                        "DeviceRecordsWriteFailed",
+                                        "DeviceFileUnavailable",
+                                        "DeviceBackupMediaMissing",
+                                        "DevicePowerOffFailed",
+                                        "DeviceEjectFailed"};
+    const QLatin1StringView prefix(iput::dbus::ErrorPrefix);
+    if (error.startsWith(prefix) && !message.trimmed().isEmpty()) {
+        const auto code = QStringView(error).sliced(prefix.size());
+        if (std::any_of(allowed.begin(), allowed.end(),
+                        [&](const char *key) { return code == QLatin1StringView(key); }))
+            return message;
+    }
+    return QStringLiteral("Could not save that change.");
+}
 
 SettingsWriter::SettingsWriter(ServiceConnection &service, const QString &device, QObject *parent)
     : QObject(parent), m_service(service), m_device(device) {
@@ -53,7 +88,8 @@ void SettingsWriter::readSnapshot(Phase phase) {
     m_request = m_service.refreshSettingsSnapshot(m_device);
 }
 
-void SettingsWriter::onIntent(quint64 id, const QVariant &value, const QString &error) {
+void SettingsWriter::onIntent(quint64 id, const QVariant &value, const QString &error,
+                              const QString &message) {
     if (id != m_request || m_owner != m_service.owner())
         return;
     if (m_phase == Phase::RecoverSettings) {
@@ -64,7 +100,7 @@ void SettingsWriter::onIntent(quint64 id, const QVariant &value, const QString &
             m_revision = value.toString();
             writeNext();
         } else {
-            m_error = QStringLiteral("Could not save that change.");
+            m_error = settingsWriteError(error, message);
             m_phase = Phase::RecoverSettings;
             m_request = m_device.isEmpty() ? m_service.getSettings()
                                            : m_service.getDeviceSettings(m_device);

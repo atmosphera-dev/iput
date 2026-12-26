@@ -266,6 +266,34 @@ QString formatDuration(qulonglong milliseconds) {
            QString::number(seconds / 60 % 60).rightJustified(2, u'0') + u':' + tail;
 }
 
+QVariantMap presentFirstImport(const FirstImportEstimate &estimate, const QString &name,
+                               bool backupOnConnect) {
+    if (!estimate.tracks)
+        return {};
+    const auto backupSeconds = backupOnConnect ? estimate.backupSeconds : 0u;
+    auto importTime = formatFirstSyncTime(estimate.importSeconds);
+    importTime[0] = importTime[0].toUpper();
+    auto backupTime = formatFirstSyncTime(backupSeconds);
+    backupTime[0] = backupTime[0].toUpper();
+    const auto count = estimate.tracks == 1
+                           ? u"1 song or video"_s
+                           : u"%1 songs and videos"_s.arg(
+                                 QLocale(QLocale::English).toString(qulonglong(estimate.tracks)));
+    const auto summary = u"%1 (%2). %3."_s.arg(count, formatSize(estimate.bytes), importTime);
+    const auto backup = backupSeconds ? u"Then a backup. %1 more."_s.arg(backupTime) : QString();
+    return {{u"tracks"_s, estimate.tracks},
+            {u"bytes"_s, estimate.bytes},
+            {u"importSeconds"_s, estimate.importSeconds},
+            {u"backupSeconds"_s, backupSeconds},
+            {u"title"_s, u"Copy the music from %1 to this computer?"_s.arg(name)},
+            {u"summary"_s, summary},
+            {u"backup"_s, backup},
+            {u"detail"_s, u"You can keep using iPut meanwhile, and eject at any time."_s},
+            {u"startLabel"_s, u"Start now"_s},
+            {u"laterLabel"_s, u"Later"_s},
+            {u"ejectLabel"_s, u"Eject iPod"_s}};
+}
+
 QString formatFirstSyncTime(quint64 seconds) {
     const auto minutes = seconds / 60 + (seconds % 60 >= 30 ? 1 : 0);
     if (!minutes)

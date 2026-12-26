@@ -512,6 +512,7 @@ void DeviceListModel::update(const Snapshot &snapshot, bool reset) {
             emit dataChanged(row, row, {Name, Status});
         } else {
             device = new DeviceHandle(m_session, path, ++m_nextIncarnation);
+            connect(device, &DeviceHandle::changed, &m_session, &AppSession::changed);
             device->update(values, job);
             const auto row = rowCount();
             beginInsertRows({}, row, row);
@@ -724,6 +725,15 @@ void AppSession::watchIntent(quint64 id, const QString &label, const QString &ta
     m_intents.insert(id, {label, target});
 }
 
+DeviceHandle *AppSession::firstImportDevice() const {
+    for (const auto &path : m_devices.paths()) {
+        auto *device = m_devices.deviceAt(path);
+        if (device && device->firstImportOpen())
+            return device;
+    }
+    return nullptr;
+}
+
 void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
                                    const QString &owner) {
     const auto job = m_service.snapshot().jobs.value(outcome.jobPath);
@@ -737,6 +747,11 @@ void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
     if (IPut::Client::offersFirstSyncChoice(outcome)) {
         if (auto *device = deviceAt(intent.target))
             device->offerFirstSync();
+        return;
+    }
+    if (IPut::Client::offersFirstImportChoice(outcome)) {
+        if (auto *device = deviceAt(intent.target))
+            device->offerFirstImport();
         return;
     }
     NoticeSource source{intent.label, intent.target, kind, id != 0};

@@ -99,6 +99,10 @@ public:
         }
         if (method == "Prepare" || method == "Backup")
             return bus.send(request.createReply(QVariant::fromValue(QDBusObjectPath(job))));
+        if (method == "Cancel" && path == job) {
+            ++cancelCalls;
+            return bus.send(request.createReply());
+        }
         if (method == "UpdateSettings") {
             requestPaths.append(path);
             expectedRevisions.append(request.arguments().first().toString());
@@ -106,8 +110,7 @@ public:
             if (failWrite || expectedRevisions.last() != revision) {
                 failWrite = false;
                 revision = u"external"_s;
-                return bus.send(request.createErrorReply(iput::dbus::ErrorPrefix + u"Conflict"_s,
-                                                         u"Stale revision"_s));
+                return bus.send(request.createErrorReply(writeError, writeMessage));
             }
             revision = QString::number(patches.size());
             return bus.send(request.createReply(revision));
@@ -124,11 +127,14 @@ public:
     QString revision = u"initial"_s;
     QString deviceState = u"new"_s;
     QString jobKind = u"setup"_s;
+    QString writeError = contract::ErrorPrefix + u"Conflict"_s;
+    QString writeMessage = u"Stale revision"_s;
     QStringList requestPaths, snapshotPaths, recoveryPaths, expectedRevisions, patches;
     QString browseEndpoint, browseView;
     QVariantMap browseQuery;
     bool rootJob = false, deviceJob = false, failWrite = false, failRecovery = false;
     bool deferJob = false, jobRunning = false, missingJob = false, deferDevice = false;
+    int cancelCalls = 0;
     QDBusMessage pendingJob;
     QList<QDBusMessage> pendingDevices;
 };
@@ -195,6 +201,40 @@ private slots:
         QCOMPARE(replies.first()[1].value<BrowseResult>().summary, summary);
         QCOMPARE(m_stub->browseEndpoint, device);
         QVERIFY(m_stub->browseQuery.isEmpty());
+    }
+
+    void cancelBeforeJobProperties_data() {
+        QTest::addColumn<bool>("rootReference");
+        QTest::newRow("active-device-job") << false;
+        QTest::newRow("root-job-list") << true;
+    }
+
+    void cancelBeforeJobProperties() {
+        QFETCH(bool, rootReference);
+        m_stub->deviceState = u"ready"_s;
+        m_stub->rootJob = rootReference;
+        m_stub->deviceJob = !rootReference;
+        m_stub->jobRunning = m_stub->deferJob = true;
+        ServiceConnection client;
+        QSignalSpy replies(&client, &ServiceConnection::intentFinished);
+        client.start();
+        QTRY_VERIFY(client.snapshot().devices.contains(device));
+        QTRY_VERIFY(m_stub->pendingJob.type() == QDBusMessage::MethodCallMessage);
+        QCOMPARE(client.snapshot().root.value("Jobs").toStringList().contains(job), rootReference);
+        QCOMPARE(client.ready(), !rootReference); // A root-listed job delays readiness.
+        QVERIFY(!client.snapshot().jobs.contains(job));
+        const auto id = client.cancel(job);
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(replies.first()[0].toULongLong(), id);
+        QVERIFY2(replies.first()[2].toString().isEmpty(),
+                 qPrintable(replies.first()[2].toString()));
+        QCOMPARE(m_stub->cancelCalls, 1);
+        QVERIFY(!client.snapshot().jobs.contains(job)); // The delayed GetAll is still held.
+        replies.clear();
+        client.cancel(QString::fromLatin1(contract::Jobs) + u"unknown"_s);
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(replies.first()[2].toString(), QString::fromLatin1(contract::Unavailable));
+        QCOMPARE(m_stub->cancelCalls, 1);
     }
 
     void matchingQtReplySender() {
@@ -675,6 +715,92 @@ private slots:
             QTest::newRow(label + "recovery") << target << true << false;
             QTest::newRow(label + "abandon") << target << true << true;
         }
+    }
+
+    void settingsErrorMessages() {
+        const auto safe = u"iPut is still checking this iPod. This takes a few seconds."_s;
+        const auto fallback = u"Could not save that change."_s;
+        const QStringList allowed{u"Busy"_s,
+                                  u"NotConnected"_s,
+                                  u"DeviceDatabaseMissing"_s,
+                                  u"DeviceDatabaseUnreadable"_s,
+                                  u"DeviceUnsupportedLayout"_s,
+                                  u"DeviceWriteFailed"_s,
+                                  u"DeviceMountNotReady"_s,
+                                  u"DevicePermissionDenied"_s,
+                                  u"DeviceIdentityUnavailable"_s,
+                                  u"DeviceUnsafePath"_s,
+                                  u"DeviceInvalidMedia"_s,
+                                  u"DeviceInvalidRequest"_s,
+                                  u"DeviceVerificationFailed"_s,
+                                  u"DeviceBackupFailed"_s,
+                                  u"DeviceRestoreFailed"_s,
+                                  u"DeviceRecordsUnreadable"_s,
+                                  u"DeviceRecordsWriteFailed"_s,
+                                  u"DeviceFileUnavailable"_s,
+                                  u"DeviceBackupMediaMissing"_s,
+                                  u"DevicePowerOffFailed"_s,
+                                  u"DeviceEjectFailed"_s};
+        for (const auto &code : allowed) {
+            const auto error = contract::ErrorPrefix + code;
+            QCOMPARE(settingsWriteError(error, safe), safe);
+            QCOMPARE(settingsWriteError(error, {}), fallback);
+            QCOMPARE(settingsWriteError(error, u" \t\n "_s), fallback);
+            QCOMPARE(settingsWriteError(code, safe), fallback);
+            QCOMPARE(settingsWriteError(u"org.example.Error."_s + code, safe), fallback);
+        }
+        for (const auto &code : {u"Conflict"_s, u"InvalidArgument"_s, u"Failed"_s,
+                                 u"DeviceUnrecognized"_s, u"DeviceWriteFailed.extra"_s}) {
+            QCOMPARE(settingsWriteError(contract::ErrorPrefix + code,
+                                        u"raw diagnostic: sqlite /private/path"_s),
+                     fallback);
+        }
+        QCOMPARE(
+            settingsWriteError(u"org.freedesktop.DBus.Error.Disconnected"_s, u"raw socket error"_s),
+            fallback);
+        QCOMPARE(settingsWriteError({}, safe), fallback);
+    }
+
+    void settingsReasonRecovery_data() {
+        QTest::addColumn<QString>("target");
+        QTest::addColumn<QString>("error");
+        QTest::addColumn<bool>("safe");
+        for (const auto &target : {QString(), device}) {
+            const auto prefix = target.isEmpty() ? QByteArray("root-") : QByteArray("device-");
+            for (const auto &code :
+                 {u"Busy"_s, u"NotConnected"_s, u"DeviceWriteFailed"_s, u"Conflict"_s}) {
+                QTest::newRow(prefix + code.toUtf8())
+                    << target << contract::ErrorPrefix + code << (code != u"Conflict");
+            }
+        }
+    }
+
+    void settingsReasonRecovery() {
+        QFETCH(QString, target);
+        QFETCH(QString, error);
+        QFETCH(bool, safe);
+        ServiceConnection service;
+        SettingsWriter writer(service, target);
+        QSignalSpy notices(&writer, &SettingsWriter::notice);
+        service.start();
+        QTRY_VERIFY(writer.ready());
+        m_stub->writeError = error;
+        m_stub->writeMessage = u"iPut is still checking this iPod. This takes a few seconds."_s;
+        m_stub->failWrite = true;
+        writer.enqueue({{"key", "first"}});
+        QTRY_VERIFY(!writer.pending());
+        const auto expected = safe ? m_stub->writeMessage : u"Could not save that change."_s;
+        QCOMPARE(writer.error(), expected);
+        QCOMPARE(notices.size(), 1);
+        QCOMPARE(notices.first().first().toString(), expected);
+        QCOMPARE(m_stub->recoveryPaths, QStringList{target.isEmpty() ? root : target});
+        QCOMPARE(service.settingsRevision(target), u"external"_s);
+        writer.enqueue({{"key", "retry"}});
+        QTRY_VERIFY(!writer.pending());
+        QVERIFY(writer.error().isEmpty());
+        QCOMPARE(service.settingsRevision(target), u"2"_s);
+        QCOMPARE(m_stub->expectedRevisions.last(), u"external"_s);
+        QCOMPARE(notices.size(), 1);
     }
 
     void settingsQueue() {

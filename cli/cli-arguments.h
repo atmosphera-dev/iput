@@ -100,6 +100,8 @@ int mixedStageExitCode(const Client::JobResult &items, const Client::JobResult &
 QString jobErrorLine(const QString &path, const Client::JobResult &result);
 QStringList backupLines(const QVariantList &rows);
 QStringList firstSyncPromptLines(const QString &title, const QVariantMap &choice);
+QString firstImportHint(const QString &guid, const QVariantMap &choice);
+QString firstImportAnswer(const QString &answer);
 
 struct IntentReply {
     QVariant result;
