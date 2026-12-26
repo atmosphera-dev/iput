@@ -13,7 +13,6 @@ DeviceChoiceDialog {
     readonly property var choice: promptDevice?.firstImportDialog ?? ({})
     title: choice.title ?? ""
     wrapTitle: true
-    showText: true
     wanted: permitted && (device?.firstImportOpen ?? false)
     onAboutToShow: promptDevice = device
     function refreshDevice() {

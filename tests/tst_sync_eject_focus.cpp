@@ -198,6 +198,24 @@ void verifyChoiceLineGlyph(QQuickWindow &window, QQuickItem *root, const QString
         QVERIFY(qAbs(sceneRect(image).top() - sceneRect(text).top()) < 0.5);
 }
 
+// An action shows its glyph only. Its name is in the tooltip, which keyboard focus opens
+// too, and in the accessible name.
+void verifyFocusedIconAction(QQuickItem *action, const QString &name) {
+    QVERIFY(action->hasActiveFocus());
+    QCOMPARE(action->width(), action->height());
+    const auto *face = action->property("contentItem").value<QQuickItem *>();
+    QVERIFY(face);
+    for (const auto *child : face->findChildren<QQuickItem *>())
+        QVERIFY(!child->inherits("QQuickText") || !child->isVisible());
+    QVERIFY(!action->property("glyph").toUrl().isEmpty());
+    QCOMPARE(QQmlProperty(action, u"Accessible.name"_s, qmlContext(action)).read().toString(),
+             name);
+    auto *tip = action->findChild<QObject *>(u"appToolTip"_s);
+    QVERIFY(tip);
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QCOMPARE(tip->property("text").toString(), name);
+}
+
 // A fake daemon on its own connection, with the app's connection on the session bus.
 struct LiveDaemon {
     explicit LiveDaemon(const QString &state) {
@@ -280,6 +298,7 @@ struct DeviceViewFixture {
         QTRY_VERIFY(window.isActive());
     }
 };
+
 } // namespace
 
 class SyncEjectFocusTest : public iput::test::QmlWarningTest {
@@ -1867,12 +1886,18 @@ private slots:
         QTRY_COMPARE(window.activeFocusItem(), start);
         QTest::keyClick(&window, Qt::Key_Backtab);
         QTRY_COMPARE(window.activeFocusItem(), later);
+        verifyFocusedIconAction(later, u"Later"_s);
+        QVERIFY(!QTest::currentTestFailed());
         QTest::keyClick(&window, Qt::Key_Backtab);
         QTRY_COMPARE(window.activeFocusItem(), eject);
+        verifyFocusedIconAction(eject, u"Eject iPod"_s);
+        QVERIFY(!QTest::currentTestFailed());
         QTest::keyClick(&window, Qt::Key_Tab);
         QTRY_COMPARE(window.activeFocusItem(), later);
         QTest::keyClick(&window, Qt::Key_Tab);
         QTRY_COMPARE(window.activeFocusItem(), start);
+        verifyFocusedIconAction(start, u"Start now"_s);
+        QVERIFY(!QTest::currentTestFailed());
         QTest::keyClick(&window, Qt::Key_Escape);
         QTRY_VERIFY(!device->firstImportOpen());
         QTRY_VERIFY(!start->isVisible());
