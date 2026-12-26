@@ -422,8 +422,12 @@ private slots:
                 ++ejects;
             auto out = device->m_work->run(request, cancel, [&](const Progress &progress) {
                 report(progress);
-                if (!noQuestion && !completed && progress.phase == BackgroundPhase::CheckDevice &&
-                    progress.total && !checking.exchange(true))
+                // The first phase that reads tracks: the check, or the import when nothing staged
+                // could be a copy.
+                const bool readsTracks = progress.phase == BackgroundPhase::CheckDevice ||
+                                         progress.phase == BackgroundPhase::ImportDevice;
+                if (!noQuestion && !completed && readsTracks && progress.total &&
+                    !checking.exchange(true))
                     release.acquire();
             });
             if (out.importedCount)

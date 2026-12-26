@@ -226,4 +226,51 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
     return renameNewFile(out.fileName(), dst, nullptr, publishError) ? result : CopyResult::Failed;
 }
 
+HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
+                       const ConsumeChunk &consumed) {
+    if (!source.identity)
+        return {CopyFailure::Read, {}};
+    QFile out(target);
+    if (target.contains(u'\0') || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        return {CopyFailure::Write, {}};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qint64 copied = 0;
+    bool stopped = false;
+    const bool complete = copyFile(source.descriptorPath(), out, [&](QByteArrayView chunk) {
+        hash.addData(chunk);
+        copied += chunk.size();
+        stopped = consumed && !consumed(chunk);
+        return !stopped;
+    });
+    if (stopped)
+        return {CopyFailure::Cancelled, {}};
+    // A chunk is consumed only after it was written, so anything past `copied` failed locally.
+    if (out.error() != QFileDevice::NoError || out.pos() != copied)
+        return {CopyFailure::Write, {}};
+    if (!source.unchanged())
+        return {CopyFailure::Changed, {}};
+    if (!complete || copied != source.identity->size)
+        return {CopyFailure::Read, {}};
+    const auto written = FileGeneration::read({}, out.handle());
+    out.close();
+    if (!written || written->size != copied || out.error() != QFileDevice::NoError)
+        return {CopyFailure::Write, {}};
+    return {CopyFailure::None, hash.result()};
+}
+
+bool publishWorkCopy(const QString &copy, const QByteArray &sha256, const QString &destination,
+                     int *publishError) {
+    if (renameNewFile(copy, destination, nullptr, publishError))
+        return true;
+    if (*publishError != EXDEV)
+        return false;
+    QTemporaryDir stage(QFileInfo(destination).absoluteDir().filePath(u".iput-copy-XXXXXX"_s));
+    if (!stage.isValid())
+        return false;
+    const auto staged = stage.filePath(u"media"_s);
+    return !sha256.isEmpty() &&
+           copyAndHash(OpenMediaGeneration(copy, true), staged).sha256 == sha256 &&
+           renameNewFile(staged, destination, nullptr, publishError);
+}
+
 } // namespace iput::core

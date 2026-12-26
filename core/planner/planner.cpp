@@ -86,6 +86,16 @@ QList<SyncProblem> uncertainStagingProblems(const LastSyncRecord &lastSync,
     return problems;
 }
 
+QSet<qint64> unrecordedStagingSizes(const StagingSnapshot &staging,
+                                    const LastSyncRecord &lastSync) {
+    QSet<qint64> sizes;
+    for (auto item = staging.cbegin(); item != staging.cend(); ++item) {
+        if (!item->uncertain && !lastSync.contains(item.key()))
+            sizes.insert(qint64(item->sizeBytes));
+    }
+    return sizes;
+}
+
 SyncPlan planSync(const LastSyncRecord &lastSync, const StagingSnapshot &staging,
                   const DeviceSnapshot &device, const UncertainStagingRegions &regions) {
     SyncPlan plan;

@@ -2507,31 +2507,110 @@ std::optional<QString> StagingFolder::publishToLibrary(const QString &relativePa
     return std::nullopt;
 }
 
-std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags,
-                                                        bool sourceIsBackup, QString *error,
-                                                        StagingNameAllocator *batch,
-                                                        const MediaProcess &process,
-                                                        QString *failureKind) const {
+namespace {
+
+QString copyFailureKey(CopyFailure failure) {
+    switch (failure) {
+    case CopyFailure::Read:
+        return u"fingerprint-unreadable"_s;
+    case CopyFailure::Changed:
+        return u"fingerprint-changed"_s;
+    case CopyFailure::Cancelled:
+        return mediaFailureKey(MediaFailure::Cancelled);
+    case CopyFailure::Write:
+        return mediaFailureKey(MediaFailure::Io);
+    case CopyFailure::None:
+        break;
+    }
+    return {};
+}
+
+// A backup is on the local disk, where a reflink saves the space of a second copy.
+HashedCopy copyBackupMedia(const QString &source, const QString &target) {
+    if (reflinkOrCopy(source, target) == CopyResult::Failed)
+        return {CopyFailure::Read, {}};
+    const auto hash = sha256File(target);
+    return {hash.isEmpty() ? CopyFailure::Read : CopyFailure::None, hash};
+}
+
+HashedCopy copyDeviceMedia(const QString &source, const QString &target,
+                           const DeviceTrackCheck &expected, const CopyDeviceMedia &copy,
+                           const MediaProcess &process, ImportedCopy &result) {
+    const OpenMediaGeneration opened(source, true);
+    if (opened.identity && expected.generation && !expected.generation->sameFile(*opened.identity))
+        return {CopyFailure::Changed, {}};
+    QElapsedTimer timer;
+    timer.start();
+    const auto copied = copy(opened, target, [&](QByteArrayView chunk) {
+        result.bytesRead += quint64(chunk.size());
+        if (expected.read)
+            expected.read(quint64(chunk.size()));
+        return !process.cancelled();
+    });
+    if (result.bytesRead)
+        result.readNsecs = timer.nsecsElapsed();
+    return copied;
+}
+
+// The work copy has a temporary name, so its probe is not worth a row in the shared cache.
+ProbeResult probeWorkCopy(const LibraryReaders &readers, const QString &copy, const QString &source,
+                          std::optional<MediaError> &error, const MediaProcess &process) {
+    if (readers.probe)
+        return readMediaProbe(readers, copy, &error, process);
+    auto probe = probeMedia(copy, error, process);
+    if (error)
+        process.logFailure(source, *error);
+    return probe;
+}
+
+} // namespace
+
+std::optional<QString>
+StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool sourceIsBackup,
+                                 QString *error, StagingNameAllocator *batch,
+                                 const MediaProcess &process, QString *failureKind,
+                                 const DeviceTrackCheck &expected, ImportedCopy *imported) const {
     const bool music = tags.kind == MediaKind::Music;
-    const auto reject = [&](MediaFailure failure, bool unknownContainer = false) {
-        const auto key = importFailureKey(failure, music && unknownContainer);
+    const auto rejectKey = [&](const QString &key) {
         if (failureKind)
             *failureKind = key;
         fail(error, importFailureReason(key));
         return std::optional<QString>{};
     };
+    const auto reject = [&](MediaFailure failure, bool unknownContainer = false) {
+        return rejectKey(importFailureKey(failure, music && unknownContainer));
+    };
+    ImportedCopy local;
+    auto &result = imported ? *imported : local;
+    result = {};
     if (failureKind)
         *failureKind = mediaFailureKey(MediaFailure::Io);
     if (!readDevice(error))
         return std::nullopt;
+    if (process.cancelled())
+        return reject(MediaFailure::Cancelled);
     const auto source = absolute(sourcePath);
+    const QTemporaryDir work(QDir(m_root).filePath(u".iput/import-XXXXXX"_s));
+    if (!work.isValid())
+        return reject(MediaFailure::Io);
+    const auto suffix = QFileInfo(source).suffix();
+    const auto copy = work.filePath(suffix.isEmpty() ? u"media"_s : u"media."_s + suffix);
+    const auto copied =
+        sourceIsBackup ? copyBackupMedia(source, copy)
+                       : copyDeviceMedia(source, copy, expected, m_media.copy, process, result);
+    if (copied.failure != CopyFailure::None)
+        return rejectKey(copyFailureKey(copied.failure));
+    if (!expected.fingerprint.isEmpty() && copied.sha256 != expected.fingerprint)
+        return rejectKey(copyFailureKey(CopyFailure::Changed));
+
+    // From here on only the local copy is read.
     std::optional<MediaError> probeError;
-    auto probe = readMediaProbe(m_media.readers, source, &probeError, process);
+    auto probe = probeWorkCopy(m_media.readers, copy, source, probeError, process);
     if (process.cancelled())
         return reject(MediaFailure::Cancelled);
     if (probeError)
         return reject(probeError->kind, true);
-    probe.inputPath = source;
+    probe.inputPath = copy;
     const auto audio = musicAudioFormat(probe);
     if (music && !audio.format) {
         if (probe.container == Container::Unknown)
@@ -2546,8 +2625,8 @@ std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePat
         (tags.kind == MediaKind::MusicVideo && probe.container != Container::Mp4)) {
         return reject(MediaFailure::Unreadable);
     }
-    StagingNameAllocator local(m_root);
-    auto &names = batch ? *batch : local;
+    StagingNameAllocator localNames(m_root);
+    auto &names = batch ? *batch : localNames;
     tags = normalizedTags(tags, source, tags.kind);
     auto relative = targetFor(names, m_root, tags, false, error, probe);
     while (relative) {
@@ -2555,8 +2634,9 @@ std::optional<QString> StagingFolder::importDeviceTrack(const QString &sourcePat
         if (process.cancelled())
             return reject(MediaFailure::Cancelled);
         int failure = 0;
-        if (reflinkOrCopy(source, destination, !sourceIsBackup, &failure) != CopyResult::Failed) {
+        if (publishWorkCopy(copy, copied.sha256, destination, &failure)) {
             relative->finish(true);
+            result.fingerprint = copied.sha256;
             return relative->relative;
         }
         relative->finish(false);

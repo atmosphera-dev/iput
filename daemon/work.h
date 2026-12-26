@@ -12,6 +12,7 @@
 #include "staging/staging_folder.h"
 #include "sync.h"
 
+#include <QElapsedTimer>
 #include <QThread>
 #include <QDir>
 #include <QDateTime>
@@ -221,11 +222,20 @@ using Report = std::function<void(const Progress &)>;
 
 class DeviceImportProgress {
 public:
-    DeviceImportProgress(uint total, Report report);
-    void next(const QString &title);
+    DeviceImportProgress(uint total, quint64 totalBytes, Report report);
+    // Starts a track; the previous one counts as done, however it ended.
+    void next(const QString &title, quint64 bytes = 0);
+    void copied(quint64 bytes); // Read from the iPod for the current track.
+    void finish();
 
 private:
-    uint m_done = 0, m_total;
+    void endItem();
+    void publish();
+    uint m_total;
+    bool m_started = false;
+    quint64 m_itemBytes = 0, m_itemRead = 0;
+    Progress m_progress;
+    QElapsedTimer m_reported;
     Report m_report;
 };
 using Work = std::function<WorkResult(const std::atomic_bool &, const Report &)>;
@@ -328,6 +338,8 @@ private:
     Result readStaging(WorkResult &out, const StagingScan &scan,
                        const core::MediaProcess &process = {});
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
+    // Tests have no block device; empty checks the real one.
+    std::function<Result(const DeviceRequest &)> m_mountCheck;
 
     Paths m_paths;
     core::LibraryReaders m_libraryReaders;

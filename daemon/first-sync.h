@@ -36,7 +36,7 @@ enum class FirstImportAction { Setup, Ask, Continue };
 FirstImportAction firstImportAction(bool setupCompleted, bool started, bool imported,
                                     quint64 tracks);
 bool firstImportStarted(const QJsonObject &state, bool setupCompleted, bool hasStaging);
-inline constexpr uint firstImportUsbPasses = 3;
+inline constexpr uint firstImportUsbPasses = 1;
 inline constexpr uint firstImportBackupUsbPasses = 2;
 struct FirstImportEstimate {
     quint64 tracks = 0, bytes = 0;

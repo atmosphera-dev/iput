@@ -1970,7 +1970,7 @@ private slots:
         auto *backupLine = itemNamed(overlay, u"firstImportBackup"_s);
         QVERIFY(summary && backupLine);
         QCOMPARE(summary->property("text").toString(),
-                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
+                 u"1,020 songs and videos (12.6 GB). About 15 min."_s);
         QCOMPARE(backupLine->isVisible(), backup);
         if (backup)
             QCOMPARE(backupLine->property("text").toString(),

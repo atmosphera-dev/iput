@@ -84,6 +84,19 @@ std::optional<ReadTagsResult> fakeTags(const QString &, Container) {
     return ReadTagsResult{songTags(), {}, 0};
 }
 
+// Work directories and files anywhere in staging except the published media.
+QStringList leftovers(const QString &root) {
+    QStringList found;
+    QDirIterator it(root, QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const auto name = QFileInfo(it.next()).fileName();
+        if (name.startsWith(u"import-") || name.startsWith(u".iput-"))
+            found.append(it.filePath());
+    }
+    return found;
+}
+
 } // namespace
 
 class StagingFolderTest : public QObject {
@@ -1040,6 +1053,150 @@ private slots:
         QVERIFY(!stage.unstage(u"Music/../../F01.mp3"_s));
         QVERIFY(!stage.undoUnstage(QUuid::createUuid()));
         QVERIFY(QFileInfo::exists(source));
+    }
+
+    void importReadsTheTrackOnceAndProbesTheCopy() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"iPod/F01.mp3"_s);
+        const auto root = dir.filePath(u"staging"_s);
+        QVERIFY(QDir(dir.path()).mkdir(u"iPod"_s));
+        const QByteArray bytes(3 * 1024 * 1024 + 5, 'm');
+        QVERIFY(writeFile(source, bytes));
+        QStringList probed;
+        int copies = 0;
+        StagingMedia media{.readers = {[&](const QString &path) {
+                                           probed.append(path);
+                                           return fakeProbe(path);
+                                       },
+                                       fakeTags}};
+        media.copy = [&](const OpenMediaGeneration &from, const QString &target,
+                         const ConsumeChunk &consumed) {
+            ++copies;
+            return copyAndHash(from, target, consumed);
+        };
+        const StagingFolder stage(root, media);
+        QVERIFY(stage.initialize(device));
+        quint64 reported = 0;
+        DeviceTrackCheck expected{.read = [&](quint64 chunk) { reported += chunk; }};
+        expected.generation =
+            MountedFileGeneration::of(dir.path(), source, *FileGeneration::read(source));
+        ImportedCopy imported;
+        const auto path = stage.importDeviceTrack(source, songTags(), false, nullptr, nullptr, {},
+                                                  nullptr, expected, &imported);
+        QCOMPARE(path, std::optional{stagingPathFor(songTags(), MediaKind::Music)});
+        QCOMPARE(copies, 1);
+        QCOMPARE(reported, quint64(bytes.size()));
+        QCOMPARE(imported.bytesRead, quint64(bytes.size()));
+        QCOMPARE(imported.fingerprint, sha256File(source));
+        QCOMPARE(sha256File(QDir(root).filePath(*path)), imported.fingerprint);
+        QCOMPARE(probed.size(), 1);
+        QVERIFY2(probed.first().startsWith(root + u'/'), qPrintable(probed.first()));
+        QVERIFY(probed.first().endsWith(u".mp3"_s));
+        QCOMPARE(leftovers(root), QStringList{});
+    }
+
+    void importRejectsATrackThatIsNotTheOnePlanned_data() {
+        QTest::addColumn<QString>("fault");
+        QTest::addColumn<QString>("kind");
+        const auto unreadable = u"fingerprint-unreadable"_s, changed = u"fingerprint-changed"_s;
+        QTest::newRow("gone before") << u"gone"_s << unreadable;
+        QTest::newRow("read error") << u"read"_s << unreadable;
+        QTest::newRow("other size") << u"size"_s << changed;
+        QTest::newRow("other time") << u"time"_s << changed;
+        QTest::newRow("other bytes") << u"hash"_s << changed;
+        QTest::newRow("grows while read") << u"grows"_s << changed;
+        QTest::newRow("removed while read") << u"removed"_s << changed;
+        QTest::newRow("local disk") << u"write"_s << mediaFailureKey(MediaFailure::Io);
+        QTest::newRow("cancelled while read")
+            << u"cancel"_s << mediaFailureKey(MediaFailure::Cancelled);
+        QTest::newRow("not playable") << u"probe"_s << mediaFailureKey(MediaFailure::Unreadable);
+    }
+
+    void importRejectsATrackThatIsNotTheOnePlanned() {
+        QFETCH(QString, fault);
+        QFETCH(QString, kind);
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"F01.mp3"_s);
+        const auto root = dir.filePath(u"staging"_s);
+        QVERIFY(writeFile(source, QByteArray(3 * 1024 * 1024, 'm')));
+        std::atomic_bool cancel{false};
+        StagingMedia media{.readers = {[&](const QString &path) {
+                                           auto probe = fakeProbe(path);
+                                           if (fault == u"probe")
+                                               probe.durationMs = 0;
+                                           return probe;
+                                       },
+                                       fakeTags}};
+        media.copy = [&](const OpenMediaGeneration &from, const QString &target,
+                         const ConsumeChunk &consumed) {
+            if (fault == u"read" || fault == u"write")
+                return HashedCopy{fault == u"read" ? CopyFailure::Read : CopyFailure::Write, {}};
+            return copyAndHash(from, target, [&](QByteArrayView chunk) {
+                if (fault == u"grows") {
+                    QFile file(source);
+                    if (!file.open(QIODevice::Append) || file.write("x") != 1)
+                        return false;
+                } else if (fault == u"removed") {
+                    QFile::remove(source);
+                } else if (fault == u"cancel") {
+                    cancel = true;
+                }
+                return consumed(chunk);
+            });
+        };
+        const StagingFolder stage(root, media);
+        QVERIFY(stage.initialize(device));
+        DeviceTrackCheck expected{
+            MountedFileGeneration::of(dir.path(), source, *FileGeneration::read(source)),
+            sha256File(source),
+            {}};
+        if (fault == u"gone")
+            QVERIFY(QFile::remove(source));
+        else if (fault == u"size")
+            ++expected.generation->size;
+        else if (fault == u"time")
+            expected.generation->mtimeSeconds -= 2;
+        else if (fault == u"hash")
+            expected.fingerprint = QByteArray(32, 'h');
+        QString error, actual;
+        ImportedCopy imported;
+        QVERIFY(!stage.importDeviceTrack(source, songTags(), false, &error, nullptr, {&cancel},
+                                         &actual, expected, &imported));
+        QCOMPARE(actual, kind);
+        QCOMPARE(error, importFailureReason(kind));
+        QVERIFY(imported.fingerprint.isEmpty());
+        QCOMPARE(leftovers(root), QStringList{});
+    }
+
+    void importNeverReplacesAFileThatAppears() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto source = dir.filePath(u"F01.mp3"_s);
+        const QDir root(dir.filePath(u"staging"_s));
+        QVERIFY(writeFile(source, "from the iPod"));
+        const auto intended = stagingPathFor(songTags(), MediaKind::Music);
+        const StagingFolder stage(root.path(), {{fakeProbe, fakeTags}, {}});
+        QVERIFY(stage.initialize(device));
+        QVERIFY(root.mkpath(QFileInfo(intended).path()));
+        bool appeared = false;
+        StagingNameAllocator names(
+            root.path(), [&](const QString &path, bool recursive) -> std::optional<QStringList> {
+                const auto listed =
+                    recursive ? QStringList{} : QDir(path).entryList(QDir::Files | QDir::Hidden);
+                // Another program saves its file right after the folder was listed.
+                if (!recursive && !std::exchange(appeared, true) &&
+                    !writeFile(root.filePath(intended), "someone else's"))
+                    return std::nullopt;
+                return listed;
+            });
+        const auto path = stage.importDeviceTrack(source, songTags(), false, nullptr, &names);
+        QVERIFY(path && *path != intended);
+        QCOMPARE(sha256File(root.filePath(*path)), sha256File(source));
+        QFile other(root.filePath(intended));
+        QVERIFY(other.open(QIODevice::ReadOnly));
+        QCOMPARE(other.readAll(), QByteArray("someone else's"));
     }
 
     void stagesTaggedVideoFromReusableCache() {

@@ -60,7 +60,7 @@ private slots:
         QVERIFY(device);
         const auto choice = device->property("FirstImportChoice").toMap();
         QCOMPARE(choice.value("summary").toString(),
-                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
+                 u"1,020 songs and videos (12.6 GB). About 15 min."_s);
         QCOMPARE(!choice.value("backup").toString().isEmpty(), backup);
         QVERIFY(jobKinds(service).isEmpty());
         device->holdFirstImport(true);

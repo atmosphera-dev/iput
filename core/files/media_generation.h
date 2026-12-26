@@ -57,6 +57,11 @@ struct MountedFileGeneration {
     // The persisted generation; the path is persisted beside it.
     QString key() const { return QStringLiteral("fat:%1:%2").arg(size).arg(mtimeSeconds); }
 
+    // Whether a file opened later is still the one this identity was read from.
+    bool sameFile(const FileGeneration &now) const {
+        return now.size == size && fatSeconds(now.mtimeSeconds) == mtimeSeconds;
+    }
+
     static qint64 fatSeconds(qint64 seconds) { return seconds - ((seconds % 2) + 2) % 2; }
 
     static std::optional<MountedFileGeneration> of(const QString &mount, const QString &file,
@@ -69,6 +74,12 @@ struct MountedFileGeneration {
             return std::nullopt;
         return MountedFileGeneration{relative.toCaseFolded(), generation.size,
                                      fatSeconds(generation.mtimeSeconds)};
+    }
+
+    // The file as it is now, without opening it.
+    static std::optional<MountedFileGeneration> find(const QString &mount, const QString &file) {
+        const auto generation = FileGeneration::read(file);
+        return generation ? of(mount, file, *generation) : std::nullopt;
     }
 };
 

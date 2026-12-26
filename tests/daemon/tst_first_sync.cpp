@@ -31,9 +31,9 @@ private slots:
 
     void firstImportEstimates() {
         const auto estimate = estimateFirstImport(1020, 12'600'000'000);
-        QCOMPARE(estimate.importSeconds, 2700u);
+        QCOMPARE(estimate.importSeconds, 900u);
         QCOMPARE(estimate.backupSeconds, 1800u);
-        QCOMPARE(estimateFirstImport(1020, 12'600'000'000, {7'000'000}).importSeconds, 5400u);
+        QCOMPARE(estimateFirstImport(1020, 12'600'000'000, {7'000'000}).importSeconds, 1800u);
         for (const auto policy : {BackupPolicy::Off, BackupPolicy::Sync})
             QCOMPARE(estimateFirstImport(1020, 12'600'000'000, {}, policy).backupSeconds, 0u);
         QCOMPARE(estimateFirstImport(0, 1000).importSeconds, 0u);
@@ -46,7 +46,7 @@ private slots:
         QCOMPARE(fields.value("tracks").toULongLong(), 1020ULL);
         QCOMPARE(fields.value("bytes").toULongLong(), 12'600'000'000ULL);
         QCOMPARE(fields.value("summary").toString(),
-                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
+                 u"1,020 songs and videos (12.6 GB). About 15 min."_s);
         QCOMPARE(fields.value("backup").toString(), u"Then a backup. About 30 min more."_s);
         const auto one =
             presentFirstImport(estimateFirstImport(1, 14'000'000), u"Gift iPod"_s, true);

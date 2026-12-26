@@ -6,6 +6,7 @@
 #include "device/device_database.h"
 #include "library/library_index.h"
 #include "media/cleanup.h"
+#include "media/conversion_cache.h"
 #include "media/converter.h"
 #include "model/sync_types.h"
 
@@ -39,6 +40,8 @@ using CoverNormalizer = std::function<QByteArray(const QByteArray &, int, const 
 using FingerprintProgress = std::function<bool(qint64)>; // Cumulative bytes; false cancels.
 using ScanFingerprint = std::function<QByteArray(int, qint64, const FingerprintProgress &)>;
 QByteArray scanFingerprint(int fd, qint64 size, const FingerprintProgress &report);
+using CopyDeviceMedia = std::function<HashedCopy(const OpenMediaGeneration &, const QString &target,
+                                                 const ConsumeChunk &)>;
 
 struct StageOptions {
     QString cacheDirectory;
@@ -58,6 +61,19 @@ struct StagingMedia {
     std::function<std::optional<quint64>(const QString &, std::error_code &)> filesystemDevice;
     ScanFingerprint fingerprint = scanFingerprint;
     QString artworkCache;
+    CopyDeviceMedia copy = copyAndHash;
+};
+
+// What the plan already knows about an iPod track; its copy must still match it.
+struct DeviceTrackCheck {
+    std::optional<MountedFileGeneration> generation;
+    QByteArray fingerprint; // Empty when the track didn't have to be hashed.
+    ReportReadBytes read;   // Called for each chunk read from the iPod.
+};
+struct ImportedCopy {
+    QByteArray fingerprint; // Of the bytes copied to staging.
+    quint64 bytesRead = 0;  // From the iPod, also when the import failed.
+    qint64 readNsecs = 0;
 };
 
 struct ScanProgress {
@@ -225,11 +241,14 @@ public:
                                             const LibraryIndex &index, QString *error = nullptr,
                                             StagingNameAllocator *batch = nullptr,
                                             const MediaProcess &process = {}) const;
+    // Reads the source once, into a work copy inside staging that is inspected and published.
     std::optional<QString> importDeviceTrack(const QString &sourcePath, TrackTags tags,
                                              bool sourceIsBackup, QString *error = nullptr,
                                              StagingNameAllocator *batch = nullptr,
                                              const MediaProcess &process = {},
-                                             QString *failureKind = nullptr) const;
+                                             QString *failureKind = nullptr,
+                                             const DeviceTrackCheck &expected = {},
+                                             ImportedCopy *imported = nullptr) const;
 
 private:
     bool storeLastSync(const LastSyncRecord &record, const TypedFolderMounts &mounts,

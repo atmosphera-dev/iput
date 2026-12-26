@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "files/media_generation.h"
 
+#include <QTemporaryDir>
 #include <QtTest>
 
 using namespace iput::core;
@@ -47,6 +48,29 @@ private slots:
         QVERIFY(base && other);
         QCOMPARE(base->key() == other->key(), same);
         QCOMPARE(MountedFileGeneration::fatSeconds(-3), qint64(-4));
+    }
+
+    void recognizesTheSameDeviceFileWithoutItsPath() {
+        const MountedFileGeneration planned{u"a.mp3"_s, 4096, 1700000000};
+        QVERIFY(planned.sameFile({9, 9, 4096, 1700000001, 5, 8, 8}));
+        QVERIFY(!planned.sameFile({9, 9, 4097, 1700000000, 0, 0, 0}));
+        QVERIFY(!planned.sameFile({9, 9, 4096, 1700000002, 0, 0, 0}));
+    }
+
+    void findsTheFileThatIsThereNow() {
+        const QTemporaryDir mount;
+        QVERIFY(mount.isValid());
+        const auto path = mount.filePath(u"a.mp3"_s);
+        QVERIFY(!MountedFileGeneration::find(mount.path(), path));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("music") == 5 && file.flush());
+        const auto found = MountedFileGeneration::find(mount.path(), path);
+        QVERIFY(found);
+        QCOMPARE(found->size, 5);
+        QVERIFY(found->sameFile(*FileGeneration::read(path)));
+        QVERIFY(file.write("!") == 1 && file.flush());
+        QVERIFY(MountedFileGeneration::find(mount.path(), path) != found);
+        QVERIFY(!MountedFileGeneration::find(mount.path(), mount.path()));
     }
 
     void deviceIdentityStaysInsideTheMount() {

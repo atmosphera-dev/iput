@@ -1905,6 +1905,8 @@ DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers,
       m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState) {}
 
 Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) const {
+    if (m_mountCheck)
+        return m_mountCheck(request);
     if ((checkSeat && !activeSeat(request.disk)) ||
         !attachmentPresent(request.disk, request.live) || !matchesMount(request.disk, m_mount) ||
         !sameMountedFilesystem(m_mountId, mountId(m_mount), m_guid, request.disk.guid))
@@ -2365,14 +2367,50 @@ bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype 
     return imported + skipped == candidates;
 }
 
-DeviceImportProgress::DeviceImportProgress(uint total, Report report)
-    : m_total(total), m_report(std::move(report)) {}
+DeviceImportProgress::DeviceImportProgress(uint total, quint64 totalBytes, Report report)
+    : m_total(total), m_report(std::move(report)) {
+    m_progress.phase = BackgroundPhase::ImportDevice;
+    m_progress.total = m_total;
+    m_progress.totalBytes = totalBytes;
+}
 
-void DeviceImportProgress::next(const QString &title) {
-    Progress progress{title, m_done++, m_total};
-    progress.phase = BackgroundPhase::ImportDevice;
+void DeviceImportProgress::next(const QString &title, quint64 bytes) {
+    endItem();
+    m_started = true;
+    m_itemBytes = bytes;
+    m_progress.current = title;
+    publish();
+}
+
+void DeviceImportProgress::copied(quint64 bytes) {
+    m_progress.bytesRead += bytes;
+    // A track that grew is rejected later; until then it must not overrun the total.
+    const auto counted = std::min(bytes, m_itemBytes - m_itemRead);
+    m_itemRead += counted;
+    m_progress.bytes += counted;
+    if (m_reported.elapsed() >= 100)
+        publish();
+}
+
+void DeviceImportProgress::finish() {
+    endItem();
+    m_progress.current.clear();
+    publish();
+}
+
+void DeviceImportProgress::endItem() {
+    if (!std::exchange(m_started, false))
+        return;
+    ++m_progress.done;
+    m_progress.bytes += m_itemBytes - std::exchange(m_itemRead, 0);
+}
+
+void DeviceImportProgress::publish() {
+    m_reported.start();
+    if (m_progress.totalBytes)
+        m_progress.fraction = double(m_progress.bytes) / double(m_progress.totalBytes);
     if (m_report)
-        m_report(progress);
+        m_report(m_progress);
 }
 
 Result DeviceWork::plan(const DeviceRequest &request, WorkResult &out,
@@ -2417,10 +2455,16 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
     QSet<quint64> recorded;
     for (const auto &entry : m_previous)
         recorded.insert(entry.dbid);
+    // The unrecorded tracks as this plan sees them; an import must still find the same files.
+    QHash<quint64, MountedFileGeneration> unrecorded;
     QSet<qint64> dedupSizes;
     for (const auto &track : tracked) {
-        if (supported(track) && track.filePresent && !recorded.contains(track.dbid))
-            dedupSizes.insert(QFileInfo(track.mediaPath).size());
+        if (!supported(track) || !track.filePresent || recorded.contains(track.dbid))
+            continue;
+        if (const auto identity = MountedFileGeneration::find(m_mount, track.mediaPath)) {
+            unrecorded.insert(track.dbid, *identity);
+            dedupSizes.insert(identity->size);
+        }
     }
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
     const auto stagingMedia = deviceMedia(cancel, u"Staging scan"_s);
@@ -2441,9 +2485,14 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         if (playableStagingTrack(staged) && staged.fingerprint != it->fingerprint)
             changed.insert(it->dbid);
     }
+    // Reading an unrecorded track only pays off when a staged file could be its copy. The import
+    // hashes the others while it copies them.
+    const auto stagedSizes = unrecordedStagingSizes(m_snapshot, m_previous);
     const auto needsFingerprint = [&](const DatabaseTrack &track) {
+        const auto file = unrecorded.constFind(track.dbid);
         return supported(track) && track.filePresent &&
-               (!recorded.contains(track.dbid) || changed.contains(track.dbid));
+               (changed.contains(track.dbid) ||
+                (file != unrecorded.cend() && stagedSizes.contains(file->size)));
     };
     QStringList paths;
     QHash<QString, QString> trackTitles;
@@ -2454,8 +2503,10 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         }
     }
     paths.removeDuplicates();
+    bool readMedia = false; // The short database read alone is too small a sample for a rate.
     const ReportDeviceScan reportChecks = [&](const DeviceScanProgress &scan) {
         if (scan.files.currentItem.isEmpty() && scan.files.itemsDone == scan.files.itemsTotal) {
+            readMedia |= scan.bytesRead > 0;
             read.bytes += scan.bytesRead;
             read.elapsed += std::chrono::nanoseconds(scan.readNsecs);
         }
@@ -2487,8 +2538,11 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         device.tracks.insert(track.dbid, track);
     }
     auto state = m_state.value;
-    if (const auto rate = measuredRate(read.bytes, read.elapsed); rate > 0)
-        state.insert(u"ReadBytesPerSecond"_s, rate);
+    const auto insertReadRate = [&](QJsonObject &target) {
+        if (const auto rate = measuredRate(read.bytes, read.elapsed); readMedia && rate > 0)
+            target.insert(u"ReadBytesPerSecond"_s, rate);
+    };
+    insertReadRate(state);
     for (auto it = observed.cbegin(); it != observed.cend(); ++it)
         state.insert(it.key(), it.value().toString());
     if (const auto saved = m_state.save(state); !saved.ok())
@@ -2531,7 +2585,10 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         auto imported = stringSet(m_state.value.value(u"Imported"_s));
         auto candidates = m_plan.imports;
         candidates.removeIf([this](quint64 id) { return !supported(m_tracks.value(id)); });
-        DeviceImportProgress importProgress(uint(candidates.size()), report);
+        quint64 importBytes = 0;
+        for (const auto id : std::as_const(candidates))
+            importBytes += quint64(unrecorded.value(id).size);
+        DeviceImportProgress importProgress(uint(candidates.size()), importBytes, report);
         qsizetype successful = 0;
         StagingNameAllocator names(m_state.value.value(u"StagingPath"_s).toString());
         for (const auto id : candidates) {
@@ -2539,51 +2596,65 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                 return cancelled();
             const auto track = m_tracks.value(id);
             const auto title = stagingTitle(track.tags.title, track.mediaPath);
-            importProgress.next(title);
-            auto source =
-                backupPath.isEmpty()
-                    ? track.mediaPath
-                    : QDir(backupPath).filePath(QDir(m_mount).relativeFilePath(track.mediaPath));
-            auto fingerprint = sha256File(source);
-            if (!backupPath.isEmpty() && fingerprint != track.fingerprint) {
-                // A resumed first connection can see tracks added since its verified backup.
-                source = track.mediaPath;
-                fingerprint = sha256File(source);
+            const auto planned = unrecorded.constFind(id);
+            importProgress.next(title, planned == unrecorded.cend() ? 0 : quint64(planned->size));
+            const auto now = MountedFileGeneration::find(m_mount, track.mediaPath);
+            auto fingerprint = track.fingerprint;
+            QString relative, kind;
+            if (!now || planned == unrecorded.cend() ||
+                (needsFingerprint(track) && fingerprint.isEmpty())) {
+                // Without the hash a staged copy could go unnoticed and be imported twice.
+                kind = u"fingerprint-unreadable"_s;
+            } else if (*now != *planned) {
+                kind = u"fingerprint-changed"_s;
+            } else if (!fingerprint.isEmpty()) {
+                // Recover an import interrupted between publishing the file and writing its record.
+                for (auto it = m_snapshot.cbegin(); it != m_snapshot.cend(); ++it) {
+                    if (it->fingerprint == fingerprint && !m_previous.contains(it.key()) &&
+                        !m_plan.unchanged.contains(it.key())) {
+                        relative = it.key();
+                        break;
+                    }
+                }
             }
-            if (fingerprint.isEmpty() || fingerprint != track.fingerprint) {
-                const auto saved = skip(id, track, title,
-                                        fingerprint.isEmpty() ? u"fingerprint-unreadable"_s
-                                                              : u"fingerprint-changed"_s);
-                if (!saved.ok())
+            if (relative.isEmpty() && kind.isEmpty()) {
+                const auto process = deviceMedia(cancel, preparing ? u"Prepare"_s : u"Import"_s,
+                                                 QString::number(id));
+                const DeviceTrackCheck expected{
+                    *planned, fingerprint, [&](quint64 bytes) { importProgress.copied(bytes); }};
+                ImportedCopy copied;
+                const auto copyFrom = [&](const QString &source, bool backup) {
+                    const auto path =
+                        m_staging->importDeviceTrack(source, track.tags, backup, &error, &names,
+                                                     process, &kind, expected, &copied);
+                    read.bytes += copied.bytesRead;
+                    read.elapsed += std::chrono::nanoseconds(copied.readNsecs);
+                    readMedia |= copied.bytesRead > 0;
+                    if (path) {
+                        relative = *path;
+                        fingerprint = copied.fingerprint;
+                        kind.clear();
+                    }
+                };
+                // Only a known hash proves that the backup holds this track's current bytes. A
+                // resumed first connection can see tracks added since its verified backup.
+                if (!backupPath.isEmpty() && !fingerprint.isEmpty())
+                    copyFrom(
+                        QDir(backupPath).filePath(QDir(m_mount).relativeFilePath(track.mediaPath)),
+                        true);
+                if (relative.isEmpty() && (kind.isEmpty() || kind.startsWith(u"fingerprint-")))
+                    copyFrom(track.mediaPath, false);
+            }
+            if (relative.isEmpty()) {
+                if (cancel.load())
+                    return cancelled();
+                if (const auto mounted = checkMount(request); !mounted.ok())
+                    return mounted;
+                if (const auto saved = skip(id, track, title, kind); !saved.ok())
                     return saved;
                 continue;
             }
-            // Recover an import interrupted between publishing the file and writing its record.
-            QString relative;
-            for (auto it = m_snapshot.cbegin(); it != m_snapshot.cend(); ++it) {
-                if (it->fingerprint == fingerprint && !m_previous.contains(it.key()) &&
-                    !m_plan.unchanged.contains(it.key())) {
-                    relative = it.key();
-                    break;
-                }
-            }
-            if (relative.isEmpty()) {
-                QString kind;
-                const auto process = deviceMedia(cancel, preparing ? u"Prepare"_s : u"Import"_s,
-                                                 QString::number(id));
-                const auto path = m_staging->importDeviceTrack(
-                    source, track.tags, source != track.mediaPath, &error, &names, process, &kind);
-                if (!path) {
-                    if (cancel.load())
-                        return cancelled();
-                    if (const auto mounted = checkMount(request); !mounted.ok())
-                        return mounted;
-                    if (const auto saved = skip(id, track, title, kind); !saved.ok())
-                        return saved;
-                    continue;
-                }
-                relative = *path;
-            }
+            m_tracks[id].fingerprint = device.tracks[id].fingerprint = fingerprint;
             m_previous.insert(relative, {id, fingerprint});
             imported.insert(relative);
             // Store import associations without invalidating the active instance's Trash undo.
@@ -2602,10 +2673,14 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             ++successful;
             ++out.importedCount;
         }
-        if (preparing) {
-            state = m_state.value;
+        if (!candidates.isEmpty())
+            importProgress.finish();
+        state = m_state.value;
+        insertReadRate(state);
+        if (preparing)
             state.insert(u"InitialImport"_s, initialImportAccounted(candidates.size(), successful,
                                                                     out.imports.skipped.size()));
+        if (preparing || state != m_state.value) {
             if (const auto saved = m_state.save(state); !saved.ok())
                 return saved;
         }
