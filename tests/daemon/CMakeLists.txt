@@ -16,6 +16,10 @@ foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outco
             $<TARGET_FILE:tst_daemon_${unit}> ${real_device_cases})
         add_test(NAME iput-daemon-real-device COMMAND tst_daemon_${unit} ${real_device_cases})
         set_tests_properties(iput-daemon-real-device PROPERTIES LABELS real-device RUN_SERIAL TRUE)
+    elseif(unit STREQUAL "stale_conversions")
+        iput_add_split_test(NAME iput-daemon-${unit} COMMAND $<TARGET_FILE:tst_daemon_${unit}>
+            PART framing switchingFramingReconvertsEveryChangedVideoOnce
+            PART legacy-copy reconvertsABarredLegacyCopyOnceAndUpdatesItsTrack)
     else()
         iput_add_isolated_test(NAME iput-daemon-${unit} COMMAND $<TARGET_FILE:tst_daemon_${unit}>)
     endif()
@@ -77,8 +81,9 @@ iput_add_isolated_test(NAME iput-udisks-watcher COMMAND
 add_executable(tst_fake_iputd tst_fake_iputd.cpp)
 set_target_properties(tst_fake_iputd PROPERTIES AUTOMOC ON)
 target_link_libraries(tst_fake_iputd PRIVATE iput-fake-fixture Qt6::Test)
-iput_add_isolated_test(NAME iput-fake-iputd COMMAND
-    $<TARGET_FILE:tst_fake_iputd>)
+iput_add_split_test(NAME iput-fake-iputd COMMAND $<TARGET_FILE:tst_fake_iputd>
+    PART sync-and-eject syncAndEjectFollowsSync
+    PART library-scan libraryScanPublishesPendingFolderAndQueuesSecondAdd)
 
 iput_add_isolated_test(NAME iput-media-failure-reasons COMMAND
     $<TARGET_FILE:Python3::Interpreter> -B

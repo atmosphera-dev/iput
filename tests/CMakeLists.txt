@@ -18,10 +18,40 @@ function(iput_add_isolated_test)
         "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- ${test_COMMAND})
 endfunction()
 
-function(add_iput_core_test unit)
+# Registers a slow Qt test as several tests that can run side by side:
+# iput_add_split_test(NAME name COMMAND executable PART suffix function... [PART ...])
+# NAME-other runs every function that no part names. NAME_TESTS lists all the tests.
+function(iput_add_split_test)
+    cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME;COMMAND" "")
+    set(functions)
+    set(names "${test_NAME}-other")
+    set(part)
+    foreach(word IN LISTS test_UNPARSED_ARGUMENTS ITEMS PART)
+        if(NOT word STREQUAL "PART")
+            list(APPEND part "${word}")
+        elseif(part)
+            list(POP_FRONT part suffix)
+            iput_add_isolated_test(NAME "${test_NAME}-${suffix}" COMMAND "${test_COMMAND}" ${part})
+            list(APPEND functions ${part})
+            list(APPEND names "${test_NAME}-${suffix}")
+            set(part)
+        endif()
+    endforeach()
+    iput_add_isolated_test(NAME "${test_NAME}-other" COMMAND
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/run-other-functions" "${test_COMMAND}" ${functions})
+    set(${test_NAME}_TESTS "${names}" PARENT_SCOPE)
+endfunction()
+iput_add_isolated_test(NAME run-other-functions-self-test COMMAND
+    "${CMAKE_CURRENT_SOURCE_DIR}/run-other-functions" --self-test)
+
+function(add_iput_core_executable unit)
     add_executable(tst_${unit} tst_${unit}.cpp)
     set_target_properties(tst_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_${unit} PRIVATE iput-core Qt6::Test)
+endfunction()
+
+function(add_iput_core_test unit)
+    add_iput_core_executable(${unit})
     iput_add_isolated_test(NAME iput-${unit} COMMAND $<TARGET_FILE:tst_${unit}>)
 endfunction()
 
@@ -303,8 +333,16 @@ if(IPUT_BUILD_APP)
         IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
     target_link_libraries(tst_sync_eject_focus PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
     add_dependencies(tst_sync_eject_focus iput-app)
-    iput_add_isolated_test(NAME iput-app-sync-eject-focus COMMAND $<TARGET_FILE:tst_sync_eject_focus>)
-    set_tests_properties(iput-app-sync-eject-focus PROPERTIES
+    iput_add_split_test(NAME iput-app-sync-eject-focus COMMAND $<TARGET_FILE:tst_sync_eject_focus>
+        PART lists choiceLineGlyphs libraryMenusRestoreFocusAndPickRegistryViews
+            browseListRestoresScrollAndCurrentRow libraryRowRevealsActionsWithoutMovingMeasures
+            rowSubtitleUsesTheWholeTextColumn naturalWidthTextIsNotElided
+            libraryLongSubtitleLeavesRoomForPathAtMinimumWidth
+            libraryFolderMenusTraceCatalogChoicesToTheirIntents
+        PART first-import firstImportDialogLifetime firstImportDialogStarts
+            firstImportNeverCoversWizard firstImportWindowCloseMeansLater
+            firstImportQueuesOtherDevices)
+    set_tests_properties(${iput-app-sync-eject-focus_TESTS} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
     # The SVG edge test also runs at device pixel ratio 2.
     iput_add_isolated_test(NAME iput-app-svg-edges-dpr2
@@ -376,8 +414,18 @@ if(IPUT_BUILD_APP)
     target_link_libraries(tst_no_truncation PRIVATE iput-app-test-bridge iput-fake-fixture
         iput-dbus-contract Qt6::QmlPrivate Qt6::QuickTest Qt6::Test)
     add_dependencies(tst_no_truncation iput-app)
-    iput_add_isolated_test(NAME iput-no-truncation COMMAND $<TARGET_FILE:tst_no_truncation>)
-    set_tests_properties(iput-no-truncation PROPERTIES TIMEOUT 300
+    iput_add_split_test(NAME iput-no-truncation COMMAND $<TARGET_FILE:tst_no_truncation>
+        PART device-and-settings deviceIdleAndSettings
+        PART syncing syncing wizard
+        PART needs-attention needsAttention
+        PART music libraryMusic
+        PART music-minimum libraryMusicAtMinimum
+        PART music-videos libraryMusicVideos
+        PART music-videos-minimum libraryMusicVideosAtMinimum
+        PART files libraryFiles
+        PART files-minimum libraryFilesAtMinimum
+        PART scoped libraryScoped)
+    set_tests_properties(${iput-no-truncation_TESTS} PROPERTIES TIMEOUT 300
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
 
     add_executable(tst_app_switch tst_app_switch.cpp)

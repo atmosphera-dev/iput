@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# usage: run-other-functions EXECUTABLE FUNCTION...
+#        run-other-functions --self-test
+# Runs the functions of a Qt test that are not named, so a split test never misses a new one.
+set -euo pipefail
+
+self_test() {
+    local fake
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    fake=$work/fake
+    printf '%s\n' '#!/bin/sh' 'if [ "$1" = -functions ]; then printf "one()\ntwo()\nthree()\n"' \
+        'else echo "ran $*"; fi' >"$fake"
+    chmod +x "$fake"
+    [[ $("$0" "$fake" two) == 'ran one three' ]]
+    [[ $("$0" "$fake") == 'ran one two three' ]]
+    if "$0" "$fake" one two three 2>/dev/null; then return 1; fi
+    if "$0" "$work/missing" one 2>/dev/null; then return 1; fi
+}
+
+if [[ $1 == --self-test ]]; then
+    self_test
+    exit
+fi
+executable=$1
+shift
+functions=$("$executable" -functions)
+others=()
+while IFS= read -r function; do
+    name=${function%'()'}
+    [[ " $* " == *" $name "* ]] || others+=("$name")
+done <<<"$functions"
+if ((${#others[@]} == 0)); then
+    echo 'Every function is named, so this part has nothing to run' >&2
+    exit 1
+fi
+exec "$executable" "${others[@]}"

@@ -10,4 +10,7 @@ add_iput_core_test(frame_art)
 add_iput_core_test(artwork_resolver)
 add_iput_core_test(cleanup)
 add_iput_core_test(native_music)
-add_iput_core_test(picture_area)
+add_iput_core_executable(picture_area)
+iput_add_split_test(NAME iput-picture_area COMMAND $<TARGET_FILE:tst_picture_area>
+    PART letterbox cropsASourceLetterboxForFillAndWhole
+    PART whole-picture keepsThePadIputAddsForWholeOnly)

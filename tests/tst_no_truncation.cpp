@@ -542,27 +542,39 @@ private:
         sweepMenus(app, sweep);
     }
 
-    void sweepLibrary(App &app, Sweep &sweep) {
+    BrowserModel *openLibrary(App &app) {
         auto &window = *app.window;
+        window.setProperty("selectedGuid", BlueGuid);
         window.setProperty("page", 1);
         auto *items = window.findChild<BrowserModel *>(u"libraryItems"_s);
+        return items && waitLoaded(items) ? items : nullptr;
+    }
+
+    // Every view of one content type, and one opened group of each view.
+    void sweepLibraryType(App &app, Sweep &sweep, const QString &type) {
+        auto *items = openLibrary(app);
         QVERIFY(items);
+        // Every content type has its own test functions below.
+        QStringList types;
+        for (const auto &value : items->contentTypes())
+            types.append(value.toMap().value(u"id"_s).toString());
+        QCOMPARE(types, QStringList({u"music"_s, u"music-videos"_s}));
+        items->selectContentType(type);
         QVERIFY(waitLoaded(items));
-        for (const auto &typeValue : items->contentTypes()) {
-            const auto type = typeValue.toMap().value(u"id"_s).toString();
-            items->selectContentType(type);
+        for (const auto &viewValue : items->viewChoices()) {
+            const auto view = viewValue.toMap().value(u"id"_s).toString();
+            items->selectViewChoice(view);
             QVERIFY(waitLoaded(items));
-            for (const auto &viewValue : items->viewChoices()) {
-                const auto view = viewValue.toMap().value(u"id"_s).toString();
-                items->selectViewChoice(view);
-                QVERIFY(waitLoaded(items));
-                const auto screen = u"Library %1/%2"_s.arg(type, view);
-                sweepScreen(app, sweep, screen);
-                sweepGroup(app, sweep, items, screen);
-            }
+            const auto screen = u"Library %1/%2"_s.arg(type, view);
+            sweepScreen(app, sweep, screen);
+            sweepGroup(app, sweep, items, screen);
         }
-        sweepFiles(app, sweep, items);
-        // A scope on the long folder, and a revealed row with its actions.
+    }
+
+    // A scope on the long folder, and a revealed row with its actions.
+    void sweepScopedLibrary(App &app, Sweep &sweep) {
+        auto *items = openLibrary(app);
+        QVERIFY(items);
         items->selectContentType(u"music"_s);
         items->selectViewChoice(u"songs"_s);
         QVERIFY(waitLoaded(items));
@@ -590,7 +602,12 @@ private:
         QVERIFY(waitLoaded(items));
     }
 
-    void sweepFiles(App &app, Sweep &sweep, BrowserModel *items) {
+    void sweepFiles(App &app, Sweep &sweep) {
+        auto *items = openLibrary(app);
+        QVERIFY(items);
+        // The files view shows every type, whichever is selected.
+        items->selectContentType(u"music-videos"_s);
+        QVERIFY(waitLoaded(items));
         auto fixture = iput::test::filesViewFixture();
         fixture[iput::test::FilesDecade].append(iput::test::filesLeaf(
             u"Очень длинное имя концертной записи - 真夜中のドア Stay With Me (2021 Remaster).flac"_s,
@@ -849,7 +866,11 @@ private:
         return value;
     }
 
-    void run(const QString &state, std::function<void(App &, Sweep &)> screens) {
+    // Sweeps the screens at the default window size and at the minimum. Slow sweeps have a
+    // test function for each size, so that they can run side by side.
+    void run(const QString &state, std::function<void(App &, Sweep &)> screens,
+             const QList<bool> &minimumSizes = {false, true}) {
+        m_openedMenus.clear();
         App app(state);
         QVERIFY(app.start(state));
         app.load();
@@ -857,7 +878,7 @@ private:
         const auto *theme = app.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
         QVERIFY(theme);
         Sweep sweep(*app.window, *theme);
-        for (const bool minimum : {false, true}) {
+        for (const bool minimum : minimumSizes) {
             sweep.minimum = minimum;
             app.window->resize(minimum ? theme->property("minimumWidth").toInt()
                                        : theme->property("windowWidth").toInt(),
@@ -877,6 +898,28 @@ private:
         if (finding.messages.size() > shownMessages)
             lines.append(u"... and %1 more"_s.arg(finding.messages.size() - shownMessages));
         return lines.join(u"\n    "_s);
+    }
+
+    void runLibraryType(const QString &type, bool minimum) {
+        const auto screens = [&](App &app, Sweep &sweep) { sweepLibraryType(app, sweep, type); };
+        run(u"idle"_s, screens, {minimum});
+        verifyLibraryMenusOpened();
+    }
+
+    void runLibraryFiles(bool minimum) {
+        run(u"idle"_s, [this](App &app, Sweep &sweep) { sweepFiles(app, sweep); }, {minimum});
+        verifyLibraryMenusOpened();
+    }
+
+    void verifyLibraryMenusOpened() {
+        verifyOpened({u"libraryScopeMenu"_s, u"libraryViewMenu"_s, u"libraryDeviceMenu"_s,
+                      u"libraryAddFolderMenu"_s});
+    }
+
+    // Every menu of the screens was opened at least once.
+    void verifyOpened(const QStringList &menus) {
+        for (const auto &menu : menus)
+            QVERIFY2(m_openedMenus.contains(menu), qPrintable(menu));
     }
 
     void report(const std::map<QString, Finding> &findings) {
@@ -1123,21 +1166,27 @@ private slots:
         });
     }
 
-    void idle() {
+    void deviceIdleAndSettings() {
         run(u"idle"_s, [this](App &app, Sweep &sweep) {
             sweepDevice(app, sweep, u"idle"_s);
             if (QTest::currentTestFailed())
                 return;
-            sweepLibrary(app, sweep);
-            if (QTest::currentTestFailed())
-                return;
             sweepSettings(app, sweep);
         });
-        // Every menu of the screens above was opened at least once.
-        for (const auto &menu :
-             {u"libraryScopeMenu"_s, u"libraryViewMenu"_s, u"libraryDeviceMenu"_s,
-              u"libraryAddFolderMenu"_s, u"folderKindMenu"_s, u"color palette"_s})
-            QVERIFY2(m_openedMenus.contains(menu), qPrintable(menu));
+        verifyOpened({u"folderKindMenu"_s, u"color palette"_s});
+    }
+
+    void libraryMusic() { runLibraryType(u"music"_s, false); }
+    void libraryMusicAtMinimum() { runLibraryType(u"music"_s, true); }
+    void libraryMusicVideos() { runLibraryType(u"music-videos"_s, false); }
+    void libraryMusicVideosAtMinimum() { runLibraryType(u"music-videos"_s, true); }
+
+    void libraryFiles() { runLibraryFiles(false); }
+    void libraryFilesAtMinimum() { runLibraryFiles(true); }
+
+    void libraryScoped() {
+        run(u"idle"_s, [this](App &app, Sweep &sweep) { sweepScopedLibrary(app, sweep); });
+        verifyLibraryMenusOpened();
     }
 
     void syncing() {
