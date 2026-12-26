@@ -1409,6 +1409,46 @@ void StagingFolder::rememberImports(const QList<ImportedFile> &files) const {
     device.save();
 }
 
+void StagingFolder::rememberRefusals(const QList<RefusedTrack> &tracks) const {
+    const auto tool = scanToolKey(m_media);
+    if (tracks.isEmpty() || tool.isEmpty())
+        return;
+    MediaScanCache device(m_root, u"device"_s);
+    for (const auto &track : tracks)
+        device.remember(track.source, {track.fingerprint,
+                                       QJsonDocument(QJsonObject{{u"refusal"_s, track.reason},
+                                                                 {u"kind"_s, int(track.kind)},
+                                                                 {u"tool"_s, tool},
+                                                                 {u"rules"_s, m_media.importRules}})
+                                           .toJson(QJsonDocument::Compact)});
+    device.save();
+}
+
+QHash<quint64, RefusedTrack>
+StagingFolder::knownRefusals(const QList<DatabaseTrack> &tracks,
+                             const QHash<quint64, MountedFileGeneration> &sources) const {
+    QHash<quint64, RefusedTrack> refusals;
+    const auto tool = scanToolKey(m_media);
+    if (sources.isEmpty() || tool.isEmpty())
+        return refusals;
+    const MediaScanCache device(m_root, u"device"_s);
+    for (const auto &track : tracks) {
+        const auto source = sources.constFind(track.dbid);
+        if (source == sources.cend())
+            continue;
+        const auto record = device.lookup(*source);
+        const auto saved = QJsonDocument::fromJson(record.inspection).object();
+        const auto reason = saved.value(u"refusal"_s).toString();
+        if (record.fingerprint.isEmpty() || reason.isEmpty() ||
+            saved.value(u"kind"_s).toInt(-1) != int(track.tags.kind) ||
+            saved.value(u"tool"_s).toString() != tool ||
+            saved.value(u"rules"_s).toInt(-1) != m_media.importRules)
+            continue;
+        refusals.insert(track.dbid, {*source, track.tags.kind, record.fingerprint, reason});
+    }
+    return refusals;
+}
+
 void StagingFolder::removeUnfinishedImports() const {
     namespace fs = std::filesystem;
     if (!safeDirectory(m_root, u".iput"_s, false))
@@ -2783,19 +2823,11 @@ StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool
     if (probeError)
         return reject(probeError->kind, true);
     probe.inputPath = copy;
-    const auto audio = musicAudioFormat(probe);
-    if (music && !audio.format) {
-        if (probe.container == Container::Unknown)
-            return reject(MediaFailure::UnsupportedContainer, true);
-        if (!selectPrimaryStream(probe, StreamType::Audio))
-            return reject(MediaFailure::NoAudioStream);
-        return reject(probe.container != Container::Mp3 && probe.container != Container::Mp4
-                          ? MediaFailure::UnsupportedContainer
-                          : MediaFailure::UnsupportedCodec);
-    }
-    if (probe.durationMs <= 0 || probe.sizeBytes <= 0 ||
-        (tags.kind == MediaKind::MusicVideo && probe.container != Container::Mp4)) {
-        return reject(MediaFailure::Unreadable);
+    if (const auto refusal = importRefusal(probe, tags.kind)) {
+        // An incomplete probe can be a failure of the tool, which may not happen again.
+        if (detail::reusableProbe(probe))
+            result.refusal = {copied.sha256, *refusal};
+        return rejectKey(*refusal);
     }
     StagingNameAllocator localNames(m_root);
     auto &names = batch ? *batch : localNames;

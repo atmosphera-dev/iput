@@ -8,6 +8,7 @@
 #include "media/cleanup.h"
 #include "media/conversion_cache.h"
 #include "media/converter.h"
+#include "media/import_rules.h"
 #include "model/sync_types.h"
 
 #include <QUuid>
@@ -68,6 +69,7 @@ struct StagingMedia {
     QString artworkCache;
     CopyDeviceMedia copy = copyAndHash;
     FlushFilesystem flush = flushFilesystem;
+    int importRules = importRulesVersion;
 };
 
 // What the plan already knows about an iPod track; its copy must still match it.
@@ -78,7 +80,13 @@ struct DeviceTrackCheck {
 };
 struct ImportedCopy {
     QByteArray fingerprint; // Of the bytes copied to staging.
-    quint64 bytesRead = 0;  // From the iPod, also when the import failed.
+    // Set when the content itself can't be used, now or later.
+    struct Refusal {
+        QByteArray fingerprint;
+        QString reason; // A key for importFailureReason().
+    };
+    std::optional<Refusal> refusal;
+    quint64 bytesRead = 0; // From the iPod, also when the import failed.
     qint64 readNsecs = 0;
     qint64 readAt = 0; // When reading from the iPod started, in seconds since 1970.
     // Staging can't be written, for another reason than a lack of space. No other track can be
@@ -92,6 +100,13 @@ struct ImportedFile {
     QString path; // Relative to staging.
     ImportedCopy copy;
     MountedFileGeneration source; // The iPod track the copy was made from.
+};
+// An iPod track that was read and can't be used, because of its content.
+struct RefusedTrack {
+    MountedFileGeneration source;
+    MediaKind kind;
+    QByteArray fingerprint;
+    QString reason; // A key for importFailureReason().
 };
 
 struct ScanProgress {
@@ -206,6 +221,12 @@ public:
     qint64 availableBytes(MediaKind kind) const;
     // Saves what the import learned, so the next scan and track check read none of these files.
     void rememberImports(const QList<ImportedFile> &files) const;
+    // Refused tracks are not read again while the file, its kind, ffprobe and the import rules stay
+    // the same. Tracks without a remembered refusal are left out of the result.
+    void rememberRefusals(const QList<RefusedTrack> &tracks) const;
+    QHash<quint64, RefusedTrack>
+    knownRefusals(const QList<DatabaseTrack> &tracks,
+                  const QHash<quint64, MountedFileGeneration> &sources) const;
     // Removes the work directories that a killed import left behind. Call only when no import into
     // this folder runs.
     void removeUnfinishedImports() const;

@@ -2540,6 +2540,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             dedupSizes.insert(identity->size);
         }
     }
+    // These were read before and can't be used. They need no second look at their bytes.
+    const auto refusals = m_staging->knownRefusals(tracked, unrecorded);
     out.stagingStamp = stagingStamp(m_state.value.value(u"StagingPath"_s).toString());
     const auto stagingMedia = deviceMedia(cancel, u"Staging scan"_s);
     auto scan = scanStaging(out, error, report, false, stagingMedia, dedupSizes);
@@ -2571,7 +2573,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
     QStringList paths;
     QHash<QString, QString> trackTitles;
     for (const auto &track : tracked) {
-        if (needsFingerprint(track)) {
+        if (needsFingerprint(track) && !refusals.contains(track.dbid)) {
             paths.append(track.mediaPath);
             trackTitles.insert(track.mediaPath, stagingTitle(track.tags.title, track.mediaPath));
         }
@@ -2607,7 +2609,9 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         if (track.dbid == 0 || m_tracks.contains(track.dbid))
             return failed(u"The iPod database contains invalid or duplicate track IDs"_s);
         if (needsFingerprint(track))
-            track.fingerprint = fingerprints->value(track.mediaPath);
+            track.fingerprint = refusals.contains(track.dbid)
+                                    ? refusals.value(track.dbid).fingerprint
+                                    : fingerprints->value(track.mediaPath);
         m_tracks.insert(track.dbid, track);
         device.tracks.insert(track.dbid, track);
     }
@@ -2657,6 +2661,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         }
         auto imported = stringSet(m_state.value.value(u"Imported"_s));
         QList<ImportedFile> files; // Not yet in the scan caches.
+        QList<RefusedTrack> refused;
         QSet<QString> ownCopies;
         uint unsaved = 0;
         QStringList unflushed; // Staged files whose records are not saved yet.
@@ -2681,6 +2686,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                 lostAdopted = true;
             }
             m_staging->rememberImports(files);
+            m_staging->rememberRefusals(std::exchange(refused, {}));
             for (const auto &file : std::as_const(files)) {
                 if (!file.copy.generation.isEmpty())
                     ownCopies.insert(file.path);
@@ -2718,8 +2724,11 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         auto candidates = m_plan.imports;
         candidates.removeIf([this](quint64 id) { return !supported(m_tracks.value(id)); });
         quint64 importBytes = 0;
+        const auto bytesToRead = [&](quint64 id) {
+            return refusals.contains(id) ? 0 : quint64(unrecorded.value(id).size);
+        };
         for (const auto id : std::as_const(candidates))
-            importBytes += quint64(unrecorded.value(id).size);
+            importBytes += bytesToRead(id);
         DeviceImportProgress importProgress(uint(candidates.size()), importBytes, report);
         qsizetype successful = 0;
         StagingNameAllocator names(m_state.value.value(u"StagingPath"_s).toString());
@@ -2732,7 +2741,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             const auto track = m_tracks.value(id);
             const auto title = stagingTitle(track.tags.title, track.mediaPath);
             const auto planned = unrecorded.constFind(id);
-            importProgress.next(title, planned == unrecorded.cend() ? 0 : quint64(planned->size));
+            importProgress.next(title, bytesToRead(id));
             const auto now = MountedFileGeneration::find(m_mount, track.mediaPath);
             auto fingerprint = track.fingerprint;
             QString relative, kind;
@@ -2756,6 +2765,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                     }
                 }
             }
+            if (relative.isEmpty() && kind.isEmpty() && refusals.contains(id))
+                kind = refusals.value(id).reason;
             if (relative.isEmpty() && kind.isEmpty() &&
                 !fitsInStaging(m_stagingAvailable ? m_stagingAvailable()
                                                   : m_staging->availableBytes(track.tags.kind),
@@ -2787,6 +2798,12 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                         true);
                 if (relative.isEmpty() && (kind.isEmpty() || kind.startsWith(u"fingerprint-")))
                     copyFrom(track.mediaPath, false);
+                // A file written while it was read could have other bytes now. A backup's time says
+                // nothing about the iPod.
+                if (relative.isEmpty() && copied.refusal && copied.readAt &&
+                    planned->settledAt(copied.readAt))
+                    refused.append({*planned, track.tags.kind, copied.refusal->fingerprint,
+                                    copied.refusal->reason});
                 if (!relative.isEmpty()) {
                     files.append({relative, copied, *planned});
                     rememberRead(request, {*planned, fingerprint,
