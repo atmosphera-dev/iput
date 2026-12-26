@@ -19,6 +19,7 @@ The list always includes one test with a valid pass, the one checked longest ago
 fails, or reads a repository file that its pass doesn't list, its run fails and all passes
 are dropped.
 """
+import contextlib
 import functools
 import hashlib
 import json
@@ -34,6 +35,7 @@ import time
 
 CACHE_FLAG = "IPUT_CACHE_TESTS"
 KEPT_PASSES = 8  # per test, so switching between two states of the tree still hits
+HASH_CHUNK = 1 << 20
 CLOCK_MARGIN_NS = 50_000_000  # file times come from a coarser clock than time_ns()
 
 # CTest lists the fixture that every test requires as a dependency. It gives them nothing to read.
@@ -356,13 +358,20 @@ def fingerprint(path, kind):
         if is_virtual(path) and kind == SEEN:
             return f"file {mode}"
         if is_virtual(path) or in_repository(path) or in_repository(real):
-            with open(path, "rb") as file:
-                return f"file {mode}{moved} {hashlib.file_digest(file, 'sha256').hexdigest()}"
+            return f"file {mode}{moved} {file_hash(path)}"
         return f"file {mode}{moved} {info.st_ino} {info.st_size} {info.st_mtime_ns} {info.st_ctime_ns}"
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as error:
         return f"unreadable {error.errno}"
+
+
+def file_hash(path):
+    result = hashlib.sha256()
+    with open(path, "rb") as file:
+        while chunk := file.read(HASH_CHUNK):
+            result.update(chunk)
+    return result.hexdigest()
 
 
 def in_repository(path):
@@ -475,19 +484,25 @@ class Passes:
 
     def set_aside(self, name):
         """While a test runs it has no passes, so none is left if it is killed or fails."""
-        aside = self.root / "running" / name
-        shutil.rmtree(aside, ignore_errors=True)
-        aside.parent.mkdir(parents=True, exist_ok=True)
-        if (self.root / "passes" / name).is_dir():
-            os.rename(self.root / "passes" / name, aside)
+        shutil.rmtree(self.aside(name), ignore_errors=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.rename(self.root / "passes" / name, self.aside(name))
 
     def put_back(self, name):
-        if (self.root / "running" / name).is_dir():
-            (self.root / "passes").mkdir(exist_ok=True)
-            os.rename(self.root / "running" / name, self.root / "passes" / name)
+        with contextlib.suppress(FileNotFoundError):  # none before, or dropped in the meantime
+            os.rename(self.aside(name), self.root / "passes" / name)
+
+    def aside(self, name):
+        """Below passes, so that drop_all() takes these too. tests/with-inputs uses the same."""
+        return self.root / "passes" / f"{name}.running"
 
     def drop_all(self):
-        shutil.rmtree(self.root / "passes", ignore_errors=True)
+        """Also the passes of tests that are running now. One rename, so that none of them can
+        put its passes back halfway through."""
+        dropped = tempfile.mkdtemp(prefix="dropped.", dir=self.root)
+        with contextlib.suppress(FileNotFoundError):
+            os.rename(self.root / "passes", dropped)
+        shutil.rmtree(dropped, ignore_errors=True)
 
 
 def difference(passed, wanted, context):
@@ -651,7 +666,10 @@ def run(name, build, command):
                   "are dropped.", *new, sep="\n  ", file=sys.stderr)
             return 1
     passes.put_back(name)
-    passes.keep(name, {"definition": definition(test), "context": context, "inputs": inputs})
+    try:
+        passes.keep(name, {"definition": definition(test), "context": context, "inputs": inputs})
+    except FileNotFoundError:
+        print(f"affected-tests: {name} is not kept: all passes were just dropped", file=sys.stderr)
     return 0
 
 

@@ -597,8 +597,8 @@ foreach(dir IN LISTS test_dirs ITEMS "${CMAKE_CURRENT_SOURCE_DIR}")
 endforeach()
 set(source_tree_state "${CMAKE_CURRENT_BINARY_DIR}/source-tree.json")
 add_test(NAME source-tree-before COMMAND $<TARGET_FILE:Python3::Interpreter> "${source_tree}"
-    save "${PROJECT_SOURCE_DIR}" "${source_tree_state}")
+    save "${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}" "${source_tree_state}")
 add_test(NAME source-tree-unchanged COMMAND $<TARGET_FILE:Python3::Interpreter> "${source_tree}"
-    compare "${PROJECT_SOURCE_DIR}" "${source_tree_state}")
+    compare "${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}" "${source_tree_state}")
 set_tests_properties(source-tree-before PROPERTIES FIXTURES_SETUP source-tree)
 set_tests_properties(source-tree-unchanged PROPERTIES FIXTURES_CLEANUP source-tree)

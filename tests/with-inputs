@@ -13,4 +13,5 @@ aside=$passes.running
 rm -rf -- "$aside"
 mv -- "$passes" "$aside"
 "$@" || exit
-mv -- "$aside" "$passes"
+# Gone if scripts/affected-tests dropped all passes in the meantime.
+mv -- "$aside" "$passes" 2>/dev/null || :

@@ -135,6 +135,18 @@ class FindsInputs(InTree):
         self.assertIn(self.changed(inputs),
                       (f"{self.root}/a changed", f"{self.root}/a/later changed"))
 
+    def test_hashes_without_newer_python(self):
+        """hashlib.file_digest() needs Python 3.11."""
+        text = "abc" * 100
+        file = self.write("file", text)
+        with mock.patch.object(affected.hashlib, "file_digest", create=True,
+                               side_effect=AttributeError):
+            for chunk in (7, 300, 1 << 20):
+                with mock.patch.object(affected, "HASH_CHUNK", chunk):
+                    self.assertEqual(affected.file_hash(file),
+                                     affected.hashlib.sha256(text.encode()).hexdigest())
+            self.inputs(f'access("{file}", R_OK) = 0')
+
     def test_a_file_only_looked_at_counts_by_content(self):
         file = self.write("file", "one")
         inputs = self.inputs(f'access("{file}", R_OK) = 0')
@@ -430,6 +442,35 @@ class Runs(InTree):
         self.passes.keep("u", {})
         self.assertEqual(self.run_test(self.file, code=1), 1)
         self.assertEqual((self.kept(), self.kept("u")), (0, 0))
+
+    def test_dropping_reaches_the_passes_of_running_tests(self):
+        """Another test drops all passes while this one runs, in each way a test can run."""
+        def run_and_drop(traced):
+            self.run_test(self.file)
+            old = {file.name for file in self.passes.files("t")}
+            self.write("file", "two" if traced else "one")
+            time.sleep(0.06)
+            read, command = affected.read_trace, ["sh", "-c", "exit 0"]
+
+            def drop(*args, **kwargs):
+                self.passes.drop_all()
+                return read(*args) if traced else mock.Mock(returncode=0)
+            if traced:
+                with mock.patch.object(affected, "read_trace", drop):
+                    self.assertEqual(self.run_test(self.file), 0)
+            else:
+                with mock.patch.object(affected.subprocess, "run", drop):
+                    self.assertEqual(affected.run_untraced(self.passes, "t", command), 0)
+            return old & {file.name for file in self.passes.files("t")}
+        self.assertEqual(run_and_drop(traced=False), set())
+        self.assertEqual(run_and_drop(traced=True), set())
+        self.assertEqual(self.kept(), 1)  # the new pass
+        script = Path(SCRIPT).parent.parent / "tests/with-inputs"
+        build = self.root / "build"
+        environment = {k: v for k, v in os.environ.items() if k != affected.CACHE_FLAG}
+        result = subprocess.run([script, "t", build, "rm", "-r", build / "test-cache/passes"],
+                                env=environment)
+        self.assertEqual((result.returncode, self.kept()), (0, 0))
 
     def test_a_file_missing_from_the_kept_list_fails(self):
         self.run_test(self.file)
