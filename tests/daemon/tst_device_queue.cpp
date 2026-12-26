@@ -1702,8 +1702,10 @@ void DeviceQueueTest::presenceNeverRescansStaging() {
     QVERIFY(dir.isValid());
     const auto bus = QDBusConnection::sessionBus();
     QVERIFY(bus.isConnected());
-    const Paths paths{dir.path(), dir.path(), dir.path(), dir.path()};
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"staging"_s)};
     const auto guid = u"000A27000000F00D"_s;
+    saveCompletedSetup(paths, guid);
     const QDir root(dir.filePath(u"stage"_s));
     QVERIFY(root.mkpath(u"Music"_s));
     const auto addFile = [&](const QString &name) {

@@ -9,6 +9,7 @@ set(qml_files
     qml/DeviceHeaderArt.qml qml/DeviceMiniature.qml qml/LcdContent.qml
     qml/ItemList.qml qml/ListFooterBar.qml qml/ItemRow.qml qml/LibraryView.qml qml/SettingsView.qml
     qml/ContentTypeBar.qml qml/BreadcrumbBar.qml qml/LibraryTrashDialog.qml qml/FirstSyncDialog.qml
+    qml/DeviceChoiceDialog.qml qml/FirstImportDialog.qml
     qml/FileSystemRow.qml qml/LibraryPath.qml
     qml/ColorPicker.qml qml/Theme.qml qml/ActionButton.qml qml/BrowserTabs.qml qml/BrowserListView.qml
     qml/FolderRow.qml qml/ProgressLine.qml qml/SourceButton.qml qml/DevicePicker.qml

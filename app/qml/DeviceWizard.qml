@@ -344,7 +344,7 @@ ColumnLayout {
                 BodyText {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: (wizard.device?.settingsError || (wizard.step === 2 ? wizard.folders.readError : "")) ?? ""
+                    text: (wizard.device?.settingsError || (wizard.step === 2 ? wizard.folders.readError || setup.blockedReason : "")) ?? ""
                 }
                 App.ActionButton {
                     visible: wizard.step === 2 && wizard.folders.readError !== ""

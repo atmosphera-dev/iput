@@ -8,6 +8,8 @@
 namespace IPut::Client {
 class ServiceConnection;
 
+QString settingsWriteError(const QString &error, const QString &message);
+
 // One queue for one root or device settings object. Each drain is scoped to
 // the owner and device instance on which the first patch was requested.
 class SettingsWriter final : public QObject {
@@ -29,7 +31,7 @@ private:
     enum class Phase { Idle, Write, Drain, RecoverSettings, RecoverSnapshot };
     void writeNext();
     void readSnapshot(Phase phase);
-    void onIntent(quint64 id, const QVariant &value, const QString &error);
+    void onIntent(quint64 id, const QVariant &value, const QString &error, const QString &message);
     void onSnapshot(quint64 id, bool ok);
     void onConnectionChanged();
     void failReload();

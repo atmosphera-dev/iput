@@ -21,6 +21,7 @@ void DeviceHandle::update(const QVariantMap &device, const QVariantMap &job) {
     m_job = job;
     m_lcd = IPut::Client::deviceLcd(device, job);
     m_setupProgress.observe(m_device.value("SetupStep").toInt());
+    m_firstImportPrompt.observe(m_device);
     emit changed();
 }
 
@@ -152,6 +153,29 @@ void DeviceHandle::stopBackup() {
 void DeviceHandle::offerFirstSync() {
     m_firstSyncRequested = true;
     emit changed();
+}
+
+void DeviceHandle::offerFirstImport() {
+    m_firstImportPrompt.request();
+    emit changed();
+}
+
+void DeviceHandle::dismissFirstImport() {
+    m_firstImportPrompt.dismiss();
+    emit changed();
+}
+
+void DeviceHandle::chooseFirstImport(const QString &choice) {
+    if (!firstImportOpen())
+        return;
+    if (choice != u"start" && choice != u"later" && choice != u"eject")
+        return;
+    dismissFirstImport();
+    if (choice == u"start")
+        m_session.watchIntent(m_session.connection().startFirstImport(m_path), u"Import iPod"_s,
+                              m_path);
+    else if (choice == u"eject")
+        eject();
 }
 
 void DeviceHandle::chooseFirstSync(const QString &choice) {

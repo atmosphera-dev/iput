@@ -150,6 +150,29 @@ IntentReply await(ServiceConnection &service, quint64 id, QTimer *timeout = null
     return reply;
 }
 
+QString promptFirstImport(const QString &guid, const QVariantMap &choice) {
+    QTextStream out(stderr);
+    if (!isatty(fileno(stdin)) || !isatty(fileno(stderr))) {
+        out << firstImportHint(guid, choice) << Qt::endl;
+        return {};
+    }
+    for (const auto &key : {"title", "summary", "backup", "detail"}) {
+        const auto line = choice.value(key).toString();
+        if (!line.isEmpty())
+            out << line << Qt::endl;
+    }
+    QTextStream in(stdin);
+    for (;;) {
+        out << "Choose [1=Start now (default), 2=Later, 3=Eject iPod]: " << Qt::flush;
+        const auto line = in.readLine();
+        if (line.isNull())
+            return u"later"_s;
+        const auto answer = firstImportAnswer(line);
+        if (!answer.isEmpty())
+            return answer;
+    }
+}
+
 QString promptFirstSync(const QString &title, const QVariantMap &choice) {
     const bool interactive = isatty(fileno(stdin)) && isatty(fileno(stderr));
     QTextStream out(stderr);
@@ -585,13 +608,23 @@ int setupCommand(const Arguments &args, ServiceConnection &service, const QStrin
     state.context = settingsContext(device, path, writer);
     state.suggestedName = device.value("SuggestedName", device.value("Name")).toString();
     state.plugAction = device.value("PlugAction").toString();
+    state.setupBlockedReason = device.value("SetupBlockedReason").toString();
     SetupDraft draft;
     draft.update(state);
     if (args.setupAction) {
         const auto reason = draft.blockedReason(*args.setupAction, args.setupStep);
-        return reason.isEmpty()
-                   ? applySettings(writer, draft.navigate(*args.setupAction, args.setupStep))
-                   : failure(reason);
+        if (!reason.isEmpty())
+            return failure(reason);
+        const auto result =
+            applySettings(writer, draft.navigate(*args.setupAction, args.setupStep));
+        if (!result && *args.setupAction == Action::Finish) {
+            const auto current = service.snapshot().devices.value(path);
+            const auto hint = firstImportHint(current.value("Guid").toString(),
+                                              current.value("FirstImportChoice").toMap());
+            if (!hint.isEmpty())
+                QTextStream(stdout) << hint << Qt::endl;
+        }
+        return result;
     }
     QTextStream out(stdout);
     writeTsvRow(out, {u"STEP", u"ACTION", u"ENABLED", u"REASON"});
@@ -618,6 +651,12 @@ void printDevices(QTextStream &out, const Snapshot &snapshot, bool verbose, bool
         if (status && text.isEmpty())
             text = job.value("ProgressText").toString();
         writeTsvRow(out, {row.value("Guid").toString(), row.value("Name").toString(), text});
+        if (status) {
+            const auto hint = firstImportHint(row.value("Guid").toString(),
+                                              row.value("FirstImportChoice").toMap());
+            if (!hint.isEmpty())
+                out << hint << '\n';
+        }
         if (const auto warning = row.value("UnplugWarning").toString();
             status && !warning.isEmpty())
             out << "  " << warning << '\n';
@@ -731,6 +770,25 @@ int runCommand(const Arguments &original, ServiceConnection &service) {
     case Command::SyncAndEject: {
         auto reply = await(service, args.command == Command::Sync ? service.sync(path)
                                                                   : service.syncAndEject(path));
+        if (reply.error == iput::dbus::NeedsFirstImportChoice) {
+            const auto offer = await(service, service.readFirstImportChoice(path));
+            if (!offer.error.isEmpty())
+                return failure(offer.error, offer.message);
+            const auto decision =
+                promptFirstImport(service.snapshot().devices.value(path).value("Guid").toString(),
+                                  offer.result.toMap());
+            if (decision.isEmpty())
+                return 1;
+            if (decision == u"later")
+                return 0;
+            if (service.owner() != owner)
+                return failure("The iPut service owner changed");
+            reply = await(service, decision == u"eject" ? service.eject(path)
+                                                        : service.startFirstImport(path));
+            if (!reply.error.isEmpty())
+                return failure(reply.error, reply.message);
+            return waitForJob(service, owner, reply.result.toString());
+        }
         if (reply.error == iput::dbus::NeedsFirstSyncChoice) {
             auto choice = args.firstSyncChoice;
             if (choice.isEmpty()) {

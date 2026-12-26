@@ -10,6 +10,7 @@ inline constexpr char JobInterface[] = "@IPUT_JOB_INTERFACE@";
 inline constexpr char ErrorPrefix[] = "@IPUT_SERVICE_NAME@.Error.";
 inline constexpr char NotReady[] = "@IPUT_SERVICE_NAME@.Error.NotReady";
 inline constexpr char NeedsFirstSyncChoice[] = "@IPUT_SERVICE_NAME@.Error.NeedsFirstSyncChoice";
+inline constexpr char NeedsFirstImportChoice[] = "@IPUT_SERVICE_NAME@.Error.NeedsFirstImportChoice";
 inline constexpr char Root[] = "@IPUT_ROOT_PATH@";
 inline constexpr char Devices[] = "@IPUT_DEVICES_PATH@";
 inline constexpr char Jobs[] = "@IPUT_JOBS_PATH@";
