@@ -21,10 +21,14 @@ function(iput_add_isolated_test)
 endfunction()
 
 # Registers a slow Qt test as several tests that can run side by side:
-# iput_add_split_test(NAME name COMMAND executable PART suffix function... [PART ...])
-# NAME-other runs every function that no part names. NAME_TESTS lists all the tests.
+# iput_add_split_test(NAME name [SESSION_CONFIG file] COMMAND executable
+#     PART suffix function[:data-row]... [PART ...])
+# NAME-other runs every function and data row that no part names. NAME_TESTS lists all the tests.
 function(iput_add_split_test)
-    cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME;COMMAND" "")
+    cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME;SESSION_CONFIG;COMMAND" "")
+    if(test_SESSION_CONFIG)
+        list(PREPEND test_SESSION_CONFIG SESSION_CONFIG)
+    endif()
     set(functions)
     set(names "${test_NAME}-other")
     set(part)
@@ -33,13 +37,13 @@ function(iput_add_split_test)
             list(APPEND part "${word}")
         elseif(part)
             list(POP_FRONT part suffix)
-            iput_add_isolated_test(NAME "${test_NAME}-${suffix}" COMMAND "${test_COMMAND}" ${part})
+            iput_add_isolated_test(NAME "${test_NAME}-${suffix}" ${test_SESSION_CONFIG} COMMAND "${test_COMMAND}" ${part})
             list(APPEND functions ${part})
             list(APPEND names "${test_NAME}-${suffix}")
             set(part)
         endif()
     endforeach()
-    iput_add_isolated_test(NAME "${test_NAME}-other" COMMAND
+    iput_add_isolated_test(NAME "${test_NAME}-other" ${test_SESSION_CONFIG} COMMAND
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/run-other-functions" "${test_COMMAND}" ${functions})
     set(${test_NAME}_TESTS "${names}" PARENT_SCOPE)
 endfunction()
@@ -253,22 +257,30 @@ if(IPUT_BUILD_APP)
     set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
     target_include_directories(tst_preview_player PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
     target_link_libraries(tst_preview_player PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
+    set(preview_bus "${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf")
+    # Audio transport tests run with dummy output.
+    iput_add_split_test(NAME iput-preview-player-dummy SESSION_CONFIG "${preview_bus}"
+        COMMAND $<TARGET_FILE:tst_preview_player>
+        PART video-end videoEofTransitions:natural videoEofTransitions:exact-end
+            videoEofTransitions:paused-exact-end videoEofTransitions:last-gop
+            videoEofTransitions:video-tail
+        PART after-video-end videoEofTransitions:replay videoEofTransitions:infinity
+            videoEofTransitions:autoplay videoEofTransitions:seek-after-drain
+        PART streams midStreamReconfigure audioFirstVideo blockedReadCanBeAbandoned
+        PART queue decodeAudio playbackEndedOnlyAtEof autoplayQueue eofAfterContextLoss browserPreview)
+    # The invalid driver lane proves the intentional failure/degradation, not silent song playback.
+    iput_add_isolated_test(NAME iput-preview-player-no-audio-device SESSION_CONFIG "${preview_bus}"
+        COMMAND $<TARGET_FILE:tst_preview_player> missingAudioOutput decodeVideo)
     foreach(backend IN ITEMS dummy no-audio-device)
-        set(preview_cases)
-        if(backend STREQUAL "no-audio-device")
-            # Audio transport tests run with dummy output. The invalid driver lane
-            # proves the intentional failure/degradation, not silent song playback.
-            set(preview_cases missingAudioOutput decodeVideo)
+        set(names iput-preview-player-${backend})
+        if(backend STREQUAL "dummy")
+            set(names ${iput-preview-player-dummy_TESTS})
         endif()
-        iput_add_isolated_test(NAME iput-preview-player-${backend}
-            SESSION_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf"
-            COMMAND env IPUT_PREVIEW_TEST_BUS=1
-                $<TARGET_FILE:tst_preview_player> ${preview_cases})
-        set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 60
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
+        set_tests_properties(${names} PROPERTIES TIMEOUT 60 ENVIRONMENT
+            "IPUT_PREVIEW_TEST_BUS=1;QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
     endforeach()
-    # It plays in real time, and has timed out under a trace on a busy machine.
-    set_tests_properties(iput-preview-player-dummy PROPERTIES LABELS untraced)
+    # They play in real time, and have timed out under a trace on a busy machine.
+    set_tests_properties(${iput-preview-player-dummy_TESTS} PROPERTIES LABELS untraced)
 
     set(app_dir "${PROJECT_SOURCE_DIR}/app")
     set(app_bridge "${app_dir}/bridge")

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# usage: run-other-functions EXECUTABLE FUNCTION...
+# usage: run-other-functions EXECUTABLE FUNCTION[:DATA-ROW]...
 #        run-other-functions --self-test
-# Runs the functions of a Qt test that are not named, so a split test never misses a new one.
+# Runs the functions and data rows of a Qt test that are not named, so a split test never
+# misses a new one.
 set -euo pipefail
 
 self_test() {
@@ -10,11 +11,19 @@ self_test() {
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
     fake=$work/fake
-    printf '%s\n' '#!/bin/sh' 'if [ "$1" = -functions ]; then printf "one()\ntwo()\nthree()\n"' \
-        'else echo "ran $*"; fi' >"$fake"
+    cat >"$fake" <<'END'
+#!/bin/sh
+if [ "$1" = -datatags ]; then
+    printf '%s\n' 'Test one' 'Test two a' 'Test two b c' 'Test three'
+else
+    printf '<%s>' "$@"
+fi
+END
     chmod +x "$fake"
-    [[ $("$0" "$fake" two) == 'ran one three' ]]
-    [[ $("$0" "$fake") == 'ran one two three' ]]
+    [[ $("$0" "$fake") == '<one><two:a><two:b c><three>' ]]
+    [[ $("$0" "$fake" two) == '<one><three>' ]]
+    [[ $("$0" "$fake" one two:a) == '<two:b c><three>' ]]
+    [[ $("$0" "$fake" 'two:b c' three) == '<one><two:a>' ]]
     if "$0" "$fake" one two three 2>/dev/null; then return 1; fi
     if "$0" "$work/missing" one 2>/dev/null; then return 1; fi
 }
@@ -25,14 +34,17 @@ if [[ $1 == --self-test ]]; then
 fi
 executable=$1
 shift
-functions=$("$executable" -functions)
+declare -A named=()
+for name in "$@"; do named[$name]=1; done
+# One line for each data row, or for each function without rows: CLASS FUNCTION [ROW]
+rows=$("$executable" -datatags)
 others=()
-while IFS= read -r function; do
-    name=${function%'()'}
-    [[ " $* " == *" $name "* ]] || others+=("$name")
-done <<<"$functions"
+while read -r _ function row; do
+    name=$function${row:+:$row}
+    [[ -n ${named[$function]:-}${named[$name]:-} ]] || others+=("$name")
+done <<<"$rows"
 if ((${#others[@]} == 0)); then
-    echo 'Every function is named, so this part has nothing to run' >&2
+    echo 'Everything is named, so this part has nothing to run' >&2
     exit 1
 fi
 exec "$executable" "${others[@]}"
