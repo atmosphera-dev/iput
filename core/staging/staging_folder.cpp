@@ -2476,18 +2476,6 @@ std::optional<StagingFolder::UnstageUndo> StagingFolder::unstageUndo(QString *er
     return result;
 }
 
-bool StagingFolder::canUndoUnstage(const QUuid &token) const {
-    if (token.isNull() || !readDevice())
-        return false;
-    const SqliteStore db(statePath(m_root));
-    const auto rows = db.isOpen() && db.exec(undoSchema)
-                          ? loadUndoFiles(db, token.toString(QUuid::WithoutBraces))
-                          : std::nullopt;
-    return rows && std::ranges::any_of(*rows, [&](const auto &file) {
-               return canRestoreUnstagedFile(m_root, file);
-           });
-}
-
 static bool restoreUnstagedFile(const QString &root, const RemovedFile &file, QString *error) {
     if (!canRestoreUnstagedFile(root, file) ||
         !safeDirectory(root, parentPart(file.relativePath), true))

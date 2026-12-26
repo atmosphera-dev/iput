@@ -244,7 +244,6 @@ public:
                    StagingNameAllocator *batch = nullptr, const MediaProcess &process = {}) const;
     std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr,
                                  const QUuid &batch = {});
-    bool canUndoUnstage(const QUuid &token) const;
     bool undoUnstage(const QUuid &token, QString *error = nullptr);
     struct UnstageUndo {
         QMap<QString, QString> tokensByPath;

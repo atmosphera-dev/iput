@@ -261,9 +261,12 @@ void DeviceObject::offerFirstImportAfterSetup() {
 bool DeviceObject::startCheckAfterSetup() {
     if (m_busy || currentSetupWait() != SetupWait::Check)
         return false;
-    m_readiness.waitingForSetup = false;
+    const bool started = admitJob(Operation::Prepare, {}, explicitPrepareArgument).result.ok();
+    // A refused check stays pending: finished work, a dropped eject or Retry starts it later.
+    m_readiness.waitingForSetup = !started;
+    m_readiness.setupCheckRefused = !started;
     publishActions();
-    return job(Operation::Prepare, {}, explicitPrepareArgument) != noObject();
+    return started;
 }
 
 QDBusObjectPath DeviceObject::StartFirstImport() {
@@ -706,7 +709,7 @@ bool DeviceObject::startPrepareIfReady() {
         return false;
     m_waitForSeat = false;
     m_loadStaging = false;
-    job(Operation::Prepare);
+    admitJob(Operation::Prepare);
     return true;
 }
 
@@ -766,7 +769,7 @@ void DeviceObject::refreshStaging() {
                 return;
             if (version == m_stagingVersion &&
                 (m_stagingInvalidated || !version || out.stagingStamp != m_stagingStamp))
-                job(Operation::Refresh);
+                admitJob(Operation::Refresh);
             else
                 resumeStagingRepair();
         },
@@ -808,27 +811,30 @@ Result DeviceObject::available(Operation op) const {
 QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QString &argument,
                                   bool automatic, const std::optional<EditFields> &edit,
                                   bool combined) {
+    const auto admission = admitJob(op, ids, argument, automatic, edit, combined);
+    sendError(admission.result);
+    return admission.path;
+}
+
+DeviceObject::Admission DeviceObject::admitJob(Operation op, const QStringList &ids,
+                                               const QString &argument, bool automatic,
+                                               const std::optional<EditFields> &edit,
+                                               bool combined) {
     const bool queued = !ejectInProgress() && queuesBehindSync(op) &&
                         (m_syncRunning || !m_queue.isEmpty() ||
                          (m_job && (op == Operation::CleanUp || op == Operation::Edit ||
                                     op == Operation::SavePlaylist)));
     if (queued) {
-        if (const auto result = queuedDeviceAdmission(m_queue.size()); !result.ok()) {
-            sendError(result);
-            return noObject();
-        }
+        if (const auto result = queuedDeviceAdmission(m_queue.size()); !result.ok())
+            return {result};
     }
     if (!queued) {
-        if (const auto result = available(op); !result.ok()) {
-            sendError(result);
-            return noObject();
-        }
+        if (const auto result = available(op); !result.ok())
+            return {result};
     }
     auto *object = m_callbacks.addJob(jobKind(op), path());
-    if (!object) {
-        sendError({u"Failed"_s, u"Cannot export job"_s});
-        return noObject();
-    }
+    if (!object)
+        return {{u"Failed"_s, u"Cannot export job"_s}};
     QueuedJob next{op, ids, argument, object, automatic, edit, combined};
     if (op == Operation::Eject)
         queueEject(std::move(next));
@@ -836,7 +842,7 @@ QDBusObjectPath DeviceObject::job(Operation op, const QStringList &ids, const QS
         m_queue.enqueue(std::move(next));
     else
         startJob(std::move(next));
-    return object->path();
+    return {{}, object->path()};
 }
 
 QString DeviceObject::removalTitle(const QStringList &ids) const {
@@ -1006,6 +1012,7 @@ bool DeviceObject::startPendingEject() {
                                   ? cancelled()
                                   : Result{u"NotConnected"_s, u"The iPod connection changed"_s});
         publishActions();
+        startCheckAfterSetup();
         reconsider();
     } else {
         m_waitForSeat = m_waitForGui = m_loadStaging = m_autoSyncOnAttachment = false;
@@ -1132,7 +1139,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         }
         flushProperties(); // Publish the owning Problems row before the terminal job result.
         m_callbacks.finishJob(object, out.result);
-        if (job(Operation::Backup) == noObject())
+        if (!admitJob(Operation::Backup).result.ok())
             startQueuedJob();
         return;
     }
@@ -1153,7 +1160,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         syncAndEjectAfterPrepare(out);
     } else if (ejectsAfterSync(automatic && op == Operation::Sync, cancelRequested, out.result.ok(),
                                current))
-        job(Operation::Eject);
+        admitJob(Operation::Eject);
     if (!startPrepareIfReady() && !startCheckAfterSetup())
         startQueuedJob();
     // A completed repair must not retry itself on failure. Other work releasing
@@ -1175,7 +1182,7 @@ void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {
                                               m_problems.plan, out.firstConnect);
     if (claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::SyncAndEject) &&
         behavior == core::PlugBehavior::SyncThenEject)
-        job(Operation::Sync, {}, {}, true);
+        admitJob(Operation::Sync, {}, {}, true);
 }
 
 void DeviceObject::localCall(Operation operation, const QStringList &ids, const QString &argument) {

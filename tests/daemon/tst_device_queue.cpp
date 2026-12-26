@@ -103,6 +103,8 @@ private slots:
     void ejectReachesUdisksWithDamagedState();
     void prepareRecoveryOnMockDevice_data();
     void prepareRecoveryOnMockDevice();
+    void volumeGateOnMockDevice_data();
+    void volumeGateOnMockDevice();
 
 private:
     static void makeReady(DeviceObject &device, JobObject &prepareJob);
@@ -541,6 +543,91 @@ bool udisks(const QString &verb) {
 }
 } // namespace
 
+void DeviceQueueTest::volumeGateOnMockDevice_data() {
+    QTest::addColumn<bool>("unplug");
+    QTest::addColumn<QByteArray>("fields");
+    QTest::addColumn<QString>("code");
+    const QByteArray corrupt("<key>CorruptDataPartition</key><true/>");
+    QTest::newRow("corrupt") << false << corrupt << u"DeviceVolumeCorrupt"_s;
+    QTest::newRow("wrong-format") << false
+                                  << QByteArray("<key>VolumeFormat</key><string>HFS+</string>")
+                                  << u"DeviceVolumeWrongFormat"_s;
+    QTest::newRow("unplugged-during-probe") << true << corrupt << u"NotConnected"_s;
+}
+
+void DeviceQueueTest::volumeGateOnMockDevice() {
+    QFETCH(bool, unplug);
+    QFETCH(QByteArray, fields);
+    QFETCH(QString, code);
+    QCOMPARE(QSysInfo::machineHostName(), u"arch-iput"_s);
+    QCOMPARE(commandOutput(u"lsblk"_s, {u"-dn"_s, u"-o"_s, u"SERIAL"_s, u"/dev/sda"_s}),
+             u"MOCKIPOD0001"_s);
+    const bool wasMounted = !mockPartitionMount().isEmpty();
+    const auto restoreMount = qScopeGuard([&] {
+        if (wasMounted && mockPartitionMount().isEmpty())
+            QVERIFY(udisks(u"mount"_s));
+        else if (!wasMounted && !mockPartitionMount().isEmpty())
+            QVERIFY(udisks(u"unmount"_s));
+    });
+    const auto guid = u"000A270021397D25"_s;
+    Disk disk;
+    UdisksWatcher watcher;
+    connect(&watcher, &UdisksWatcher::inventory, this, [&](const auto &disks) {
+        for (const auto &entry : disks) {
+            if (entry.guid == guid && entry.node == u"/dev/sda"_s)
+                disk = entry;
+        }
+    });
+    QVERIFY(watcher.start());
+    QTRY_VERIFY(!disk.guid.isEmpty());
+    disk.identitySource = IdentitySource::Scsi;
+    // The mock's DeviceFiles discovery may mount it to obtain the GUID. Start
+    // the Prepare under test only after discovery, with the filesystem unmounted.
+    if (!mockPartitionMount().isEmpty())
+        QVERIFY(udisks(u"unmount"_s));
+    QVERIFY(mockPartitionMount().isEmpty());
+    const QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const Paths paths{root.path(), root.path(), root.path(), root.path()};
+    const QDBusConnection bus(u"volume-gate-test"_s);
+    QObject owner;
+    QList<Result> results;
+    DeviceCallbacks callbacks;
+    callbacks.activity = [] {};
+    callbacks.appSettings = [] { return QJsonObject{}; };
+    callbacks.addJob = [&](const QString &kind, const QDBusObjectPath &path) {
+        return new JobObject(bus, 1, kind, path, [] {}, &owner);
+    };
+    callbacks.finishJob = [&](JobObject *job, const Result &result) {
+        job->finish(result);
+        results.append(result);
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    device.m_live = std::make_shared<std::atomic_bool>(true);
+    device.m_disk = disk;
+    device.changeState(DeviceEvent::Attach);
+    const auto live = device.m_live;
+    device.m_work->m_readSysInfoExtended = [unplug, live, fields](const QString &) {
+        if (unplug)
+            live->store(false);
+        return core::SysInfoReadResult{"<plist><dict>" + fields + "</dict></plist>", {}};
+    };
+    QVERIFY(device.job(Operation::Prepare) != noObject());
+    QTRY_COMPARE(results.size(), 1);
+    QCOMPARE(results.first().code, code);
+    QVERIFY(mockPartitionMount().isEmpty());
+    QVERIFY(device.m_work->m_mount.isEmpty());
+    QVERIFY(!device.property("CanSync").toBool());
+    if (!unplug) {
+        QCOMPARE(results.first().message, deviceReasonText(code));
+        const auto problems = device.property("Problems").value<Rows>();
+        QCOMPARE(problems.size(), 1);
+        QCOMPARE(problems.first().value(u"code"_s).toString(), code);
+        QCOMPARE(problems.first().value(u"detail"_s).toString(), results.first().message);
+        QVERIFY(!device.m_work->checkMount({Operation::Sync, disk, live}).ok());
+    }
+}
+
 // A reconnect remounts the iPod's FAT filesystem: every file gets a new inode. Unchanged
 // tracks and the iTunesDB catalog must stay cached; only a changed track is read again.
 // Writes one test track into the emulator and removes it on every exit.
@@ -708,19 +795,30 @@ void DeviceQueueTest::prepareRecoveryOnMockDevice() {
     QVERIFY(dir.isValid());
     const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
                       dir.filePath(u"stage"_s)};
+    // An iPod that finished setup and has its staging folder: connecting it backs it up.
+    const auto stagingRoot = QDir(paths.staging).filePath(u"iPod"_s);
+    QVERIFY(QDir().mkpath(stagingRoot));
+    QVERIFY(Settings(paths.deviceSettings(guid))
+                .save({{u"setupCompleted"_s, true}, {u"setupStep"_s, 2}})
+                .ok());
+    QVERIFY(Settings(paths.deviceState(guid), SettingsFile::DeviceState)
+                .save({{u"StagingPath"_s, stagingRoot}})
+                .ok());
     const QDBusConnection bus(u"prepare-recovery-test"_s);
     QObject owner;
-    QList<Result> results;
-    quint64 sequence = 0;
+    QList<JobObject *> jobs;
+    QHash<QString, Result> results; // By job path: other jobs may finish in between.
     DeviceCallbacks callbacks;
     callbacks.activity = [] {};
     callbacks.appSettings = [] { return QJsonObject{}; };
     callbacks.addJob = [&](const QString &kind, const QDBusObjectPath &device) {
-        return new JobObject(bus, ++sequence, kind, device, [] {}, &owner);
+        auto *job = new JobObject(bus, quint64(jobs.size()) + 1, kind, device, [] {}, &owner);
+        jobs.append(job);
+        return job;
     };
     callbacks.finishJob = [&](JobObject *job, const Result &result) {
         job->finish(result);
-        results.append(result);
+        results.insert(job->path().path(), result);
     };
     DeviceObject device(bus, paths, guid, callbacks, nullptr);
     device.m_live = std::make_shared<std::atomic_bool>(true);
@@ -731,22 +829,31 @@ void DeviceQueueTest::prepareRecoveryOnMockDevice() {
     if (fault == u"identity"_s)
         QVERIFY(QFile::rename(identity, heldIdentity));
 
-    QVERIFY(device.job(Operation::Prepare) != noObject());
-    QTRY_COMPARE(results.size(), 1);
+    const auto prepare = device.job(Operation::Prepare);
+    QVERIFY(prepare != noObject());
+    QTRY_VERIFY(results.contains(prepare.path()));
+    const auto prepared = results.value(prepare.path());
     if (fault != u"staging"_s) {
-        QVERIFY(!results.first().ok());
+        QVERIFY(!prepared.ok());
         QCOMPARE(device.property("State").toString(), u"problem"_s);
         if (fault == u"identity"_s) {
-            QCOMPARE(results.first().code,
+            QCOMPARE(prepared.code,
                      core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable));
             QVERIFY(QFile::rename(heldIdentity, identity));
         } else {
-            QCOMPARE(results.first().message, deviceReason(core::DeviceFailure::MountNotReady));
+            QCOMPARE(prepared.message, deviceReason(core::DeviceFailure::MountNotReady));
         }
         device.m_disk = disk;
     } else {
-        QVERIFY2(results.first().ok(), qPrintable(results.first().message));
+        QVERIFY2(prepared.ok(), qPrintable(prepared.message));
+        // The first successful Prepare starts the automatic backup as its own job.
+        QCOMPARE(jobs.size(), 2);
+        const auto backup = jobs.last()->path();
+        QTRY_VERIFY(results.contains(backup.path()));
+        const auto backedUp = results.value(backup.path());
+        QVERIFY2(backedUp.ok(), qPrintable(backedUp.message));
         QCOMPARE(device.property("State").toString(), u"ready"_s);
+        QVERIFY(device.property("HasInitialBackup").toBool());
         const QDir staging(device.property("StagingPath").toString());
         QVERIFY(staging.mkpath(u"Music"_s));
         const auto path = staging.filePath(u"Music/Prepare recovery.mp3"_s);
@@ -757,21 +864,31 @@ void DeviceQueueTest::prepareRecoveryOnMockDevice() {
                                error),
             error.constData());
         QVERIFY(QFile::setPermissions(path, {}));
-        QVERIFY(device.job(Operation::Refresh) != noObject());
-        QTRY_COMPARE(results.size(), 2);
+        const auto refresh = device.job(Operation::Refresh);
+        QVERIFY(refresh != noObject());
+        QTRY_VERIFY(results.contains(refresh.path()));
         QVERIFY(hasUnreadableStagingItems(device.property("Problems").value<Rows>()));
         QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner));
     }
 
     QCOMPARE(device.property("RecoveryAction").toString(), u"retry-prepare"_s);
-    const auto count = results.size();
-    QVERIFY(device.Prepare() != noObject());
-    QTRY_COMPARE(results.size(), count + 1);
-    QVERIFY2(results.last().ok(), qPrintable(results.last().message));
+    const auto retry = device.Prepare();
+    QVERIFY(retry != noObject());
+    QTRY_VERIFY(results.contains(retry.path()));
+    const auto retried = results.value(retry.path());
+    QVERIFY2(retried.ok(), qPrintable(retried.message));
     QCOMPARE(device.property("State").toString(), u"ready"_s);
-    QVERIFY(device.property("HasInitialBackup").toBool());
     QVERIFY(!hasUnreadableStagingItems(device.property("Problems").value<Rows>()));
     QVERIFY(device.property("RecoveryAction").toString().isEmpty());
+
+    if (fault != u"staging"_s) {
+        const auto backup = device.Backup();
+        QVERIFY(backup != noObject());
+        QTRY_VERIFY(results.contains(backup.path()));
+        const auto backedUp = results.value(backup.path());
+        QVERIFY2(backedUp.ok(), qPrintable(backedUp.message));
+    }
+    QVERIFY(device.property("HasInitialBackup").toBool());
 }
 
 void DeviceQueueTest::detachClearsBattery() {

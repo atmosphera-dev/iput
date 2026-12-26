@@ -2112,6 +2112,25 @@ static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, cons
     return catalog;
 }
 
+Result DeviceWork::readScsiIdentity(const DeviceRequest &request, QString &identityError) {
+    const auto capture = m_readSysInfoExtended(request.disk.node);
+    m_raw = capture.bytes;
+    m_identity = parseIdentity(m_raw, m_guid);
+    identityError = capture.error;
+    switch (parseVolumeHealth(m_raw)) {
+    case VolumeHealth::Corrupt:
+        return deviceFailureResult(deviceFailureKey(DeviceFailure::VolumeCorrupt),
+                                   DeviceFailure::VolumeCorrupt);
+    case VolumeHealth::WrongFormat:
+        return deviceFailureResult(deviceFailureKey(DeviceFailure::VolumeWrongFormat),
+                                   DeviceFailure::VolumeWrongFormat);
+    case VolumeHealth::Ok:
+    case VolumeHealth::NotReported:
+        return {};
+    }
+    Q_UNREACHABLE();
+}
+
 Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel, const Report &report) {
     const auto previousMount = m_mount;
@@ -2132,14 +2151,11 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         return {u"NotConnected"_s, u"Waiting for an active session on the iPod's seat"_s};
     QString identityError;
     const bool fromFiles = request.disk.identitySource == IdentitySource::DeviceFiles;
-    if (!fromFiles) {
-        const auto capture = readSysInfoExtended(request.disk.node);
-        m_raw = capture.bytes;
-        m_identity = parseIdentity(m_raw, m_guid);
-        identityError = capture.error;
-    }
+    const auto volume = fromFiles ? Result{} : readScsiIdentity(request, identityError);
     if (!attachmentPresent(request.disk, request.live))
         return {u"NotConnected"_s, u"The iPod was unplugged during identity probe"_s};
+    if (!volume.ok())
+        return volume;
     QString error;
     m_mount = resume ? previousMount : mountDevice(request.disk, request.live, &error);
     if (m_mount.isEmpty())

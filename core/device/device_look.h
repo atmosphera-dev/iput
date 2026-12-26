@@ -15,7 +15,6 @@ struct DeviceLook {
 };
 
 DeviceLook defaultLook(QStringView modelNum, QStringView serial);
-QString centerButtonColor(const DeviceLook &look);
 QString accentColor(const DeviceLook &look);
 
 } // namespace iput::core

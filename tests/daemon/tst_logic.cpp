@@ -188,6 +188,10 @@ struct ImportFixture {
 class LogicTest : public QObject {
     Q_OBJECT
 private slots:
+    void scsiVolumeGate_data();
+    void scsiVolumeGate();
+    void volumeProblemsBlockSync_data();
+    void volumeProblemsBlockSync();
     void patchObject();
     void stagingTrackTargets();
     void patchOtherTypes();
@@ -330,6 +334,69 @@ void LogicTest::verifyImported(const ImportFixture &ipod, const QSet<quint64> &e
     }
     QCOMPARE(found, expected);
     QCOMPARE(ipod.stagedFiles(), QStringList(record->keys()));
+}
+
+void LogicTest::scsiVolumeGate_data() {
+    QTest::addColumn<QByteArray>("fields");
+    QTest::addColumn<QString>("code");
+    QTest::newRow("corrupt") << QByteArray("<key>CorruptDataPartition</key><true/>")
+                             << u"DeviceVolumeCorrupt"_s;
+    QTest::newRow("wrong-format") << QByteArray("<key>VolumeFormat</key><string>HFS+</string>")
+                                  << u"DeviceVolumeWrongFormat"_s;
+    QTest::newRow("healthy") << QByteArray("<key>VolumeFormat</key><string>FAT32</string>")
+                             << QString{};
+    QTest::newRow("not-reported") << QByteArray{} << QString{};
+}
+
+void LogicTest::volumeProblemsBlockSync_data() {
+    QTest::addColumn<QString>("code");
+    QTest::newRow("corrupt") << u"DeviceVolumeCorrupt"_s;
+    QTest::newRow("wrong-format") << u"DeviceVolumeWrongFormat"_s;
+}
+
+void LogicTest::volumeProblemsBlockSync() {
+    QFETCH(QString, code);
+    QVERIFY(isBlockingProblem(code));
+}
+
+void LogicTest::scsiVolumeGate() {
+    QFETCH(QByteArray, fields);
+    QFETCH(QString, code);
+    const QTemporaryDir root;
+    const Paths paths{root.path(), root.path(), root.path(), root.path()};
+    const auto guid = u"000A27000000F00D"_s;
+    DeviceWork worker(paths, guid);
+    const auto raw = "<plist><dict><key>FireWireGUID</key><string>" + guid.toLatin1() +
+                     "</string><key>SerialNumber</key><string>FAKE00009ZU</string>" + fields +
+                     "</dict></plist>";
+    DeviceRequest request{Operation::Prepare};
+    request.disk.node = u"/dev/supplied-report"_s;
+    QString suppliedNode;
+    worker.m_readSysInfoExtended = [&](const QString &node) {
+        suppliedNode = node;
+        return SysInfoReadResult{raw, {}};
+    };
+    QString error = u"old-error"_s;
+    const auto result = worker.readScsiIdentity(request, error);
+    QCOMPARE(suppliedNode, request.disk.node);
+    QCOMPARE(result.code, code);
+    QCOMPARE(result.ok(), code.isEmpty());
+    if (!code.isEmpty()) {
+        QCOMPARE(result.message, deviceReasonText(code));
+        QVERIFY(isBlockingProblem(code));
+    }
+    QVERIFY(error.isEmpty());
+    QCOMPARE(worker.m_raw, raw);
+    QVERIFY(worker.m_identity.hasFireWireGuid());
+    QCOMPARE(worker.m_identity.serial, u"FAKE00009ZU"_s);
+
+    worker.m_readSysInfoExtended = [](const QString &) {
+        return SysInfoReadResult{{}, u"SCSI unavailable"_s};
+    };
+    QVERIFY(worker.readScsiIdentity(request, error).ok());
+    QCOMPARE(error, u"SCSI unavailable"_s);
+    QVERIFY(worker.m_raw.isEmpty());
+    QVERIFY(!worker.m_identity.hasFireWireGuid());
 }
 
 void LogicTest::stagingTrackTargets() {
@@ -1681,6 +1748,18 @@ void LogicTest::setupImportDecision() {
     QVERIFY(actions.canEject);
     QVERIFY(!actions.canSync && !actions.canBackup && !actions.canRestore && !actions.canPrepare);
     QVERIFY(actions.recoveryAction.isEmpty());
+    waiting.setupCheckRefused = true;
+    QVERIFY(
+        deviceActions(DeviceState::Ready, true, waiting, false, false).recoveryAction.isEmpty());
+    waiting.needsSetup = false;
+    const auto refused = deviceActions(DeviceState::Ready, true, waiting, false, false);
+    QVERIFY(refused.canPrepare && refused.canEject);
+    QVERIFY(!refused.canSync && !refused.canBackup && !refused.canRestore);
+    QCOMPARE(refused.recoveryAction, u"retry-prepare"_s);
+    QVERIFY(deviceActions(DeviceState::Ready, true, waiting, true, false).recoveryAction.isEmpty());
+    waiting.setupCheckRefused = false;
+    QVERIFY(
+        deviceActions(DeviceState::Ready, true, waiting, false, false).recoveryAction.isEmpty());
     waiting.waitingForSetup = false;
     waiting.waitingForFirstImport = true;
     waiting.needsSetup = false;

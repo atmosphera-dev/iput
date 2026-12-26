@@ -18,6 +18,23 @@ using namespace Qt::StringLiterals;
 class PresentationTest : public QObject {
     Q_OBJECT
 private slots:
+    void volumeFailures_data() {
+        QTest::addColumn<QString>("code");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("corrupt")
+            << u"DeviceVolumeCorrupt"_s
+            << u"This iPod reports that its storage is damaged or not recognized, so iPut won't write to it. Nothing was changed."_s;
+        QTest::newRow("wrong-format")
+            << u"DeviceVolumeWrongFormat"_s
+            << u"This iPod isn't formatted as FAT32, so iPut can't sync it. Nothing was changed."_s;
+    }
+    void volumeFailures() {
+        QFETCH(QString, code);
+        QFETCH(QString, message);
+        const auto result = deviceFailureResult(code, iput::core::DeviceFailure::WriteFailed);
+        QCOMPARE(result.code, code);
+        QCOMPARE(result.message, message);
+    }
     void powerOffFailureKeepsUnmountOutcome() {
         using iput::core::DeviceFailure;
         const auto result =
@@ -57,8 +74,8 @@ private slots:
     }
     void deviceFailures() {
         using namespace iput::core;
-        for (int i = int(DeviceFailure::DatabaseMissing); i <= int(DeviceFailure::EjectFailed);
-             ++i) {
+        for (int i = int(DeviceFailure::DatabaseMissing);
+             i <= int(DeviceFailure::VolumeWrongFormat); ++i) {
             const auto reason = DeviceFailure(i);
             const auto key = deviceFailureKey(reason);
             QCOMPARE(deviceFailureFromKey(key), std::optional(reason));
