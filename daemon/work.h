@@ -9,6 +9,7 @@
 #include "device/device_database.h"
 #include "device/device_identity.h"
 #include "device/scsi_sysinfo.h"
+#include "files/stored_copy.h"
 #include "device/new_ipod.h"
 #include "staging/staging_folder.h"
 #include "sync.h"
@@ -226,8 +227,12 @@ using Report = std::function<void(const Progress &)>;
 
 // Import records are saved after this many tracks, and whenever the import ends.
 inline constexpr uint importRecordBatch = 50;
+// Kept free on the disk, for records, backups and other programs.
+inline constexpr qint64 stagingReserveBytes = 256LL * 1024 * 1024;
+// Whether a file fits beside the reserve. Unknown free space never rules a file out.
+bool fitsInStaging(qint64 availableBytes, qint64 size);
 // The result of an import that stopped because staging can't be written.
-Result importStorageResult(core::CopyFailure failure);
+Result importStorageResult(const QString &staging);
 
 class DeviceImportProgress {
 public:
@@ -265,6 +270,9 @@ private:
     QThread m_thread;
     QObject *m_runner;
 };
+
+// Whether a backup may take media from what the import read during this connection.
+enum class BackupMedia { ImportedCopies, DeviceOnly };
 
 class DeviceWork {
 public:
@@ -309,22 +317,37 @@ private:
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
-                  QString *dest = nullptr, const core::ReportBackup &report = {});
+                  QString *dest = nullptr, const core::ReportBackup &report = {},
+                  BackupMedia media = BackupMedia::ImportedCopies);
     // `mount` stays bound to the checked mount for the whole backup.
     Result backupMount(const QString &mount, const DeviceRequest &request,
                        const std::atomic_bool &cancel, bool initial, QString *dest,
-                       const core::ReportBackup &report);
+                       const core::ReportBackup &report, const core::FindStoredCopy &storedCopy);
     Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
+    // Tracks read from the iPod by the import, for as long as it stays connected and mounted.
+    struct DeviceRead {
+        core::MountedFileGeneration source;
+        QByteArray sha256;
+        QString staged;
+        qint64 readAt = 0;
+    };
+    struct AttachmentReads {
+        std::weak_ptr<std::atomic_bool> live;
+        quint64 mountId = 0;
+        QHash<QString, DeviceRead> tracks; // By path on the iPod.
+    };
+    void rememberRead(const DeviceRequest &request, DeviceRead read);
     // Staged files that a backup may copy instead of reading the iPod again.
-    core::FindStoredCopy storedDeviceCopies() const;
+    core::FindStoredCopy storedDeviceCopies(const DeviceRequest &request) const;
     Result fullBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
                       const Report &report);
     Result requireSyncBackup(const DeviceRequest &request, WorkResult &out,
                              const std::atomic_bool &cancel, const Report &report);
     Result checkSyncBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
                            const Report &report);
-    void updateFirstSyncEstimate(WorkResult &out, const Report &report) const;
+    void updateFirstSyncEstimate(const DeviceRequest &request, WorkResult &out,
+                                 const Report &report) const;
     void rememberRate(const QString &key, double rate);
     Result beginRestore(const DeviceRequest &request, const std::atomic_bool &cancel,
                         core::BackupScope scope);
@@ -356,6 +379,8 @@ private:
     Result checkMount(const DeviceRequest &request, bool checkSeat = false) const;
     // Tests have no block device; empty checks the real one.
     std::function<Result(const DeviceRequest &)> m_mountCheck;
+    std::function<qint64()> m_stagingAvailable; // Tests only; empty asks the filesystem.
+    AttachmentReads m_reads;
 
     Paths m_paths;
     core::LibraryReaders m_libraryReaders;

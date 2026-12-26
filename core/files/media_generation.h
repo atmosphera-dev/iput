@@ -122,6 +122,9 @@ public:
                FileGeneration::read(m_path) == identity;
     }
 
+    // Nothing is at the path any more, although the open file can still be read.
+    bool gone() const { return !FileGeneration::read(m_path); }
+
     bool matchesMovedPath(const QString &path) const {
         if (!identity)
             return false;

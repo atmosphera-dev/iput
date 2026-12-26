@@ -279,7 +279,7 @@ private slots:
 
         const auto removed = copyAndHash(OpenMediaGeneration(source, true), target("removed"),
                                          change([&] { return QFile::remove(source); }));
-        QCOMPARE(removed.failure, CopyFailure::Changed);
+        QCOMPARE(removed.failure, CopyFailure::Read); // Gone, not changed.
 
         QVERIFY(writeFixture(source, 3 * chunkBytes));
         const auto stopped = copyAndHash(OpenMediaGeneration(source, true), target("stopped"),
@@ -294,6 +294,17 @@ private slots:
         const auto full = copyAndHash(OpenMediaGeneration(source, true), target("full"));
         QVERIFY(limitFileSize(RLIM_INFINITY));
         QCOMPARE(full.failure, CopyFailure::Write);
+    }
+
+    void copyToAFullDiskSaysSo() {
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(QStringLiteral("source"));
+        QVERIFY(writeFixture(source, 2 * chunkBytes));
+        QFile full(QStringLiteral("/dev/full")); // The kernel's own ENOSPC.
+        QVERIFY(full.open(QIODevice::WriteOnly));
+        const auto copied = copyAndHashInto(OpenMediaGeneration(source, true), full);
+        QCOMPARE(copied.failure, CopyFailure::NoSpace);
+        QVERIFY(copied.sha256.isEmpty());
     }
 
     void copyDropsDestinationCacheWhenQueueFlushes() {

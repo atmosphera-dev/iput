@@ -1991,12 +1991,29 @@ Result DeviceWork::captureBackupState(BackupState &snapshot) const {
     return {};
 }
 
-FindStoredCopy DeviceWork::storedDeviceCopies() const {
-    return m_staging ? m_staging->storedDeviceCopies(m_snapshot) : FindStoredCopy{};
+void DeviceWork::rememberRead(const DeviceRequest &request, DeviceRead read) {
+    if (m_reads.live.lock() != request.live || m_reads.mountId != m_mountId)
+        m_reads = {request.live, m_mountId, {}};
+    if (read.readAt) // Otherwise the bytes came from a backup, not from the iPod.
+        m_reads.tracks.insert(read.source.path, std::move(read));
+}
+
+// Only what iPut itself read since this iPod was connected and mounted. After a reconnect another
+// program may have changed a track without changing its size and time.
+FindStoredCopy DeviceWork::storedDeviceCopies(const DeviceRequest &request) const {
+    if (m_reads.live.lock() != request.live || m_reads.mountId != m_mountId)
+        return {};
+    return [tracks = m_reads.tracks](const MountedFileGeneration &file) {
+        const auto read = tracks.constFind(file.path);
+        return read != tracks.cend() && read->source == file && file.settledAt(read->readAt)
+                   ? std::optional(StoredCopy{read->sha256, read->staged})
+                   : std::nullopt;
+    };
 }
 
 Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &cancel,
-                          bool initial, QString *dest, const ReportBackup &report) {
+                          bool initial, QString *dest, const ReportBackup &report,
+                          BackupMedia media) {
     if (cancel.load())
         return cancelled();
     if (const auto result = checkMount(request, true); !result.ok())
@@ -2004,12 +2021,14 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
     const MountHandle mount(m_mount, m_mountId);
     if (mount.path().isEmpty())
         return {u"NotConnected"_s, u"Cannot bind the iPod backup to its mount"_s};
-    return backupMount(mount.path(), request, cancel, initial, dest, report);
+    return backupMount(mount.path(), request, cancel, initial, dest, report,
+                       media == BackupMedia::ImportedCopies ? storedDeviceCopies(request)
+                                                            : FindStoredCopy{});
 }
 
 Result DeviceWork::backupMount(const QString &mount, const DeviceRequest &request,
                                const std::atomic_bool &cancel, bool initial, QString *dest,
-                               const ReportBackup &report) {
+                               const ReportBackup &report, const FindStoredCopy &storedCopy) {
     const auto root = m_paths.backups(m_guid);
     if (!QDir().mkpath(root))
         return failed(u"Cannot create backup directory"_s);
@@ -2036,7 +2055,7 @@ Result DeviceWork::backupMount(const QString &mount, const DeviceRequest &reques
             checked = cancel.load() ? cancelled() : checkMount(request);
             return checked.message;
         },
-        report, snapshot, {}, storedDeviceCopies());
+        report, snapshot, {}, storedCopy);
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
@@ -2158,6 +2177,7 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     m_mount.clear();
     m_mountId = 0;
     m_verifiedInitial.clear();
+    m_reads = {}; // Mount IDs can be used again, so every check starts without trusted reads.
     m_tracks.clear();
     m_plan = {};
     m_identity = {};
@@ -2413,10 +2433,12 @@ bool initialImportAccounted(qsizetype candidates, qsizetype imported, qsizetype 
     return imported + skipped == candidates;
 }
 
-Result importStorageResult(CopyFailure failure) {
-    if (failure == CopyFailure::NoSpace)
-        return {u"NoSpace"_s, u"Not enough storage space to import the iPod's music"_s};
-    return failed(importFailureReason(mediaFailureKey(MediaFailure::Io)));
+bool fitsInStaging(qint64 availableBytes, qint64 size) {
+    return availableBytes < 0 || size <= availableBytes - stagingReserveBytes;
+}
+
+Result importStorageResult(const QString &staging) {
+    return failed(u"iPut couldn't write to %1. Check that disk, then try again."_s.arg(staging));
 }
 
 DeviceImportProgress::DeviceImportProgress(uint total, quint64 totalBytes, Report report)
@@ -2604,6 +2626,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         // Sync and Restore still import for their own workflows, but only Prepare
         // owns the persistent problems. Publish only what actually committed.
         const bool preparing = request.operation == Operation::Prepare;
+        const auto stagingPath = m_state.value.value(u"StagingPath"_s).toString();
         auto importSkips = preparing ? loadImportSkips(m_state.value) : ImportSkips{};
         const auto saveSkips = [&] {
             auto next = m_state.value;
@@ -2617,8 +2640,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         };
         const auto skip = [&](quint64 id, const DatabaseTrack &track, const QString &title,
                               const QString &kind) {
-            out.imports.skip(QString::number(id), track.mediaPath, title, importFailureReason(kind),
-                             track.tags.artist(), kind);
+            out.imports.skip(QString::number(id), track.mediaPath, title,
+                             importSkipReason(kind, stagingPath), track.tags.artist(), kind);
             if (preparing)
                 importSkips.insert(id, out.imports.skipped.last());
         };
@@ -2636,11 +2659,15 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         QList<ImportedFile> files; // Not yet in the scan caches.
         QSet<QString> ownCopies;
         uint unsaved = 0;
+        QStringList unflushed; // Staged files whose records are not saved yet.
         // A kill loses at most the tracks since the last save. Their files are found again by size
         // and hash, so they are neither imported twice nor lost.
         const auto saveRecords = [&] {
             if (!std::exchange(unsaved, 0))
                 return Result{};
+            // The files must survive a power loss before anything says that they are here.
+            if (!m_staging->flushFiles(std::exchange(unflushed, {})))
+                return importStorageResult(stagingPath);
             m_staging->rememberImports(files);
             for (const auto &file : std::as_const(files)) {
                 if (!file.copy.generation.isEmpty())
@@ -2662,20 +2689,19 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             }
             return recordStore.writeLastSync(m_previous, &error) ? Result{} : failed(error);
         };
-        if (preparing && !m_state.value.value(u"InitialImport"_s).toBool()) {
-            // What an interrupted first import published but did not record. A file that came from
-            // the Library keeps its own link instead.
-            const auto links = reverseStagingLinks(m_state.value);
-            for (auto it = m_plan.unchanged.cbegin(); it != m_plan.unchanged.cend(); ++it) {
-                if (m_previous.contains(it.key()) || links.contains(it.key()))
-                    continue;
-                m_previous.insert(it.key(), {it.value(), m_snapshot.value(it.key()).fingerprint});
-                imported.insert(it.key());
-                ++unsaved;
-            }
-            if (const auto saved = saveRecords(); !saved.ok())
-                return saved;
+        // What an interrupted import published but did not record. A file that came from the
+        // Library keeps its own link instead.
+        const auto links = reverseStagingLinks(m_state.value);
+        for (auto it = m_plan.unchanged.cbegin(); it != m_plan.unchanged.cend(); ++it) {
+            if (m_previous.contains(it.key()) || links.contains(it.key()))
+                continue;
+            m_previous.insert(it.key(), {it.value(), m_snapshot.value(it.key()).fingerprint});
+            imported.insert(it.key());
+            unflushed.append(it.key());
+            ++unsaved;
         }
+        if (const auto saved = saveRecords(); !saved.ok())
+            return saved;
         auto candidates = m_plan.imports;
         candidates.removeIf([this](quint64 id) { return !supported(m_tracks.value(id)); });
         quint64 importBytes = 0;
@@ -2704,6 +2730,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                 kind = u"fingerprint-unreadable"_s;
             } else if (*now != *planned) {
                 kind = u"fingerprint-changed"_s;
+            } else if (stagingFailed) {
+                kind = mediaFailureKey(MediaFailure::Io);
             } else if (!fingerprint.isEmpty()) {
                 // Recover an import interrupted between publishing the file and writing its record.
                 for (auto it = m_snapshot.cbegin(); it != m_snapshot.cend(); ++it) {
@@ -2714,6 +2742,11 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                     }
                 }
             }
+            if (relative.isEmpty() && kind.isEmpty() &&
+                !fitsInStaging(m_stagingAvailable ? m_stagingAvailable()
+                                                  : m_staging->availableBytes(track.tags.kind),
+                               planned->size))
+                kind = stagingFullKey(); // Not worth reading. Smaller tracks may still fit.
             if (relative.isEmpty() && kind.isEmpty()) {
                 const auto process = deviceMedia(cancel, preparing ? u"Prepare"_s : u"Import"_s,
                                                  QString::number(id));
@@ -2740,8 +2773,11 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                         true);
                 if (relative.isEmpty() && (kind.isEmpty() || kind.startsWith(u"fingerprint-")))
                     copyFrom(track.mediaPath, false);
-                if (!relative.isEmpty())
+                if (!relative.isEmpty()) {
                     files.append({relative, copied, *planned});
+                    rememberRead(request, {*planned, fingerprint,
+                                           QDir(stagingPath).filePath(relative), copied.readAt});
+                }
             }
             if (relative.isEmpty()) {
                 if (cancel.load())
@@ -2749,9 +2785,9 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                 if (const auto mounted = checkMount(request); !mounted.ok())
                     return mounted;
                 // Every other track would be read from the iPod only to fail in the same place.
-                stagingFailed = copied.stagingFailure.has_value();
+                stagingFailed |= copied.stagingFailed;
                 if (stagingFailed && preparing)
-                    return importStorageResult(*copied.stagingFailure);
+                    return importStorageResult(stagingPath);
                 skip(id, track, title, kind);
                 ++unsaved;
                 return {};
@@ -2759,6 +2795,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             m_tracks[id].fingerprint = device.tracks[id].fingerprint = fingerprint;
             m_previous.insert(relative, {id, fingerprint});
             imported.insert(relative);
+            unflushed.append(relative);
             importSkips.remove(id);
             ++unsaved;
             ++successful;
@@ -2768,7 +2805,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         Result importResult;
         for (const auto id : std::as_const(candidates)) {
             importResult = importTrack(id);
-            if (!importResult.ok() || stagingFailed)
+            if (!importResult.ok())
                 break;
             if (unsaved >= importRecordBatch) {
                 if (const auto saved = saveRecords(); !saved.ok())
@@ -2811,7 +2848,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         report(Progress{.phase = BackgroundPhase::PreparePlan});
     const auto result = readStaging(out, *scan, stagingMedia);
     if (result.ok() && !cancel.load()) {
-        updateFirstSyncEstimate(out, report);
+        updateFirstSyncEstimate(request, out, report);
         out.properties.insert(observed);
         m_staging->saveDeviceCatalog(m_mount, *catalog);
     }
@@ -4323,7 +4360,10 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
             !dependencies.isEmpty())
             return failed(dependencies);
     }
-    if (const auto secured = backup(request, cancel, false, nullptr, reportBackup); !secured.ok())
+    // The restore overwrites the iPod, so its safety backup trusts no earlier read.
+    if (const auto secured =
+            backup(request, cancel, false, nullptr, reportBackup, BackupMedia::DeviceOnly);
+        !secured.ok())
         return secured;
     const bool fromFiles = request.disk.identitySource == IdentitySource::DeviceFiles;
     if (fromFiles) {

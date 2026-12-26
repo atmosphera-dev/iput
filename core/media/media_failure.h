@@ -57,5 +57,6 @@ QString mediaFailureKey(MediaFailure failure);
 std::optional<MediaFailure> mediaFailureFromKey(QStringView key);
 QString importFailureKey(MediaFailure kind, bool music);
 QString importFailureReason(QStringView key);
+QString stagingFullKey(); // The computer's disk has no room for the track.
 
 } // namespace iput::core

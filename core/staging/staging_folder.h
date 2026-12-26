@@ -4,7 +4,6 @@
 #include "model/item_outcome.h"
 
 #include "device/device_database.h"
-#include "files/stored_copy.h"
 #include "library/library_index.h"
 #include "media/cleanup.h"
 #include "media/conversion_cache.h"
@@ -42,6 +41,9 @@ using CoverNormalizer = std::function<QByteArray(const QByteArray &, int, const 
 using FingerprintProgress = std::function<bool(qint64)>; // Cumulative bytes; false cancels.
 using ScanFingerprint = std::function<QByteArray(int, qint64, const FingerprintProgress &)>;
 QByteArray scanFingerprint(int fd, qint64 size, const FingerprintProgress &report);
+// Waits until everything written to the filesystem of a directory is on the disk.
+bool flushFilesystem(const QString &directory);
+using FlushFilesystem = std::function<bool(const QString &directory)>;
 using CopyDeviceMedia = std::function<HashedCopy(const OpenMediaGeneration &, const QString &target,
                                                  const ConsumeChunk &)>;
 
@@ -65,6 +67,7 @@ struct StagingMedia {
     ScanFingerprint fingerprint = scanFingerprint;
     QString artworkCache;
     CopyDeviceMedia copy = copyAndHash;
+    FlushFilesystem flush = flushFilesystem;
 };
 
 // What the plan already knows about an iPod track; its copy must still match it.
@@ -78,8 +81,9 @@ struct ImportedCopy {
     quint64 bytesRead = 0;  // From the iPod, also when the import failed.
     qint64 readNsecs = 0;
     qint64 readAt = 0; // When reading from the iPod started, in seconds since 1970.
-    // Staging itself could not be written, so no other track can be imported either.
-    std::optional<CopyFailure> stagingFailure;
+    // Staging can't be written, for another reason than a lack of space. No other track can be
+    // imported either.
+    bool stagingFailed = false;
     // What a staging scan would find out about the published file; empty when it isn't certain.
     QString generation;
     QByteArray inspection;
@@ -192,10 +196,14 @@ public:
     std::optional<QHash<QString, QByteArray>>
     scanDeviceFingerprints(const QString &mount, const QStringList &paths,
                            const ReportDeviceScan &report, const MediaProcess &process) const;
+    // Call before anything records these files (paths relative to staging). A record or a cached
+    // hash that outlives its file after a power loss would look like an edit by the user.
+    bool flushFiles(const QStringList &paths) const;
+    // Free bytes for one more file of this kind, or -1 if unknown. A typed folder can be on
+    // another drive than the work directory.
+    qint64 availableBytes(MediaKind kind) const;
     // Saves what the import learned, so the next scan and track check read none of these files.
     void rememberImports(const QList<ImportedFile> &files) const;
-    // Finds staged copies of unchanged iPod files that were read before. Reads no media.
-    FindStoredCopy storedDeviceCopies(const StagingSnapshot &snapshot) const;
     // Removes the work directories that a killed import left behind. Call only when no import into
     // this folder runs.
     void removeUnfinishedImports() const;

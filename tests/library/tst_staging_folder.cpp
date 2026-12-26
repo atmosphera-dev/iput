@@ -1106,9 +1106,9 @@ private slots:
         QTest::newRow("other time") << u"time"_s << changed;
         QTest::newRow("other bytes") << u"hash"_s << changed;
         QTest::newRow("grows while read") << u"grows"_s << changed;
-        QTest::newRow("removed while read") << u"removed"_s << changed;
+        QTest::newRow("removed while read") << u"removed"_s << unreadable;
         QTest::newRow("local disk") << u"write"_s << mediaFailureKey(MediaFailure::Io);
-        QTest::newRow("local disk is full") << u"space"_s << mediaFailureKey(MediaFailure::Io);
+        QTest::newRow("local disk is full") << u"space"_s << stagingFullKey();
         QTest::newRow("cancelled while read")
             << u"cancel"_s << mediaFailureKey(MediaFailure::Cancelled);
         QTest::newRow("not playable") << u"probe"_s << mediaFailureKey(MediaFailure::Unreadable);
@@ -1171,10 +1171,8 @@ private slots:
         QCOMPARE(actual, kind);
         QCOMPARE(error, importFailureReason(kind));
         QVERIFY(imported.fingerprint.isEmpty());
-        const auto disk = fault == u"write"   ? std::optional(CopyFailure::Write)
-                          : fault == u"space" ? std::optional(CopyFailure::NoSpace)
-                                              : std::nullopt;
-        QVERIFY(imported.stagingFailure == disk);
+        // Only an error that every other track would meet too.
+        QCOMPARE(imported.stagingFailed, fault == u"write");
         QCOMPARE(leftovers(root), QStringList{});
     }
 
@@ -1246,6 +1244,32 @@ private slots:
         QVERIFY(onDevice);
         QCOMPARE(onDevice->value(source), copy.fingerprint);
         QCOMPARE(hashes, before);
+    }
+
+    void flushesEachFilesystemOnce() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QDir root(dir.path());
+        QVERIFY(root.mkpath(u"Music/A"_s) && root.mkpath(u"Music/B"_s));
+        QStringList flushed;
+        bool works = true;
+        const StagingFolder stage(root.path(), {.flush = [&](const QString &directory) {
+                                      flushed.append(root.relativeFilePath(directory));
+                                      return works;
+                                  }});
+        QVERIFY(stage.flushFiles({}));
+        QVERIFY(flushed.isEmpty());
+        QVERIFY(stage.flushFiles({u"Music/A/1.mp3"_s, u"Music/A/2.mp3"_s, u"Music/B/3.mp3"_s}));
+        QCOMPARE(flushed, QStringList{u"Music/A"_s});
+        works = false;
+        QVERIFY(!stage.flushFiles({u"Music/A/1.mp3"_s}));
+        QVERIFY(!stage.flushFiles({u"Music/Gone/1.mp3"_s}));
+        QVERIFY(flushFilesystem(root.path()));
+        QVERIFY(!flushFilesystem(root.filePath(u"missing"_s)));
+        QVERIFY(stage.initialize(device));
+        QVERIFY(stage.availableBytes(MediaKind::Music) > 0);
+        QVERIFY(stage.availableBytes(MediaKind::MusicVideo) > 0); // No such folder yet.
+        QCOMPARE(StagingFolder(root.filePath(u"missing"_s)).availableBytes(MediaKind::Music), -1);
     }
 
     void removesOnlyUnfinishedImports() {

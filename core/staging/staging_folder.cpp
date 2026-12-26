@@ -39,7 +39,10 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
 #include <utility>
 
 namespace iput::core {
@@ -211,16 +214,6 @@ QString scanToolKey(const StagingMedia &media) {
     const auto tool = QStandardPaths::findExecutable(u"ffprobe"_s);
     const auto file = FileGeneration::read(tool);
     return file ? tool + u':' + file->key() : QString{};
-}
-
-// A device hash, with the time its file was read. Records from earlier versions have no time.
-MediaScanCache::Record deviceRecord(const QByteArray &fingerprint, qint64 readAt) {
-    return {fingerprint,
-            QJsonDocument(QJsonObject{{u"readAt"_s, readAt}}).toJson(QJsonDocument::Compact)};
-}
-
-qint64 deviceReadAt(const MediaScanCache::Record &record) {
-    return QJsonDocument::fromJson(record.inspection).object().value(u"readAt"_s).toInteger();
 }
 
 QString devicePath(const QString &root) {
@@ -1322,7 +1315,6 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
             auto record = cache.lookup(*device);
             const bool miss = record.fingerprint.isEmpty();
             if (miss) {
-                const auto readAt = QDateTime::currentSecsSinceEpoch();
                 QElapsedTimer readTimer;
                 readTimer.start();
                 quint64 bytesRead = 0;
@@ -1338,7 +1330,6 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
                         }
                         return !process.cancelled();
                     });
-                record = deviceRecord(record.fingerprint, readAt);
                 progress.bytesRead += bytesRead;
                 if (bytesRead)
                     progress.readNsecs += readTimer.nsecsElapsed();
@@ -1361,33 +1352,56 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
     return fingerprints;
 }
 
+bool flushFilesystem(const QString &directory) {
+    const int fd =
+        ::open(QFile::encodeName(directory).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    const bool flushed = ::syncfs(fd) == 0;
+    ::close(fd);
+    return flushed;
+}
+
+bool StagingFolder::flushFiles(const QStringList &paths) const {
+    QSet<quint64> flushed;
+    for (const auto &path : paths) {
+        const auto directory = QFileInfo(QDir(m_root).filePath(path)).path();
+        std::error_code error;
+        const auto device = filesystemDevice(directory, error);
+        if (!device)
+            return false;
+        if (flushed.contains(*device))
+            continue;
+        if (!m_media.flush(directory))
+            return false;
+        flushed.insert(*device);
+    }
+    return true;
+}
+
+qint64 StagingFolder::availableBytes(MediaKind kind) const {
+    const auto available = [](const QString &path) -> qint64 {
+        struct statvfs info{};
+        if (::statvfs(QFile::encodeName(path).constData(), &info) != 0)
+            return -1;
+        return qint64(info.f_bavail) * qint64(info.f_frsize);
+    };
+    const auto work = available(QDir(m_root).filePath(u".iput"_s));
+    const auto typed =
+        available(QDir(m_root).filePath(kind == MediaKind::Music ? u"Music"_s : u"Music Videos"_s));
+    return typed < 0 ? work : work < 0 ? typed : std::min(work, typed);
+}
+
 void StagingFolder::rememberImports(const QList<ImportedFile> &files) const {
     MediaScanCache staged(m_root, u"staging"_s), device(m_root, u"device"_s);
     for (const auto &file : files) {
         if (!file.copy.generation.isEmpty())
             staged.remember(QDir(m_root).filePath(file.path), file.copy.generation,
                             {file.copy.fingerprint, file.copy.inspection});
-        if (file.copy.readAt) // Otherwise the track check has read and remembered it.
-            device.remember(file.source, deviceRecord(file.copy.fingerprint, file.copy.readAt));
+        device.remember(file.source, {file.copy.fingerprint, {}});
     }
     staged.save();
     device.save();
-}
-
-FindStoredCopy StagingFolder::storedDeviceCopies(const StagingSnapshot &snapshot) const {
-    QHash<QByteArray, QString> copies;
-    for (auto item = snapshot.cbegin(); item != snapshot.cend(); ++item) {
-        if (item->filePresent && !item->fingerprint.isEmpty())
-            copies.insert(item->fingerprint, QDir(m_root).filePath(item.key()));
-    }
-    const auto device = std::make_shared<const MediaScanCache>(m_root, u"device"_s);
-    return [copies, device](const MountedFileGeneration &file) -> std::optional<StoredCopy> {
-        const auto known = device->lookup(file);
-        const auto copy = copies.constFind(known.fingerprint);
-        if (copy == copies.cend() || !file.settledAt(deviceReadAt(known)))
-            return std::nullopt;
-        return StoredCopy{known.fingerprint, *copy};
-    };
 }
 
 void StagingFolder::removeUnfinishedImports() const {
@@ -2646,8 +2660,9 @@ QString copyFailureKey(CopyFailure failure) {
         return u"fingerprint-changed"_s;
     case CopyFailure::Cancelled:
         return mediaFailureKey(MediaFailure::Cancelled);
-    case CopyFailure::Write:
     case CopyFailure::NoSpace:
+        return stagingFullKey();
+    case CopyFailure::Write:
         return mediaFailureKey(MediaFailure::Io);
     case CopyFailure::None:
         break;
@@ -2741,7 +2756,7 @@ StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool
     const auto source = absolute(sourcePath);
     const QTemporaryDir work(QDir(m_root).filePath(u".iput/import-XXXXXX"_s));
     if (!work.isValid()) {
-        result.stagingFailure = CopyFailure::Write;
+        result.stagingFailed = true;
         return reject(MediaFailure::Io);
     }
     const auto suffix = QFileInfo(source).suffix();
@@ -2749,8 +2764,7 @@ StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool
     const auto copied =
         sourceIsBackup ? copyBackupMedia(source, copy)
                        : copyDeviceMedia(source, copy, expected, m_media.copy, process, result);
-    if (copied.failure == CopyFailure::Write || copied.failure == CopyFailure::NoSpace)
-        result.stagingFailure = copied.failure;
+    result.stagingFailed = copied.failure == CopyFailure::Write;
     if (copied.failure != CopyFailure::None)
         return rejectKey(copyFailureKey(copied.failure));
     if (!expected.fingerprint.isEmpty() && copied.sha256 != expected.fingerprint)
@@ -2796,9 +2810,8 @@ StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool
         }
         relative->finish(false);
         if (!refreshPublishConflict(names, relative->relative, failure)) {
-            if (failure == ENOSPC || failure == EDQUOT)
-                result.stagingFailure = CopyFailure::NoSpace;
-            return reject(MediaFailure::Io);
+            return failure == ENOSPC || failure == EDQUOT ? rejectKey(stagingFullKey())
+                                                          : reject(MediaFailure::Io);
         }
         relative = targetFor(names, m_root, tags, false, error, probe);
     }

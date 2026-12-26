@@ -39,6 +39,9 @@ struct HashedCopy {
 // unfinished target may remain, so the target belongs in a work directory.
 HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
                        const ConsumeChunk &consumed = {});
+// The same, into a new file that the caller has opened.
+HashedCopy copyAndHashInto(const OpenMediaGeneration &source, QFileDevice &target,
+                           const ConsumeChunk &consumed = {});
 // Moves a finished work copy to a new path without replacing anything. On another filesystem it is
 // copied beside the destination and checked against its hash before it appears. Returns the file
 // it moved, as it was just before the move.

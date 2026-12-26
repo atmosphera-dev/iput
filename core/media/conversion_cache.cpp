@@ -226,13 +226,26 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy,
     return renameNewFile(out.fileName(), dst, nullptr, publishError) ? result : CopyResult::Failed;
 }
 
+// Qt keeps only the text of the error. Its ResourceError is not limited to ENOSPC.
+static bool diskFull(const QFileDevice &file) {
+    return file.error() != QFileDevice::NoError && (file.errorString() == qt_error_string(ENOSPC) ||
+                                                    file.errorString() == qt_error_string(EDQUOT));
+}
+
 HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
                        const ConsumeChunk &consumed) {
     if (!source.identity)
         return {CopyFailure::Read, {}};
     QFile out(target);
     if (target.contains(u'\0') || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-        return {CopyFailure::Write, {}};
+        return {diskFull(out) ? CopyFailure::NoSpace : CopyFailure::Write, {}};
+    return copyAndHashInto(source, out, consumed);
+}
+
+HashedCopy copyAndHashInto(const OpenMediaGeneration &source, QFileDevice &out,
+                           const ConsumeChunk &consumed) {
+    if (!source.identity)
+        return {CopyFailure::Read, {}};
     QCryptographicHash hash(QCryptographicHash::Sha256);
     qint64 copied = 0;
     bool stopped = false;
@@ -245,12 +258,12 @@ HashedCopy copyAndHash(const OpenMediaGeneration &source, const QString &target,
     if (stopped)
         return {CopyFailure::Cancelled, {}};
     // A chunk is consumed only after it was written, so anything past `copied` failed locally.
-    if (out.error() == QFileDevice::ResourceError) // How Qt reports ENOSPC.
+    if (diskFull(out))
         return {CopyFailure::NoSpace, {}};
     if (out.error() != QFileDevice::NoError || out.pos() != copied)
         return {CopyFailure::Write, {}};
     if (!source.unchanged())
-        return {CopyFailure::Changed, {}};
+        return {source.gone() ? CopyFailure::Read : CopyFailure::Changed, {}};
     if (!complete || copied != source.identity->size)
         return {CopyFailure::Read, {}};
     const auto written = FileGeneration::read({}, out.handle());

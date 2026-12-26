@@ -376,13 +376,14 @@ Result DeviceWork::checkSyncBackup(const DeviceRequest &request, const std::atom
     return verified;
 }
 
-void DeviceWork::updateFirstSyncEstimate(WorkResult &out, const Report &report) const {
+void DeviceWork::updateFirstSyncEstimate(const DeviceRequest &request, WorkResult &out,
+                                         const Report &report) const {
     const auto capacity = m_state.value.value(u"CapacityBytes"_s).toString().toULongLong();
     const auto free = m_state.value.value(u"FreeBytes"_s).toString().toULongLong();
     quint64 copied = 0;
     // The question about the first backup is over once there is one.
     if (m_state.value.value(u"InitialBackup"_s).toString().isEmpty()) {
-        const auto stored = storedDeviceCopies();
+        const auto stored = storedDeviceCopies(request);
         for (const auto &track : m_tracks) {
             const auto file = stored && track.filePresent
                                   ? core::MountedFileGeneration::find(m_mount, track.mediaPath)
