@@ -11,14 +11,24 @@ FocusScope {
     required property bool highlighted
     property string addText
     property bool compact: false
+    property bool previewPlaying: false
     readonly property bool reveal: entry.available && (hover.hovered || highlighted || activeFocus)
     signal picked()
     signal actionRequested(int action)
     signal showRequested()
     signal previewRequested()
     signal focusEntered()
-    onActiveFocusChanged: { if (activeFocus) focusEntered() }
+    onActiveFocusChanged: { if (activeFocus) enterFocus() }
     implicitHeight: Math.max(compact ? Theme.filesCompactRow : Theme.filesRow, layout.implicitHeight)
+
+    // The list moves focus to a row that becomes current, where Enter adds it. Play keeps the focus.
+    function enterFocus() {
+        const onPlay = playButton.activeFocus
+        const reason = playButton.focusReason
+        focusEntered()
+        if (onPlay && !playButton.activeFocus)
+            playButton.forceActiveFocus(reason)
+    }
 
     function activate(action: int) {
         switch (action) {
@@ -145,50 +155,69 @@ FocusScope {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.hairGap
-                visible: row.reveal
                 FileAction {
-                    objectName: "fileSystemShow"
-                    text: (row.entry.directory ? "Open in file manager - " : "Show in folder - ") + row.entry.fileSystemName
-                    glyph: Theme.assets + (row.entry.directory ? "i-folder-open.svg" : "i-folder-search.svg")
-                    onClicked: row.showRequested()
+                    id: playButton
+                    objectName: "fileSystemPlay"
+                    visible: row.entry.media
+                    enabled: row.entry.canPreview
+                    dimAccentWhenDisabled: true
+                    text: row.entry.previewLabel(row.previewPlaying)
+                    glyph: Theme.assets + (row.previewPlaying ? "i-player-pause.svg" : "i-player-play.svg")
+                    onClicked: row.previewRequested()
                 }
-                FileAction {
-                    id: editButton
-                    objectName: "fileSystemEdit"
-                    visible: row.actions.editVisible
-                    enabled: row.actions.editEnabled
-                    text: "Edit " + row.entry.fileSystemName
-                    glyph: Theme.assets + "i-pencil.svg"
-                    onClicked: row.actionRequested(BrowserModel.Edit)
-                }
-                FileAction {
-                    objectName: "fileSystemFix"
-                    visible: row.actions.cleanUpVisible
-                    enabled: row.actions.cleanUpEnabled
-                    text: "Fix metadata - " + row.entry.fileSystemName
-                    tooltip: row.actions.cleanUpReason || text
-                    Accessible.description: row.actions.cleanUpReason
-                    glyph: Theme.assets + "i-wand.svg"
-                    onClicked: row.actionRequested(BrowserModel.CleanUp)
-                }
-                FileAction {
-                    id: removeButton
-                    objectName: "fileSystemRemove"
-                    visible: row.actions.removeVisible
-                    enabled: row.actions.removeEnabled
-                    text: "Remove from Library - " + row.entry.fileSystemName
-                    glyph: Theme.assets + "i-circle-minus.svg"
-                    onClicked: row.actionRequested(BrowserModel.Remove)
-                }
-                FileAction {
-                    objectName: "fileSystemTrash"
-                    Layout.leftMargin: Theme.smallGap
-                    visible: row.actions.trashVisible
-                    enabled: row.actions.trashEnabled
-                    text: "Delete from disk - " + row.entry.fileSystemName
-                    glyph: Theme.assets + "i-trash.svg"
-                    foreground: Theme.dangerInk
-                    onClicked: row.actionRequested(BrowserModel.Trash)
+                Item {
+                    // Keeps its width while its actions are hidden, so Play stays in place.
+                    implicitWidth: Theme.filesRevealedActions
+                    implicitHeight: Theme.filesTarget
+                    RowLayout {
+                        anchors.right: parent.right
+                        spacing: Theme.hairGap
+                        visible: row.reveal
+                        FileAction {
+                            objectName: "fileSystemShow"
+                            text: (row.entry.directory ? "Open in file manager - " : "Show in folder - ") + row.entry.fileSystemName
+                            glyph: Theme.assets + (row.entry.directory ? "i-folder-open.svg" : "i-folder-search.svg")
+                            onClicked: row.showRequested()
+                        }
+                        FileAction {
+                            id: editButton
+                            objectName: "fileSystemEdit"
+                            visible: row.actions.editVisible
+                            enabled: row.actions.editEnabled
+                            text: "Edit " + row.entry.fileSystemName
+                            glyph: Theme.assets + "i-pencil.svg"
+                            onClicked: row.actionRequested(BrowserModel.Edit)
+                        }
+                        FileAction {
+                            objectName: "fileSystemFix"
+                            visible: row.actions.cleanUpVisible
+                            enabled: row.actions.cleanUpEnabled
+                            text: "Fix metadata - " + row.entry.fileSystemName
+                            tooltip: row.actions.cleanUpReason || text
+                            Accessible.description: row.actions.cleanUpReason
+                            glyph: Theme.assets + "i-wand.svg"
+                            onClicked: row.actionRequested(BrowserModel.CleanUp)
+                        }
+                        FileAction {
+                            id: removeButton
+                            objectName: "fileSystemRemove"
+                            visible: row.actions.removeVisible
+                            enabled: row.actions.removeEnabled
+                            text: "Remove from Library - " + row.entry.fileSystemName
+                            glyph: Theme.assets + "i-circle-minus.svg"
+                            onClicked: row.actionRequested(BrowserModel.Remove)
+                        }
+                        FileAction {
+                            objectName: "fileSystemTrash"
+                            Layout.leftMargin: Theme.smallGap
+                            visible: row.actions.trashVisible
+                            enabled: row.actions.trashEnabled
+                            text: "Delete from disk - " + row.entry.fileSystemName
+                            glyph: Theme.assets + "i-trash.svg"
+                            foreground: Theme.dangerInk
+                            onClicked: row.actionRequested(BrowserModel.Trash)
+                        }
+                    }
                 }
             }
         }

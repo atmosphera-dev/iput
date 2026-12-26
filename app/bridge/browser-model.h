@@ -68,6 +68,7 @@ class BrowserRow {
     // A library file's path relative to its library folder, for display; path stays absolute.
     Q_PROPERTY(QString libraryPath MEMBER m_libraryPath CONSTANT)
     Q_PROPERTY(bool directory READ directory CONSTANT)
+    Q_PROPERTY(bool media READ media CONSTANT)
     Q_PROPERTY(QString fileSystemName READ fileSystemName CONSTANT)
     Q_PROPERTY(QString fileSystemGlyph READ fileSystemGlyph CONSTANT)
     Q_PROPERTY(QString fileSystemMetric READ fileSystemMetric CONSTANT)
@@ -77,6 +78,9 @@ class BrowserRow {
 public:
     BrowserRow() = default;
     bool directory() const;
+    bool media() const; // A song or music video, which has a Play button.
+    // The name of its Play button: what a click does, or why the file can't be played.
+    Q_INVOKABLE QString previewLabel(bool playing) const;
     QString fileSystemName() const;
     QString fileSystemGlyph() const;
     QString fileSystemMetric() const;
