@@ -8,6 +8,7 @@
 #include "app-session.h"
 #include "browser-model.h"
 #include "fixture.h"
+#include "open-gate.h"
 #include "media/ffmpeg_fixture.h"
 
 #include <QDBusMetaType>
@@ -49,32 +50,6 @@ struct ReadGate {
     std::atomic<bool> held = false;
     std::atomic<bool> closed = false;
     bool released = false;
-};
-
-struct OpenGate {
-    explicit OpenGate(std::chrono::seconds timeout = std::chrono::seconds(5)) : timeout(timeout) {}
-    void wait() {
-        std::unique_lock lock(mutex);
-        ++entered;
-        changed.notify_all();
-        changed.wait_for(lock, timeout, [this] { return released; });
-    }
-    bool waitEntered(int count) {
-        std::unique_lock lock(mutex);
-        return changed.wait_for(lock, std::chrono::seconds(5), [this, count] {
-            return entered >= count;
-        }) && entered >= count;
-    }
-    void release() {
-        const std::lock_guard lock(mutex);
-        released = true;
-        changed.notify_all();
-    }
-    std::mutex mutex;
-    std::condition_variable changed;
-    int entered = 0;
-    bool released = false;
-    const std::chrono::seconds timeout;
 };
 
 class ScopedNprocZero {
@@ -182,7 +157,10 @@ struct PreviewSessionTestAccess {
     static void holdWatch(PreviewSession &session, const std::shared_ptr<OpenGate> &gate) {
         session.m_beforeWatchRegistration = [gate] { gate->wait(); };
     }
-    static bool sourceMissing(const PreviewSession &session) { return session.m_sourceMissing; }
+    // The watch passes this gate after each look at the file, before it reports.
+    static void holdLook(PreviewSession &session, const std::shared_ptr<OpenGate> &gate) {
+        session.m_afterWatchLook = [gate] { gate->wait(); };
+    }
     static std::weak_ptr<std::atomic<bool>> watchCancellation(const PreviewSession &session) {
         return session.m_watchCancelled;
     }
@@ -1678,6 +1656,9 @@ void PreviewPlayerTest::removedBeforeWatch() {
                               return std::make_unique<QFile>(source);
                           });
     PreviewSessionTestAccess::holdWatch(player, watchGate);
+    const auto looks = std::make_shared<OpenGate>();
+    looks->release();
+    PreviewSessionTestAccess::holdLook(player, looks);
     QStringList events;
     int stops = 0;
     const auto recordStateTransition = [&] {
@@ -1700,10 +1681,9 @@ void PreviewPlayerTest::removedBeforeWatch() {
     }
     QVERIFY(QFile::remove(path));
     watchGate->release();
-    bool missingWhileLoading = false;
+    bool lookedWhileLoading = false;
     if (loading) {
-        missingWhileLoading =
-            QTest::qWaitFor([&] { return PreviewSessionTestAccess::sourceMissing(player); });
+        lookedWhileLoading = looks->waitEntered(1);
         QCOMPARE(player.source(), path);
         QVERIFY(player.loading());
         QCOMPARE(events, QStringList{u"loading"_s});
@@ -1712,14 +1692,13 @@ void PreviewPlayerTest::removedBeforeWatch() {
     QTRY_VERIFY(player.source().isEmpty());
     QVERIFY(!player.playing());
     if (loading)
-        QVERIFY(missingWhileLoading);
+        QVERIFY(lookedWhileLoading);
     qInfo() << "removedBeforeWatch state transitions:" << events;
     QCOMPARE(events, (QStringList{u"loading"_s, u"ready"_s, u"stopped"_s}));
     QCOMPARE(stops, 1);
-    // A remembered missing path belongs only to its old playback request.
+    // A missing path belongs only to its old playback request.
     player.playFrom(context, {entry(replacement)}, 0);
     QTRY_VERIFY(player.playing());
-    QVERIFY(!PreviewSessionTestAccess::sourceMissing(player));
     player.stop();
 }
 
@@ -1746,6 +1725,9 @@ void PreviewPlayerTest::missingBeforeWatch() {
         return std::make_unique<QFile>(source);
     });
     PreviewSessionTestAccess::holdWatch(player, watchGate);
+    const auto looks = std::make_shared<OpenGate>();
+    looks->release();
+    PreviewSessionTestAccess::holdLook(player, looks);
     player.playFrom(context, {entry(path)}, 0);
     QVERIFY(watchGate->waitEntered(1));
     if (loading)
@@ -1753,7 +1735,7 @@ void PreviewPlayerTest::missingBeforeWatch() {
     else
         QTRY_VERIFY(!player.errorText().isEmpty());
     watchGate->release();
-    QTRY_VERIFY(PreviewSessionTestAccess::sourceMissing(player));
+    QVERIFY(looks->waitEntered(1));
     if (loading) {
         QVERIFY(player.loading());
         QCOMPARE(player.source(), path);
@@ -1790,9 +1772,12 @@ void PreviewPlayerTest::restoredBeforeOpen() {
         openGate->wait();
         return std::make_unique<QFile>(source);
     });
+    const auto looks = std::make_shared<OpenGate>();
+    looks->release();
+    PreviewSessionTestAccess::holdLook(player, looks);
     player.playFrom(context, {entry(path)}, 0);
     QVERIFY(openGate->waitEntered(1));
-    QTRY_VERIFY(PreviewSessionTestAccess::sourceMissing(player));
+    QVERIFY(looks->waitEntered(1));
     QVERIFY(player.loading());
 
     // The worker opens the restored file, so the absence seen earlier is outdated.
@@ -1805,7 +1790,6 @@ void PreviewPlayerTest::restoredBeforeOpen() {
     QVERIFY(player.errorText().isEmpty());
     QTRY_VERIFY(player.positionMs() > 0);
     QVERIFY(player.playing());
-    QVERIFY(!PreviewSessionTestAccess::sourceMissing(player));
 
     // A removal after the open still stops it.
     QVERIFY(QFile::remove(path));
@@ -1851,7 +1835,6 @@ void PreviewPlayerTest::cancelledWatchDoesNotStopReplacement() {
     // The old watch and its queued callbacks cannot invalidate the new request.
     QTRY_VERIFY(player.positionMs() > 0);
     QCOMPARE(player.source(), path);
-    QVERIFY(!PreviewSessionTestAccess::sourceMissing(player));
     player.stop();
 }
 
