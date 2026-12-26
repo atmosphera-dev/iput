@@ -1,16 +1,14 @@
 # Exact file:function entries only. No blanket paths or generated baseline.
 # Cppcheck sees production app/CLI callers, but intentionally not tests.
 daemon/bus-object.cpp:GetManagedObjects # D-Bus ObjectManager public method, invoked by generated adaptors.
-client/service-connection.cpp:listLibrary # Public client API (legacy ListLibrary D-Bus operation); TODO audit external users before retiring.
-client/service-connection.cpp:listStaging # Public client API (legacy ListStaging D-Bus operation); TODO audit external users before retiring.
+client/service-connection.cpp:listLibrary # Client call for the public ListLibrary D-Bus method; the app and CLI use browse(). Stays because libraryQuery(), which only the two list calls use, has tests with no other home.
+client/service-connection.cpp:listStaging # Client call for the public ListStaging D-Bus method; the app and CLI use browse(). Stays because libraryQuery(), which only the two list calls use, has tests with no other home.
 client/service-connection.cpp:rescanLibrary # Public client API; TODO audit CLI/UI exposure before retiring.
 client/service-connection.cpp:forget # Public client API; TODO audit intended device-forgetting UI before retiring.
-core/device/device_look.cpp:centerButtonColor # Public device-look API; TODO reconcile with app's body-color binding.
-core/io/one-pass-io.cpp:bytes # Public writeback telemetry accessor; TODO connect a production diagnostic consumer.
-core/library/library_index.cpp:items # Public library snapshot convenience API; TODO audit external users versus snapshot().
-core/media/converter.cpp:runConversion # Public conversion convenience API; TODO audit external users versus process-aware conversion.
+core/io/one-pass-io.cpp:bytes # Test entry point: reads the byte count that add() and flush() keep to the limit.
+core/library/library_index.cpp:items # Test entry point: the item rows alone; production reads them through snapshot().
+core/media/converter.cpp:runConversion # Test entry point: tries the encoders in order; production staging calls runConversionWithEncoder().
 core/media/frame_art.cpp:buildSignalStatsArgs # Public frame-art recipe API; TODO reconcile with inline sample stats filter.
-core/media/probe.cpp:runProbe # Public probe convenience API; TODO audit external users versus process-aware cached probing.
-core/media/probe_cache.cpp:cachedProbe # Public injectable probe cache API; TODO audit external users versus default cache.
-core/media/tag_writer.cpp:writeTags # Public tag-writing convenience API; TODO audit external users versus explicit ArtworkIntent.
-core/staging/staging_folder.cpp:canUndoUnstage # Public staging API; TODO audit intended undo-state consumer.
+core/media/probe.cpp:runProbe # Test entry point: probeMedia() with the error as text; production calls probeMedia().
+core/media/probe_cache.cpp:cachedProbe # Test entry point: the probe cache with a given database and probe; production calls probeWithDefaultCache().
+core/media/tag_writer.cpp:writeTags # Test entry point: tags with an optional cover; production calls writeMediaTags() with an ArtworkIntent.
