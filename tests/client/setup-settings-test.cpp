@@ -279,6 +279,21 @@ private slots:
         QCOMPARE(setupColorName(wheel, u"#abcdef"_s, hex, {}), u"#abcdef"_s);
     }
 
+    void audioFormatChoicesAndPatch() {
+        QCOMPARE(choices(ChoiceKind::AudioFormat).size(), 2);
+        QCOMPARE(choiceKey(ChoiceKind::AudioFormat, 0), u"aac"_s);
+        QCOMPARE(choiceKey(ChoiceKind::AudioFormat, 1), u"mp3"_s);
+        QCOMPARE(choiceLabel(ChoiceKind::AudioFormat, u"aac"_s), u"AAC"_s);
+        QCOMPARE(choiceLabel(ChoiceKind::AudioFormat, u"mp3"_s), u"MP3"_s);
+        for (const auto &option : choices(ChoiceKind::AudioFormat)) {
+            const auto patch = audioFormatPatch(option.key);
+            QCOMPARE(patch, (QJsonObject{{u"audioFormat"_s, option.key}}));
+            QVERIFY(iput::daemon::validDeviceSettings(patch));
+        }
+        for (const auto &invalid : {u"flac"_s, u"AAC"_s, QString()})
+            QVERIFY(audioFormatPatch(invalid).isEmpty());
+    }
+
     void catalogOrderAndTargets() {
         const auto check = [](ChoiceKind kind, const QStringList &keys) {
             QCOMPARE(choices(kind).size(), keys.size());

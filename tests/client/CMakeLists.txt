@@ -60,6 +60,10 @@ set_target_properties(iput-cli-arguments-test PROPERTIES AUTOMOC ON)
 target_include_directories(iput-cli-arguments-test PRIVATE "${cli_dir}")
 target_link_libraries(iput-cli-arguments-test PRIVATE iput-client iput-dbus-contract Qt6::Test)
 iput_add_isolated_test(NAME iput-cli-arguments COMMAND $<TARGET_FILE:iput-cli-arguments-test>)
+iput_add_isolated_test(NAME iput-audio-format-cli COMMAND
+    $<TARGET_FILE:Python3::Interpreter> -B "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-clients.py"
+    $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)
+set_tests_properties(iput-audio-format-cli PROPERTIES TIMEOUT 120)
 
 iput_add_isolated_test(NAME iput-cli-fake-fixture COMMAND
     bash "${CMAKE_CURRENT_SOURCE_DIR}/cli-fake-fixture" $<TARGET_FILE:iput> $<TARGET_FILE:fake-iputd>)

@@ -1326,7 +1326,7 @@ private slots:
                                          {u"appIcon"_s, QVariant::fromValue(&icon)}});
         QVERIFY(!QTest::currentTestFailed());
         for (auto kind : {ChoiceKind::PlugAction, ChoiceKind::BackupPolicy, ChoiceKind::Accent,
-                          ChoiceKind::Framing}) {
+                          ChoiceKind::Framing, ChoiceKind::AudioFormat}) {
             verifyLabels(fixture.page, kind);
             QVERIFY(!QTest::currentTestFailed());
         }

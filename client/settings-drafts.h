@@ -24,6 +24,7 @@ QJsonObject resetColorPatch(AppearancePart part);
 QJsonObject accentPatch(const QString &key);
 QJsonObject plugActionPatch(const QString &key);
 QJsonObject framingPatch(const QString &key);
+QJsonObject audioFormatPatch(const QString &key);
 QJsonObject appIconPatch(const QString &key);
 QJsonObject syncEjectLinkPatch(bool linked);
 

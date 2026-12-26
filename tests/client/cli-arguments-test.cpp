@@ -16,6 +16,7 @@ class CliArgumentsTest : public QObject {
 
 private slots:
     void parseAllCommands();
+    void audioFormat();
     void rejectMalformedCommands();
     void parseLibraryVideoKind();
     void tsvFieldEscaping();
@@ -35,6 +36,21 @@ private slots:
     void folderTargets();
     void playlistCommands();
 };
+
+void CliArgumentsTest::audioFormat() {
+    for (const auto &value : {u"aac"_s, u"mp3"_s}) {
+        const auto parsed = parseArguments({"audio-format", "iPod", value});
+        QCOMPARE(parsed.command, Command::AudioFormat);
+        QCOMPARE(parsed.device, u"iPod"_s);
+        QCOMPARE(parsed.values, QStringList{value});
+    }
+    for (const QStringList &args : {QStringList{"audio-format"},
+                                    {"audio-format", "iPod"},
+                                    {"audio-format", "iPod", "flac"},
+                                    {"audio-format", "iPod", "AAC"},
+                                    {"audio-format", "iPod", "mp3", "extra"}})
+        QCOMPARE(parseArguments(args).command, Command::Invalid);
+}
 
 void CliArgumentsTest::playlistCommands() {
     QCOMPARE(parseArguments({"playlist", "create", "dev", "Empty"}).command, Command::Playlist);

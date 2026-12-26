@@ -51,6 +51,7 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | 24 | `iput library browse --view files [--path <dir>]` (or `iput browse library files [--path <dir>]`) | Folders & Files: the library folders, or the subfolders and then the songs, music videos and playlists in `<dir>`, by name. Columns: handle (`directory:<path>` for folders), name, counts or title, state. |
 | 25 | `iput library add --folder <dir> <device>` | Add every song, music video and playlist below `<dir>` to the iPod. |
 | 26 | `iput library fix-metadata\|remove\|trash --folder <dir>` | Fix the tracks below `<dir>`, hide its files from the Library, or move the folder itself to desktop Trash (printing `undo-token`; a library folder itself is refused). |
+| 27 | `iput audio-format <device> aac\|mp3` | Choose the format for newly added FLAC songs (AAC by default). Existing iPod copies stay unchanged. Also available as "Convert FLAC to" in the iPod's Settings tab. |
 
 Browse views are `playlists`, `artists`, `albums`, `songs` and `music-videos`;
 the Library also has `files`. A `<dir>` is a path (relative to the working

@@ -76,6 +76,7 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(QVariantMap, appearanceLabels)
     IPUT_DEVICE_ROLE(QString, plugAction)
     IPUT_DEVICE_ROLE(QString, videoFraming)
+    IPUT_DEVICE_ROLE(QString, audioFormat)
     IPUT_DEVICE_ROLE(QString, recoveryAction)
     IPUT_DEVICE_ROLE(QVariantList, problems)
     IPUT_DEVICE_ROLE(QString, restoreHint)
@@ -149,6 +150,7 @@ public:
     IPUT_DEVICE_STRING(accent, "Accent")
     IPUT_DEVICE_STRING(plugAction, "PlugAction")
     IPUT_DEVICE_STRING(videoFraming, "VideoFraming")
+    IPUT_DEVICE_STRING(audioFormat, "AudioFormat")
     IPUT_DEVICE_STRING(recoveryAction, "RecoveryAction")
     IPUT_DEVICE_STRING(backupPolicy, "BackupPolicy")
 #undef IPUT_DEVICE_STRING
@@ -204,6 +206,7 @@ public:
     Q_INVOKABLE void setAccent(const QString &value);
     Q_INVOKABLE void setPlugAction(const QString &value);
     Q_INVOKABLE void setVideoFraming(const QString &value);
+    Q_INVOKABLE void setAudioFormat(const QString &value);
     Q_INVOKABLE void setSyncEjectLinked(bool linked);
 
 signals:

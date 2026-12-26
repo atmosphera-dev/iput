@@ -213,7 +213,8 @@ FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool bl
                   {u"wheelColor"_s, blue ? u"#F7F9FB"_s : u"#141517"_s},
                   {u"accent"_s, u"body"_s},
                   {u"plugAction"_s, u"open"_s},
-                  {u"videoFraming"_s, u"fill"_s}};
+                  {u"videoFraming"_s, u"fill"_s},
+                  {u"audioFormat"_s, u"aac"_s}};
     if (!wizard)
         m_settings.insert(u"name"_s, blue ? u"Blue iPod"_s : u"Test iPod"_s);
     publish(
@@ -334,6 +335,7 @@ void FakeDevice::updateSettings() {
              {u"AppearanceLabels"_s, appearanceLabels()},
              {u"PlugAction"_s, m_settings.value(u"plugAction"_s).toString(u"open"_s)},
              {u"VideoFraming"_s, m_settings.value(u"videoFraming"_s).toString(u"fill"_s)},
+             {u"AudioFormat"_s, m_settings.value(u"audioFormat"_s).toString(u"aac"_s)},
              {u"SyncEjectLinked"_s, syncEjectLinked(m_settings)},
              {u"SettingsRevision"_s, QString::number(m_revision)},
              {u"AccentColor"_s, accent},
