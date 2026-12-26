@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "cadence_fixture.h"
 #include "media/process_runner.h"
 #include "media/converter.h"
 #include "media/frame_art.h"
@@ -310,7 +311,7 @@ private slots:
         const auto packets = wholePackets(path, &ok);
         QVERIFY(ok);
         QVERIFY(packets.size() > (large ? 16 * 1024 * 1024 : 64 * 1024));
-        const auto expected = measurePacketFrameRate(packets, {1, 1000000});
+        const auto expected = iput::test::packetRate(packets, {1, 1000000});
         QCOMPARE(expected.numerator, large ? 1000 : 50);
         QCOMPARE(expected.denominator, 1);
         QString error;

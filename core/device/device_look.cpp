@@ -22,10 +22,6 @@ DeviceLook defaultLook(QStringView modelNum, QStringView serial) {
     return {u"#79C6EE"_s, u"#F7F9FB"_s};
 }
 
-QString centerButtonColor(const DeviceLook &look) {
-    return look.bodyColor;
-}
-
 QString accentColor(const DeviceLook &look) {
     return look.accent == AccentChoice::Wheel ? look.wheelColor : look.bodyColor;
 }

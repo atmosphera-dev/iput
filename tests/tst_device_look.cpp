@@ -30,13 +30,12 @@ private slots:
         QCOMPARE(unrecognized.wheelColor, u"#F7F9FB"_s);
     }
 
-    void usesBodyForCenterAndEitherPartForAccent() {
+    void usesEitherPartForAccent() {
         DeviceLook look = defaultLook(u"C293", {});
         QCOMPARE(look.accent, AccentChoice::Body);
         QCOMPARE(accentColor(look), look.bodyColor);
         look.accent = AccentChoice::Wheel;
         look.bodyColor = u"#79C6EE"_s;
-        QCOMPARE(centerButtonColor(look), look.bodyColor);
         QCOMPARE(accentColor(look), look.wheelColor);
     }
 };
