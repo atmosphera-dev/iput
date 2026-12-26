@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
+#include <algorithm>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -687,6 +688,18 @@ void ServiceConnection::finish(quint64 id, const QVariant &value, const QString 
     }
 }
 
+bool ServiceConnection::canInvokeJob(const QString &path) const {
+    if (!isJobPath(path))
+        return false;
+    if (m_snapshot.jobs.contains(path) ||
+        m_snapshot.root.value("Jobs").toStringList().contains(path))
+        return true;
+    // Device/root references are authoritative before the job's GetAll completes.
+    return std::any_of(
+        m_snapshot.devices.cbegin(), m_snapshot.devices.cend(),
+        [&](const QVariantMap &device) { return device.value("ActiveJob").toString() == path; });
+}
+
 template <typename Proxy, typename Call>
 quint64 ServiceConnection::invoke(const QString &path, Call call, const QString &kind) {
     const auto id = ++m_nextIntent;
@@ -700,7 +713,7 @@ quint64 ServiceConnection::invoke(const QString &path, Call call, const QString 
     const bool validPath =
         (std::is_same_v<Proxy, IPutROOTProxy> && path == Root) ||
         (std::is_same_v<Proxy, IPutDEVICEProxy> && m_snapshot.devices.contains(path)) ||
-        (std::is_same_v<Proxy, IPutJOBProxy> && m_snapshot.jobs.contains(path));
+        (std::is_same_v<Proxy, IPutJOBProxy> && canInvokeJob(path));
     if (m_owner.isEmpty() || m_snapshot.root.value("ApiVersion").toUInt() != 1 || !validPath) {
         QTimer::singleShot(0, this, [this, id] {
             finish(id, {}, iput::dbus::Unavailable, "The iPut object is not available.");

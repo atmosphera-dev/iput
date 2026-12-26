@@ -99,6 +99,10 @@ public:
         }
         if (method == "Prepare" || method == "Backup")
             return bus.send(request.createReply(QVariant::fromValue(QDBusObjectPath(job))));
+        if (method == "Cancel" && path == job) {
+            ++cancelCalls;
+            return bus.send(request.createReply());
+        }
         if (method == "UpdateSettings") {
             requestPaths.append(path);
             expectedRevisions.append(request.arguments().first().toString());
@@ -130,6 +134,7 @@ public:
     QVariantMap browseQuery;
     bool rootJob = false, deviceJob = false, failWrite = false, failRecovery = false;
     bool deferJob = false, jobRunning = false, missingJob = false, deferDevice = false;
+    int cancelCalls = 0;
     QDBusMessage pendingJob;
     QList<QDBusMessage> pendingDevices;
 };
@@ -196,6 +201,40 @@ private slots:
         QCOMPARE(replies.first()[1].value<BrowseResult>().summary, summary);
         QCOMPARE(m_stub->browseEndpoint, device);
         QVERIFY(m_stub->browseQuery.isEmpty());
+    }
+
+    void cancelBeforeJobProperties_data() {
+        QTest::addColumn<bool>("rootReference");
+        QTest::newRow("active-device-job") << false;
+        QTest::newRow("root-job-list") << true;
+    }
+
+    void cancelBeforeJobProperties() {
+        QFETCH(bool, rootReference);
+        m_stub->deviceState = u"ready"_s;
+        m_stub->rootJob = rootReference;
+        m_stub->deviceJob = !rootReference;
+        m_stub->jobRunning = m_stub->deferJob = true;
+        ServiceConnection client;
+        QSignalSpy replies(&client, &ServiceConnection::intentFinished);
+        client.start();
+        QTRY_VERIFY(client.snapshot().devices.contains(device));
+        QTRY_VERIFY(m_stub->pendingJob.type() == QDBusMessage::MethodCallMessage);
+        QCOMPARE(client.snapshot().root.value("Jobs").toStringList().contains(job), rootReference);
+        QCOMPARE(client.ready(), !rootReference); // A root-listed job delays readiness.
+        QVERIFY(!client.snapshot().jobs.contains(job));
+        const auto id = client.cancel(job);
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(replies.first()[0].toULongLong(), id);
+        QVERIFY2(replies.first()[2].toString().isEmpty(),
+                 qPrintable(replies.first()[2].toString()));
+        QCOMPARE(m_stub->cancelCalls, 1);
+        QVERIFY(!client.snapshot().jobs.contains(job)); // The delayed GetAll is still held.
+        replies.clear();
+        client.cancel(QString::fromLatin1(contract::Jobs) + u"unknown"_s);
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(replies.first()[2].toString(), QString::fromLatin1(contract::Unavailable));
+        QCOMPARE(m_stub->cancelCalls, 1);
     }
 
     void matchingQtReplySender() {

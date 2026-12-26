@@ -1738,7 +1738,9 @@ private slots:
         QQuickItem *stop = nullptr;
         QTRY_VERIFY((stop = button(test.page, u"Stop backup"_s, true)) && stop->isVisible());
         QCOMPARE(lcdContent(test.page)->property("glyph").toString(), u"backup"_s);
+        QSignalSpy clicked(stop, SIGNAL(clicked()));
         click(test.window, stop);
+        QTRY_COMPARE(clicked.size(), 1);
         QTRY_VERIFY(!device->backingUp());
         QTRY_VERIFY(button(test.page, u"Backup"_s, true));
         QVERIFY(!device->syncing());
