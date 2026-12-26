@@ -5,8 +5,8 @@
 usage: scripts/check [--full] COMMIT|WORKTREE
 
 WORKTREE checks the files as they are now, with uncommitted and new ones. --full is for
-merges and releases: it builds from scratch without ccache, with the flags of a release,
-and runs every test. Run it inside the project VM, like every build.
+merges and releases: it builds from scratch without ccache, fully optimized, and runs
+every test. Run it inside the project VM, like every build.
 
 Everything goes into build-check, or $IPUT_CHECK_DIR: src is a copy of the checked files,
 app and cli are the builds, logs has one log per step.
@@ -173,11 +173,18 @@ class Check:
         return self.record(name, started, result.returncode)
 
     def options(self):
-        options = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON"]
-        if not self.full and shutil.which("ccache"):
-            # Paths below the base directory count as relative, so all checkouts share hits.
-            options.append(f"-DCMAKE_CXX_COMPILER_LAUNCHER=env;CCACHE_BASEDIR={self.root};ccache")
-        return options
+        """Every option every time, so that an existing build follows a change."""
+        options = {"CMAKE_BUILD_TYPE": "Release", "BUILD_TESTING": "ON",
+                   "CMAKE_CXX_COMPILER_LAUNCHER": "", "CMAKE_LINKER_TYPE": "DEFAULT"}
+        if not self.full:
+            # Less optimization compiles faster, and the tests take as long as before.
+            options["CMAKE_CXX_FLAGS_RELEASE"] = "-O1 -DNDEBUG"
+            if shutil.which("ccache"):
+                # Paths below the base directory count as relative, so all checkouts share hits.
+                options["CMAKE_CXX_COMPILER_LAUNCHER"] = f"env;CCACHE_BASEDIR={self.root};ccache"
+            if shutil.which("mold"):
+                options["CMAKE_LINKER_TYPE"] = "MOLD"
+        return ["-G", "Ninja", *(f"-D{name}={value}" for name, value in options.items())]
 
     def build(self, variant):
         build = self.build_dir(variant)
@@ -253,7 +260,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--full", action="store_true",
-                        help="no ccache, no cached test results, release flags, every test")
+                        help="a fully optimized build from scratch and every test, nothing cached")
     parser.add_argument("revision", metavar="COMMIT|WORKTREE")
     args = parser.parse_args()
     root = Path(os.environ.get("IPUT_CHECK_DIR") or PROJECT / "build-check").resolve()

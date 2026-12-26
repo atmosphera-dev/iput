@@ -56,9 +56,10 @@ scripts/check --full COMMIT   # before a merge or release
 This builds iPut with and without the app, runs the tests that the change can
 affect, and prints the time of each step. Builds, logs and a copy of the checked
 files are in `build-check`, or in `$IPUT_CHECK_DIR`. Install `ccache` to share
-compiled files between checkouts. `--full` uses neither ccache nor kept test
-results, and compiles with the flags of a release. On a shared machine, limit
-the CPUs with `taskset`, for example `taskset -c 0-5 scripts/check WORKTREE`.
+compiled files between checkouts and `mold` to link faster. `--full` uses
+neither, optimizes fully, and runs every test without kept results. On a shared
+machine, limit the CPUs with `taskset`, for example
+`taskset -c 0-5 scripts/check WORKTREE`.
 
 ### Sanitizer lane
 

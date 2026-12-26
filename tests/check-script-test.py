@@ -122,6 +122,19 @@ class Selection(Case):
         self.assertEqual(check.suite_problems(junit, ["a", "b", "c", "d"]),
                          ["b failed", "c did not run", "d did not run"])
 
+    def test_options(self):
+        def options(full, *tools):
+            with mock.patch.object(check.shutil, "which", lambda name: name if name in tools else None):
+                return check.Check(Path("/checks"), full).options()
+        quick, full = options(False, "ccache", "mold"), options(True, "ccache", "mold")
+        self.assertIn("-DCMAKE_CXX_COMPILER_LAUNCHER=env;CCACHE_BASEDIR=/checks;ccache", quick)
+        self.assertIn("-DCMAKE_LINKER_TYPE=MOLD", quick)
+        self.assertIn("-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG", quick)
+        for plain in (full, options(False)):
+            self.assertIn("-DCMAKE_CXX_COMPILER_LAUNCHER=", plain)
+            self.assertIn("-DCMAKE_LINKER_TYPE=DEFAULT", plain)
+        self.assertFalse([option for option in full if "FLAGS" in option], "--full keeps the normal flags")
+
     def test_cpus(self):
         self.assertEqual(check.split_cpus({3, 1, 2, 0}), ([0, 1, 2, 3], []))
         self.assertEqual(check.split_cpus(range(8)), ([0, 1, 2, 3, 4, 5], [6, 7]))
