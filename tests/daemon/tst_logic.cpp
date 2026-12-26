@@ -2693,6 +2693,14 @@ void LogicTest::persistsBootScopedPlugClaims() {
     QVERIFY(!claimPlugAction(resumed, u"one"_s, 12, OpenIPut));
     QVERIFY(claimPlugAction(resumed, u"one"_s, 12, SyncAndEject));
     QVERIFY(!claimPlugAction(resumed, u"one"_s, 12, SyncAndEject));
+    // Given back, it can be claimed again. Other claims stay.
+    QVERIFY(releasePlugAction(resumed, u"one"_s, 12, SyncAndEject));
+    QVERIFY(!claimPlugAction(resumed, u"one"_s, 12, OpenIPut));
+    QVERIFY(!releasePlugAction(resumed, u"one"_s, 13, OpenIPut));
+    QVERIFY(!releasePlugAction(resumed, u"two"_s, 12, OpenIPut));
+    QVERIFY(!claimPlugAction(resumed, u"one"_s, 12, OpenIPut));
+    QVERIFY(claimPlugAction(resumed, u"one"_s, 12, SyncAndEject));
+    QVERIFY(!claimPlugAction(resumed, u"one"_s, 12, SyncAndEject));
     QVERIFY(claimPlugAction(resumed, u"one"_s, 13, OpenIPut));
     QVERIFY(claimPlugAction(resumed, u"two"_s, 13, OpenIPut));
 }

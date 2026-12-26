@@ -151,6 +151,8 @@ struct DeviceReadiness {
     bool waitingForSetup = false;
     bool waitingForFirstImport = false;
     bool setupCheckRefused = false;
+    // The automatic sync of this connection still has to start; whether it is a first connection.
+    std::optional<bool> autoSyncRefused = {};
 };
 bool waitForSetupBeforeImport(const QJsonObject &settings);
 // What comes after waiting for setup, by the setting as it is now. A Prepare started before
