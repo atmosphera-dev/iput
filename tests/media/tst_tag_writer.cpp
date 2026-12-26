@@ -10,7 +10,9 @@
 #include "media/tag_preservation.h"
 #include "media/tag_writer.h"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -312,6 +314,72 @@ private slots:
         QVERIFY(!restoreVerifiedTrashFile(trash, target, hash));
         QCOMPARE(sha256File(target), hash);
         QVERIFY(!QFileInfo::exists(trash));
+    }
+
+    void trashRestoreNeedsAbsolutePaths() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file = dir.filePath(u"files/song.mp3"_s);
+        const auto folder = dir.filePath(u"files/Album"_s);
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(writeFixture(file, "song"));
+        const auto hash = sha256File(file);
+        const auto identity = directoryIdentity(folder);
+        const auto target = dir.filePath(u"restored"_s);
+        // The same places, named from the working directory.
+        const auto relative = [](const QString &path) {
+            return QDir::current().relativeFilePath(path);
+        };
+        for (const auto &failure :
+             {restoreVerifiedTrashFile(file, relative(target), hash),
+              restoreVerifiedTrashFile(relative(file), target, hash),
+              restoreVerifiedTrashDirectory(folder, relative(target), identity)}) {
+            QVERIFY(failure);
+            QCOMPARE(failure->kind, MediaFailure::VerifyFailed);
+        }
+        QVERIFY(QFileInfo(file).isFile() && QFileInfo(folder).isDir());
+        QVERIFY(!QFileInfo::exists(target));
+    }
+
+    void trashRestoreClearsInfoOrWarns() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file = dir.filePath(u"files/song.mp3"_s);
+        const auto folder = dir.filePath(u"files/Album"_s);
+        const auto fileInfo = dir.filePath(u"info/song.mp3.trashinfo"_s);
+        const auto folderInfo = dir.filePath(u"info/Album.trashinfo"_s);
+        const auto fileTarget = dir.filePath(u"song.mp3"_s);
+        const auto folderTarget = dir.filePath(u"Album"_s);
+        QVERIFY(QDir().mkpath(folder) && QDir().mkpath(dir.filePath(u"info"_s)));
+        QVERIFY(writeFixture(file, "song") && writeFixture(fileInfo, "[Trash Info]\n") &&
+                writeFixture(folderInfo, "[Trash Info]\n"));
+        const auto hash = sha256File(file);
+        const auto identity = directoryIdentity(folder);
+
+        // Another file under the same name is not the one that was trashed.
+        QVERIFY(writeFixture(file, "replacement"));
+        const auto refused = restoreVerifiedTrashFile(file, fileTarget, hash);
+        QVERIFY(refused);
+        QCOMPARE(refused->kind, MediaFailure::VerifyFailed);
+        QCOMPARE(fileBytes(file), QByteArray("replacement"));
+        QVERIFY(!QFileInfo::exists(fileTarget) && QFileInfo::exists(fileInfo));
+        QVERIFY(writeFixture(file, "song"));
+
+        QVERIFY(!restoreVerifiedTrashFile(file, fileTarget, hash));
+        QVERIFY(!restoreVerifiedTrashDirectory(folder, folderTarget, identity));
+        QVERIFY(!QFileInfo::exists(fileInfo) && !QFileInfo::exists(folderInfo));
+
+        // A directory in place of the entry can't be removed as a file.
+        QVERIFY(QFile::rename(fileTarget, file) && QDir().rename(folderTarget, folder));
+        QVERIFY(QDir().mkpath(fileInfo) && QDir().mkpath(folderInfo));
+        const auto warning = u"Restored from Trash, but its Trash info entry remains: "_s;
+        QTest::ignoreMessage(QtWarningMsg, qPrintable(warning + file));
+        QVERIFY(!restoreVerifiedTrashFile(file, fileTarget, hash));
+        QTest::ignoreMessage(QtWarningMsg, qPrintable(warning + folder));
+        QVERIFY(!restoreVerifiedTrashDirectory(folder, folderTarget, identity));
+        QCOMPARE(sha256File(fileTarget), hash);
+        QCOMPARE(directoryIdentity(folderTarget), identity);
+        QVERIFY(QFileInfo(fileInfo).isDir() && QFileInfo(folderInfo).isDir());
     }
 
     void preservingMp4PatchAndDuplicateRejection() {

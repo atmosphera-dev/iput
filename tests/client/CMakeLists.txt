@@ -55,6 +55,15 @@ iput_add_isolated_test(NAME iput-client-browse COMMAND
     $<TARGET_FILE:iput-client-browse-test>)
 
 set(cli_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../cli")
+add_executable(iput-cli-waits-test cli-waits-test.cpp "${cli_dir}/cli-arguments.cpp")
+set_target_properties(iput-cli-waits-test PROPERTIES AUTOMOC ON)
+target_include_directories(iput-cli-waits-test PRIVATE "${cli_dir}")
+target_link_libraries(iput-cli-waits-test PRIVATE iput-client iput-dbus-contract Qt6::Test)
+target_compile_definitions(iput-cli-waits-test PRIVATE IPUT_WAIT_CLI="$<TARGET_FILE:iput>")
+add_dependencies(iput-cli-waits-test iput)
+iput_add_isolated_test(NAME iput-cli-waits COMMAND $<TARGET_FILE:iput-cli-waits-test>)
+set_tests_properties(iput-cli-waits PROPERTIES TIMEOUT 30)
+
 add_executable(iput-cli-arguments-test cli-arguments-test.cpp "${cli_dir}/cli-arguments.cpp")
 set_target_properties(iput-cli-arguments-test PROPERTIES AUTOMOC ON)
 target_include_directories(iput-cli-arguments-test PRIVATE "${cli_dir}")

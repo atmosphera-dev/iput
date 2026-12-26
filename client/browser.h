@@ -104,6 +104,9 @@ public:
     bool inGroup() const;
     QString groupTitle() const { return inGroup() ? m_path.last().title : QString(); }
     const QList<Item> &rows() const { return m_result.rows; }
+    // False from the moment this iPod reports a change until a list read after it arrives. The
+    // rows stay visible meanwhile, but their IDs may be gone, for example after a rename.
+    bool rowsCurrent() const { return m_rowsRevision == m_listRevision; }
     const QString &summary() const { return m_result.summary; }
     QString categoryCleanUpLabel() const;
     bool isEmpty() const { return m_state == State::Ready && rows().isEmpty(); }
@@ -113,6 +116,7 @@ public:
 signals:
     void rowsAboutToChange();
     void rowsReplaced(bool contextChanged);
+    void rowsCurrentChanged();
     void changed();
     void undoContextChanged();
 
@@ -141,6 +145,7 @@ private:
     State m_state = State::Idle;
     BrowseResult m_result;
     quint64 m_rowsContext = 0;
+    quint64 m_listRevision = 0, m_requestRevision = 0, m_rowsRevision = 0;
 };
 
 } // namespace IPut::Client

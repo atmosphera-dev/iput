@@ -19,7 +19,5 @@ ProbeResult runProbe(const QString &path, QString *error = nullptr, const MediaP
 
 // Legacy playback/parser requirements, separate from the M1 stream compatibility gate.
 bool hasClassicMp4Layout(const QString &path);
-Ratio measureFrameRate(const QByteArray &frameTimestamps, Ratio timeBase);
-Ratio measurePacketFrameRate(const QByteArray &packetOutput, Ratio timeBase);
 
 } // namespace iput::core

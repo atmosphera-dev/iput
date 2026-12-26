@@ -218,7 +218,9 @@ bool isBlockingProblem(core::SyncProblemKind kind) {
 bool isBlockingProblem(const QString &code) {
     using enum core::SyncProblemKind;
     if (code == u"DeviceIdentityMissing"_s ||
-        code == core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable))
+        code == core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable) ||
+        code == core::deviceFailureKey(core::DeviceFailure::VolumeCorrupt) ||
+        code == core::deviceFailureKey(core::DeviceFailure::VolumeWrongFormat))
         return true;
     for (const auto kind : {MissingStagingFile, MissingDeviceTrack, MissingDeviceFile,
                             NeedsConversion, NotEnoughDeviceSpace, FileTooLarge}) {
@@ -450,8 +452,16 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     if (state == S::Syncing)
         return {
             .canSync = false, .canEject = !ejectBlocked, .canStopSync = busy && cancellableSync};
-    if (facts.waitingForSetup)
-        return {.canSync = false, .canEject = !ejectBlocked};
+    if (facts.waitingForSetup) {
+        // Setup is done, but its check could not start. Nothing else may come to start it.
+        const bool retry =
+            !facts.needsSetup && facts.setupCheckRefused &&
+            prepareMode(state, attached, facts.mountedIdentity, busy) != PrepareMode::Unavailable;
+        return {.canSync = false,
+                .canEject = !ejectBlocked,
+                .canPrepare = retry,
+                .recoveryAction = retry ? u"retry-prepare"_s : QString()};
+    }
     if (facts.waitingForFirstImport)
         return {.canSync = !busy && !facts.needsSetup, .canEject = !ejectBlocked};
     const bool mounted = !busy && facts.mountedIdentity;

@@ -36,7 +36,9 @@ struct PreviewEntry {
 
 enum class PreviousAction { Restart, GoPrevious };
 enum class PrerollAction { KeepDecoding, StartClockOnAudio, NormalPlayback };
+enum class MissingSourceAction { Wait, Stop, KeepError };
 
+MissingSourceAction missingSourceAction(bool loading, bool failed);
 QString formatPreviewTime(qint64 milliseconds);
 qint64 clampPreviewSeek(qint64 milliseconds, qint64 duration);
 qint64 previewFrameDelay(qint64 frameTime, qint64 clockTime);

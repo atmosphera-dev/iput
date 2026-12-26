@@ -6,6 +6,7 @@
 #include "row-actions.h"
 #include "service-connection.h"
 #include "settings-writer.h"
+#include "wait-until.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -118,19 +119,19 @@ QString waitForSnapshot(ServiceConnection &service) {
     QTimer deadline;
     deadline.setSingleShot(true);
     QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
-    QObject::connect(&service, &ServiceConnection::changed, &loop, [&] {
-        if (service.ready() || !service.errorName().isEmpty())
-            loop.quit();
-    });
+    QObject::connect(&service, &ServiceConnection::changed, &loop, &QEventLoop::quit);
+    deadline.start(40000);
     service.start();
-    if (!service.ready() && service.errorName().isEmpty()) {
-        deadline.start(40000);
-        loop.exec();
-    }
-    if (service.ready())
-        return {};
-    const auto error = service.errorName();
-    return error.isEmpty() ? QString("Timed out waiting for the iPut snapshot") : error;
+    QString error;
+    const auto complete = [&] {
+        if (service.ready())
+            return true;
+        error = service.errorName();
+        return !error.isEmpty();
+    };
+    return waitUntil(complete, loop, &deadline)
+               ? error
+               : QString("Timed out waiting for the iPut snapshot");
 }
 
 IntentReply await(ServiceConnection &service, quint64 id, QTimer *timeout = nullptr) {
@@ -556,13 +557,9 @@ int applySettings(SettingsWriter &writer, const QJsonObject &patch) {
     if (patch.isEmpty())
         return 0;
     QEventLoop loop;
-    QObject::connect(&writer, &SettingsWriter::changed, &loop, [&] {
-        if (!writer.pending())
-            loop.quit();
-    });
+    QObject::connect(&writer, &SettingsWriter::changed, &loop, &QEventLoop::quit);
     writer.enqueue(patch);
-    if (writer.pending())
-        loop.exec();
+    waitUntil([&] { return !writer.pending(); }, loop);
     return writer.error().isEmpty() ? 0 : failure(writer.error());
 }
 

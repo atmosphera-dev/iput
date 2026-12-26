@@ -188,6 +188,7 @@ BrowserModel::BrowserModel(QObject *parent)
             emit previewChanged(); // The device's context action may have changed.
         emit changed();
     });
+    connect(&m_browser, &Browser::rowsCurrentChanged, this, &BrowserModel::updateActions);
     connect(&m_browser, &Browser::undoContextChanged, this, [this] { m_undo.reset(); });
     connect(&m_browser, &Browser::changed, this, &BrowserModel::folderChoicesChanged);
     syncDevice();
@@ -336,8 +337,9 @@ RowActions BrowserModel::describe(const Item &row) const {
     // The draft can explain why there are no eligible destinations.
     auto result = describeRow(row, library(), ready(), m_browser.hasTarget(), true);
     if (!library() && row.kind == u"playlist"_s && row.state != u"will-be-removed"_s) {
-        result.edit = {true, canNewPlaylist()};
-        result.remove = {row.remove, row.remove && canNewPlaylist()};
+        const bool enabled = canNewPlaylist() && m_browser.rowsCurrent();
+        result.edit = {true, enabled};
+        result.remove = {row.remove, row.remove && enabled};
     }
     return result;
 }

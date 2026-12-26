@@ -26,6 +26,7 @@ class PlaylistDraft final : public QObject {
     Q_PROPERTY(QString search READ search NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QString destination READ destination NOTIFY changed)
+    Q_PROPERTY(QString orderTitle READ orderTitle NOTIFY changed)
     Q_PROPERTY(QString emptyOrderText READ emptyOrderText NOTIFY changed)
     Q_PROPERTY(QString emptyCandidateText READ emptyCandidateText NOTIFY changed)
     Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged)
@@ -64,6 +65,7 @@ public:
     QString search() const { return m_search; }
     QString error() const { return m_error.isEmpty() ? m_inventoryError : m_error; }
     QString destination() const;
+    QString orderTitle() const;
     QString emptyOrderText() const;
     QString emptyCandidateText() const;
     QVariantList entries() const;
