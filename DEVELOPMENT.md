@@ -36,6 +36,14 @@ Ordinary test executables use fresh HOME/XDG directories and
 private session and system buses with no host service activation. They work
 with or without `TMPDIR`; the test runner needs `dbus-run-session` and `dbus-daemon`.
 
+`scripts/affected-tests BUILD_DIR` prints the tests a change can affect, or `ALL`
+when in doubt. It needs `strace` and an up-to-date Ninja build. Run the printed
+tests with `IPUT_CACHE_TESTS=1` to record what each one reads, and use the same
+environment for both commands. Passes are kept in `BUILD_DIR/test-cache`; delete
+it to start over. Run every test without the variable before a merge or release.
+
+Give a test that can't be traced without failing the CTest label `untraced`.
+
 The default gate excludes `real-device`. In the project VM with its mounted
 mock iPod and the verified `IPUT_MOCK_CONTROL_SNAPSHOT` set, run
 `ctest --test-dir build-dev --output-on-failure -L real-device` explicitly.

@@ -14,8 +14,10 @@ function(iput_add_isolated_test)
     endif()
     set(iput_test_bus_args "--dbus-daemon=${tests_dir}/test-bus-daemon"
         "--config-file=${test_SESSION_CONFIG}")
-    add_test(NAME "${test_NAME}" COMMAND "${tests_dir}/test-env" "${PROJECT_BINARY_DIR}"
-        "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- ${test_COMMAND})
+    # with-inputs lets scripts/affected-tests record what the test reads.
+    add_test(NAME "${test_NAME}" COMMAND
+        "${tests_dir}/with-inputs" "${test_NAME}" "${PROJECT_BINARY_DIR}"
+        "${tests_dir}/test-env" "${PROJECT_BINARY_DIR}" "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- ${test_COMMAND})
 endfunction()
 
 # Registers a slow Qt test as several tests that can run side by side:
@@ -105,6 +107,8 @@ iput_add_isolated_test(NAME check-one-pass-io COMMAND $<TARGET_FILE:Python3::Int
     "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}")
 iput_add_isolated_test(NAME check-one-pass-io-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
     "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}" --self-test)
+iput_add_isolated_test(NAME affected-tests-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
+    "${CMAKE_CURRENT_SOURCE_DIR}/check-affected-tests.py" "${PROJECT_SOURCE_DIR}/scripts/affected-tests")
 foreach(check IN ITEMS unused-functions unused-functions-self-test)
     set(args)
     if(check STREQUAL "unused-functions-self-test")
@@ -249,11 +253,13 @@ if(IPUT_BUILD_APP)
         endif()
         iput_add_isolated_test(NAME iput-preview-player-${backend}
             SESSION_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf"
-            COMMAND ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1
+            COMMAND env IPUT_PREVIEW_TEST_BUS=1
                 $<TARGET_FILE:tst_preview_player> ${preview_cases})
         set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 60
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
     endforeach()
+    # It plays in real time, and has timed out under a trace on a busy machine.
+    set_tests_properties(iput-preview-player-dummy PROPERTIES LABELS untraced)
 
     set(app_dir "${PROJECT_SOURCE_DIR}/app")
     set(app_bridge "${app_dir}/bridge")

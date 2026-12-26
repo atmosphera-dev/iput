@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Print the CTest names a change can affect, one per line, or ALL when in doubt.
+
+usage: affected-tests BUILD_DIR
+       affected-tests --run NAME BUILD_DIR COMMAND [ARG...]   (called by tests/with-inputs)
+
+Run the printed tests with IPUT_CACHE_TESTS=1. Each test then runs under strace, which
+records what it reads: every file, missing file and directory listing. A pass is kept in
+BUILD_DIR/test-cache under the hash of those inputs, and is valid while all of them are
+the same. Failures are never kept. Without the variable nothing is traced or kept.
+
+A test always runs when its inputs can't be known: it writes outside directories of its
+own, talks to a service it didn't start, uses an unknown system call, or has the CTest
+label "untraced" because tracing would disturb it. The clock, random numbers and the
+machine's load are not inputs.
+
+The list always includes one test with a valid pass, the one checked longest ago. If it
+fails, or reads a repository file that its pass doesn't list, its run fails and all passes
+are dropped.
+"""
+import functools
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+CACHE_FLAG = "IPUT_CACHE_TESTS"
+KEPT_PASSES = 8  # per test, so switching between two states of the tree still hits
+CLOCK_MARGIN_NS = 50_000_000  # file times come from a coarser clock than time_ns()
+
+# CTest properties that don't change what an exit code of 0 means.
+PLAIN_PROPERTIES = {"ENVIRONMENT", "LABELS", "PROCESSORS", "RUN_SERIAL", "TIMEOUT",
+                    "WORKING_DIRECTORY"}
+UNTRACED = "untraced"  # CTest label
+# Set by the shell, the terminal or CTest itself; everything else is an input.
+IGNORED_ENVIRONMENT = re.compile(
+    r"_|PWD|OLDPWD|SHLVL|TERM|COLORTERM|COLUMNS|LINES|SSH_\w+|INVOCATION_ID|JOURNAL_STREAM"
+    r"|CTEST_\w+|DASHBOARD_TEST_FROM_CTEST|" + CACHE_FLAG)
+# Facts about the process itself, or about load.
+OWN_PROCESS = re.compile(
+    r"/dev/(?:fd(?:/.*)?|stdin|stdout|stderr)|/proc/(?:self|thread-self|(?P<pid>\d+))(?:/task(?:/\d+)?)?"
+    r"(?:/(?:attr/.*|auxv|cmdline|comm|environ|exe|fd|fd/.*|fdinfo|fdinfo/.*|limits|loginuid|maps"
+    r"|oom_score_adj|sessionid|smaps|smaps_rollup|stat|statm|status|task))?/?")
+LOAD = {"/proc/cpuinfo", "/proc/loadavg", "/proc/meminfo", "/proc/stat", "/proc/uptime",
+        "/proc/vmstat"}
+
+
+class Unknown(Exception):
+    """The inputs can't be known, so the test has to run every time."""
+
+
+# --- Reading a trace -------------------------------------------------------------------
+
+AT = "at"  # a directory descriptor followed by a path
+CWD = "cwd"  # a path relative to the working directory
+READ, WRITE, OPEN, NEW_DIR, CHDIR = "read", "write", "open", "new-dir", "chdir"
+# system call -> (what it does, [(how the path is given, index of its first argument)])
+CALLS = {
+    "open": (OPEN, [(CWD, 0)]), "openat": (OPEN, [(AT, 0)]), "openat2": (OPEN, [(AT, 0)]),
+    "creat": (WRITE, [(CWD, 0)]),
+    "chdir": (CHDIR, [(CWD, 0)]),
+    "mkdir": (NEW_DIR, [(CWD, 0)]), "mkdirat": (NEW_DIR, [(AT, 0)]),
+    "rename": (WRITE, [(CWD, 0), (CWD, 1)]),
+    "link": (WRITE, [(CWD, 0), (CWD, 1)]),
+    "renameat": (WRITE, [(AT, 0), (AT, 2)]), "renameat2": (WRITE, [(AT, 0), (AT, 2)]),
+    "linkat": (WRITE, [(AT, 0), (AT, 2)]),
+    "symlink": (WRITE, [(CWD, 1)]), "symlinkat": (WRITE, [(AT, 1)]),
+    "inotify_add_watch": (READ, [(CWD, 1)]),
+}
+for name in ("access", "execve", "getxattr", "lgetxattr", "listxattr", "llistxattr", "lstat",
+             "readlink", "stat", "statfs"):
+    CALLS[name] = (READ, [(CWD, 0)])
+for name in ("execveat", "faccessat", "faccessat2", "newfstatat", "readlinkat", "statx"):
+    CALLS[name] = (READ, [(AT, 0)])
+for name in ("chmod", "chown", "lchown", "lremovexattr", "lsetxattr", "mknod", "removexattr",
+             "rmdir", "setxattr", "truncate", "unlink", "utime", "utimes"):
+    CALLS[name] = (WRITE, [(CWD, 0)])
+for name in ("fchmodat", "fchmodat2", "fchownat", "futimesat", "mknodat", "unlinkat", "utimensat"):
+    CALLS[name] = (WRITE, [(AT, 0)])
+# Not named in CALLS: seeing one of these means the files used can't be told from the trace.
+UNKNOWN_CALLS = ("chroot", "io_uring_setup", "open_by_handle_at", "pivot_root", "setns", "unshare")
+# strace stops a new thread at every system call until its first traced one. glibc starts each
+# thread with this call, so tracing it keeps the other calls at full speed.
+THREAD_START = "set_robust_list"
+TRACED = ",".join(("%file", "fchdir", "connect", "bind", THREAD_START, *UNKNOWN_CALLS))
+
+LINE = re.compile(r"(\w+)\((.*)\)\s+= (-?\d+|\?|0x[0-9a-f]+)(?:<(?:[^>\\]|\\.)*>)?(?: (\w+))?.*")
+ARGUMENT = re.compile(r'(?:"(?:[^"\\]|\\.)*"(?:\.\.\.)?|<(?:[^>\\]|\\.)*>|\{[^{}]*\}|\[[^\[\]]*\]'
+                      r'|\{(?:"(?:[^"\\]|\\.)*"|\{[^{}]*\}|[^{}"])*\}'
+                      r'|\[(?:"(?:[^"\\]|\\.)*"(?:\.\.\.)?|[^\]"])*\]|[^,"<{\[])+')
+ESCAPE = re.compile(rb'\\(?:([0-7]{1,3})|x([0-9a-f]{2})|(.))', re.S)
+NAMED_ESCAPES = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"v": b"\v", b"f": b"\f"}
+
+
+def unescape(text):
+    def one(match):
+        octal, hexadecimal, char = match.groups()
+        if octal:
+            return bytes([int(octal, 8)])
+        if hexadecimal:
+            return bytes([int(hexadecimal, 16)])
+        return NAMED_ESCAPES.get(char, char)
+    return os.fsdecode(ESCAPE.sub(one, os.fsencode(text)))
+
+
+def quoted(argument):
+    """The string in a "quoted" argument; None for NULL or an address the call didn't read."""
+    argument = argument.strip()
+    if argument == "NULL" or argument.startswith("0x"):
+        return None
+    if not (len(argument) > 1 and argument[0] == argument[-1] == '"'):
+        raise Unknown(f"unreadable path {argument[:80]}")
+    return unescape(argument[1:-1])
+
+
+def descriptor_path(argument):
+    match = re.fullmatch(r"\s*(?:AT_FDCWD|\d+)<((?:[^>\\]|\\.)*)>(?:\(deleted\))?\s*", argument)
+    if not match:
+        raise Unknown(f"unreadable directory {argument[:80]}")
+    return unescape(match[1])
+
+
+def join(directory, path):
+    """An absolute path. Keeps "..", whose meaning depends on symbolic links."""
+    path = path if path.startswith("/") else f"{directory}/{path}"
+    path = re.sub(r"/(?:\./|/)*", "/", path)
+    path = re.sub(r"/\.?$", "", path)
+    return path or "/"
+
+
+class Trace:
+    """Everything the processes of one test did with paths and sockets."""
+
+    def __init__(self):
+        self.pids = set()
+        self.reads = {}  # path -> True if it was opened (its content or listing matters)
+        self.missing = set()  # paths that did not exist at some moment
+        self.refused = set()  # paths it had no access to, whether they exist or not
+        self.writes = set()
+        self.created = set()  # paths this test made; they did not exist before
+        self.connects = set()
+        self.binds = set()
+
+    def add_process(self, pid, lines):
+        self.pids.add(pid)
+        # "???(" is a process killed before its call was made.
+        calls = [self.parse(line) for line in lines if line.strip() and not line.startswith("???(")]
+        directory = self.first_directory(calls)
+        for name, arguments, result, error in calls:
+            directory = self.add_call(directory, name, arguments, result, error)
+
+    @staticmethod
+    def parse(line):
+        if match := re.match(r"(\w+)\((.*)<(?:unfinished|detached) \.\.\.>", line):  # killed inside the call
+            return match[1], ARGUMENT.findall(match[2]), "?", None
+        match = LINE.fullmatch(line.rstrip("\n"))
+        if not match:
+            raise Unknown(f"unreadable trace line {line[:120]!r}")
+        return match[1], ARGUMENT.findall(match[2]), match[3], match[4]
+
+    @staticmethod
+    def first_directory(calls):
+        """Where the process started, from the first call that shows it."""
+        for name, arguments, result, _ in calls:
+            if name in ("chdir", "fchdir") and result == "0":
+                return None
+            if name == "getcwd" and not result.startswith("-"):
+                return quoted(arguments[0])
+            for argument in arguments:
+                if argument.strip().startswith("AT_FDCWD<"):
+                    return descriptor_path(argument)
+        return None
+
+    def add_call(self, directory, name, arguments, result, error):
+        if name == THREAD_START:
+            return directory
+        if name in ("connect", "bind"):
+            self.add_socket(name, arguments[1].strip(), directory, error)
+            return directory
+        if name == "getcwd":
+            return directory if result.startswith("-") else quoted(arguments[0])
+        if name == "fchdir":
+            return directory if error else descriptor_path(arguments[0])
+        if name not in CALLS:
+            raise Unknown(f"uses {name}")
+        action, places = CALLS[name]
+        for how, index in places:
+            base, text = directory, arguments[index]
+            if how == AT:
+                text = arguments[index + 1]
+                if arguments[index].strip().startswith("AT_FDCWD<"):
+                    directory = descriptor_path(arguments[index])
+            path = quoted(text)
+            if path is None:
+                continue
+            if not path.startswith("/"):
+                if how == AT:
+                    base = descriptor_path(arguments[index])
+                if base is None:
+                    raise Unknown(f"{name} of {path!r} in an unknown directory")
+            if path or how == CWD:
+                path = join(base, path)
+                self.add_path(action, path, arguments[index:], error)
+                if action == CHDIR and not error:
+                    directory = path
+        return directory
+
+    def add_path(self, action, path, arguments, error):
+        if error in ("ENOENT", "ENOTDIR"):
+            self.missing.add(path)
+            return
+        if error in ("EACCES", "EPERM", "EROFS"):
+            self.refused.add(path)
+            return
+        flags = ""
+        if action == OPEN:
+            flags = " ".join(a for a in arguments if "O_" in a and '"' not in a)
+            writing = re.search(r"\bO_(?:CREAT|TRUNC|WRONLY|RDWR|TMPFILE)\b", flags)
+            action = WRITE if writing else READ
+        if error or action in (READ, CHDIR):
+            opened = bool(flags) and "O_PATH" not in flags
+            self.reads[path] = self.reads.get(path, False) or opened
+            return
+        self.writes.add(path)
+        if action == NEW_DIR or ("O_CREAT" in flags and "O_EXCL" in flags):
+            self.created.add(path)
+
+    def add_socket(self, name, address, directory, error):
+        if match := re.search(r'sun_path=(@?)("(?:[^"\\]|\\.)*")', address):
+            path = quoted(match[2])
+            path = "@" + path if match[1] else join(directory or "", path)
+            if not match[1] and not path.startswith("/"):
+                raise Unknown(f"{name} to {path!r} in an unknown directory")
+            if name == "bind":
+                self.binds.add(path)
+                if not match[1]:
+                    self.writes.add(path)
+            elif error == "ENOENT":
+                self.missing.add(path)
+            else:
+                self.connects.add(path)
+        elif name == "connect" and "AF_UNSPEC" not in address:
+            raise Unknown(f"connects to {address[:80]}")
+
+
+# --- Inputs and their fingerprints -----------------------------------------------------
+
+LISTED, SEEN = "listed", "seen"  # opened, or only looked at
+
+
+def inputs_of(trace, started_ns):
+    """The inputs of a test that has just ended: {path: [kind, fingerprint]}."""
+    # What the test made and removed again was its own, and nobody else could depend on it.
+    own = {path for path in trace.created if not os.path.lexists(path)}
+
+    @functools.lru_cache(None)
+    def private(path):
+        if path in own:
+            return True
+        parent = os.path.dirname(path)
+        return parent != path and private(parent)
+
+    def is_private(path):
+        return private(os.path.normpath(path)) or private(os.path.realpath(path))
+
+    def is_process(path):
+        match = OWN_PROCESS.fullmatch(path)
+        return path in LOAD or (match and (not match["pid"] or match["pid"] in trace.pids))
+
+    for path in trace.writes:
+        if not is_private(path) and not is_process(path) and not is_character_device(path):
+            raise Unknown(f"writes {path}")
+    for path in trace.connects - trace.binds:
+        if path.startswith("@") or not is_private(path):
+            raise Unknown(f"connects to {path}")
+    inputs = {}
+    for path, opened in trace.reads.items():
+        if not is_private(path) and not is_process(path):
+            inputs[path] = [LISTED if opened else SEEN, None]
+    for path in trace.missing:
+        if not is_private(path) and not is_process(path):
+            if path in inputs or os.path.lexists(path) and not dangling(path):
+                raise Unknown(f"{path} appeared or disappeared during the test")
+            inputs[path] = [SEEN, None]
+    known = trace.reads.keys() | trace.missing
+    for path in trace.refused - known:
+        if not is_private(path) and not is_process(path):
+            inputs[path] = [SEEN, None]
+    for path, entry in inputs.items():
+        entry[1] = fingerprint(path, entry[0])
+        if entry[1] is None and path in trace.reads:
+            raise Unknown(f"{path} disappeared during the test")
+        if changed_since(path, entry[0], started_ns):
+            raise Unknown(f"{path} changed during the test")
+    return inputs
+
+
+def dangling(path):
+    return os.path.lexists(path) and not os.path.exists(path)
+
+
+def is_character_device(path):
+    try:
+        return stat.S_ISCHR(os.stat(path).st_mode)
+    except OSError:
+        return False
+
+
+def is_virtual(path):
+    return path.startswith(("/proc/", "/sys/"))
+
+
+def changed_since(path, kind, started_ns):
+    if is_virtual(path):
+        return False
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    if stat.S_ISDIR(info.st_mode) and kind == SEEN or stat.S_ISCHR(info.st_mode):
+        return False
+    return max(info.st_ctime_ns, info.st_mtime_ns) >= started_ns - CLOCK_MARGIN_NS
+
+
+REPOSITORY = []  # the source and build directories: compared by content
+
+
+@functools.lru_cache(None)
+def fingerprint(path, kind):
+    """What a test can learn from this path. None: it doesn't exist."""
+    try:
+        info = os.stat(path)
+        real = os.path.realpath(path)
+        moved = "" if real == path or is_virtual(path) else f" at {real}"
+        mode = f"{stat.S_IFMT(info.st_mode):o} {stat.S_IMODE(info.st_mode):o}"
+        if stat.S_ISDIR(info.st_mode):
+            if kind == SEEN:
+                return f"directory {mode}{moved}"
+            with os.scandir(path) as entries:
+                names = sorted(f"{e.name}\0{e.is_dir()}" for e in entries)
+            return f"directory {mode}{moved} {digest(names)}"
+        if not stat.S_ISREG(info.st_mode):
+            return f"other {mode} {info.st_rdev}{moved}"
+        if is_virtual(path) and kind == SEEN:
+            return f"file {mode}"
+        if is_virtual(path) or in_repository(path) or in_repository(real):
+            with open(path, "rb") as file:
+                return f"file {mode}{moved} {hashlib.file_digest(file, 'sha256').hexdigest()}"
+        return f"file {mode}{moved} {info.st_ino} {info.st_size} {info.st_mtime_ns} {info.st_ctime_ns}"
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        return f"unreadable {error.errno}"
+
+
+def in_repository(path):
+    return any(path == root or path.startswith(root + "/") for root in REPOSITORY)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def installed_packages():
+    pacman, dpkg = Path("/var/lib/pacman/local"), Path("/var/lib/dpkg/status")
+    if pacman.is_dir():
+        return digest(sorted(os.listdir(pacman)))
+    if dpkg.is_file():
+        return hashlib.sha256(dpkg.read_bytes()).hexdigest()
+    raise Unknown("cannot tell the installed packages")
+
+
+def machine():
+    """What all tests depend on: packages, kernel, user, environment and this script."""
+    environment = {key: value for key, value in os.environ.items()
+                   if not IGNORED_ENVIRONMENT.fullmatch(key)}
+    return {"packages": installed_packages(), "kernel": list(os.uname())[2:], "user": os.getuid(),
+            "umask": current_umask(), "environment": environment,
+            "script": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+
+
+def current_umask():
+    mask = os.umask(0o077)
+    os.umask(mask)
+    return mask
+
+
+def without_test_environment(context, test):
+    """The environment CTest was started with, as far as it can still be told inside a test."""
+    names = {entry.partition("=")[0] for entry in properties(test).get("ENVIRONMENT", [])}
+    environment = {k: v for k, v in context["environment"].items() if k not in names}
+    return {**context, "environment": environment}
+
+
+# --- Passes ----------------------------------------------------------------------------
+
+def properties(test):
+    return {entry["name"]: entry["value"] for entry in test.get("properties", [])}
+
+
+def definition(test):
+    return {"command": test.get("command"), "properties": properties(test)}
+
+
+def cannot_cache(test):
+    """Why this test always has to run, or None."""
+    if UNTRACED in properties(test).get("LABELS", []):
+        return "is too sensitive to timing to be traced"
+    other = sorted(set(properties(test)) - PLAIN_PROPERTIES)
+    return f"has {', '.join(other)}" if other else None
+
+
+def is_listed(test, command):
+    """Whether CTest's list, as written by select(), still describes the test being run."""
+    environment = properties(test).get("ENVIRONMENT", [])
+    return (test.get("command", [])[-len(command):] == command and
+            all(os.environ.get(name) == value
+                for name, _, value in (entry.partition("=") for entry in environment)))
+
+
+def read_tests(build):
+    """CTest's own list. A file keeps it for the tests, which would otherwise each ask."""
+    result = subprocess.run(["ctest", "--test-dir", build, "--show-only=json-v1"],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise Unknown(f"ctest cannot list the tests: {result.stderr.strip()}")
+    return {test["name"]: test for test in json.loads(result.stdout)["tests"]}
+
+
+class Passes:
+    def __init__(self, build):
+        self.root = Path(build) / "test-cache"
+
+    def files(self, name):
+        files = (self.root / "passes" / name).glob("*.json")
+        return sorted(files, key=lambda file: -file.stat().st_mtime_ns)
+
+    def of(self, name):
+        for file in self.files(name):
+            yield file, json.loads(file.read_text())
+
+    def valid(self, name, test, context):
+        """(file, pass) whose inputs are all unchanged, or (None, why not)."""
+        why = "no recorded pass"
+        for file, passed in self.of(name):
+            changed = difference(passed, definition(test), without_test_environment(context, test))
+            if not changed:
+                return file, passed
+            if why == "no recorded pass":
+                why = changed
+        return None, why
+
+    def keep(self, name, passed):
+        directory = self.root / "passes" / name
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as file:
+            json.dump(passed, file)
+        os.replace(file.name, directory / f"{digest(passed)}.json")
+        for old in self.files(name)[KEPT_PASSES:]:
+            old.unlink(missing_ok=True)
+
+    def set_aside(self, name):
+        """While a test runs it has no passes, so none is left if it is killed or fails."""
+        aside = self.root / "running" / name
+        shutil.rmtree(aside, ignore_errors=True)
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        if (self.root / "passes" / name).is_dir():
+            os.rename(self.root / "passes" / name, aside)
+
+    def put_back(self, name):
+        if (self.root / "running" / name).is_dir():
+            (self.root / "passes").mkdir(exist_ok=True)
+            os.rename(self.root / "running" / name, self.root / "passes" / name)
+
+    def drop_all(self):
+        shutil.rmtree(self.root / "passes", ignore_errors=True)
+
+
+def difference(passed, wanted, context):
+    """The first input that isn't what it was for this pass, or None."""
+    if passed["definition"] != wanted:
+        return "its CTest entry changed"
+    for key, value in context.items():
+        if passed["context"].get(key) != value:
+            return f"{key} changed"
+    for path, (kind, was) in passed["inputs"].items():
+        if fingerprint(path, kind) != was:
+            return f"{path} changed"
+    return None
+
+
+# --- Commands --------------------------------------------------------------------------
+
+def is_built(build):
+    """Whether the build is up to date. Old executables would hide a change."""
+    # A dry run always stops at CMake's file globs. So let CMake check those first, then do the
+    # dry run with a copy of the build file, which Ninja doesn't try to update.
+    if subprocess.run(["ninja", "-C", build, "build.ninja"], capture_output=True).returncode:
+        return False
+    copy = Path(build) / "test-cache" / "build.ninja"
+    copy.parent.mkdir(exist_ok=True)
+    shutil.copyfile(Path(build) / "build.ninja", copy)
+    result = subprocess.run(["ninja", "-C", build, "-f", str(copy), "-n"],
+                            capture_output=True, text=True)
+    return result.returncode == 0 and "ninja: no work to do." in result.stdout
+
+
+def source_of(build):
+    cache = (Path(build) / "CMakeCache.txt").read_text()
+    return re.search(r"^CMAKE_HOME_DIRECTORY:INTERNAL=(.*)$", cache, re.M)[1]
+
+
+def set_repository(build):
+    REPOSITORY[:] = {os.path.realpath(build), os.path.realpath(source_of(build)),
+                     str(build), source_of(build)}
+
+
+def select(build):
+    """Names to run, and for each the reason."""
+    if not shutil.which("strace"):
+        raise Unknown("strace is not installed")
+    if not is_built(build):
+        raise Unknown("the build is not up to date")
+    set_repository(build)
+    passes, context, tests = Passes(build), machine(), read_tests(build)
+    passes.root.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=passes.root, delete=False) as file:
+        json.dump(tests, file)
+    os.replace(file.name, passes.root / "tests.json")
+    chosen, valid = {}, {}
+    for name, test in tests.items():
+        why = cannot_cache(test)
+        if not why:
+            file, result = passes.valid(name, test, context)
+            if file:
+                valid[name] = file.stat().st_mtime_ns
+                continue
+            why = result
+        chosen[name] = why
+    if not valid:
+        raise Unknown("no valid pass")
+    again = min(valid, key=lambda name: (valid[name], name))
+    chosen[again] = "checks a kept pass"
+    return chosen
+
+
+def print_affected(build):
+    try:
+        chosen = select(build)
+    except Exception as error:  # whatever went wrong, running everything is right
+        print(f"All tests: {error!r}", file=sys.stderr)
+        print("ALL")
+        return
+    for name, why in chosen.items():
+        print(f"{name}: {why}", file=sys.stderr)
+        print(name)
+
+
+def traced(command, directory):
+    """Run a command; its exit code and what it did."""
+    result = subprocess.run(["strace", "-ff", "-y", "--quiet=all", "-s", "256", "--seccomp-bpf",
+                             "--kill-on-exit", "--signal=none", f"--trace={TRACED}",
+                             "-o", f"{directory}/trace", "--", *command])
+    return result.returncode
+
+
+def read_trace(directory):
+    trace = Trace()
+    for file in Path(directory).glob("trace.*"):
+        with file.open(encoding="utf-8", errors="surrogateescape") as lines:
+            trace.add_process(file.suffix[1:], lines)
+    if not trace.pids:
+        raise Unknown("no trace")
+    return trace
+
+
+def run_untraced(passes, name, command):
+    passes.set_aside(name)
+    code = subprocess.run(command).returncode
+    if code == 0:
+        passes.put_back(name)
+    return code
+
+
+def run(name, build, command):
+    """Run one test for CTest and keep its pass."""
+    os.environ.pop(CACHE_FLAG, None)
+    passes = Passes(build)
+    listed = passes.root / "tests.json"
+    if not listed.is_file() or not shutil.which("strace"):
+        return run_untraced(passes, name, command)
+    set_repository(build)
+    context, test = machine(), json.loads(listed.read_text()).get(name, {})
+    context = without_test_environment(context, test)
+    why = cannot_cache(test) if is_listed(test, command) else "CTest's list is out of date"
+    if why:
+        print(f"affected-tests: {name} is not kept: {why}", file=sys.stderr)
+        return run_untraced(passes, name, command)
+    file, known = passes.valid(name, test, context)
+    passes.set_aside(name)
+    fingerprint.cache_clear()
+    traces = passes.root / "traces"
+    traces.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=traces) as directory:
+        started_ns = time.time_ns()
+        code = traced(command, directory)
+        if code:
+            if file:
+                passes.drop_all()
+                print(f"affected-tests: {name} failed although nothing it reads has changed since "
+                      "it passed. All kept passes are dropped.", file=sys.stderr)
+            return code
+        try:
+            inputs = inputs_of(read_trace(directory), started_ns)
+        except Exception as error:  # the test passed; only its inputs are unknown
+            print(f"affected-tests: {name} is not kept: {error}", file=sys.stderr)
+            return 0
+    if file:
+        new = sorted(path for path in inputs.keys() - known["inputs"].keys() if in_repository(path))
+        if new:
+            passes.drop_all()
+            print(f"affected-tests: {name} read files its kept pass doesn't list. All kept passes "
+                  "are dropped.", *new, sep="\n  ", file=sys.stderr)
+            return 1
+    passes.put_back(name)
+    passes.keep(name, {"definition": definition(test), "context": context, "inputs": inputs})
+    return 0
+
+
+def main(arguments):
+    if len(arguments) > 3 and arguments[0] == "--run":
+        return run(arguments[1], arguments[2], arguments[3:])
+    if len(arguments) != 1 or arguments[0].startswith("-"):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    print_affected(os.path.abspath(arguments[0]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
