@@ -6,7 +6,6 @@ client/service-connection.cpp:listStaging # Public client API (legacy ListStagin
 client/service-connection.cpp:rescanLibrary # Public client API; TODO audit CLI/UI exposure before retiring.
 client/service-connection.cpp:forget # Public client API; TODO audit intended device-forgetting UI before retiring.
 core/device/device_look.cpp:centerButtonColor # Public device-look API; TODO reconcile with app's body-color binding.
-core/files/trash.cpp:restoreTrashedFile # Public trash API; TODO audit legacy callers versus token-based restore.
 core/io/one-pass-io.cpp:bytes # Public writeback telemetry accessor; TODO connect a production diagnostic consumer.
 core/library/library_index.cpp:items # Public library snapshot convenience API; TODO audit external users versus snapshot().
 core/media/converter.cpp:runConversion # Public conversion convenience API; TODO audit external users versus process-aware conversion.

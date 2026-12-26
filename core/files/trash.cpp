@@ -4,6 +4,7 @@
 #include "files/rename.h"
 #include "media/conversion_cache.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -24,6 +25,13 @@ bool cleanTrashInfo(const QString &trashPath) {
     return !QFileInfo::exists(infoPath) || QFile::remove(infoPath);
 }
 
+// The item is already back, so a leftover entry is only worth a warning.
+void cleanRestoredTrashInfo(const QString &trashPath) {
+    if (!cleanTrashInfo(trashPath))
+        qWarning().noquote() << "Restored from Trash, but its Trash info entry remains:"
+                             << trashPath;
+}
+
 } // namespace
 
 std::optional<MediaError> moveFileToTrash(const QString &path, QString &trashPath) {
@@ -37,21 +45,6 @@ std::optional<MediaError> moveFileToTrash(const QString &path, QString &trashPat
                           u"Cannot create desktop Trash data directory: %1"_s.arg(data)};
     if (!QFile::moveToTrash(path, &trashPath))
         return MediaError{MediaFailure::TrashUnavailable, {}};
-    return std::nullopt;
-}
-
-std::optional<MediaError> restoreTrashedFile(const QString &trashPath, const QString &target,
-                                             QString *notice) {
-    const QFileInfo source(trashPath), destination(target);
-    if (!source.isAbsolute() || !source.isFile() || source.isSymLink() || !destination.isAbsolute())
-        return MediaError{MediaFailure::Io, {}};
-    int error = 0;
-    QString diagnostic;
-    if (!renameNewFile(trashPath, target, &diagnostic, &error))
-        return MediaError{error == EEXIST ? MediaFailure::RestoreConflict : MediaFailure::Io,
-                          diagnostic};
-    if (!cleanTrashInfo(trashPath) && notice)
-        *notice = u"Restored file; could not remove the desktop Trash info entry"_s;
     return std::nullopt;
 }
 
@@ -130,13 +123,15 @@ std::optional<MediaError> restoreVerifiedTrashDirectory(const QString &trashPath
                           diagnostic};
     if (directoryIdentity(target) != identity)
         return rollbackUnexpectedMove(target, trashPath, false);
-    cleanTrashInfo(trashPath);
+    cleanRestoredTrashInfo(trashPath);
     return std::nullopt;
 }
 
 std::optional<MediaError> restoreVerifiedTrashFile(const QString &trashPath, const QString &target,
                                                    const QByteArray &hash,
                                                    const std::function<void()> &beforeMove) {
+    if (!QFileInfo(trashPath).isAbsolute() || !QFileInfo(target).isAbsolute())
+        return MediaError{MediaFailure::VerifyFailed, {}};
     const OpenMediaGeneration source(trashPath, true);
     if (!verifiedSource(source, hash))
         return MediaError{MediaFailure::VerifyFailed, {}};
@@ -150,7 +145,7 @@ std::optional<MediaError> restoreVerifiedTrashFile(const QString &trashPath, con
     QByteArray actual;
     if (!verifiedMove(source, target, hash, actual))
         return rollbackUnexpectedMove(target, trashPath, false);
-    cleanTrashInfo(trashPath);
+    cleanRestoredTrashInfo(trashPath);
     return std::nullopt;
 }
 
