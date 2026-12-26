@@ -606,7 +606,21 @@ Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool
     return presentStagingRows(itemView(tracks, stagingPlaylists(tracks), {}, view, query), view);
 }
 
+void FakeDevice::holdStagingReads(bool hold) {
+    m_holdStagingReads = hold;
+    if (hold)
+        return;
+    for (const auto &read : std::exchange(m_heldReads, {})) {
+        const auto rows = stagingView(read.view, read.query, true);
+        sendReply(read.call, {}, {QVariant::fromValue(rows), itemSummary(read.view, rows)});
+    }
+}
+
 Rows FakeDevice::BrowseStaging(const QString &view, const QVariantMap &query, QString &summary) {
+    if (m_holdStagingReads && calledFromDBus()) {
+        m_heldReads.append(HeldRead{deferReply(), view, query});
+        return {};
+    }
     const auto rows = stagingView(view, query, true);
     summary = itemSummary(view, rows);
     return rows;

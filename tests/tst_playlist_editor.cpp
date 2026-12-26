@@ -179,14 +179,19 @@ struct App {
         window->requestActivate();
         QTRY_VERIFY(window->isActive());
     }
-    void openEditor(int entries = 5) {
+    bool focusRowAction(const QString &action) {
         auto *row = items(window->contentItem(), u"browserItemRow"_s).value(0);
-        QVERIFY(row);
+        if (!row)
+            return false;
         row->forceActiveFocus(Qt::TabFocusReason);
-        auto *edit = named(*window, u"editStagedItem"_s);
-        QVERIFY(edit);
+        const auto *button = named(*window, action);
+        return button && button->isEnabled();
+    }
+    void openEditor(int entries = 5) {
+        // After a save the old rows stay until the new list arrives. Edit is disabled meanwhile.
+        QTRY_VERIFY(focusRowAction(u"editStagedItem"_s));
         capture(u"list-controls"_s);
-        click(*window, edit);
+        click(*window, named(*window, u"editStagedItem"_s));
         QTRY_VERIFY(model->playlistDraft()->active());
         QTRY_VERIFY(!model->playlistDraft()->loading());
         QTRY_COMPARE(model->playlistDraft()->entries().size(), entries);
@@ -443,6 +448,34 @@ private slots:
         QVERIFY(!draft.canSave());
         draft.save();
         QVERIFY(app.devices.at(1)->playlistSaves.isEmpty());
+        draft.discard();
+    }
+    void renamedRowWaitsForItsNewId() {
+        App app;
+        app.show({1100, 600}, Qt::ColorScheme::Light);
+        QVERIFY(!QTest::currentTestFailed());
+        app.openEditor();
+        QVERIFY(!QTest::currentTestFailed());
+        auto &draft = *app.model->playlistDraft();
+        auto &device = *app.devices.first();
+        const auto oldId = u"Playlists/On the way home.m3u8"_s;
+        draft.setName(u"Renamed"_s);
+        device.holdStagingReads(true);
+        click(*app.window, named(*app.window, u"playlistSave"_s));
+        QTRY_VERIFY(!draft.active());
+        QTRY_VERIFY(app.model->canNewPlaylist() && device.heldStagingReads() > 0);
+
+        // The save is done, but the list still shows the row with the old name and ID.
+        QVERIFY(visibleText(app.window->contentItem(), u"On the way home"_s));
+        QVERIFY(!app.focusRowAction(u"editStagedItem"_s));
+        QVERIFY(!app.focusRowAction(u"removeStagedItem"_s));
+        app.model->act(BrowserModel::Edit, 0, oldId);
+        QVERIFY(!draft.active());
+
+        device.holdStagingReads(false);
+        app.openEditor();
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(draft.name(), u"Renamed"_s);
         draft.discard();
     }
     void readFailureCanBeRetriedInPlace() {

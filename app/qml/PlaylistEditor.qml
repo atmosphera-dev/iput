@@ -147,7 +147,7 @@ OverlayDialog {
                     Layout.fillWidth: true
                     Layout.minimumHeight: Theme.buttonHeight
                     verticalAlignment: Text.AlignVCenter
-                    text: "Playlist   " + editor.draft.entries.length + " tracks"
+                    text: editor.draft.orderTitle
                     font.bold: true
                 }
                 ListView {
