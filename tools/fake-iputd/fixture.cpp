@@ -210,6 +210,9 @@ FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool bl
       m_service(service) {
     new FakeDeviceAdaptor(this);
     const auto guid = fixtureGuid(blue, state);
+    m_firstImportPending = blue && state.startsWith(u"first-import"_s);
+    if (m_firstImportPending && state.endsWith(u"-off"))
+        m_backupPolicy = u"off"_s;
     const bool wizard = wizardFixture(state);
     m_settings = {{u"setupCompleted"_s, !wizard},
                   {u"setupStep"_s, state == u"scanning-library"_s ? 1 : 0},
@@ -246,11 +249,21 @@ FakeDevice::FakeDevice(FakeService *service, const QDBusConnection &bus, bool bl
                      u"Device media fingerprint changed"_s);
         publish({{u"Problems"_s, QVariant::fromValue(outcomeRows(skipped, u"ImportSkipped"_s))}});
     }
-    if (blue && state != u"disconnected"_s)
+    if (blue && state != u"disconnected"_s) {
         m_state =
             deviceTransition(deviceTransition(m_state, DeviceEvent::Attach), DeviceEvent::Prepared);
+        m_mountedIdentity = true;
+    }
+    if (m_firstImportPending) {
+        m_settings.insert(
+            u"name"_s,
+            state.contains(u"-long")
+                ? u"Keepsake from Christmas - all the songs and videos from our family trips together"_s
+                : u"Keepsake"_s);
+        publish({{u"HasInitialBackup"_s, false}, {u"BackupPolicy"_s, m_backupPolicy}});
+    }
     updateSettings();
-    if (blue && !wizard)
+    if (blue && !wizard && !m_firstImportPending)
         seedStaging(state);
     updateDisplay();
 }
@@ -357,14 +370,15 @@ void FakeDevice::updateDisplay() {
     const auto active = m_active ? m_active->path() : noObject();
     const uint done = m_active ? m_active->property("ItemsDone").toUInt() : 0;
     const uint total = m_active ? m_active->property("ItemsTotal").toUInt() : 0;
-    const auto onDisk = mounted(m_state);
+    const auto onDisk = mounted(m_state) || m_mountedIdentity;
     const auto actions = deviceActions(m_state, onDisk,
                                        {.mountedIdentity = onDisk,
                                         .backupVerified = property("HasInitialBackup").toBool(),
                                         .importComplete = onDisk,
                                         .databaseReadable = onDisk,
                                         .needsSetup = property("NeedsSetup").toBool(),
-                                        .firstSyncPlan = onDisk},
+                                        .firstSyncPlan = onDisk,
+                                        .waitingForFirstImport = m_firstImportPending},
                                        m_active != nullptr, m_active && m_active->canStopSync(),
                                        {.imports = property("Problems").value<Rows>()},
                                        m_state == DeviceState::Syncing);
@@ -385,46 +399,48 @@ void FakeDevice::updateDisplay() {
     const auto needsInfo = std::count_if(m_tracks.cbegin(), m_tracks.cend(), [&](const auto &row) {
         return stagedMedia(row) && assessTrack(row, aliases).needsInfo;
     });
-    publish({{u"State"_s, deviceLcdState(state, runningKind == u"backup"_s)},
-             {u"ActiveJob"_s, QVariant::fromValue(active)},
-             {u"CanSync"_s, actions.canSync},
-             {u"RecoveryAction"_s, actions.recoveryAction},
-             {u"NeedsInfoCount"_s, uint(needsInfo)},
-             {u"FixAllLabel"_s, fixAllLabel(uint(needsInfo))},
-             {u"CanCleanUp"_s, std::any_of(m_tracks.cbegin(), m_tracks.cend(), stagedMedia)},
-             {u"CanEject"_s, actions.canEject},
-             {u"CanBackup"_s,
-              !m_active && (m_state == DeviceState::Ready || m_state == DeviceState::Problem)},
-             {u"CanStopSync"_s, actions.canStopSync},
-             {u"StatusText"_s,
-              deviceStatus(state, done, total, false, formatBackgroundProgress(m_background))},
-             {u"ShortStatusText"_s,
-              deviceStatus(state, done, total, true, formatBackgroundProgress(m_background, true))},
-             {u"UnplugWarning"_s, unplugWarning(runningKind, m_background, attached)},
-             {u"PendingAdds"_s, uint(adds)},
-             {u"PendingUpdates"_s, uint(updates)},
-             {u"PendingRemoves"_s, uint(removes)},
-             {u"PlanSummary"_s,
-              m_state == DeviceState::Syncing
-                  ? deviceStatus(state, done, total, true)
-                  : planSummary(waiting(u"will-be-added"_s), waiting(u"will-be-updated"_s),
-                                uint(removes + playlistRemoves),
-                                uint(rowIds(m_tracks, u"converting"_s).size()),
-                                uint(m_added.size()), !m_copying.isEmpty(), !mounted(m_state))},
-             {u"ConversionProgress"_s, -1.0},
-             {u"UndoToken"_s, m_service->cliFixture().enabled && !m_undoToken.isEmpty()
-                                  ? u"different-device-token"_s
-                                  : m_undoToken},
-             {u"MusicText"_s, formatSize(property("MusicBytes").toULongLong())},
-             {u"VideoText"_s, formatSize(property("VideoBytes").toULongLong())},
-             {u"FreeText"_s, formatSize(property("FreeBytes").toULongLong())},
-             {u"CapacityText"_s, formatSize(property("CapacityBytes").toULongLong())},
-             {u"StorageHeadline"_s, storageHeadline(property("FreeBytes").toULongLong(),
-                                                    property("CapacityBytes").toULongLong())},
-             {u"LastSyncText"_s, lastSyncText(property("LastSync").toLongLong())},
-             {u"UndoText"_s, m_removedTitle.isEmpty()
-                                 ? QString()
-                                 : undoText(m_removedTitle, property("Name").toString())}});
+    publish(
+        {{u"State"_s, deviceLcdState(state, runningKind == u"backup"_s)},
+         {u"FirstImportChoice"_s, firstImportChoice()},
+         {u"ActiveJob"_s, QVariant::fromValue(active)},
+         {u"CanSync"_s, actions.canSync},
+         {u"RecoveryAction"_s, actions.recoveryAction},
+         {u"NeedsInfoCount"_s, uint(needsInfo)},
+         {u"FixAllLabel"_s, fixAllLabel(uint(needsInfo))},
+         {u"CanCleanUp"_s, std::any_of(m_tracks.cbegin(), m_tracks.cend(), stagedMedia)},
+         {u"CanEject"_s, actions.canEject},
+         {u"CanBackup"_s, !m_firstImportPending && !m_active &&
+                              (m_state == DeviceState::Ready || m_state == DeviceState::Problem)},
+         {u"CanStopSync"_s, actions.canStopSync},
+         {u"StatusText"_s,
+          deviceStatus(state, done, total, false, formatBackgroundProgress(m_background))},
+         {u"ShortStatusText"_s,
+          deviceStatus(state, done, total, true, formatBackgroundProgress(m_background, true))},
+         {u"UnplugWarning"_s, unplugWarning(runningKind, m_background, attached)},
+         {u"PendingAdds"_s, uint(adds)},
+         {u"PendingUpdates"_s, uint(updates)},
+         {u"PendingRemoves"_s, uint(removes)},
+         {u"PlanSummary"_s,
+          m_state == DeviceState::Syncing
+              ? deviceStatus(state, done, total, true)
+              : planSummary(waiting(u"will-be-added"_s), waiting(u"will-be-updated"_s),
+                            uint(removes + playlistRemoves),
+                            uint(rowIds(m_tracks, u"converting"_s).size()), uint(m_added.size()),
+                            !m_copying.isEmpty(), !mounted(m_state))},
+         {u"ConversionProgress"_s, -1.0},
+         {u"UndoToken"_s, m_service->cliFixture().enabled && !m_undoToken.isEmpty()
+                              ? u"different-device-token"_s
+                              : m_undoToken},
+         {u"MusicText"_s, formatSize(property("MusicBytes").toULongLong())},
+         {u"VideoText"_s, formatSize(property("VideoBytes").toULongLong())},
+         {u"FreeText"_s, formatSize(property("FreeBytes").toULongLong())},
+         {u"CapacityText"_s, formatSize(property("CapacityBytes").toULongLong())},
+         {u"StorageHeadline"_s, storageHeadline(property("FreeBytes").toULongLong(),
+                                                property("CapacityBytes").toULongLong())},
+         {u"LastSyncText"_s, lastSyncText(property("LastSync").toLongLong())},
+         {u"UndoText"_s, m_removedTitle.isEmpty()
+                             ? QString()
+                             : undoText(m_removedTitle, property("Name").toString())}});
 }
 
 void FakeDevice::changedStaging() {
@@ -813,11 +829,26 @@ QDBusObjectPath FakeDevice::SaveToLibrary(const QStringList &ids, const QString 
 }
 
 QDBusObjectPath FakeDevice::Sync() {
-    return offerFirstSyncChoice() ? noObject() : startSync(false);
+    return offerFirstImportChoice() || offerFirstSyncChoice() ? noObject() : startSync(false);
 }
 
 QDBusObjectPath FakeDevice::SyncAndEject() {
-    return offerFirstSyncChoice() ? noObject() : startSync(true);
+    return offerFirstImportChoice() || offerFirstSyncChoice() ? noObject() : startSync(true);
+}
+
+QVariantMap FakeDevice::firstImportChoice() const {
+    if (!m_firstImportPending || m_active || property("NeedsSetup").toBool() ||
+        m_state == DeviceState::Disconnected || m_state == DeviceState::SafeToUnplug)
+        return {};
+    return presentFirstImport(estimateFirstImport(1020, 12'600'000'000),
+                              property("Name").toString(), m_backupPolicy == u"connect");
+}
+
+bool FakeDevice::offerFirstImportChoice() {
+    if (!m_firstImportPending || property("FirstImportChoice").toMap().isEmpty())
+        return false;
+    sendError({u"NeedsFirstImportChoice"_s, firstImportChoice().value(u"title"_s).toString()});
+    return true;
 }
 
 QVariantMap FakeDevice::firstSyncChoice() const {
@@ -864,6 +895,7 @@ void FakeDevice::SetBackupPolicy(const QString &policy) {
     }
     m_backupPolicy = policy;
     publish({{u"BackupPolicy"_s, policy}});
+    updateDisplay();
 }
 
 QDBusObjectPath FakeDevice::startSync(bool ejectAfter) {
@@ -971,6 +1003,8 @@ QDBusObjectPath FakeDevice::startBackupPreview(quint64 bytes) {
     if (!m_active)
         return noObject();
     m_manualBackup = false;
+    // This legacy preview models the initial, not-yet-prepared connection.
+    m_mountedIdentity = false;
     m_state = deviceTransition(DeviceState::Connected, DeviceEvent::FirstConnect);
     publish({{u"HasInitialBackup"_s, false}});
     m_active->start();
@@ -1033,6 +1067,7 @@ Result FakeDevice::ejectNow() {
     m_state = deviceTransition(m_state, DeviceEvent::Eject);
     updateDisplay();
     m_state = deviceTransition(m_state, DeviceEvent::Safe);
+    m_mountedIdentity = false;
     updateDisplay();
     return {};
 }
@@ -1183,11 +1218,57 @@ QDBusObjectPath FakeDevice::Backup() {
 }
 
 QDBusObjectPath FakeDevice::StartFirstImport() {
-    sendError({u"NotFound"_s, u"No first import choice is pending"_s});
-    return noObject();
+    if (m_active) {
+        sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
+        return noObject();
+    }
+    if (!m_firstImportPending || property("FirstImportChoice").toMap().isEmpty()) {
+        sendError({u"NotFound"_s, u"No first import choice is pending"_s});
+        return noObject();
+    }
+    auto *job = m_service->startJob(u"prepare"_s, path());
+    if (!job)
+        return noObject();
+    m_firstImportPending = false;
+    m_active = job;
+    m_state = deviceTransition(DeviceState::Connected, DeviceEvent::FirstConnect);
+    m_background = {.current = u"Gift song.mp3"_s,
+                    .total = 1020,
+                    .totalBytes = 12'600'000'000,
+                    .phase = BackgroundPhase::ImportDevice};
+    connect(job, &JobObject::cancelRequested, this, [this, job] { finishFirstImport(job); });
+    job->start();
+    job->update(m_background);
+    updateDisplay();
+    QTimer::singleShot(400, this, [this, job] { finishFirstImport(job); });
+    return job->path();
+}
+
+void FakeDevice::finishFirstImport(JobObject *job) {
+    if (m_active != job)
+        return;
+    if (m_holdFirstImport && !job->cancel->load())
+        return;
+    const auto result = job->cancel->load() ? cancelled() : Result{};
+    m_active = nullptr;
+    m_background = {};
+    m_state = DeviceState::Ready;
+    updateDisplay();
+    m_service->finishJob(job, result);
+    drainQueue();
+    if (result.ok() && m_state == DeviceState::Ready && !m_active && m_backupPolicy == u"connect")
+        startBackup();
+}
+
+void FakeDevice::holdFirstImport(bool hold) {
+    m_holdFirstImport = hold;
+    if (!hold && m_active && m_active->property("Kind") == u"prepare"_s)
+        finishFirstImport(m_active);
 }
 
 QDBusObjectPath FakeDevice::Prepare() {
+    if (m_firstImportPending)
+        return StartFirstImport();
     if (m_active) {
         sendError({u"Busy"_s, u"This iPod already has work in progress"_s});
         return noObject();

@@ -179,6 +179,7 @@ class AppSession final : public QObject {
     Q_PROPERTY(StatusModel *status READ status CONSTANT)
     Q_PROPERTY(QString librarySummary READ librarySummary NOTIFY changed)
     Q_PROPERTY(QString appIconStyle READ appIconStyle NOTIFY changed)
+    Q_PROPERTY(DeviceHandle *firstImportDevice READ firstImportDevice NOTIFY changed)
     Q_PROPERTY(bool appSettingsReady READ appSettingsReady NOTIFY changed)
     Q_PROPERTY(bool foldersLoaded MEMBER m_foldersLoaded NOTIFY startupInputsChanged)
     Q_PROPERTY(bool selectedPageLoaded MEMBER m_selectedPageLoaded NOTIFY startupInputsChanged)
@@ -199,6 +200,7 @@ public:
     QString error() const;
     QString librarySummary() const;
     QString appIconStyle() const;
+    DeviceHandle *firstImportDevice() const;
     bool appSettingsReady() const;
     QVariantMap libraryScan() const;
     DeviceListModel *devices() { return &m_devices; }

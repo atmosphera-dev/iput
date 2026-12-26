@@ -42,6 +42,40 @@ QStringList jobKinds(const FakeService &service) {
 class FakeIputdTest : public QObject {
     Q_OBJECT
 private slots:
+    void firstImportFixtures_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("backup");
+        QTest::newRow("connect") << u"first-import"_s << true;
+        QTest::newRow("off") << u"first-import-off"_s << false;
+        QTest::newRow("long-connect") << u"first-import-long"_s << true;
+        QTest::newRow("long-off") << u"first-import-long-off"_s << false;
+    }
+
+    void firstImportFixtures() {
+        QFETCH(QString, mode);
+        QFETCH(bool, backup);
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(mode));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        const auto choice = device->property("FirstImportChoice").toMap();
+        QCOMPARE(choice.value("summary").toString(),
+                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
+        QCOMPARE(!choice.value("backup").toString().isEmpty(), backup);
+        QVERIFY(jobKinds(service).isEmpty());
+        device->holdFirstImport(true);
+        const auto job = device->StartFirstImport();
+        QVERIFY(job != noObject());
+        QCOMPARE(jobProperties(service, job).value("Kind").toString(), u"prepare"_s);
+        QVERIFY(device->property("FirstImportChoice").toMap().isEmpty());
+        QVERIFY(device->property("CanEject").toBool());
+        device->holdFirstImport(false);
+        QCOMPARE(jobProperties(service, job).value("State").toString(), u"done"_s);
+        QCOMPARE(jobKinds(service).count(u"backup"_s), backup ? 1 : 0);
+        QVERIFY(!jobKinds(service).contains(u"sync"_s));
+        QVERIFY(!jobKinds(service).contains(u"eject"_s));
+    }
+
     void playlistRevisionsAreIndependent() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"disconnected"_s));
