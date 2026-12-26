@@ -708,15 +708,20 @@ bool DeviceObject::startPrepareIfReady() {
     if (!m_waitForSeat || !m_seatReady || m_busy || ejectInProgress() || m_checkingSession ||
         m_disk.filesystem.isEmpty())
         return false;
-    m_waitForSeat = false;
-    m_loadStaging = false;
-    admitJob(Operation::Prepare);
-    return true;
+    // A refused check stays pending; the service looks again every few seconds.
+    const bool started = admitJob(Operation::Prepare).result.ok();
+    m_waitForSeat = !started;
+    if (started)
+        m_loadStaging = false;
+    return started;
 }
 
 void DeviceObject::reconsider() {
-    if (!m_discoveryAvailable || !m_live || m_ejected || ejectInProgress() || m_checkingSession ||
-        (!m_waitForSeat && !m_waitForGui))
+    if (!m_discoveryAvailable || !m_live || m_ejected || ejectInProgress() || m_checkingSession)
+        return;
+    if (m_readiness.autoSyncRefused && !m_busy && actions().canSync)
+        startAutoSync(*m_readiness.autoSyncRefused);
+    if (!m_waitForSeat && !m_waitForGui)
         return;
     // A pending activation uses the probe worker, never the Prepare/staging queue.
     if (m_waitForGui || !startPrepareIfReady())
@@ -864,6 +869,8 @@ void DeviceObject::startJob(QueuedJob queued) {
     m_syncRunning = op == Operation::Sync;
     m_ejectRunning = op == Operation::Eject;
     m_backupRunning = op == Operation::Backup && !combined;
+    if (op == Operation::Sync || op == Operation::Restore || op == Operation::Eject)
+        dropRefusedAutoSync();
     if (!m_backupRunning)
         clearFirstSyncChoice();
     m_refreshing = op == Operation::Refresh;
@@ -1173,17 +1180,35 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
 }
 
 void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {
+    if (out.hasPlan() || m_readiness.firstSyncPlan)
+        startAutoSync(out.firstConnect);
+}
+
+// The user was faster, or wants something else. The claim says so after a restart, too.
+void DeviceObject::dropRefusedAutoSync() {
+    if (std::exchange(m_readiness.autoSyncRefused, std::nullopt) &&
+        !claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::SyncAndEject))
+        qWarning().noquote() << "Cannot record that the automatic sync is done:" << m_guid;
+}
+
+void DeviceObject::startAutoSync(bool firstConnect) {
+    m_readiness.autoSyncRefused.reset();
     if (!m_autoSyncOnAttachment || !m_live || m_disk.sequence == 0)
         return;
     if (property("PlugAction").toString() != u"sync-eject"_s ||
         (!property("HasInitialBackup").toBool() && property("BackupPolicy").toString() != u"off") ||
-        (!out.hasPlan() && !m_readiness.firstSyncPlan) || !actions().canSync)
+        !actions().canSync)
         return;
-    const auto behavior = plannedPlugBehavior(core::PlugAction::SyncAndEject, false,
-                                              m_problems.plan, out.firstConnect);
-    if (claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::SyncAndEject) &&
-        behavior == core::PlugBehavior::SyncThenEject)
-        admitJob(Operation::Sync, {}, {}, true);
+    const auto behavior =
+        plannedPlugBehavior(core::PlugAction::SyncAndEject, false, m_problems.plan, firstConnect);
+    // The claim is on the disk before the sync starts, so a crash can't make it run twice.
+    if (!claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::SyncAndEject) ||
+        behavior != core::PlugBehavior::SyncThenEject ||
+        admitJob(Operation::Sync, {}, {}, true).result.ok())
+        return;
+    // Nothing ran. If the claim can't be given back, this connection stays without the sync.
+    if (releasePlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::SyncAndEject))
+        m_readiness.autoSyncRefused = firstConnect;
 }
 
 void DeviceObject::localCall(Operation operation, const QStringList &ids, const QString &argument) {

@@ -27,6 +27,7 @@ add_library(iput-core STATIC
     media/encode_recipe.cpp
     media/frame_art.cpp
     media/framing.cpp
+    media/import_rules.cpp
     media/media_failure.cpp
     media/music_video.cpp
     media/picture_area.cpp

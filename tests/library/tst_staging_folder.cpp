@@ -1272,6 +1272,46 @@ private slots:
         QCOMPARE(StagingFolder(root.filePath(u"missing"_s)).availableBytes(MediaKind::Music), -1);
     }
 
+    void remembersRefusals() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        StagingMedia media{{fakeProbe, fakeTags}, {}};
+        const StagingFolder stage(dir.path(), media);
+        QVERIFY(stage.initialize(device));
+        const MountedFileGeneration source{u"ipod_control/music/f00/a.m4a"_s, 5000, 1000};
+        DatabaseTrack track;
+        track.dbid = 7;
+        track.tags.kind = MediaKind::Music;
+        const auto reason = [&](const StagingFolder &folder, const DatabaseTrack &row,
+                                const MountedFileGeneration &file) {
+            return folder.knownRefusals({row}, {{row.dbid, file}}).value(row.dbid).reason;
+        };
+        QCOMPARE(reason(stage, track, source), QString{});
+        const QByteArray hash(32, 'h');
+        stage.rememberRefusals(
+            {{source, MediaKind::Music, hash, u"unsupported-codec"_s, u"injected reader"_s}});
+        QCOMPARE(reason(stage, track, source), u"unsupported-codec"_s);
+        QCOMPARE(stage.knownRefusals({track}, {{7, source}}).value(7).fingerprint, hash);
+        QVERIFY(stage.knownRefusals({track}, {}).isEmpty());
+        // Another file, or the same one as another kind of media.
+        for (const auto &other :
+             {MountedFileGeneration{source.path, 5001, 1000},
+              MountedFileGeneration{source.path, 5000, 1002},
+              MountedFileGeneration{u"ipod_control/music/f00/b.m4a"_s, 5000, 1000}})
+            QCOMPARE(reason(stage, track, other), QString{});
+        auto video = track;
+        video.tags.kind = MediaKind::MusicVideo;
+        QCOMPARE(reason(stage, video, source), QString{});
+        // Other rules, and another tool.
+        ++media.importRules;
+        QCOMPARE(reason(StagingFolder(dir.path(), media), track, source), QString{});
+        QCOMPARE(reason(StagingFolder(dir.path()), track, source), QString{});
+        QCOMPARE(reason(stage, track, source), u"unsupported-codec"_s);
+        // Once it is imported, nothing speaks of a refusal any more.
+        stage.rememberImports({{u"Music/a.m4a"_s, {.fingerprint = hash}, source}});
+        QCOMPARE(reason(stage, track, source), QString{});
+    }
+
     void recognizesTheFileItScanned() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());

@@ -189,13 +189,17 @@ QString bootIdentity() {
     return boot ? QString::fromLatin1(boot.bytes.trimmed()) : QString{};
 }
 
+static QString plugClaimKey(core::PlugAction action) {
+    return action == core::PlugAction::OpenIPut ? u"opened"_s : u"synced"_s;
+}
+
 bool claimPlugAction(Settings &journal, const QString &boot, quint64 attachment,
                      core::PlugAction action) {
     if (boot.isEmpty() || !attachment || action == core::PlugAction::DoNothing ||
         !journal.load().ok())
         return false;
     const auto sequence = QString::number(attachment);
-    const auto key = action == core::PlugAction::OpenIPut ? u"opened"_s : u"synced"_s;
+    const auto key = plugClaimKey(action);
     auto next = journal.value;
     if (next.value(u"boot"_s).toString() != boot ||
         next.value(u"attachment"_s).toString() != sequence)
@@ -203,6 +207,16 @@ bool claimPlugAction(Settings &journal, const QString &boot, quint64 attachment,
     if (next.value(key).toBool())
         return false;
     next.insert(key, true);
+    return journal.saveDurable(next).ok();
+}
+
+bool releasePlugAction(Settings &journal, const QString &boot, quint64 attachment,
+                       core::PlugAction action) {
+    if (!journal.load().ok() || journal.value.value(u"boot"_s).toString() != boot ||
+        journal.value.value(u"attachment"_s).toString() != QString::number(attachment))
+        return false;
+    auto next = journal.value;
+    next.remove(plugClaimKey(action));
     return journal.saveDurable(next).ok();
 }
 

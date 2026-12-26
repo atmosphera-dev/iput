@@ -90,6 +90,8 @@ struct Progress {
     QVariantMap observedProperties;
     bool syncPublication = false;
     quint64 bytesRead = 0; // Actual payload reads so far in this phase, for timing logs.
+    std::optional<core::BackupWork> backupLeft;
+    double diskBytesPerSecond = 0; // As measured by this backup; 0 when not known yet.
 };
 Progress backupJobProgress(const core::BackupProgress &backup);
 Progress stagingJobProgress(const core::ScanProgress &scan);
@@ -331,6 +333,7 @@ private:
         QByteArray sha256;
         QString staged;
         qint64 readAt = 0;
+        std::optional<core::FileGeneration> stagedFile = {}; // The copy as the import left it.
     };
     struct AttachmentReads {
         std::weak_ptr<std::atomic_bool> live;
@@ -340,6 +343,8 @@ private:
     void rememberRead(const DeviceRequest &request, DeviceRead read);
     // Staged files that a backup may copy instead of reading the iPod again.
     core::FindStoredCopy storedDeviceCopies(const DeviceRequest &request) const;
+    // Of the iPod's tracks, what the next backup can take from those files.
+    quint64 storedCopyBytes(const DeviceRequest &request) const;
     Result fullBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
                       const Report &report);
     Result requireSyncBackup(const DeviceRequest &request, WorkResult &out,
