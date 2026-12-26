@@ -13,8 +13,6 @@
 namespace iput::preview {
 using namespace Qt::StringLiterals;
 
-namespace {
-
 // Registration, change checks and watcher teardown can touch a stalled file
 // system. This thread owns the watcher and never needs the session to exit.
 class PreviewWatch : public QThread {
@@ -29,6 +27,8 @@ public:
 signals:
     void removed();
     void missing();
+    // Emitted by the session, handled on this thread.
+    void recheckRequested();
 
 private:
     void run() override {
@@ -41,9 +41,6 @@ private:
         QFileSystemWatcher watcher;
         if (m_beforeRegistration)
             m_beforeRegistration();
-        watcher.addPaths({path, QFileInfo(path).absolutePath()});
-        if (*cancelled)
-            return;
         connect(&watcher, &QFileSystemWatcher::fileChanged, &watcher,
                 [this, cancelled, path, &watcher] {
                     if (!*cancelled && !watcher.files().contains(path))
@@ -53,8 +50,16 @@ private:
             if (!*cancelled && !QFileInfo(path).isFile() && !*cancelled)
                 emit removed();
         });
-        if (!*cancelled && !QFileInfo(path).isFile() && !*cancelled)
-            emit missing();
+        // Paths absent at the first check may have appeared since: watch them too.
+        const auto watchAndCheck = [this, cancelled, path, &watcher] {
+            if (*cancelled)
+                return;
+            watcher.addPaths({path, QFileInfo(path).absolutePath()});
+            if (!*cancelled && !QFileInfo(path).isFile() && !*cancelled)
+                emit missing();
+        };
+        connect(this, &PreviewWatch::recheckRequested, &watcher, watchAndCheck);
+        watchAndCheck();
         QTimer checkCancellation;
         connect(&checkCancellation, &QTimer::timeout, &watcher, [this, cancelled] {
             if (*cancelled)
@@ -69,8 +74,6 @@ private:
     const std::shared_ptr<std::atomic<bool>> m_cancelled;
     const std::function<void()> m_beforeRegistration;
 };
-
-} // namespace
 
 PreviewSession::PreviewSession(QObject *parent, OpenMediaFile openMedia)
     : QObject(parent), m_openMedia(std::move(openMedia)),
@@ -439,19 +442,24 @@ void PreviewSession::startWatch() {
         [this, media = m_request.media] {
             if (media == m_request.media) {
                 m_sourceMissing = true;
-                applyMissingSource();
+                if (missingSourceAction(m_loading, !m_error.isEmpty()) == MissingSourceAction::Stop)
+                    stop();
             }
         },
         Qt::QueuedConnection);
+    m_watch = watch;
     watch->start();
 }
 
-bool PreviewSession::applyMissingSource() {
+// The file may have been missing only until the worker opened it. Ask the watch
+// again: it reports missing() once more if the file is still gone.
+void PreviewSession::recheckMissingSource() {
     if (!m_sourceMissing ||
         missingSourceAction(m_loading, !m_error.isEmpty()) != MissingSourceAction::Stop)
-        return false;
-    stop();
-    return true;
+        return;
+    m_sourceMissing = false;
+    if (m_watch)
+        emit m_watch->recheckRequested();
 }
 
 void PreviewSession::cancelWatch() {
@@ -505,8 +513,9 @@ void PreviewSession::applySnapshot() {
         emit metaLineChanged();
     if (announceState || announceDuration)
         emit stateChanged();
-    if (!isCurrent() || applyMissingSource())
+    if (!isCurrent())
         return;
+    recheckMissingSource();
     if (naturalEnd && isCurrent()) {
         emit playbackEnded();
         // A synchronous observer may stop, seek, switch context or request another item.

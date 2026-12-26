@@ -237,6 +237,8 @@ private slots:
     void removedBeforeWatch();
     void missingBeforeWatch_data();
     void missingBeforeWatch();
+    void restoredBeforeOpen_data();
+    void restoredBeforeOpen();
     void heldWatchOutlivesSession();
     void cancelledWatchDoesNotStopReplacement();
     void throwingOpenIsContained();
@@ -1735,6 +1737,54 @@ void PreviewPlayerTest::missingBeforeWatch() {
     QTRY_VERIFY(!player.loading());
     QVERIFY(!player.errorText().isEmpty());
     QCOMPARE(player.source(), path);
+    QVERIFY(!player.playing());
+}
+
+void PreviewPlayerTest::restoredBeforeOpen_data() {
+    QTest::addColumn<bool>("directoryMissing");
+    QTest::newRow("file") << false;
+    QTest::newRow("file-and-directory") << true;
+}
+
+void PreviewPlayerTest::restoredBeforeOpen() {
+    QFETCH(bool, directoryMissing);
+    const QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto original = scratch.filePath(u"original.wav"_s);
+    QByteArray error;
+    QVERIFY2(
+        iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=30"_s, original}, error),
+        error.constData());
+    const auto directory = scratch.filePath(u"music"_s);
+    if (!directoryMissing)
+        QVERIFY(QDir().mkpath(directory));
+    const auto path = directory + u"/restored.wav"_s;
+    const auto openGate = std::make_shared<OpenGate>(std::chrono::seconds(30));
+    const auto release = qScopeGuard([&] { openGate->release(); });
+    PreviewSession player(nullptr, [openGate](const QString &source) {
+        openGate->wait();
+        return std::make_unique<QFile>(source);
+    });
+    player.playFrom(context, {entry(path)}, 0);
+    QVERIFY(openGate->waitEntered(1));
+    QTRY_VERIFY(PreviewSessionTestAccess::sourceMissing(player));
+    QVERIFY(player.loading());
+
+    // The worker opens the restored file, so the absence seen earlier is outdated.
+    // One rename: the directory never changes while the file is still absent.
+    QVERIFY(QDir().mkpath(directory));
+    QVERIFY(QFile::rename(original, path));
+    openGate->release();
+    QTRY_VERIFY(!player.loading());
+    QCOMPARE(player.source(), path);
+    QVERIFY(player.errorText().isEmpty());
+    QTRY_VERIFY(player.positionMs() > 0);
+    QVERIFY(player.playing());
+    QVERIFY(!PreviewSessionTestAccess::sourceMissing(player));
+
+    // A removal after the open still stops it.
+    QVERIFY(QFile::remove(path));
+    QTRY_VERIFY(player.source().isEmpty());
     QVERIFY(!player.playing());
 }
 

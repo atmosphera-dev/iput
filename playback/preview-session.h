@@ -5,6 +5,7 @@
 #include "preview-worker.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QTimer>
 
 #include <functional>
@@ -12,6 +13,7 @@
 
 namespace iput::preview {
 
+class PreviewWatch;
 class WorkerSupervisor;
 
 class PreviewSession : public QObject {
@@ -96,7 +98,7 @@ private:
     void applySnapshot();
     void startWatch();
     void cancelWatch();
-    bool applyMissingSource();
+    void recheckMissingSource();
     void notifyPosition(qint64 oldPosition);
     qint64 scrubPosition(double value) const;
     void setGain(bool muted, double volume);
@@ -109,6 +111,7 @@ private:
     std::unique_ptr<WorkerSupervisor> m_supervisor;
     std::unique_ptr<PreviewWorker> m_worker;
     bool m_pendingStart = false;
+    QPointer<PreviewWatch> m_watch;
     std::shared_ptr<std::atomic<bool>> m_watchCancelled;
     std::function<void()> m_beforeWatchRegistration;
     bool m_sourceMissing = false;
