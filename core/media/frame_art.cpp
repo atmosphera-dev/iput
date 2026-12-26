@@ -37,12 +37,6 @@ bool betterFrame(const SignalStats &candidate, const SignalStats &current) {
     return candidate.average > current.average;
 }
 
-void retainFrame(std::optional<FrameSample> &best, FrameSample candidate) {
-    if (!candidate.jpeg.isEmpty() && validStats(candidate.stats) &&
-        (!best || betterFrame(candidate.stats, best->stats)))
-        best = std::move(candidate);
-}
-
 std::optional<FrameSample> sampleFrame(const ProbeResult &source, const ProbeStream &video,
                                        double fraction, const QString &path, int batch,
                                        const MediaProcess &media, MediaError &error, bool &stop) {
@@ -161,15 +155,10 @@ bool passesFrameThresholds(const SignalStats &stats) {
     return validStats(stats) && stats.average >= 25 && stats.high - stats.low >= 20;
 }
 
-std::optional<qsizetype> pickBestFrame(const QList<FrameSample> &samples) {
-    std::optional<qsizetype> best;
-    for (qsizetype i = 0; i < samples.size(); ++i) {
-        if (samples[i].jpeg.isEmpty() || !validStats(samples[i].stats))
-            continue;
-        if (!best || betterFrame(samples[i].stats, samples[*best].stats))
-            best = i;
-    }
-    return best;
+void retainFrame(std::optional<FrameSample> &best, FrameSample candidate) {
+    if (!candidate.jpeg.isEmpty() && validStats(candidate.stats) &&
+        (!best || betterFrame(candidate.stats, best->stats)))
+        best = std::move(candidate);
 }
 
 std::optional<FrameSample> readFrameArt(const ProbeResult &source, const QString &workDir,

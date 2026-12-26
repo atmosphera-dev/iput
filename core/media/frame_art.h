@@ -26,7 +26,9 @@ QStringList buildFrameExtractArgs(const QString &input, int videoIndex, double s
 QStringList buildSignalStatsArgs(const QString &imagePath);
 std::optional<SignalStats> parseSignalStats(const QByteArray &text);
 bool passesFrameThresholds(const SignalStats &stats);
-std::optional<qsizetype> pickBestFrame(const QList<FrameSample> &samples);
+// Keeps the better usable frame: one that passes the thresholds, then the wider brightness span,
+// then the brighter average. An exact tie keeps the earlier frame.
+void retainFrame(std::optional<FrameSample> &best, FrameSample candidate);
 std::optional<FrameSample> readFrameArt(const ProbeResult &source, const QString &workDir,
                                         const MediaProcess &media,
                                         std::optional<MediaError> &error);

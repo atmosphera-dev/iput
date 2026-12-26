@@ -9,8 +9,6 @@ namespace iput::core {
 
 // Callers validate that the original is part of their authorized collection.
 std::optional<MediaError> moveFileToTrash(const QString &path, QString &trashPath);
-std::optional<MediaError> restoreTrashedFile(const QString &trashPath, const QString &target,
-                                             QString *notice = nullptr);
 std::optional<MediaError> trashVerifiedFile(const QString &path, const QByteArray &hash,
                                             QString &trashPath, QByteArray &movedHash,
                                             const std::function<void()> &beforeMove = {});
@@ -24,6 +22,8 @@ std::optional<MediaError> trashVerifiedDirectory(const QString &path, const QByt
 std::optional<MediaError> restoreVerifiedTrashDirectory(const QString &trashPath,
                                                         const QString &target,
                                                         const QByteArray &identity);
+// Renames the trashed file with `hash` back without replacing anything at `target`. Like the
+// directory version, it takes absolute paths and only warns when the Trash info entry stays.
 std::optional<MediaError> restoreVerifiedTrashFile(const QString &trashPath, const QString &target,
                                                    const QByteArray &hash,
                                                    const std::function<void()> &beforeMove = {});

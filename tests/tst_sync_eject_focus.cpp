@@ -1290,6 +1290,26 @@ private slots:
         QCOMPARE(tip->property("text").toString(), tile->property("sourceDescription").toString());
     }
 
+    void artworkPaintsCenterButtonInBodyColor() {
+        const DeviceArtwork artwork;
+        const QColor body(u"#79C6EE"_s), wheel(u"#D1D1D4"_s), screen(u"#E3EBF1"_s);
+        struct Drawing {
+            QUrl source;
+            QPoint button, wheel;
+        };
+        const QList<Drawing> drawings{
+            {artwork.miniature(body, wheel, screen), {1024, 1318}, {1024, 1500}},
+            {artwork.frame(u"lit"_s, body, wheel, Qt::black), {1024, 2000}, {1024, 1700}},
+            {artwork.frame(u"off"_s, body, wheel, Qt::black), {1024, 2000}, {1024, 1700}},
+            {artwork.frame(u"unplugged"_s, body, wheel, Qt::black), {1024, 48}, {1024, 348}}};
+        for (const auto &drawing : drawings) {
+            const auto image = renderSvg(svgBytes(drawing.source));
+            QCOMPARE(image.size(), QSize(2048, 2048));
+            QCOMPARE(image.pixelColor(drawing.button), body);
+            QCOMPARE(image.pixelColor(drawing.wheel), wheel);
+        }
+    }
+
     void settingsPreviewDrawsUserArtWithAccentMenu() {
         DeviceViewFixture fixture;
         fixture.window.resize(1280, 800);
