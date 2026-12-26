@@ -223,15 +223,6 @@ std::optional<Mp4Boxes> inspectMp4(const QString &path) {
 
 enum class ProbeOutput { Strict, ContainerMetadata };
 
-bool onlySkippedGeobDiagnostic(const QString &detail) {
-    // FFmpeg reports the bad BOM and then explicitly confirms the optional object was skipped.
-    // Do not accept an unpaired BOM, or any other diagnostic in the same output.
-    static const QRegularExpression geob(
-        u"\\A(?:Incorrect BOM value: 0x[0-9a-fA-F]{1,4}\\r?\\n"
-        u"Error reading frame GEOB, skipped(?:\\r?\\n|\\z))+\\z"_s);
-    return geob.match(detail).hasMatch();
-}
-
 std::optional<QByteArray> ffprobe(const MediaProcess &media, const QString &step,
                                   const QString &path, const QStringList &args, int timeout,
                                   ProcessOutput capture, std::optional<MediaError> &error,
@@ -573,6 +564,17 @@ bool hasClassicMp4Layout(const QString &path) {
     const auto boxes = inspectMp4(path);
     return boxes && boxes->fastStart && boxes->mvhd0 && boxes->mdat && boxes->hasSamples &&
            !boxes->protectedOrFragmented;
+}
+
+bool onlySkippedGeobDiagnostic(const QString &detail) {
+    // FFmpeg reports the bad BOM and then explicitly confirms the optional object was skipped.
+    // Since 9.1 it starts each message with the demuxer's name and address.
+    // Do not accept an unpaired BOM, or any other diagnostic in the same output.
+    static const QRegularExpression geob(
+        u"\\A(?:(?<context>(?:\\[mp3 @ 0x[0-9a-fA-F]+\\] )?)"
+        u"Incorrect BOM value: 0x[0-9a-fA-F]{1,4}\\r?\\n"
+        u"\\k<context>Error reading frame GEOB, skipped(?:\\r?\\n|\\z))+\\z"_s);
+    return geob.match(detail).hasMatch();
 }
 
 ProbeResult probeMedia(const QString &path, std::optional<MediaError> &error,
