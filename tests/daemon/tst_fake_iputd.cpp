@@ -42,6 +42,40 @@ QStringList jobKinds(const FakeService &service) {
 class FakeIputdTest : public QObject {
     Q_OBJECT
 private slots:
+    void firstImportFixtures_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("backup");
+        QTest::newRow("connect") << u"first-import"_s << true;
+        QTest::newRow("off") << u"first-import-off"_s << false;
+        QTest::newRow("long-connect") << u"first-import-long"_s << true;
+        QTest::newRow("long-off") << u"first-import-long-off"_s << false;
+    }
+
+    void firstImportFixtures() {
+        QFETCH(QString, mode);
+        QFETCH(bool, backup);
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(mode));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        const auto choice = device->property("FirstImportChoice").toMap();
+        QCOMPARE(choice.value("summary").toString(),
+                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
+        QCOMPARE(!choice.value("backup").toString().isEmpty(), backup);
+        QVERIFY(jobKinds(service).isEmpty());
+        device->holdFirstImport(true);
+        const auto job = device->StartFirstImport();
+        QVERIFY(job != noObject());
+        QCOMPARE(jobProperties(service, job).value("Kind").toString(), u"prepare"_s);
+        QVERIFY(device->property("FirstImportChoice").toMap().isEmpty());
+        QVERIFY(device->property("CanEject").toBool());
+        device->holdFirstImport(false);
+        QCOMPARE(jobProperties(service, job).value("State").toString(), u"done"_s);
+        QCOMPARE(jobKinds(service).count(u"backup"_s), backup ? 1 : 0);
+        QVERIFY(!jobKinds(service).contains(u"sync"_s));
+        QVERIFY(!jobKinds(service).contains(u"eject"_s));
+    }
+
     void playlistRevisionsAreIndependent() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"disconnected"_s));
@@ -123,9 +157,8 @@ private slots:
         QCOMPARE(setup.value(u"SetupStep"_s), 0u);
         QCOMPARE(setup.value(u"SuggestedName"_s), u"My iPod"_s);
         const auto active = device->property("ActiveJob").value<QDBusObjectPath>();
-        QCOMPARE(jobProperties(service, active).value(u"BytesDone"_s).toULongLong(), 1800000000ULL);
-        QCOMPARE(jobProperties(service, active).value(u"BytesTotal"_s).toULongLong(),
-                 14600000000ULL);
+        QCOMPARE(active, noObject());
+        QVERIFY(setup.value(u"SetupBlockedReason"_s).toString().isEmpty());
         QString revision;
         device->GetSettings(revision);
         QVERIFY(!device->UpdateSettings(revision, uR"({"setupStep":2,"setupCompleted":true})"_s)
@@ -133,6 +166,16 @@ private slots:
         QCOMPARE(device->property("SetupStep"), 2u);
         QCOMPARE(device->property("NeedsSetup"), false);
         QCOMPARE(device->property("ActiveJob").value<QDBusObjectPath>(), active);
+    }
+
+    void checkingWizardHasAReason() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"wizard-checking"_s));
+        const auto devices = service.findChildren<FakeDevice *>();
+        QCOMPARE(devices.size(), 1);
+        QVERIFY(devices.first()->property("NeedsSetup").toBool());
+        QCOMPARE(devices.first()->property("SetupBlockedReason").toString(),
+                 setupFinishBlockedReason(true, false, true, false));
     }
 
     void batteryPropertiesByState() {

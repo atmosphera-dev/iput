@@ -10,6 +10,8 @@
 namespace iput::core {
 
 ProbeResult parseProbeJson(const QByteArray &json);
+// True when FFmpeg only reported ID3 GEOB frames that it skipped because of a bad BOM.
+bool onlySkippedGeobDiagnostic(const QString &detail);
 ProbeResult probeMedia(const QString &path, std::optional<MediaError> &error,
                        const MediaProcess &media = {}, const QString &purpose = {});
 ProbeResult runProbe(const QString &path, QString *error = nullptr, const MediaProcess &media = {},

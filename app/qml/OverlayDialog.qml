@@ -9,6 +9,7 @@ Dialog {
     property int titleSize: Theme.statusSize
     property int titleInset: Theme.headerPadding
     property int titleLineHeight: 0
+    property bool wrapTitle: false
     property int cornerRadius: Theme.buttonRadius
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -37,7 +38,8 @@ Dialog {
             verticalAlignment: Text.AlignVCenter
             text: dialog.title
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            wrapMode: dialog.wrapTitle ? Text.Wrap : Text.NoWrap
+            elide: dialog.wrapTitle ? Text.ElideNone : Text.ElideRight
             color: Theme.ink
             font.family: Theme.fontFamily
             font.pixelSize: dialog.titleSize

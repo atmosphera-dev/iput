@@ -62,8 +62,10 @@ ApplicationWindow {
         ? libraryScreen.noticeBrowser : window.page === 0 ? deviceScreen.noticeBrowser : null }
     onClosing: event => {
         event.accepted = deviceScreen.playlistDraft.requestClose()
-        if (event.accepted)
+        if (event.accepted) {
+            AppSession.firstImportDevice?.dismissFirstImport()
             mediaPreview.stop()
+        }
     }
     Connections {
         target: deviceScreen.playlistDraft
@@ -165,4 +167,8 @@ ApplicationWindow {
         }
     }
     NoticeProblems { modelSource: AppSession.notices }
+    FirstImportDialog {
+        device: AppSession.firstImportDevice
+        permitted: window.visible && !(window.page === 0 && (window.selectedDevice?.needsSetup ?? false))
+    }
 }

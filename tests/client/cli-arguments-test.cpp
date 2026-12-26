@@ -15,6 +15,28 @@ class CliArgumentsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void firstImportPrompt() {
+        QVERIFY(firstImportHint(u"guid"_s, {}).isEmpty());
+        const QVariantMap choice{{u"title"_s, u"Copy Gift?"_s},
+                                 {u"summary"_s, u"10 songs, about 2 min."_s},
+                                 {u"backup"_s, u"Then a backup, about 1 min more."_s}};
+        const auto hint = firstImportHint(u"guid"_s, choice);
+        QVERIFY(hint.contains(u"about 2 min"_s));
+        QVERIFY(hint.contains(u"about 1 min"_s));
+        QVERIFY(hint.endsWith(u"Run iput prepare guid to start."_s));
+        QVERIFY(!hint.contains(u'\n'));
+        auto multiline = choice;
+        multiline.insert(u"title"_s, u"Copy\nGift?"_s);
+        QVERIFY(!firstImportHint(u"guid"_s, multiline).contains(u'\n'));
+        for (const auto &answer : {u""_s, u" 1 "_s})
+            QCOMPARE(firstImportAnswer(answer), u"start"_s);
+        for (const auto &answer : {u"2"_s, u"L"_s})
+            QCOMPARE(firstImportAnswer(answer), u"later"_s);
+        for (const auto &answer : {u"3"_s, u"E"_s})
+            QCOMPARE(firstImportAnswer(answer), u"eject"_s);
+        QVERIFY(firstImportAnswer(u"invalid"_s).isEmpty());
+    }
+
     void parseAllCommands();
     void rejectMalformedCommands();
     void parseLibraryVideoKind();

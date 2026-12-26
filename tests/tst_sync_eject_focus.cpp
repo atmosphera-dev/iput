@@ -170,6 +170,52 @@ QRectF sceneRect(const QQuickItem *item) {
     return item->mapRectToScene(item->boundingRect());
 }
 
+void verifyChoiceLineGlyph(QQuickWindow &window, QQuickItem *root, const QString &name,
+                           const QString &glyph) {
+    auto *text = itemNamed(root, name);
+    QVERIFY(text && text->isVisible());
+    auto *image = imageWithSource(text->parentItem(), QUrl(u"qrc:/iput/assets/"_s + glyph));
+    QVERIFY2(image, qPrintable(name + u": missing glyph source"_s));
+    QVERIFY2(image->isVisible(), qPrintable(name + u": glyph is hidden"_s));
+    verifyReadyImage(image);
+    QVERIFY(!QTest::currentTestFailed());
+    const auto ink = image->property("color").value<QColor>();
+    const auto painted = [&] {
+        const auto pixels = window.grabWindow()
+                                .copy(sceneRect(image).toAlignedRect())
+                                .convertToFormat(QImage::Format_ARGB32);
+        return pixelBounds(pixels, [&](QRgb pixel, int, int) {
+            return qAbs(qRed(pixel) - ink.red()) + qAbs(qGreen(pixel) - ink.green()) +
+                       qAbs(qBlue(pixel) - ink.blue()) <
+                   30;
+        });
+    };
+    QTRY_VERIFY(!painted().isEmpty());
+    QVERIFY(sceneRect(image).right() < sceneRect(text).left());
+    if (text->height() <= image->height())
+        QVERIFY(qAbs(sceneRect(image).center().y() - sceneRect(text).center().y()) <= 0.5);
+    else
+        QVERIFY(qAbs(sceneRect(image).top() - sceneRect(text).top()) < 0.5);
+}
+
+// An action shows its glyph only. Its name is in the tooltip, which keyboard focus opens
+// too, and in the accessible name.
+void verifyFocusedIconAction(QQuickItem *action, const QString &name) {
+    QVERIFY(action->hasActiveFocus());
+    QCOMPARE(action->width(), action->height());
+    const auto *face = action->property("contentItem").value<QQuickItem *>();
+    QVERIFY(face);
+    for (const auto *child : face->findChildren<QQuickItem *>())
+        QVERIFY(!child->inherits("QQuickText") || !child->isVisible());
+    QVERIFY(!action->property("glyph").toUrl().isEmpty());
+    QCOMPARE(QQmlProperty(action, u"Accessible.name"_s, qmlContext(action)).read().toString(),
+             name);
+    auto *tip = action->findChild<QObject *>(u"appToolTip"_s);
+    QVERIFY(tip);
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QCOMPARE(tip->property("text").toString(), name);
+}
+
 // A fake daemon on its own connection, with the app's connection on the session bus.
 struct LiveDaemon {
     explicit LiveDaemon(const QString &state) {
@@ -186,6 +232,13 @@ struct LiveDaemon {
     FakeService daemon{bus};
     bool started = false;
 };
+
+FakeDevice *fakeDevice(const FakeService &service, const QString &guid) {
+    for (auto *device : service.findChildren<FakeDevice *>())
+        if (device->property("Guid") == guid)
+            return device;
+    return nullptr;
+}
 
 void click(QQuickWindow &window, QQuickItem *target) {
     QVERIFY(target->isVisible() && target->isEnabled());
@@ -212,6 +265,19 @@ struct DeviceViewFixture {
     QQuickWindow window;
     std::unique_ptr<QObject> view;
     QQuickItem *page = nullptr;
+    QQuickWindow *appWindow = nullptr;
+
+    void showMain() {
+        QQmlComponent component(&engine, u"IPut.App"_s, u"Main"_s);
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        view.reset(component.create());
+        appWindow = qobject_cast<QQuickWindow *>(view.get());
+        QVERIFY2(appWindow, qPrintable(component.errorString()));
+        appWindow->resize(1100, 600);
+        appWindow->show();
+        appWindow->requestActivate();
+        QTRY_VERIFY(appWindow->isActive());
+    }
 
     void show() {
         show(u"DeviceView"_s, {{u"device"_s, QVariant::fromValue(&device)},
@@ -232,6 +298,17 @@ struct DeviceViewFixture {
         QTRY_VERIFY(window.isActive());
     }
 };
+
+// The other iPod of a two-iPod fixture, once the client has read every iPod it lists.
+DeviceHandle *otherDevice(DeviceViewFixture &test, const DeviceHandle *device) {
+    if (!test.connection.ready())
+        return nullptr;
+    for (const auto &path : test.session.devices()->paths())
+        if (path != device->objectPath())
+            return test.session.deviceAt(path);
+    return nullptr;
+}
+
 } // namespace
 
 class SyncEjectFocusTest : public iput::test::QmlWarningTest {
@@ -241,16 +318,58 @@ private slots:
 
 private:
     void setUpTestCase() override {
-        qmlRegisterTypesAndRevisions<
-            AccentBridge, iput::app::AppIcon, AppSession, BrowserModel, BrowserActions, BrowserRow,
-            ChooserBridge, ChooserControl, ChoiceCatalog, ColorRowModel, ColorSelection,
-            DeviceArtwork, DeviceHandle, DeviceListModel, EditDraft, SaveDraft, PlaylistDraft,
-            PreviewPlayer, SettingsPanel, SetupWizard, StatusModel, iput::preview::VideoSurface>(
+        qmlRegisterTypesAndRevisions<AccentBridge, iput::app::AppIcon, AppSession, BrowserModel,
+                                     BrowserActions, BrowserRow, ChooserBridge, ChooserControl,
+                                     ChoiceCatalog, ColorRowModel, ColorSelection, DeviceArtwork,
+                                     DeviceHandle, DeviceListModel, NoticeModel, EditDraft,
+                                     SaveDraft, PlaylistDraft, PreviewPlayer, SettingsPanel,
+                                     SetupWizard, StatusModel, iput::preview::VideoSurface>(
             "IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
     }
 
 private slots:
+    void choiceLineGlyphs_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("import-backup") << u"first-import"_s;
+        QTest::newRow("import-off") << u"first-import-off"_s;
+        QTest::newRow("first-sync") << u"first-sync"_s;
+    }
+
+    void choiceLineGlyphs() {
+        QFETCH(QString, mode);
+        LiveDaemon live(mode);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->ready() && device->canSync());
+        test.showMain();
+        QVERIFY(!QTest::currentTestFailed());
+        auto &window = *test.appWindow;
+        auto *root = window.contentItem();
+        const bool importing = mode.startsWith(u"first-import");
+        if (!importing)
+            device->sync();
+        QQuickItem *primary = nullptr;
+        QTRY_VERIFY((primary = itemNamed(root, importing ? u"firstImportStart"_s
+                                                         : u"firstSyncBackupFirst"_s)) &&
+                    primary->isVisible());
+        if (importing) {
+            verifyChoiceLineGlyph(window, root, u"firstImportSummary"_s, u"i-arrow-down.svg"_s);
+            QVERIFY(!QTest::currentTestFailed());
+            if (mode == u"first-import")
+                verifyChoiceLineGlyph(window, root, u"firstImportBackup"_s, u"i-clock.svg"_s);
+        } else {
+            verifyChoiceLineGlyph(window, root, u"firstSyncBackupText"_s, u"i-arrow-down.svg"_s);
+            QVERIFY(!QTest::currentTestFailed());
+            verifyChoiceLineGlyph(window, root, u"firstSyncSyncText"_s, u"i-refresh.svg"_s);
+            QVERIFY(!QTest::currentTestFailed());
+            verifyChoiceLineGlyph(window, root, u"firstSyncWarning"_s, u"i-alert-triangle.svg"_s);
+        }
+    }
+
     void libraryMenusRestoreFocusAndPickRegistryViews() {
         DeviceViewFixture test;
         test.folders.setLibrary(true);
@@ -1755,13 +1874,280 @@ private slots:
         QTRY_VERIFY(device->backingUp());
         QTRY_VERIFY(!device->firstSyncOpen());
         QTRY_VERIFY(!backupFirst->isVisible());
+        auto *dialog = test.view->findChild<QObject *>(u"firstSyncDialog"_s);
+        QVERIFY(dialog);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
         QQuickItem *stop = nullptr;
         QTRY_VERIFY((stop = button(test.page, u"Stop backup"_s, true)) && stop->isVisible());
         QCOMPARE(lcdContent(test.page)->property("glyph").toString(), u"backup"_s);
+        JobObject *activeBackup = nullptr;
+        for (auto *job : live.daemon.findChildren<JobObject *>()) {
+            if (job->property("Kind") == u"backup"_s && job->property("State") == u"running"_s)
+                activeBackup = job;
+        }
+        QVERIFY(activeBackup);
+        QSignalSpy cancelled(activeBackup, &JobObject::cancelRequested);
+        QSignalSpy clicked(stop, SIGNAL(clicked()));
         click(test.window, stop);
+        QTRY_COMPARE(clicked.size(), 1);
+        QTRY_COMPARE(cancelled.size(), 1);
         QTRY_VERIFY(!device->backingUp());
         QTRY_VERIFY(button(test.page, u"Backup"_s, true));
         QVERIFY(!device->syncing());
+    }
+
+    void firstImportDialogLifetime() {
+        LiveDaemon live(u"first-import"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->firstImportOpen());
+        test.showMain();
+        QVERIFY(!QTest::currentTestFailed());
+        auto &window = *test.appWindow;
+        auto *overlay = window.contentItem();
+        QQuickItem *start = nullptr;
+        QTRY_VERIFY((start = itemNamed(overlay, u"firstImportStart"_s)) && start->isVisible());
+        auto *later = itemNamed(overlay, u"firstImportLater"_s);
+        auto *eject = itemNamed(overlay, u"firstImportEject"_s);
+        QVERIFY(later && eject);
+        QTRY_COMPARE(window.activeFocusItem(), start);
+        QTest::keyClick(&window, Qt::Key_Backtab);
+        QTRY_COMPARE(window.activeFocusItem(), later);
+        verifyFocusedIconAction(later, u"Later"_s);
+        QVERIFY(!QTest::currentTestFailed());
+        QTest::keyClick(&window, Qt::Key_Backtab);
+        QTRY_COMPARE(window.activeFocusItem(), eject);
+        verifyFocusedIconAction(eject, u"Eject iPod"_s);
+        QVERIFY(!QTest::currentTestFailed());
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_COMPARE(window.activeFocusItem(), later);
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_COMPARE(window.activeFocusItem(), start);
+        verifyFocusedIconAction(start, u"Start now"_s);
+        QVERIFY(!QTest::currentTestFailed());
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QTRY_VERIFY(!device->firstImportOpen());
+        QTRY_VERIFY(!start->isVisible());
+        QVERIFY(test.connection.snapshot().jobs.isEmpty());
+        device->setBackupPolicy(u"off"_s);
+        QTRY_VERIFY(device->firstImportDialog().value("backup").toString().isEmpty());
+        QVERIFY(!device->firstImportOpen());
+        device->sync();
+        QTRY_VERIFY(device->firstImportOpen() && start->isVisible());
+        click(window, later);
+        QTRY_VERIFY(!device->firstImportOpen());
+        QVERIFY(test.connection.snapshot().jobs.isEmpty());
+
+        // Reconnect while the Library page is visible: the question is window-level.
+        window.setProperty("page", 1);
+        auto *fake = fakeDevice(live.daemon, device->guid());
+        QVERIFY(fake);
+        fake->setNoticeState(u"disconnected"_s, u"Not connected"_s);
+        QTRY_COMPARE(device->connectionState(), u"disconnected"_s);
+        fake->setNoticeState(u"ready"_s, u"Ready"_s);
+        QTRY_VERIFY(device->firstImportOpen() && start->isVisible());
+        QCOMPARE(window.property("page").toInt(), 1);
+        click(window, eject);
+        QTRY_COMPARE(device->connectionState(), u"safe-to-unplug"_s);
+        QVERIFY(!device->firstImportOpen());
+        for (const auto &job : test.connection.snapshot().jobs) {
+            QCOMPARE(job.value("Kind").toString(), u"eject"_s);
+        }
+    }
+
+    void firstSyncDialogCancelAndSyncNow() {
+        LiveDaemon live(u"first-sync"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->ready() && device->canSync());
+        test.show(u"DeviceView"_s, {{u"device"_s, QVariant::fromValue(device)},
+                                    {u"preview"_s, QVariant::fromValue(&test.player)},
+                                    {u"folders"_s, QVariant::fromValue(&test.folders)}});
+        QVERIFY(!QTest::currentTestFailed());
+        device->sync();
+        QQuickItem *cancel = nullptr;
+        QTRY_VERIFY((cancel = button(test.window.contentItem(), u"Cancel"_s, true)) &&
+                    cancel->isVisible());
+        click(test.window, cancel);
+        QTRY_VERIFY(!device->firstSyncOpen());
+        QVERIFY(test.connection.snapshot().jobs.isEmpty());
+        device->sync();
+        QQuickItem *syncNow = nullptr;
+        QTRY_VERIFY((syncNow = itemNamed(test.window.contentItem(), u"firstSyncNow"_s)) &&
+                    syncNow->isVisible());
+        click(test.window, syncNow);
+        QTRY_VERIFY(!device->firstSyncOpen());
+        const auto syncRequested = [&] {
+            for (const auto &job : test.connection.snapshot().jobs)
+                if (job.value("Kind") == u"sync"_s)
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY(syncRequested());
+    }
+
+    void firstImportDialogStarts_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("backup");
+        QTest::newRow("backup") << u"first-import"_s << true;
+        QTest::newRow("no-backup") << u"first-import-off"_s << false;
+        QTest::newRow("long-name") << u"first-import-long"_s << true;
+        QTest::newRow("long-name-no-backup") << u"first-import-long-off"_s << false;
+    }
+
+    void firstImportDialogStarts() {
+        QFETCH(QString, mode);
+        QFETCH(bool, backup);
+        LiveDaemon live(mode);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->firstImportOpen());
+        auto *fake = fakeDevice(live.daemon, device->guid());
+        QVERIFY(fake);
+        fake->holdFirstImport(true);
+        test.showMain();
+        QVERIFY(!QTest::currentTestFailed());
+        auto &window = *test.appWindow;
+        auto *overlay = window.contentItem();
+        QQuickItem *start = nullptr;
+        QTRY_VERIFY((start = itemNamed(overlay, u"firstImportStart"_s)) && start->isVisible());
+        QTRY_COMPARE(window.activeFocusItem(), start);
+        auto *summary = itemNamed(overlay, u"firstImportSummary"_s);
+        auto *backupLine = itemNamed(overlay, u"firstImportBackup"_s);
+        QVERIFY(summary && backupLine);
+        QCOMPARE(summary->property("text").toString(),
+                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
+        QCOMPARE(backupLine->isVisible(), backup);
+        if (backup)
+            QCOMPARE(backupLine->property("text").toString(),
+                     u"Then a backup. About 30 min more."_s);
+        QTest::keyClick(&window, Qt::Key_Return);
+        QTRY_VERIFY(!device->firstImportOpen());
+        auto *progress = itemNamed(overlay, u"backgroundProgressText"_s);
+        QVERIFY(progress);
+        QTRY_VERIFY(progress->isVisible() &&
+                    progress->property("text").toString().contains(u"Importing"_s));
+        QVERIFY(device->canEject());
+        auto *eject = button(overlay, u"Eject"_s, true);
+        QVERIFY(eject && eject->isVisible());
+        fake->holdFirstImport(false);
+        if (backup) {
+            QTRY_VERIFY(device->backingUp());
+            QTRY_VERIFY(device->showBackgroundProgress());
+            QTRY_VERIFY(progress->isVisible() &&
+                        progress->property("text").toString().contains(u"Backing up"_s));
+            QVERIFY(device->canEject());
+            device->stopBackup();
+            QTRY_VERIFY(!device->backingUp());
+        } else {
+            QTRY_VERIFY(device->canSync() && !device->showBackgroundProgress());
+        }
+        bool imported = false;
+        for (const auto &job : test.connection.snapshot().jobs) {
+            const auto kind = job.value("Kind").toString();
+            imported |= kind == u"prepare";
+            QVERIFY(kind != u"sync" && kind != u"eject");
+        }
+        QVERIFY(imported);
+    }
+
+    void firstImportNeverCoversWizard() {
+        LiveDaemon live(u"first-import"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->firstImportOpen());
+        DeviceHandle *other = nullptr;
+        QTRY_VERIFY((other = otherDevice(test, device)));
+        auto values = test.connection.snapshot().devices.value(device->objectPath());
+        values.insert("NeedsSetup", true);
+        device->update(values, {});
+        auto otherValues = test.connection.snapshot().devices.value(other->objectPath());
+        otherValues.insert("State", "ready");
+        otherValues.insert("NeedsSetup", false);
+        otherValues.insert("FirstImportChoice", values.value("FirstImportChoice"));
+        other->update(otherValues, {});
+        test.showMain();
+        QVERIFY(!QTest::currentTestFailed());
+        QVERIFY(!device->firstImportOpen());
+        QCOMPARE(test.session.firstImportDevice(), other);
+        auto *dialog = test.view->findChild<QObject *>(u"firstImportDialog"_s);
+        QVERIFY(dialog);
+        QVERIFY(!dialog->property("visible").toBool());
+        values.insert("NeedsSetup", false);
+        device->update(values, {});
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(test.connection.snapshot().jobs.isEmpty());
+        other->dismissFirstImport();
+        device->retire();
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        device->chooseFirstImport(u"start"_s);
+        QVERIFY(test.connection.snapshot().jobs.isEmpty());
+    }
+
+    void firstImportWindowCloseMeansLater() {
+        const bool quitOnClose = QGuiApplication::quitOnLastWindowClosed();
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+        const auto restoreQuit =
+            qScopeGuard([quitOnClose] { QGuiApplication::setQuitOnLastWindowClosed(quitOnClose); });
+        LiveDaemon live(u"first-import"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->firstImportOpen());
+        test.showMain();
+        QVERIFY(!QTest::currentTestFailed());
+        QVERIFY(test.appWindow->close());
+        QTRY_VERIFY(!device->firstImportOpen());
+        QVERIFY(test.connection.snapshot().jobs.isEmpty());
+    }
+
+    void firstImportQueuesOtherDevices() {
+        LiveDaemon live(u"first-import"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *first = nullptr;
+        QTRY_VERIFY((first = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    first->firstImportOpen());
+        DeviceHandle *second = nullptr;
+        QTRY_VERIFY((second = otherDevice(test, first)));
+        auto values = test.connection.snapshot().devices.value(second->objectPath());
+        auto choice = first->firstImportDialog();
+        choice.insert("title", u"Copy the music from the other iPod to this computer?"_s);
+        values.insert("State", "ready");
+        values.insert("NeedsSetup", false);
+        values.insert("FirstImportChoice", choice);
+        second->update(values, {});
+        test.showMain();
+        QVERIFY(!QTest::currentTestFailed());
+        auto *root = test.appWindow->contentItem();
+        auto *dialog = test.view->findChild<QObject *>(u"firstImportDialog"_s);
+        QVERIFY(dialog);
+        QQuickItem *later = nullptr;
+        QTRY_VERIFY((later = itemNamed(root, u"firstImportLater"_s)) && later->isVisible());
+        click(*test.appWindow, later);
+        QTRY_COMPARE(dialog->property("title").toString(), choice.value("title").toString());
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(!first->firstImportOpen());
+        QVERIFY(second->firstImportOpen());
+        QTRY_COMPARE(test.appWindow->activeFocusItem(), itemNamed(root, u"firstImportStart"_s));
+        click(*test.appWindow, later);
+        QTRY_VERIFY(!second->firstImportOpen());
+        QVERIFY(test.connection.snapshot().jobs.isEmpty());
     }
 
     void backupPolicyChoiceCallsSetBackupPolicy() {

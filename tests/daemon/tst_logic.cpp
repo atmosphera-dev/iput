@@ -91,6 +91,9 @@ private slots:
     void mergesDeviceProblemCategories();
     void deviceSkipRowsLastUntilJobRunsAgain();
     void setupBlocksSyncOnly();
+    void setupImportDecision();
+    void setupFinishReason();
+    void setupWaitFollowsSetting();
     void prepareRecoveryModes();
     void managedObjects();
     void mountBinding();
@@ -1056,6 +1059,54 @@ void LogicTest::setupBlocksSyncOnly() {
     QVERIFY(after.canSync);
     QVERIFY(before.canEject && before.canBackup && before.canRestore && before.canPrepare);
     QCOMPARE(before.recoveryAction, after.recoveryAction);
+}
+
+void LogicTest::setupImportDecision() {
+    QVERIFY(waitForSetupBeforeImport({}));
+    QVERIFY(waitForSetupBeforeImport({{u"setupCompleted"_s, false}}));
+    QVERIFY(!waitForSetupBeforeImport({{u"setupCompleted"_s, true}}));
+    DeviceReadiness waiting;
+    waiting.mountedIdentity = waiting.databaseReadable = waiting.needsSetup =
+        waiting.waitingForSetup = true;
+    const auto actions = deviceActions(DeviceState::Ready, true, waiting, false, false);
+    QVERIFY(actions.canEject);
+    QVERIFY(!actions.canSync && !actions.canBackup && !actions.canRestore && !actions.canPrepare);
+    QVERIFY(actions.recoveryAction.isEmpty());
+    waiting.waitingForSetup = false;
+    waiting.waitingForFirstImport = true;
+    waiting.needsSetup = false;
+    const auto offered = deviceActions(DeviceState::Ready, true, waiting, false, false);
+    QVERIFY(offered.canSync && offered.canEject);
+    QVERIFY(!offered.canBackup && !offered.canRestore);
+    QVERIFY(offered.recoveryAction.isEmpty());
+    waiting.needsSetup = true;
+    QVERIFY(!deviceActions(DeviceState::Ready, true, waiting, false, false).canSync);
+}
+
+void LogicTest::setupWaitFollowsSetting() {
+    for (const bool completed : {false, true}) {
+        for (const bool estimate : {false, true}) {
+            QCOMPARE(setupWait(false, completed, estimate), SetupWait::None);
+            QCOMPARE(setupWait(true, completed, estimate), !completed ? SetupWait::Setup
+                                                           : estimate ? SetupWait::Question
+                                                                      : SetupWait::Check);
+        }
+    }
+}
+
+void LogicTest::setupFinishReason() {
+    const auto checking = u"iPut is still checking this iPod. This takes a few seconds."_s;
+    const auto failed = u"iPut couldn't check this iPod yet. See the message above."_s;
+    for (const bool known : {false, true}) {
+        for (const bool busy : {false, true}) {
+            for (const bool empty : {false, true}) {
+                QVERIFY(setupFinishBlockedReason(false, known, busy, empty).isEmpty());
+                QCOMPARE(setupFinishBlockedReason(true, known, busy, empty),
+                         !known ? (busy ? checking : failed)
+                                : (empty && busy ? checking : QString()));
+            }
+        }
+    }
 }
 
 void LogicTest::prepareRecoveryModes() {
