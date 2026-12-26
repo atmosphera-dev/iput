@@ -27,7 +27,7 @@ import time
 import xml.etree.ElementTree as ET
 
 PROJECT = Path(__file__).resolve().parent.parent
-VARIANTS = {"app": [], "cli": ["-DIPUT_BUILD_APP=OFF"]}
+VARIANTS = {"app": ["-DIPUT_BUILD_APP=ON"], "cli": ["-DIPUT_BUILD_APP=OFF"]}
 # This test plays in real time, so it fails when other work takes its CPUs.
 PREVIEW_TEST = "iput-preview-player-dummy"
 PREVIEW_CPUS = 2
