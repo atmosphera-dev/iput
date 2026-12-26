@@ -2829,7 +2829,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                 if (relative.isEmpty() && copied.refusal && copied.readAt &&
                     planned->settledAt(copied.readAt))
                     refused.append({*planned, track.tags.kind, copied.refusal->fingerprint,
-                                    copied.refusal->reason});
+                                    copied.refusal->reason, copied.refusal->tool});
                 if (!relative.isEmpty()) {
                     files.append({relative, copied, *planned});
                     rememberRead(request, {*planned, fingerprint,

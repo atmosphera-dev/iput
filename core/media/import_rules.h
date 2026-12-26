@@ -13,8 +13,14 @@ namespace iput::core {
 // another version are forgotten. tst_import_rules fails when the rules change but this doesn't.
 inline constexpr int importRulesVersion = 1;
 
-// Why an import can't use a track with this probe, as a key for importFailureReason().
-// Depends on nothing but its arguments, so the same file gets the same answer.
-std::optional<QString> importRefusal(const ProbeResult &probe, MediaKind kind);
+struct ImportRefusal {
+    QString reason; // A key for importFailureReason().
+    // Every fact behind it was established. If not, another look at the same file may find it
+    // usable.
+    bool certain = false;
+};
+
+// Why an import can't use a track with this probe. Depends on nothing but its arguments.
+std::optional<ImportRefusal> importRefusal(const ProbeResult &probe, MediaKind kind);
 
 } // namespace iput::core

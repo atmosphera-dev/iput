@@ -107,8 +107,12 @@ std::optional<MusicAudioFormat> musicAudioFormatForSuffix(const QString &suffix)
     return {};
 }
 
+bool protectedByName(const ProbeResult &probe) {
+    return QFileInfo(probe.inputPath).suffix().compare(u"m4p"_s, Qt::CaseInsensitive) == 0;
+}
+
 MusicAudioDecision musicAudioFormat(const ProbeResult &probe) {
-    if (QFileInfo(probe.inputPath).suffix().compare(u"m4p"_s, Qt::CaseInsensitive) == 0)
+    if (protectedByName(probe))
         return {{}, {NeedsConversion, u"Protected M4P audio is not supported"_s}};
     if (probe.container == Container::Unknown)
         return {{}, {Unknown, u"Cannot identify a readable MP3 or AAC/M4A container"_s}};

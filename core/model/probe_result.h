@@ -55,6 +55,9 @@ struct ProbeResult {
     qint64 durationMs = 0;
     std::optional<bool> ordinaryUnencryptedMp4;
     QList<ProbeStream> streams;
+    // ffprobe listed every stream and said of each what it is. Without that, a stream that isn't
+    // here or isn't marked may still be there. Caches don't keep this.
+    bool streamsStated = false;
     bool operator==(const ProbeResult &) const = default;
 };
 

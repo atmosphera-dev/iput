@@ -1410,15 +1410,14 @@ void StagingFolder::rememberImports(const QList<ImportedFile> &files) const {
 }
 
 void StagingFolder::rememberRefusals(const QList<RefusedTrack> &tracks) const {
-    const auto tool = scanToolKey(m_media);
-    if (tracks.isEmpty() || tool.isEmpty())
+    if (tracks.isEmpty())
         return;
     MediaScanCache device(m_root, u"device"_s);
     for (const auto &track : tracks)
         device.remember(track.source, {track.fingerprint,
                                        QJsonDocument(QJsonObject{{u"refusal"_s, track.reason},
                                                                  {u"kind"_s, int(track.kind)},
-                                                                 {u"tool"_s, tool},
+                                                                 {u"tool"_s, track.tool},
                                                                  {u"rules"_s, m_media.importRules}})
                                            .toJson(QJsonDocument::Compact)});
     device.save();
@@ -1444,7 +1443,7 @@ StagingFolder::knownRefusals(const QList<DatabaseTrack> &tracks,
             saved.value(u"tool"_s).toString() != tool ||
             saved.value(u"rules"_s).toInt(-1) != m_media.importRules)
             continue;
-        refusals.insert(track.dbid, {*source, track.tags.kind, record.fingerprint, reason});
+        refusals.insert(track.dbid, {*source, track.tags.kind, record.fingerprint, reason, tool});
     }
     return refusals;
 }
@@ -2746,14 +2745,14 @@ HashedCopy copyDeviceMedia(const QString &source, const QString &target,
 // Inspects a published file like a staging scan would. The result belongs to exactly the file that
 // was moved there: anything else at that path is left for the scan.
 void inspectImportedFile(const QString &path, const FileGeneration &moved, MediaKind kind,
-                         ProbeResult probe, const StagingMedia &media, const MediaProcess &process,
-                         ImportedCopy &result) {
+                         ProbeResult probe, const QString &probedBy, const StagingMedia &media,
+                         const MediaProcess &process, ImportedCopy &result) {
     const OpenMediaGeneration opened(path, true);
     if (!opened.identity || !moved.sameMovedObject(*opened.identity))
         return;
     const auto inspected =
         inspectStagingMedia(media, path, opened.descriptorPath(), kind, opened.identity->size,
-                            std::move(probe), std::nullopt, scanToolKey(media), process);
+                            std::move(probe), std::nullopt, probedBy, process);
     if (!opened.unchanged())
         return;
     result.generation = opened.identity->key();
@@ -2817,18 +2816,20 @@ StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool
         return rejectKey(copyFailureKey(CopyFailure::Changed));
 
     // From here on only the local copy is read.
+    const auto tool = scanToolKey(m_media);
     std::optional<MediaError> probeError;
     auto probe = probeWorkCopy(m_media.readers, copy, source, probeError, process);
+    // Nobody knows which ffprobe answered if it was replaced meanwhile.
+    const auto probedBy = scanToolKey(m_media) == tool ? tool : QString{};
     if (process.cancelled())
         return reject(MediaFailure::Cancelled);
     if (probeError)
         return reject(probeError->kind, true);
     probe.inputPath = copy;
     if (const auto refusal = importRefusal(probe, tags.kind)) {
-        // An incomplete probe can be a failure of the tool, which may not happen again.
-        if (detail::reusableProbe(probe))
-            result.refusal = {copied.sha256, *refusal};
-        return rejectKey(*refusal);
+        if (refusal->certain && !probedBy.isEmpty())
+            result.refusal = {copied.sha256, refusal->reason, probedBy};
+        return rejectKey(refusal->reason);
     }
     StagingNameAllocator localNames(m_root);
     auto &names = batch ? *batch : localNames;
@@ -2842,8 +2843,8 @@ StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool
         if (const auto moved = publishWorkCopy(copy, copied.sha256, destination, &failure)) {
             relative->finish(true);
             result.fingerprint = copied.sha256;
-            inspectImportedFile(destination, *moved, tags.kind, std::move(probe), m_media, process,
-                                result);
+            inspectImportedFile(destination, *moved, tags.kind, std::move(probe), probedBy, m_media,
+                                process, result);
             return relative->relative;
         }
         relative->finish(false);

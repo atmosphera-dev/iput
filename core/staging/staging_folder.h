@@ -84,6 +84,7 @@ struct ImportedCopy {
     struct Refusal {
         QByteArray fingerprint;
         QString reason; // A key for importFailureReason().
+        QString tool;   // The ffprobe that looked at it.
     };
     std::optional<Refusal> refusal;
     quint64 bytesRead = 0; // From the iPod, also when the import failed.
@@ -107,6 +108,7 @@ struct RefusedTrack {
     MediaKind kind;
     QByteArray fingerprint;
     QString reason; // A key for importFailureReason().
+    QString tool;   // The ffprobe that looked at it.
 };
 
 struct ScanProgress {

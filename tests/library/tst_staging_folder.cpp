@@ -1288,7 +1288,8 @@ private slots:
         };
         QCOMPARE(reason(stage, track, source), QString{});
         const QByteArray hash(32, 'h');
-        stage.rememberRefusals({{source, MediaKind::Music, hash, u"unsupported-codec"_s}});
+        stage.rememberRefusals(
+            {{source, MediaKind::Music, hash, u"unsupported-codec"_s, u"injected reader"_s}});
         QCOMPARE(reason(stage, track, source), u"unsupported-codec"_s);
         QCOMPARE(stage.knownRefusals({track}, {{7, source}}).value(7).fingerprint, hash);
         QVERIFY(stage.knownRefusals({track}, {}).isEmpty());

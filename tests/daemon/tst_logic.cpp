@@ -216,8 +216,13 @@ struct ImportFixture {
                                 strays.append(path);
                             QFile file(path);
                             ProbeResult probe{path, Container::Mp3, file.size(), 1000};
-                            if (file.open(QIODevice::ReadOnly) && file.read(6) == "broken")
+                            const auto start =
+                                file.open(QIODevice::ReadOnly) ? file.read(6) : QByteArray{};
+                            if (start == "broken")
                                 probe.durationMs = 0;
+                            if (start == "a wave") // Readable, and nothing for an iPod Classic.
+                                probe.container = Container::Other;
+                            probe.streamsStated = true;
                             probe.streams.append(ProbeStream{.index = 0,
                                                              .type = StreamType::Audio,
                                                              .codec = u"mp3"_s,
@@ -326,6 +331,8 @@ private slots:
     void importSkipsOnlyTheFailingTrack();
     void refusedTracksAreReadOnce_data();
     void refusedTracksAreReadOnce();
+    void answersBelongToTheToolThatGaveThem_data();
+    void answersBelongToTheToolThatGaveThem();
     void refusedTracksMatchStagedCopies();
     void onlyTheContentIsRefusedForGood_data();
     void onlyTheContentIsRefusedForGood();
@@ -1377,10 +1384,66 @@ void LogicTest::refusedTracksAreReadOnce() {
     QVERIFY(!watch.overflowed());
 }
 
+void LogicTest::answersBelongToTheToolThatGaveThem_data() {
+    QTest::addColumn<bool>("usable");
+    QTest::newRow("refused") << false;
+    QTest::newRow("imported") << true;
+}
+
+// ffprobe can be updated while an import runs. What the old one said is not the answer of the new.
+void LogicTest::answersBelongToTheToolThatGaveThem() {
+    QFETCH(bool, usable);
+    const QTemporaryDir tools;
+    const auto path = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([&] { qputenv("PATH", path); });
+    const auto real =
+        QStandardPaths::findExecutable(u"ffprobe"_s, QString::fromLocal8Bit(path).split(u':'));
+    const auto install = [&](const QString &name, const QByteArray &first) {
+        const auto tool = tools.filePath(name);
+        return writeBytes(tool,
+                          "#!/bin/sh\n" + first + "\nexec '" + real.toLocal8Bit() + "' \"$@\"\n") &&
+               QFile::setPermissions(tool, QFile::ReadOwner | QFile::ExeOwner | QFile::WriteOwner);
+    };
+    const auto asked = tools.filePath(u"asked"_s);
+    // The first one is replaced while it looks at the track.
+    QVERIFY(install(u"next"_s, "echo x >>'" + asked.toLocal8Bit() + '\''));
+    QVERIFY(install(u"ffprobe"_s, "mv '" + tools.filePath(u"next"_s).toLocal8Bit() + "' '" +
+                                      tools.filePath(u"ffprobe"_s).toLocal8Bit() + '\''));
+    qputenv("PATH", tools.path().toLocal8Bit() + ':' + path);
+
+    ImportFixture ipod;
+    ipod.realProbe = true;
+    QVERIFY(ipod.create({QByteArray(3000, 'a')}));
+    const auto suffix = usable ? u"mp3"_s : u"wav"_s;
+    const auto wave = ipod.temp.filePath(u"tone."_s + suffix);
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=1"_s, wave}, error),
+             error.constData());
+    QVERIFY(ipod.replaceMedia(ipod.media.firstKey(), wave, suffix));
+    const auto size = QFileInfo(ipod.media.first()).size();
+    const std::atomic_bool cancel{false};
+    if (usable) { // The import's own look at the file doesn't count for the new one.
+        WorkResult out;
+        QVERIFY(connectOnce(ipod, out, cancel).ok());
+        QCOMPARE(out.importedCount, 1u);
+        QVERIFY(QFile::exists(asked));
+        return;
+    }
+    for (const auto read : {size, size, qint64(0)}) { // Read again once, by the new one.
+        WorkResult out;
+        const auto result = connectOnce(ipod, out, cancel);
+        QVERIFY2(result.ok(), qPrintable(result.message));
+        QCOMPARE(out.imports.skipped.size(), 1);
+        QCOMPARE(out.imports.skipped.first().reasonKind, u"unsupported-container"_s);
+        QCOMPARE(ipod.totalRead(), read);
+    }
+    QVERIFY(!QFile::exists(tools.filePath(u"next"_s)));
+}
+
 // The remembered hash still finds the user's own copy of such a track, without reading the iPod.
 void LogicTest::refusedTracksMatchStagedCopies() {
     ImportFixture ipod;
-    const auto bytes = "broken" + QByteArray(3000, 'a');
+    const auto bytes = "a wave" + QByteArray(3000, 'a');
     QVERIFY(ipod.create({bytes, QByteArray(4000, 'b')}));
     const auto refused =
         ipod.hashes.key(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256));
@@ -1395,7 +1458,7 @@ void LogicTest::refusedTracksMatchStagedCopies() {
     };
     // Another file of the same size is not that track.
     const auto path = ipod.staging.filePath(u"Music/own.mp3"_s);
-    QVERIFY(writeBytes(path, "broken" + QByteArray(3000, 'x')));
+    QVERIFY(writeBytes(path, "a wave" + QByteArray(3000, 'x')));
     MediaWatch watch(ipod.mount.filePath(u"iPod_Control/Music"_s));
     QVERIFY(watch.valid());
     WorkResult other;
@@ -1423,6 +1486,8 @@ void LogicTest::onlyTheContentIsRefusedForGood_data() {
     QTest::addColumn<QString>("fault");
     QTest::newRow("ffprobe fails") << u"probe"_s;
     QTest::newRow("ffprobe is incomplete") << u"incomplete"_s;
+    QTest::newRow("no duration") << u"duration"_s;
+    QTest::newRow("boxes of a usable song can't be read") << u"boxes"_s;
     QTest::newRow("cannot be read") << u"read"_s;
     QTest::newRow("disk is full") << u"full"_s;
     QTest::newRow("changes") << u"change"_s;
@@ -1434,7 +1499,7 @@ void LogicTest::onlyTheContentIsRefusedForGood_data() {
 void LogicTest::onlyTheContentIsRefusedForGood() {
     QFETCH(QString, fault);
     ImportFixture ipod;
-    QVERIFY(ipod.create({"broken" + QByteArray(3000, 'a')}));
+    QVERIFY(ipod.create({"a wave" + QByteArray(3000, 'a')}));
     const auto id = ipod.media.firstKey();
     const auto track = ipod.media.first();
     if (fault == u"unsettled") {
@@ -1453,10 +1518,23 @@ void LogicTest::onlyTheContentIsRefusedForGood() {
         cancel = fault == u"cancel";
         return std::nullopt;
     };
-    ipod.probeFault = fault == u"probe" ? std::optional(ProbeResult{})
-                      : fault == u"incomplete"
-                          ? std::optional(ProbeResult{{}, Container::Other, 1, 1})
-                          : std::nullopt;
+    ProbeResult song{{}, Container::Mp4, 1, 1};
+    song.streams.append(ProbeStream{.index = 0,
+                                    .type = StreamType::Audio,
+                                    .codec = u"aac"_s,
+                                    .profile = u"LC"_s,
+                                    .bitRate = 128000,
+                                    .channels = 2,
+                                    .sampleRate = 44100});
+    song.streamsStated = true;
+    if (fault == u"probe")
+        ipod.probeFault = ProbeResult{};
+    else if (fault == u"incomplete")
+        ipod.probeFault = ProbeResult{{}, Container::Other, 1, 1};
+    else if (fault == u"duration")
+        ipod.probeFault = ProbeResult{{}, Container::Mp3, 1, 0, {}, song.streams, true};
+    else if (fault == u"boxes")
+        ipod.probeFault = song; // Nothing is known about its layout.
     WorkResult out;
     QCOMPARE(connectOnce(ipod, out, cancel).ok(), fault != u"cancel");
     QCOMPARE(out.importedCount, 0u);
@@ -1479,8 +1557,8 @@ void LogicTest::onlyTheContentIsRefusedForGood() {
     WorkResult next;
     QVERIFY(connectOnce(ipod, next, cancel).ok());
     QCOMPARE(ipod.totalRead(), QFileInfo(track).size());
-    QCOMPARE(next.imports.skipped.first().reasonKind, u"unreadable"_s);
-    QCOMPARE(known().value(id).reason, u"unreadable"_s);
+    QCOMPARE(next.imports.skipped.first().reasonKind, u"unsupported-container"_s);
+    QCOMPARE(known().value(id).reason, u"unsupported-container"_s);
     QCOMPARE(known().value(id).fingerprint, ipod.hashes.value(id));
 }
 

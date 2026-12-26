@@ -15,6 +15,7 @@
 #include <taglib/mpegheader.h>
 #include <taglib/mpegproperties.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -126,6 +127,21 @@ ProbeStream parseStream(const QJsonObject &object) {
     return stream;
 }
 
+// Whether the answer covers every stream of the file, and what each of them is.
+bool statesEveryStream(const QJsonObject &format, const QJsonArray &streams) {
+    return !streams.isEmpty() && integer(format, "nb_streams", -1) == streams.size() &&
+           std::all_of(streams.begin(), streams.end(), [](const auto &entry) {
+               const auto stream = entry.toObject();
+               const auto type = text(stream, "codec_type");
+               const auto disposition = stream.value(u"disposition"_s).toObject();
+               return smallInteger(stream, "index", -1) >= 0 && !type.isEmpty() &&
+                      disposition.contains(u"default"_s) &&
+                      disposition.contains(u"attached_pic"_s) &&
+                      ((type != u"audio"_s && type != u"video"_s) ||
+                       isKnownName(text(stream, "codec_name")));
+           });
+}
+
 Container classifyContainer(const QJsonObject &format) {
     const auto formats = text(format, "format_name").split(u',', Qt::SkipEmptyParts);
     if (formats.contains(u"mp3"_s))
@@ -214,7 +230,9 @@ bool walkBoxes(QFile &file, qint64 start, qint64 end, Mp4Boxes &result,
 std::optional<Mp4Boxes> inspectMp4(const QString &path) {
     QFile file(path);
     Mp4Boxes boxes;
-    if (!file.open(QIODevice::ReadOnly) || !walkBoxes(file, 0, file.size(), boxes))
+    // Without a size there is nothing to walk, which must not pass for a file without any boxes.
+    if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 ||
+        !walkBoxes(file, 0, file.size(), boxes))
         return std::nullopt;
     return boxes;
 }
@@ -318,6 +336,10 @@ void readVideoCadence(ProbeResult &parsed, const ProbeStream &primary, const QBy
 
 } // namespace
 
+bool isKnownName(const QString &name) {
+    return !name.isEmpty() && name != u"unknown"_s && name != u"none"_s;
+}
+
 ProbeResult parseProbeJson(const QByteArray &json) {
     const auto root = QJsonDocument::fromJson(json).object();
     const auto format = root.value(u"format"_s).toObject();
@@ -340,6 +362,7 @@ ProbeResult parseProbeJson(const QByteArray &json) {
             stream.auxiliaryStill = stream.type == StreamType::Video && stream.codec == u"mjpeg"_s;
     }
     result.durationMs = durationMs(format, objects, result);
+    result.streamsStated = statesEveryStream(format, objects);
     return result;
 }
 

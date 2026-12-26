@@ -24,26 +24,36 @@ struct Rules {
     QByteArrayView digest;
 };
 constexpr std::array history{
-    Rules{1, "3dcec71b787519f8937bd6610973e1441f3a1246aaeb7cc59a39dcad0822c6d9"},
+    Rules{1, "0904f881e94ad44496168c02e3c59705d895604927018431e8983c983c04a372"},
 };
 
 QJsonObject audio(const QString &codec, const QString &profile = {}, int channels = 2,
                   int rate = 44100, int bitRate = 128000, int index = 0, bool isDefault = false) {
-    return {{u"index"_s, index},
-            {u"codec_type"_s, u"audio"_s},
-            {u"codec_name"_s, codec},
-            {u"profile"_s, profile},
-            {u"channels"_s, channels},
-            {u"sample_rate"_s, QString::number(rate)},
-            {u"bit_rate"_s, QString::number(bitRate)},
-            {u"disposition"_s, QJsonObject{{u"default"_s, int(isDefault)}}}};
+    return {
+        {u"index"_s, index},
+        {u"codec_type"_s, u"audio"_s},
+        {u"codec_name"_s, codec},
+        {u"profile"_s, profile},
+        {u"channels"_s, channels},
+        {u"sample_rate"_s, QString::number(rate)},
+        {u"bit_rate"_s, QString::number(bitRate)},
+        {u"disposition"_s, QJsonObject{{u"default"_s, int(isDefault)}, {u"attached_pic"_s, 0}}}};
 }
 
 QJsonObject video(const QString &codec, bool attached = false, int index = 5) {
     return {{u"index"_s, index},
             {u"codec_type"_s, u"video"_s},
             {u"codec_name"_s, codec},
-            {u"disposition"_s, QJsonObject{{u"attached_pic"_s, int(attached)}}}};
+            {u"disposition"_s, QJsonObject{{u"default"_s, 0}, {u"attached_pic"_s, int(attached)}}}};
+}
+
+QJsonObject answer(const QString &format, const QJsonArray &streams, const QString &duration,
+                   const QString &brand = {}) {
+    return {{u"format"_s, QJsonObject{{u"format_name"_s, format},
+                                      {u"nb_streams"_s, streams.size()},
+                                      {u"duration"_s, duration},
+                                      {u"tags"_s, QJsonObject{{u"major_brand"_s, brand}}}}},
+            {u"streams"_s, streams}};
 }
 
 QList<QJsonArray> streamSets() {
@@ -79,12 +89,8 @@ QByteArray rulesDigest() {
     for (const auto &[format, brand] : formats)
         for (const auto &streams : streamSets())
             for (const auto &duration : {u"0"_s, u"2.5"_s}) {
-                const QJsonObject json{
-                    {u"format"_s, QJsonObject{{u"format_name"_s, format},
-                                              {u"duration"_s, duration},
-                                              {u"tags"_s, QJsonObject{{u"major_brand"_s, brand}}}}},
-                    {u"streams"_s, streams}};
-                auto probe = parseProbeJson(QJsonDocument(json).toJson());
+                auto probe = parseProbeJson(
+                    QJsonDocument(answer(format, streams, duration, brand)).toJson());
                 for (const auto &name :
                      {u"a.mp3"_s, u"a.m4a"_s, u"a.m4p"_s, u"a.M4P"_s, u"a.wav"_s})
                     for (const auto ordinary :
@@ -94,9 +100,10 @@ QByteArray rulesDigest() {
                                 probe.inputPath = name;
                                 probe.ordinaryUnencryptedMp4 = ordinary;
                                 probe.sizeBytes = size;
-                                hash.addData(
-                                    importRefusal(probe, kind).value_or(u"accepted"_s).toUtf8() +
-                                    '\n');
+                                const auto refusal = importRefusal(probe, kind);
+                                hash.addData(!refusal ? "accepted\n"_ba
+                                                      : refusal->reason.toUtf8() +
+                                                            (refusal->certain ? "!\n" : "?\n"));
                             }
             }
     return hash.result().toHex();
@@ -126,6 +133,8 @@ private slots:
     void newRulesHaveANewVersion();
     void refusals_data();
     void refusals();
+    void unknownIsNotANo_data();
+    void unknownIsNotANo();
     void protectedMp4_data();
     void protectedMp4();
 };
@@ -172,15 +181,141 @@ void ImportRulesTest::refusals() {
     QFETCH(QString, profile);
     QFETCH(MediaKind, kind);
     QFETCH(QString, key);
-    auto probe = parseProbeJson(
-        QJsonDocument(QJsonObject{{u"format"_s, QJsonObject{{u"format_name"_s, format},
-                                                            {u"duration"_s, u"2.5"_s},
-                                                            {u"size"_s, u"5000"_s}}},
-                                  {u"streams"_s, QJsonArray{audio(codec, profile)}}})
-            .toJson());
+    auto probe =
+        parseProbeJson(QJsonDocument(answer(format, {audio(codec, profile)}, u"2.5"_s)).toJson());
+    probe.sizeBytes = 5000;
     probe.inputPath = name;
     probe.ordinaryUnencryptedMp4 = true;
-    QCOMPARE(importRefusal(probe, kind).value_or(QString{}), key);
+    const auto refusal = importRefusal(probe, kind);
+    QCOMPARE(refusal ? refusal->reason : QString{}, key);
+    QVERIFY(!refusal || refusal->certain);
+}
+
+void ImportRulesTest::unknownIsNotANo_data() {
+    QTest::addColumn<QJsonObject>("json");
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<std::optional<bool>>("ordinary");
+    QTest::addColumn<qint64>("size");
+    QTest::addColumn<MediaKind>("kind");
+    QTest::addColumn<bool>("certain");
+    const auto mp4 = u"mov,mp4,m4a,3gp,3g2,mj2"_s, two = u"2.5"_s;
+    const auto yes = std::optional(true);
+    const auto music = MediaKind::Music, clip = MediaKind::MusicVideo;
+    const auto lossless = audio(u"alac"_s), lc = audio(u"aac"_s, u"LC"_s);
+    // `change` edits the answer of ffprobe for an Apple Lossless file, which is a clear no.
+    const auto without = [&](auto change, QJsonObject stream) {
+        auto json = answer(mp4, {stream}, two);
+        auto format = json.value(u"format"_s).toObject();
+        change(format, stream);
+        json.insert(u"format"_s, format);
+        json.insert(u"streams"_s, stream.isEmpty() ? QJsonArray{} : QJsonArray{stream});
+        return json;
+    };
+    const auto drop = [&](const QString &key, const QJsonObject &stream) {
+        return without([&](QJsonObject &, QJsonObject &s) { s.remove(key); }, stream);
+    };
+    const auto set = [&](const QString &key, const QJsonValue &value, const QJsonObject &stream) {
+        return without([&](QJsonObject &, QJsonObject &s) { s.insert(key, value); }, stream);
+    };
+    const auto row = [&](const char *title, const QJsonObject &json, bool certain,
+                         const QString &name = u"a.m4a"_s,
+                         std::optional<bool> ordinary = std::optional(true), qint64 size = 5000,
+                         MediaKind kind = MediaKind::Music) {
+        QTest::newRow(title) << json << name << ordinary << size << kind << certain;
+    };
+    // Everything is known.
+    row("Apple Lossless", answer(mp4, {lossless}, two), true);
+    row("HE-AAC", answer(mp4, {audio(u"aac"_s, u"HE-AAC"_s)}, two), true);
+    row("too many channels", answer(mp4, {audio(u"aac"_s, u"LC"_s, 6)}, two), true);
+    row("too fast", answer(mp4, {audio(u"aac"_s, u"LC"_s, 2, 96000)}, two), true);
+    row("moving video", answer(mp4, {lc, video(u"h264"_s)}, two), true);
+    row("no audio", answer(mp4, {video(u"h264"_s)}, two), true);
+    row("no clear audio", answer(mp4, {lc, audio(u"alac"_s, {}, 2, 44100, 128000, 1)}, two), true);
+    row("protected by its name", answer(mp4, {lc}, two), true, u"a.m4p"_s);
+    row("protected by its boxes", answer(mp4, {lc}, two), true, u"a.m4a"_s, false);
+    row("WAV", answer(u"wav"_s, {audio(u"pcm_s16le"_s)}, two), true, u"a.wav"_s, std::nullopt);
+    row("WAV as a video", answer(u"wav"_s, {audio(u"pcm_s16le"_s)}, two), true, u"a.wav"_s,
+        std::nullopt, 5000, clip);
+
+    // The container.
+    row("container", answer({}, {lossless}, two), false);
+    row("container of a protected name", answer({}, {lc}, two), false, u"a.m4p"_s);
+    row("container of a video", answer({}, {lc}, two), false, u"a.mp4"_s, yes, 5000, clip);
+    // The boxes couldn't be read: a usable song looks like this.
+    row("boxes", answer(mp4, {lc}, two), false, u"a.m4a"_s, std::nullopt);
+    // The list of streams.
+    row("streams", answer(mp4, {}, two), false);
+    row("number of streams",
+        without([](QJsonObject &f, QJsonObject &) { f.remove(u"nb_streams"_s); }, lossless), false);
+    row("a stream is missing",
+        without([](QJsonObject &f, QJsonObject &) { f.insert(u"nb_streams"_s, 2); }, lossless),
+        false);
+    row(
+        "the audio stream is missing",
+        [&] {
+            auto json = answer(mp4, {video(u"png"_s)}, two);
+            auto format = json.value(u"format"_s).toObject();
+            format.insert(u"nb_streams"_s, 2);
+            json.insert(u"format"_s, format);
+            return json;
+        }(),
+        false);
+    // What a stream is.
+    for (const char *key : {"index", "codec_type", "codec_name", "disposition"})
+        row(key, drop(QString::fromLatin1(key), lossless), false);
+    row("type of the only stream", drop(u"codec_type"_s, lc), false);
+    row("default", set(u"disposition"_s, QJsonObject{{u"attached_pic"_s, 0}}, lossless), false);
+    row("attached picture", set(u"disposition"_s, QJsonObject{{u"default"_s, 0}}, lossless), false);
+    row(
+        "a picture that may be attached",
+        [&] {
+            auto cover = video(u"mjpeg"_s);
+            cover.remove(u"disposition"_s);
+            return answer(mp4, {lc, cover}, two);
+        }(),
+        false);
+    row(
+        "a video without a codec",
+        [&] {
+            auto cover = video(u"h264"_s);
+            cover.remove(u"codec_name"_s);
+            return answer(mp4, {lc, cover}, two);
+        }(),
+        false);
+    row("codec: unknown", set(u"codec_name"_s, u"unknown"_s, lossless), false);
+    row("codec: none", set(u"codec_name"_s, u"none"_s, lossless), false);
+    // The numbers of an AAC stream.
+    for (const char *key : {"profile", "channels", "sample_rate", "bit_rate"})
+        row(key, drop(QString::fromLatin1(key), lc), false);
+    row("profile: unknown", set(u"profile"_s, u"unknown"_s, lc), false);
+    row("profile: a number", set(u"profile"_s, 28, lc), false);
+    row("rate: 0", set(u"sample_rate"_s, u"0"_s, lc), false);
+    // Duration and size.
+    row("duration of an AAC", answer(mp4, {lc}, u"0"_s), false);
+    row("duration of an MP3", answer(u"mp3"_s, {audio(u"mp3"_s)}, u"0"_s), false, u"a.mp3"_s);
+    row("duration of a video", answer(mp4, {lc, video(u"h264"_s)}, u"0"_s), false, u"a.mp4"_s, yes,
+        5000, clip);
+    row("size of an AAC", answer(mp4, {lc}, two), false, u"a.m4a"_s, yes, 0);
+    row("size of an MP3", answer(u"mp3"_s, {audio(u"mp3"_s)}, two), false, u"a.mp3"_s, yes, 0);
+    Q_UNUSED(music)
+}
+
+// A refusal may last only if every fact behind it was established. What ffprobe or iPut couldn't
+// find out must not pass for a no: the next connection can find it out.
+void ImportRulesTest::unknownIsNotANo() {
+    QFETCH(QJsonObject, json);
+    QFETCH(QString, name);
+    QFETCH(std::optional<bool>, ordinary);
+    QFETCH(qint64, size);
+    QFETCH(MediaKind, kind);
+    QFETCH(bool, certain);
+    auto probe = parseProbeJson(QJsonDocument(json).toJson());
+    probe.inputPath = name;
+    probe.ordinaryUnencryptedMp4 = ordinary;
+    probe.sizeBytes = size;
+    const auto refusal = importRefusal(probe, kind);
+    QVERIFY(refusal);
+    QCOMPARE(refusal->certain, certain);
 }
 
 void ImportRulesTest::protectedMp4_data() {
