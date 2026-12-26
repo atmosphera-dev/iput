@@ -170,6 +170,11 @@ void PlaylistDraft::completeRead(quint64 request, const QVariant &reply, const Q
     emit changed();
 }
 
+QString PlaylistDraft::orderTitle() const {
+    // A playlist that has not been read is not one with 0 tracks.
+    return m_loaded ? u"Playlist   %1 tracks"_s.arg(m_entries.size()) : u"Playlist"_s;
+}
+
 QString PlaylistDraft::emptyOrderText() const {
     if (!m_loaded)
         return u"Playlist contents are not loaded."_s;

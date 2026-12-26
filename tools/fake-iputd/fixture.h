@@ -30,6 +30,9 @@ public:
     QDBusObjectPath SavePlaylist(const QString &id, const QString &revision, const QString &name,
                                  const QStringList &entries);
     void setPlaylistFixture(Rows tracks, QList<iput::core::LibraryPlaylist> playlists);
+    // Keep BrowseStaging replies back, so a test decides when the client's list catches up.
+    void holdStagingReads(bool hold);
+    qsizetype heldStagingReads() const { return m_heldReads.size(); }
     QList<QVariantMap> playlistSaves;
     QString playlistReadFailure, playlistSaveFailure;
     QDBusObjectPath Stage(const QStringList &ids);
@@ -66,6 +69,11 @@ private:
     struct Mutation {
         JobObject *object;
         std::function<Result(JobObject *)> run;
+    };
+    struct HeldRead {
+        QDBusMessage call;
+        QString view;
+        QVariantMap query;
     };
     struct Removed {
         Rows tracks;
@@ -116,6 +124,8 @@ private:
     bool m_firstImportPending = false;
     bool m_mountedIdentity = false;
     bool m_holdFirstImport = false;
+    bool m_holdStagingReads = false;
+    QList<HeldRead> m_heldReads;
     QString m_backupPolicy = QStringLiteral("connect");
     bool m_manualBackup = false, m_syncAfterBackup = false, m_backupAfterSync = false;
 };
