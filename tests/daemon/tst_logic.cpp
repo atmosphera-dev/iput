@@ -1139,6 +1139,18 @@ void LogicTest::setupImportDecision() {
     QVERIFY(actions.canEject);
     QVERIFY(!actions.canSync && !actions.canBackup && !actions.canRestore && !actions.canPrepare);
     QVERIFY(actions.recoveryAction.isEmpty());
+    waiting.setupCheckRefused = true;
+    QVERIFY(
+        deviceActions(DeviceState::Ready, true, waiting, false, false).recoveryAction.isEmpty());
+    waiting.needsSetup = false;
+    const auto refused = deviceActions(DeviceState::Ready, true, waiting, false, false);
+    QVERIFY(refused.canPrepare && refused.canEject);
+    QVERIFY(!refused.canSync && !refused.canBackup && !refused.canRestore);
+    QCOMPARE(refused.recoveryAction, u"retry-prepare"_s);
+    QVERIFY(deviceActions(DeviceState::Ready, true, waiting, true, false).recoveryAction.isEmpty());
+    waiting.setupCheckRefused = false;
+    QVERIFY(
+        deviceActions(DeviceState::Ready, true, waiting, false, false).recoveryAction.isEmpty());
     waiting.waitingForSetup = false;
     waiting.waitingForFirstImport = true;
     waiting.needsSetup = false;

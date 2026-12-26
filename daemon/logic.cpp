@@ -452,8 +452,16 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     if (state == S::Syncing)
         return {
             .canSync = false, .canEject = !ejectBlocked, .canStopSync = busy && cancellableSync};
-    if (facts.waitingForSetup)
-        return {.canSync = false, .canEject = !ejectBlocked};
+    if (facts.waitingForSetup) {
+        // Setup is done, but its check could not start. Nothing else may come to start it.
+        const bool retry =
+            !facts.needsSetup && facts.setupCheckRefused &&
+            prepareMode(state, attached, facts.mountedIdentity, busy) != PrepareMode::Unavailable;
+        return {.canSync = false,
+                .canEject = !ejectBlocked,
+                .canPrepare = retry,
+                .recoveryAction = retry ? u"retry-prepare"_s : QString()};
+    }
     if (facts.waitingForFirstImport)
         return {.canSync = !busy && !facts.needsSetup, .canEject = !ejectBlocked};
     const bool mounted = !busy && facts.mountedIdentity;
