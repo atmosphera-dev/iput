@@ -14,14 +14,50 @@ function(iput_add_isolated_test)
     endif()
     set(iput_test_bus_args "--dbus-daemon=${tests_dir}/test-bus-daemon"
         "--config-file=${test_SESSION_CONFIG}")
-    add_test(NAME "${test_NAME}" COMMAND "${tests_dir}/test-env" "${PROJECT_BINARY_DIR}"
-        "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- ${test_COMMAND})
+    # with-inputs lets scripts/affected-tests record what the test reads.
+    add_test(NAME "${test_NAME}" COMMAND
+        "${tests_dir}/with-inputs" "${test_NAME}" "${PROJECT_BINARY_DIR}"
+        "${tests_dir}/test-env" "${PROJECT_BINARY_DIR}" "${DBUS_RUN_SESSION}" ${iput_test_bus_args} -- ${test_COMMAND})
 endfunction()
 
-function(add_iput_core_test unit)
+# Registers a slow Qt test as several tests that can run side by side:
+# iput_add_split_test(NAME name [SESSION_CONFIG file] COMMAND executable
+#     PART suffix function[:data-row]... [PART ...])
+# NAME-other runs every function and data row that no part names. NAME_TESTS lists all the tests.
+function(iput_add_split_test)
+    cmake_parse_arguments(PARSE_ARGV 0 test "" "NAME;SESSION_CONFIG;COMMAND" "")
+    if(test_SESSION_CONFIG)
+        list(PREPEND test_SESSION_CONFIG SESSION_CONFIG)
+    endif()
+    set(functions)
+    set(names "${test_NAME}-other")
+    set(part)
+    foreach(word IN LISTS test_UNPARSED_ARGUMENTS ITEMS PART)
+        if(NOT word STREQUAL "PART")
+            list(APPEND part "${word}")
+        elseif(part)
+            list(POP_FRONT part suffix)
+            iput_add_isolated_test(NAME "${test_NAME}-${suffix}" ${test_SESSION_CONFIG} COMMAND "${test_COMMAND}" ${part})
+            list(APPEND functions ${part})
+            list(APPEND names "${test_NAME}-${suffix}")
+            set(part)
+        endif()
+    endforeach()
+    iput_add_isolated_test(NAME "${test_NAME}-other" ${test_SESSION_CONFIG} COMMAND
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/run-other-functions" "${test_COMMAND}" ${functions})
+    set(${test_NAME}_TESTS "${names}" PARENT_SCOPE)
+endfunction()
+iput_add_isolated_test(NAME run-other-functions-self-test COMMAND
+    "${CMAKE_CURRENT_SOURCE_DIR}/run-other-functions" --self-test)
+
+function(add_iput_core_executable unit)
     add_executable(tst_${unit} tst_${unit}.cpp)
     set_target_properties(tst_${unit} PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_${unit} PRIVATE iput-core Qt6::Test)
+endfunction()
+
+function(add_iput_core_test unit)
+    add_iput_core_executable(${unit})
     iput_add_isolated_test(NAME iput-${unit} COMMAND $<TARGET_FILE:tst_${unit}>)
 endfunction()
 
@@ -75,6 +111,9 @@ iput_add_isolated_test(NAME check-one-pass-io COMMAND $<TARGET_FILE:Python3::Int
     "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}")
 iput_add_isolated_test(NAME check-one-pass-io-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
     "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}" --self-test)
+iput_add_isolated_test(NAME affected-tests-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
+    "${CMAKE_CURRENT_SOURCE_DIR}/check-affected-tests.py" "${PROJECT_SOURCE_DIR}/scripts/affected-tests"
+    "${PROJECT_BINARY_DIR}")
 foreach(check IN ITEMS unused-functions unused-functions-self-test)
     set(args)
     if(check STREQUAL "unused-functions-self-test")
@@ -219,20 +258,30 @@ if(IPUT_BUILD_APP)
     set_target_properties(tst_preview_player PROPERTIES AUTOMOC ON)
     target_include_directories(tst_preview_player PRIVATE "${PROJECT_SOURCE_DIR}/app/bridge" "${PROJECT_SOURCE_DIR}/app/preview")
     target_link_libraries(tst_preview_player PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
+    set(preview_bus "${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf")
+    # Audio transport tests run with dummy output.
+    iput_add_split_test(NAME iput-preview-player-dummy SESSION_CONFIG "${preview_bus}"
+        COMMAND $<TARGET_FILE:tst_preview_player>
+        PART video-end videoEofTransitions:natural videoEofTransitions:exact-end
+            videoEofTransitions:paused-exact-end videoEofTransitions:last-gop
+            videoEofTransitions:video-tail
+        PART after-video-end videoEofTransitions:replay videoEofTransitions:infinity
+            videoEofTransitions:autoplay videoEofTransitions:seek-after-drain
+        PART streams midStreamReconfigure audioFirstVideo blockedReadCanBeAbandoned
+        PART queue decodeAudio playbackEndedOnlyAtEof autoplayQueue eofAfterContextLoss browserPreview)
+    # The invalid driver lane proves the intentional failure/degradation, not silent song playback.
+    iput_add_isolated_test(NAME iput-preview-player-no-audio-device SESSION_CONFIG "${preview_bus}"
+        COMMAND $<TARGET_FILE:tst_preview_player> missingAudioOutput decodeVideo)
     foreach(backend IN ITEMS dummy no-audio-device)
-        set(preview_cases)
-        if(backend STREQUAL "no-audio-device")
-            # Audio transport tests run with dummy output. The invalid driver lane
-            # proves the intentional failure/degradation, not silent song playback.
-            set(preview_cases missingAudioOutput decodeVideo)
+        set(names iput-preview-player-${backend})
+        if(backend STREQUAL "dummy")
+            set(names ${iput-preview-player-dummy_TESTS})
         endif()
-        iput_add_isolated_test(NAME iput-preview-player-${backend}
-            SESSION_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/preview-test-bus.conf"
-            COMMAND ${CMAKE_COMMAND} -E env IPUT_PREVIEW_TEST_BUS=1
-                $<TARGET_FILE:tst_preview_player> ${preview_cases})
-        set_tests_properties(iput-preview-player-${backend} PROPERTIES TIMEOUT 60
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
+        set_tests_properties(${names} PROPERTIES TIMEOUT 60 ENVIRONMENT
+            "IPUT_PREVIEW_TEST_BUS=1;QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=${backend}")
     endforeach()
+    # They play in real time, and have timed out under a trace on a busy machine.
+    set_tests_properties(${iput-preview-player-dummy_TESTS} PROPERTIES LABELS untraced)
 
     set(app_dir "${PROJECT_SOURCE_DIR}/app")
     set(app_bridge "${app_dir}/bridge")
@@ -312,8 +361,16 @@ if(IPUT_BUILD_APP)
         IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
     target_link_libraries(tst_sync_eject_focus PRIVATE iput-app-test-bridge iput-fake-fixture Qt6::Test)
     add_dependencies(tst_sync_eject_focus iput-app)
-    iput_add_isolated_test(NAME iput-app-sync-eject-focus COMMAND $<TARGET_FILE:tst_sync_eject_focus>)
-    set_tests_properties(iput-app-sync-eject-focus PROPERTIES
+    iput_add_split_test(NAME iput-app-sync-eject-focus COMMAND $<TARGET_FILE:tst_sync_eject_focus>
+        PART lists choiceLineGlyphs libraryMenusRestoreFocusAndPickRegistryViews
+            browseListRestoresScrollAndCurrentRow libraryRowRevealsActionsWithoutMovingMeasures
+            rowSubtitleUsesTheWholeTextColumn naturalWidthTextIsNotElided
+            libraryLongSubtitleLeavesRoomForPathAtMinimumWidth
+            libraryFolderMenusTraceCatalogChoicesToTheirIntents
+        PART first-import firstImportDialogLifetime firstImportDialogStarts
+            firstImportNeverCoversWizard firstImportWindowCloseMeansLater
+            firstImportQueuesOtherDevices)
+    set_tests_properties(${iput-app-sync-eject-focus_TESTS} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
     # The SVG edge test also runs at device pixel ratio 2.
     iput_add_isolated_test(NAME iput-app-svg-edges-dpr2
@@ -346,7 +403,7 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME iput-audio-format-settings COMMAND $<TARGET_FILE:tst_audio_format_settings>
         settingsCaptures)
     iput_add_isolated_test(NAME iput-audio-format-app-daemon COMMAND
-        $<TARGET_FILE:Python3::Interpreter> -B "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-clients.py"
+        $<TARGET_FILE:Python3::Interpreter> "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-clients.py"
         $<TARGET_FILE:iputd> $<TARGET_FILE:iput> $<TARGET_FILE:tst_audio_format_settings>)
     set_tests_properties(iput-audio-format-settings iput-audio-format-app-daemon PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
@@ -404,8 +461,18 @@ if(IPUT_BUILD_APP)
     target_link_libraries(tst_no_truncation PRIVATE iput-app-test-bridge iput-fake-fixture
         iput-dbus-contract Qt6::QmlPrivate Qt6::QuickTest Qt6::Test)
     add_dependencies(tst_no_truncation iput-app)
-    iput_add_isolated_test(NAME iput-no-truncation COMMAND $<TARGET_FILE:tst_no_truncation>)
-    set_tests_properties(iput-no-truncation PROPERTIES TIMEOUT 300
+    iput_add_split_test(NAME iput-no-truncation COMMAND $<TARGET_FILE:tst_no_truncation>
+        PART device-and-settings deviceIdleAndSettings
+        PART syncing syncing wizard
+        PART needs-attention needsAttention
+        PART music libraryMusic
+        PART music-minimum libraryMusicAtMinimum
+        PART music-videos libraryMusicVideos
+        PART music-videos-minimum libraryMusicVideosAtMinimum
+        PART files libraryFiles
+        PART files-minimum libraryFilesAtMinimum
+        PART scoped libraryScoped)
+    set_tests_properties(${iput-no-truncation_TESTS} PROPERTIES TIMEOUT 300
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
 
     add_executable(tst_app_switch tst_app_switch.cpp)
@@ -518,3 +585,20 @@ add_test(NAME iput-sanitize-option-validation COMMAND "${CMAKE_COMMAND}"
     "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/sanitize-option"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check-sanitize-option.cmake")
 set_tests_properties(iput-sanitize-option-validation PROPERTIES ENVIRONMENT "TMPDIR=${PROJECT_BINARY_DIR}")
+
+# No test may write to the source tree. These two run before and after all the others.
+set(source_tree "${CMAKE_CURRENT_SOURCE_DIR}/source-tree.py")
+iput_add_isolated_test(NAME source-tree-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
+    "${source_tree}" --self-test)
+get_property(test_dirs DIRECTORY PROPERTY SUBDIRECTORIES)
+foreach(dir IN LISTS test_dirs ITEMS "${CMAKE_CURRENT_SOURCE_DIR}")
+    get_property(tests DIRECTORY "${dir}" PROPERTY TESTS)
+    set_tests_properties(${tests} DIRECTORY "${dir}" PROPERTIES FIXTURES_REQUIRED source-tree)
+endforeach()
+set(source_tree_state "${CMAKE_CURRENT_BINARY_DIR}/source-tree.json")
+add_test(NAME source-tree-before COMMAND $<TARGET_FILE:Python3::Interpreter> "${source_tree}"
+    save "${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}" "${source_tree_state}")
+add_test(NAME source-tree-unchanged COMMAND $<TARGET_FILE:Python3::Interpreter> "${source_tree}"
+    compare "${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}" "${source_tree_state}")
+set_tests_properties(source-tree-before PROPERTIES FIXTURES_SETUP source-tree)
+set_tests_properties(source-tree-unchanged PROPERTIES FIXTURES_CLEANUP source-tree)

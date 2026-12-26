@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# usage: with-inputs NAME BUILD_DIR COMMAND [ARG...]
+# Runs a test. With IPUT_CACHE_TESTS=1 scripts/affected-tests records what it reads.
+if [ -n "${IPUT_CACHE_TESTS:-}" ]; then
+    exec python3 "$(dirname -- "$0")/../scripts/affected-tests" --run "$@"
+fi
+passes=$2/test-cache/passes/$1
+shift 2
+[ -d "$passes" ] || exec "$@"
+# A test that fails here, or is killed, must not keep an earlier pass.
+aside=$passes.running
+rm -rf -- "$aside"
+mv -- "$passes" "$aside"
+"$@" || exit
+# Gone if scripts/affected-tests dropped all passes in the meantime.
+mv -- "$aside" "$passes" 2>/dev/null || :

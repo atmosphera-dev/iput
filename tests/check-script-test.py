@@ -174,6 +174,15 @@ class CompleteCheck(Case):
         for line in ("app: 3 of 3 tests", "cli: 2 of 2 tests", "preview-test", "PASSED"):
             self.assertIn(line, output)
 
+    def test_app_variant_always_has_the_app(self):
+        for default in ("OFF", "ON"):  # the second build finds the first one's cache
+            self.write("project/CMakeLists.txt", CMAKE_LISTS.replace(
+                'option(IPUT_BUILD_APP "" ON)', f'option(IPUT_BUILD_APP "" {default})'))
+            code, output = self.check("WORKTREE")
+            self.assertEqual(code, 0, output)
+            self.assertIn("app: 3 of 3 tests", output)
+            self.assertIn("cli: 2 of 2 tests", output)
+
     def test_failed_test(self):
         self.write("project/content", "bad")
         code, output = self.check("WORKTREE")

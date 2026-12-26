@@ -67,6 +67,8 @@ export XDG_CACHE_HOME=$work/cache XDG_STATE_HOME=$work/state XDG_RUNTIME_DIR=$wo
 # user overrides of the system search paths.
 unset XDG_CONFIG_DIRS XDG_DATA_DIRS
 export TMPDIR=$work/tmp
+# Python must not leave bytecode in the source tree.
+export PYTHONDONTWRITEBYTECODE=1
 mkdir -m 700 -- "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" \
     "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
 create_socket_dir

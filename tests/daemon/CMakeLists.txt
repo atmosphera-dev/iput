@@ -16,6 +16,10 @@ foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outco
             $<TARGET_FILE:tst_daemon_${unit}> ${real_device_cases})
         add_test(NAME iput-daemon-real-device COMMAND tst_daemon_${unit} ${real_device_cases})
         set_tests_properties(iput-daemon-real-device PROPERTIES LABELS real-device RUN_SERIAL TRUE)
+    elseif(unit STREQUAL "stale_conversions")
+        iput_add_split_test(NAME iput-daemon-${unit} COMMAND $<TARGET_FILE:tst_daemon_${unit}>
+            PART framing switchingFramingReconvertsEveryChangedVideoOnce
+            PART legacy-copy reconvertsABarredLegacyCopyOnceAndUpdatesItsTrack)
     else()
         iput_add_isolated_test(NAME iput-daemon-${unit} COMMAND $<TARGET_FILE:tst_daemon_${unit}>)
     endif()
@@ -71,7 +75,7 @@ add_test(NAME iput-flac-real-device COMMAND tst_daemon_flac_audio mockIpodSyncAn
 set_tests_properties(iput-flac-real-device PROPERTIES LABELS real-device RUN_SERIAL TRUE)
 
 iput_add_isolated_test(NAME iput-audio-format-restart COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-restart.py" $<TARGET_FILE:iputd>)
 
 add_executable(tst_daemon_profile_upgrade tst_profile_upgrade.cpp)
@@ -91,27 +95,28 @@ iput_add_isolated_test(NAME iput-udisks-watcher COMMAND
 add_executable(tst_fake_iputd tst_fake_iputd.cpp)
 set_target_properties(tst_fake_iputd PROPERTIES AUTOMOC ON)
 target_link_libraries(tst_fake_iputd PRIVATE iput-fake-fixture Qt6::Test)
-iput_add_isolated_test(NAME iput-fake-iputd COMMAND
-    $<TARGET_FILE:tst_fake_iputd>)
+iput_add_split_test(NAME iput-fake-iputd COMMAND $<TARGET_FILE:tst_fake_iputd>
+    PART sync-and-eject syncAndEjectFollowsSync
+    PART library-scan libraryScanPublishesPendingFolderAndQueuesSecondAdd)
 
 iput_add_isolated_test(NAME iput-media-failure-reasons COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-media-failure-reasons.py"
     $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)
 
 iput_add_isolated_test(NAME iput-media-work-gate-stage COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-media-work-gate.py" $<TARGET_FILE:iputd>)
 
 iput_add_isolated_test(NAME iput-staging-undo-restart COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-staging-undo-restart.py" $<TARGET_FILE:iputd>)
 
 iput_add_isolated_test(NAME iput-staged-playlists COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-staged-playlists.py" $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)
 
 iput_add_isolated_test(NAME iput-library-file-actions COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-library-file-actions.py"
     $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)
