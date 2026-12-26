@@ -134,6 +134,29 @@ struct App {
         window->contentItem()->forceActiveFocus(Qt::OtherFocusReason);
         QTest::mouseMove(window.get(), QPoint(20, 20));
     }
+    // The daemon has new rows for the open folder.
+    void reload(const QMap<QString, Rows> &fixture) {
+        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+        daemon.setFilesFixture(fixture);
+        emit daemon.LibraryChanged();
+        QTRY_VERIFY(resets.size() > 0 && model->loaded());
+        QTRY_VERIFY(row(int(model->rowCount()) - 1));
+    }
+    static QQuickItem *list(QQuickItem *row) {
+        while (row && !row->inherits("QQuickListView"))
+            row = row->parentItem();
+        return row;
+    }
+    QQuickItem *coverRow(const QString &id) {
+        const auto &meta = BrowserRow::staticMetaObject;
+        const auto ids = meta.property(meta.indexOfProperty("id"));
+        for (auto *row : visibleItems(window->contentItem(), u"browserItemRow"_s)) {
+            const auto entry = qvariant_cast<BrowserRow>(row->property("entry"));
+            if (ids.readOnGadget(&entry).toString() == id)
+                return row;
+        }
+        return nullptr;
+    }
     QQuickItem *play(int index) { return named(row(index), u"fileSystemPlay"_s); }
     void capture(const QString &frame) {
         const auto directory = qEnvironmentVariable("IPUT_FF_CAPTURE_DIR");
@@ -177,6 +200,19 @@ QMap<QString, Rows> playableFixture(const QString &song, const QString &video) {
     return fixture;
 }
 
+// What Tab can reach in a row right now.
+QList<QQuickItem *> focusableControls(QQuickItem *root) {
+    QList<QQuickItem *> found;
+    for (auto *child : root->childItems()) {
+        if (!child->isVisible())
+            continue;
+        if (child->activeFocusOnTab() && child->isEnabled())
+            found.append(child);
+        found.append(focusableControls(child));
+    }
+    return found;
+}
+
 QString glyphName(const QQuickItem *button) {
     return button->property("glyph").toUrl().fileName();
 }
@@ -191,7 +227,7 @@ class FilesViewTest : public QmlWarningTest {
     Q_OBJECT
 private:
     QTemporaryDir m_media;
-    QString m_song, m_video;
+    QString m_song, m_otherSong, m_video;
     void openPlayable(App &app, QSize size) {
         app.show(size, playableFixture(m_song, m_video));
         QVERIFY(!QTest::currentTestFailed());
@@ -216,6 +252,9 @@ private:
         m_video = m_media.filePath(u"video.mp4"_s);
         QByteArray error;
         QVERIFY2(ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=60"_s, m_song}, error),
+                 error.constData());
+        m_otherSong = m_media.filePath(u"other.wav"_s);
+        QVERIFY2(ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=5"_s, m_otherSong}, error),
                  error.constData());
         QVERIFY2(videoFixture(m_video, error), error.constData());
     }
@@ -411,6 +450,205 @@ private slots:
         QCOMPARE(app.model->previewIndex(), -1);
         QVERIFY(app.model->preview()->session().source().isEmpty());
     }
+    void reloadKeepsTheFocusedControlOfAFile_data() {
+        QTest::addColumn<int>("index");
+        QTest::addColumn<int>("controls");
+        QTest::newRow("folder") << 0 << 5;   // Show, Fix, Remove, Delete, Add
+        QTest::newRow("video") << 3 << 6;    // Play, Show, Edit, Remove, Delete, Add
+        QTest::newRow("song") << 4 << 7;     // Play, Show, Edit, Fix, Remove, Delete, Add
+        QTest::newRow("playlist") << 5 << 4; // Show, Remove, Delete, Add
+    }
+    void reloadKeepsTheFocusedControlOfAFile() {
+        QFETCH(int, index);
+        QFETCH(int, controls);
+        App app;
+        openPlayable(app, {1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        auto fixture = playableFixture(m_song, m_video);
+        for (int i = 0; i < controls; ++i) {
+            app.focus(index);
+            const auto before = focusableControls(app.row(index));
+            QCOMPARE(before.size(), controls);
+            before[i]->forceActiveFocus(Qt::TabFocusReason);
+            QVERIFY(before[i]->hasActiveFocus());
+            const auto name = accessibleName(before[i]);
+            fixture[FilesDecade][6].insert(u"sizeBytes"_s, 1000000 * (i + 1));
+            app.reload(fixture);
+            QVERIFY(!QTest::currentTestFailed());
+            auto *focused = app.window->activeFocusItem();
+            QVERIFY(focused);
+            QCOMPARE(accessibleName(focused), name);
+            QVERIFY(app.row(index)->isAncestorOf(focused));
+            QVERIFY(focused->property("visualFocus").toBool());
+        }
+    }
+    void reloadFollowsTheRowOrReturnsToTheList() {
+        App app;
+        openPlayable(app, {1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        auto fixture = playableFixture(m_song, m_video);
+        auto &rows = fixture[FilesDecade];
+        app.focus(4);
+        named(app.row(4), u"fileSystemEdit"_s)->forceActiveFocus(Qt::TabFocusReason);
+        rows.prepend(filesDirectory(FilesDecade + u"/Алиса"_s, 3, 0, 0, 9000000));
+        app.reload(fixture);
+        QVERIFY(!QTest::currentTestFailed());
+        auto *edit = named(app.row(5), u"fileSystemEdit"_s);
+        QVERIFY(edit && edit->hasActiveFocus());
+        QCOMPARE(accessibleName(edit), u"Edit 10 - Город золотой.flac"_s);
+        QCOMPARE(app.model->rowAfterReload(4), 5);
+        QCOMPARE(app.model->rowAfterReload(-1), -1);
+        QCOMPARE(app.model->rowAfterReload(99), -1);
+
+        // The control is gone: its row has the focus.
+        rows[5].insert(u"canEdit"_s, false);
+        app.reload(fixture);
+        QVERIFY(!QTest::currentTestFailed());
+        QVERIFY(app.row(5)->property("highlighted").toBool());
+        QVERIFY(focusableControls(app.row(5)).size() > 0);
+        for (const auto *control : focusableControls(app.row(5)))
+            QVERIFY(!control->hasActiveFocus());
+
+        // The row is gone: the list has the focus.
+        named(app.row(5), u"fileSystemShow"_s)->forceActiveFocus(Qt::TabFocusReason);
+        rows.removeAt(5);
+        app.reload(fixture);
+        QVERIFY(!QTest::currentTestFailed());
+        QVERIFY(app.list(app.row(5))->hasActiveFocus());
+        for (int i = 0; i < rows.size(); ++i)
+            for (const auto *control : focusableControls(app.row(i)))
+                QVERIFY(!control->hasActiveFocus());
+    }
+    void reloadKeepsTheFocusedControlOfACoverRow() {
+        App app;
+        app.show({1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        QVERIFY(app.daemon.setPreviewFiles(m_song, {}));
+        app.model->selectContentType(u"music"_s);
+        app.model->selectViewChoice(u"songs"_s);
+        QTRY_VERIFY(app.model->loaded() && app.model->view() == u"songs"_s);
+        const auto coverRow = [&app](const QString &id) { return app.coverRow(id); };
+        const auto &songs = app.model->browser().rows();
+        const auto song = std::find_if(songs.cbegin(), songs.cend(),
+                                       [](const auto &item) { return item.canPreview; });
+        QVERIFY(song != songs.cend());
+        const auto id = song->id;
+        // Another row stays the current one: focus and selection are separate here.
+        auto *list = app.list(coverRow(id));
+        QVERIFY(list);
+        const int current = song == songs.cbegin() ? 1 : 0;
+        list->setProperty("currentIndex", current);
+        QTest::mouseMove(app.window.get(), QPoint(20, 20));
+        coverRow(id)->forceActiveFocus(Qt::TabFocusReason);
+        const auto controls = focusableControls(coverRow(id)).size();
+        QVERIFY(controls >= 3); // Play on the cover, and actions.
+        for (int i = 0; i < controls; ++i) {
+            coverRow(id)->forceActiveFocus(Qt::TabFocusReason);
+            auto *before = focusableControls(coverRow(id)).value(i);
+            QVERIFY(before);
+            before->forceActiveFocus(Qt::TabFocusReason);
+            const auto name = accessibleName(before);
+            QSignalSpy resets(app.model, &QAbstractItemModel::modelReset);
+            QVERIFY(app.daemon.setPreviewFiles(i % 2 ? m_song : m_otherSong, {}));
+            emit app.daemon.LibraryChanged();
+            QTRY_VERIFY(resets.size() > 0 && app.model->loaded());
+            QVERIFY(coverRow(id));
+            auto *focused = app.window->activeFocusItem();
+            QVERIFY(focused);
+            QCOMPARE(accessibleName(focused), name);
+            QVERIFY(coverRow(id)->isAncestorOf(focused));
+            QCOMPARE(list->property("currentIndex").toInt(), current);
+        }
+    }
+    void reloadWithoutTheControlStaysOnItsCoverRow() {
+        App app;
+        app.show({1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        app.model->selectContentType(u"music"_s);
+        app.model->selectViewChoice(u"songs"_s);
+        QTRY_VERIFY(app.model->loaded() && app.model->view() == u"songs"_s);
+        const auto &songs = app.model->browser().rows();
+        QList<int> addable;
+        for (int i = 0; i < songs.size() && addable.size() < 2; ++i)
+            if (songs[i].add)
+                addable.append(i);
+        QCOMPARE(addable.size(), 2);
+        const int current = addable[0], focused = addable[1];
+        const auto id = songs[focused].id;
+        auto *list = app.list(app.coverRow(id));
+        QVERIFY(list);
+        list->setProperty("currentIndex", current);
+        QTest::mouseMove(app.window.get(), QPoint(20, 20));
+        app.coverRow(id)->forceActiveFocus(Qt::TabFocusReason);
+        const auto addButton = [&]() -> QQuickItem * {
+            for (auto *control : focusableControls(app.coverRow(id)))
+                if (accessibleName(control) == app.model->device()->addText())
+                    return control;
+            return nullptr;
+        };
+        QVERIFY(addButton());
+        addButton()->forceActiveFocus(Qt::TabFocusReason);
+        const auto staged = [&] {
+            QStringList ids;
+            for (const auto *device : app.daemon.findChildren<FakeDevice *>())
+                for (const auto &request : device->stageRequests)
+                    ids += request;
+            return ids;
+        };
+        // Adding the song takes its Add button away. The next Enter must not add another song.
+        QTest::keyClick(app.window.get(), Qt::Key_Return);
+        QTRY_COMPARE(staged(), QStringList{id});
+        QTRY_VERIFY(app.model->loaded() && app.coverRow(id) && !addButton());
+        QTRY_COMPARE(list->property("currentIndex").toInt(), focused);
+        QVERIFY(app.coverRow(id)->property("highlighted").toBool());
+        QTest::keyClick(app.window.get(), Qt::Key_Return);
+        QTest::qWait(100);
+        QCOMPARE(staged(), QStringList{id});
+        QCOMPARE(list->property("currentIndex").toInt(), focused);
+    }
+    void reloadGivesFocusBackOnlyToACertainRow() {
+        App app;
+        openPlayable(app, {1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        auto fixture = playableFixture(m_song, m_video);
+        auto &rows = fixture[FilesDecade];
+        const auto controlHasFocus = [&] {
+            for (int i = 0; i < app.model->rowCount(); ++i)
+                for (const auto *control : focusableControls(app.row(i)))
+                    if (control->hasActiveFocus())
+                        return true;
+            return false;
+        };
+        // One row became two: either could be it.
+        app.play(4)->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(controlHasFocus());
+        rows[6] = rows[4];
+        app.reload(fixture);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(app.model->rowAfterReload(4), -1);
+        QVERIFY(app.list(app.row(0))->hasActiveFocus() && !controlHasFocus());
+
+        // The same rows in the same order: the second copy is still the second copy.
+        app.play(6)->forceActiveFocus(Qt::TabFocusReason);
+        rows[5].insert(u"sizeBytes"_s, 3000);
+        app.reload(fixture);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(app.model->rowAfterReload(6), 6);
+        QVERIFY(app.play(6)->hasActiveFocus());
+
+        // A new row before the copies, or a copy that left: no telling which one had the focus.
+        rows.prepend(filesDirectory(FilesDecade + u"/Алиса"_s, 3, 0, 0, 9000000));
+        app.reload(fixture);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(app.model->rowAfterReload(6), -1);
+        QVERIFY(app.list(app.row(0))->hasActiveFocus() && !controlHasFocus());
+        app.play(7)->forceActiveFocus(Qt::TabFocusReason);
+        rows.removeAt(5);
+        app.reload(fixture);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(app.model->rowAfterReload(7), -1);
+        QVERIFY(app.list(app.row(0))->hasActiveFocus() && !controlHasFocus());
+    }
     void coverRowsKnowWhichRowPlays() {
         App app;
         app.show({1280, 800});
@@ -578,9 +816,7 @@ private slots:
         QTRY_VERIFY(app.model->loaded());
         QTRY_COMPARE(app.model->rowCount(), 2);
         // Returning to a location restores its row selection and keyboard focus.
-        QQuickItem *list = app.row(0);
-        while (list && !list->inherits("QQuickListView"))
-            list = list->parentItem();
+        const auto *list = app.list(app.row(0));
         QVERIFY(list);
         QCOMPARE(list->property("currentIndex").toInt(), 0);
         app.model->navigateTo(1);

@@ -154,9 +154,7 @@ BrowserModel::BrowserModel(QObject *parent)
     connect(&m_session, &AppSession::listsInvalidated, &m_playlist, &PlaylistDraft::refreshStaging);
     connect(&m_session, &AppSession::foldersInvalidated, &m_browser, &Browser::invalidateFolders);
     connect(&m_browser, &Browser::rowsAboutToChange, this, [this] {
-        const auto &rows = m_browser.rows();
-        m_currentRowBeforeReset =
-            m_currentRow >= 0 && m_currentRow < rows.size() ? rows.at(m_currentRow).id : QString();
+        m_rowIdsBeforeReset = rowIds();
         beginResetModel();
     });
     connect(&m_browser, &Browser::rowsReplaced, this, [this](bool contextChanged) {
@@ -223,17 +221,32 @@ void BrowserModel::setCurrentRow(int index) {
     m_currentRow = index;
 }
 
+QStringList BrowserModel::rowIds() const {
+    QStringList ids;
+    ids.reserve(rowCount());
+    for (const auto &row : m_browser.rows())
+        ids.append(row.id);
+    return ids;
+}
+
 int BrowserModel::retainedRow() const {
-    if (m_currentRowBeforeReset.isEmpty())
+    const auto id = m_rowIdsBeforeReset.value(m_currentRow);
+    if (id.isEmpty())
         return -1;
-    const auto &rows = m_browser.rows();
     // Group members may repeat a row ID. Prefer the same occurrence if it is still there.
-    if (indexedRow(rows, m_currentRow, m_currentRowBeforeReset))
+    if (indexedRow(m_browser.rows(), m_currentRow, id))
         return m_currentRow;
-    const auto row = std::find_if(rows.cbegin(), rows.cend(), [this](const Item &entry) {
-        return entry.id == m_currentRowBeforeReset;
-    });
-    return row == rows.cend() ? -1 : int(row - rows.cbegin());
+    return int(rowIds().indexOf(id));
+}
+
+int BrowserModel::rowAfterReload(int index) const {
+    const auto id = m_rowIdsBeforeReset.value(index);
+    const auto ids = rowIds();
+    if (id.isEmpty())
+        return -1;
+    if (ids == m_rowIdsBeforeReset)
+        return index;
+    return m_rowIdsBeforeReset.count(id) == 1 && ids.count(id) == 1 ? int(ids.indexOf(id)) : -1;
 }
 
 QHash<int, QByteArray> BrowserModel::roleNames() const {
