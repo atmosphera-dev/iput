@@ -11,7 +11,6 @@ core/io/one-pass-io.cpp:bytes # Public writeback telemetry accessor; TODO connec
 core/library/library_index.cpp:items # Public library snapshot convenience API; TODO audit external users versus snapshot().
 core/media/converter.cpp:runConversion # Public conversion convenience API; TODO audit external users versus process-aware conversion.
 core/media/frame_art.cpp:buildSignalStatsArgs # Public frame-art recipe API; TODO reconcile with inline sample stats filter.
-core/media/frame_art.cpp:pickBestFrame # Public frame-selection API; TODO unify with streaming best-frame retention without dropping tests.
 core/media/probe.cpp:runProbe # Public probe convenience API; TODO audit external users versus process-aware cached probing.
 core/media/probe_cache.cpp:cachedProbe # Public injectable probe cache API; TODO audit external users versus default cache.
 core/media/tag_writer.cpp:writeTags # Public tag-writing convenience API; TODO audit external users versus explicit ArtworkIntent.
