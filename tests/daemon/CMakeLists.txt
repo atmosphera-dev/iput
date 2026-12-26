@@ -75,7 +75,7 @@ add_test(NAME iput-flac-real-device COMMAND tst_daemon_flac_audio mockIpodSyncAn
 set_tests_properties(iput-flac-real-device PROPERTIES LABELS real-device RUN_SERIAL TRUE)
 
 iput_add_isolated_test(NAME iput-audio-format-restart COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-restart.py" $<TARGET_FILE:iputd>)
 
 add_executable(tst_daemon_profile_upgrade tst_profile_upgrade.cpp)

@@ -145,7 +145,7 @@ class Trace:
         self.pids = set()
         self.reads = {}  # path -> True if it was opened (its content or listing matters)
         self.missing = set()  # paths that did not exist at some moment
-        self.refused = set()  # paths it had no access to, whether they exist or not
+        self.refused = set()  # calls without an answer: no access, or killed before it came
         self.writes = set()
         self.created = set()  # paths this test made; they did not exist before
         self.connects = set()
@@ -161,12 +161,14 @@ class Trace:
 
     @staticmethod
     def parse(line):
-        if match := re.match(r"(\w+)\((.*)<(?:unfinished|detached) \.\.\.>", line):  # killed inside the call
-            return match[1], ARGUMENT.findall(match[2]), "?", None
+        # The process was killed inside the call.
+        if match := re.match(r"(\w+)\((.*)<(?:unfinished|detached) \.\.\.>", line):
+            return match[1], ARGUMENT.findall(match[2]), "?", "?"
         match = LINE.fullmatch(line.rstrip("\n"))
         if not match:
             raise Unknown(f"unreadable trace line {line[:120]!r}")
-        return match[1], ARGUMENT.findall(match[2]), match[3], match[4]
+        return match[1], ARGUMENT.findall(match[2]), match[3], \
+            match[4] or ("?" if match[3] == "?" else None)
 
     @staticmethod
     def first_directory(calls):
@@ -219,7 +221,7 @@ class Trace:
         if error in ("ENOENT", "ENOTDIR"):
             self.missing.add(path)
             return
-        if error in ("EACCES", "EPERM", "EROFS"):
+        if error in ("EACCES", "EPERM", "EROFS", "?"):
             self.refused.add(path)
             return
         flags = ""
@@ -553,6 +555,20 @@ def select(build):
         raise Unknown("no valid pass")
     again = min(valid, key=lambda name: (valid[name], name))
     chosen[again] = "checks a kept pass"
+    return with_dependencies(chosen, tests)
+
+
+def with_dependencies(chosen, tests):
+    """The chosen tests and all the tests they depend on."""
+    chosen, waiting = dict(chosen), list(chosen)
+    while waiting:
+        name = waiting.pop()
+        if "FIXTURES_CLEANUP" in properties(tests[name]):
+            continue  # it only has to run after them, and CTest lists every test here
+        for needed in properties(tests[name]).get("DEPENDS", []):
+            if needed in tests and needed not in chosen:
+                chosen[needed] = f"needed by {name}"
+                waiting.append(needed)
     return chosen
 
 

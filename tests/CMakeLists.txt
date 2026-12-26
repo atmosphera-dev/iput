@@ -112,7 +112,8 @@ iput_add_isolated_test(NAME check-one-pass-io COMMAND $<TARGET_FILE:Python3::Int
 iput_add_isolated_test(NAME check-one-pass-io-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
     "${CMAKE_CURRENT_SOURCE_DIR}/check-one-pass-io.py" "${PROJECT_SOURCE_DIR}" --self-test)
 iput_add_isolated_test(NAME affected-tests-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
-    "${CMAKE_CURRENT_SOURCE_DIR}/check-affected-tests.py" "${PROJECT_SOURCE_DIR}/scripts/affected-tests")
+    "${CMAKE_CURRENT_SOURCE_DIR}/check-affected-tests.py" "${PROJECT_SOURCE_DIR}/scripts/affected-tests"
+    "${PROJECT_BINARY_DIR}")
 foreach(check IN ITEMS unused-functions unused-functions-self-test)
     set(args)
     if(check STREQUAL "unused-functions-self-test")
@@ -402,7 +403,7 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME iput-audio-format-settings COMMAND $<TARGET_FILE:tst_audio_format_settings>
         settingsCaptures)
     iput_add_isolated_test(NAME iput-audio-format-app-daemon COMMAND
-        $<TARGET_FILE:Python3::Interpreter> -B "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-clients.py"
+        $<TARGET_FILE:Python3::Interpreter> "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-clients.py"
         $<TARGET_FILE:iputd> $<TARGET_FILE:iput> $<TARGET_FILE:tst_audio_format_settings>)
     set_tests_properties(iput-audio-format-settings iput-audio-format-app-daemon PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")

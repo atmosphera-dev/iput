@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests of scripts/affected-tests. usage: check-affected-tests.py SCRIPT"""
+"""Tests of scripts/affected-tests. usage: check-affected-tests.py SCRIPT BUILD_DIR"""
 import importlib.machinery
 import importlib.util
 import os
@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-SCRIPT = os.path.abspath(sys.argv.pop(1))
+SCRIPT, BUILD = (os.path.abspath(sys.argv.pop(1)) for _ in range(2))
 loader = importlib.machinery.SourceFileLoader("affected_tests", SCRIPT)
 affected = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(affected)
@@ -83,9 +83,9 @@ class ReadsTraces(unittest.TestCase):
 
     def test_killed_inside_a_call(self):
         trace = trace_of('openat(AT_FDCWD</w>, "a", O_RDONLY <unfinished ...>) = ?')
-        self.assertEqual(set(trace.reads), {"/w/a"})
+        self.assertEqual(trace.refused, {"/w/a"})
         trace = trace_of('newfstatat(AT_FDCWD</w>, "a" <detached ...>', "???( <detached ...>")
-        self.assertEqual(set(trace.reads), {"/w/a"})
+        self.assertEqual(trace.refused, {"/w/a"})
 
 
 class InTree(unittest.TestCase):
@@ -269,6 +269,94 @@ class Selects(InTree):
         self.assertEqual(self.names({"a": 1}, is_built=False), ["ALL"])
         self.assertEqual(self.names({"a": 1}, machine=Unknown("packages")), ["ALL"])
         self.assertEqual(self.names({"a": 1}, read_tests=ValueError("bad JSON")), ["ALL"])
+
+
+    def test_dependencies_of_selected_tests(self):
+        tests = {name: {"name": name, "properties": [{"name": "DEPENDS", "value": needed}]}
+                 for name, needed in {"a": ["b", "gone"], "b": ["c"], "c": ["a"], "d": []}.items()}
+        self.assertEqual(list(affected.with_dependencies({"a": "changed"}, tests)), ["a", "b", "c"])
+        self.assertEqual(list(affected.with_dependencies({"d": "changed"}, tests)), ["d"])
+
+
+class ThisBuild(unittest.TestCase):
+    def test_every_recorded_test_can_keep_a_pass(self):
+        """A new CTest property must not silently make all tests run every time."""
+        recorded = {name: test for name, test in affected.read_tests(BUILD).items()
+                    if test["command"][0].endswith("/with-inputs")}
+        self.assertTrue(recorded)
+        reasons = {name: affected.cannot_cache(test) for name, test in recorded.items()
+                   if affected.UNTRACED not in affected.properties(test).get("LABELS", [])}
+        self.assertEqual({name: why for name, why in reasons.items() if why}, {})
+
+    def test_the_others_do_not_select_them(self):
+        tests = affected.read_tests(BUILD)
+        always = {name: "" for name, test in tests.items() if affected.cannot_cache(test)}
+        self.assertEqual(affected.with_dependencies(always, tests), always)
+
+
+class WholePath(unittest.TestCase):
+    """A small real project, run with CTest like scripts/check does. A script stands in for
+    strace, because this test may itself run under strace, which can't be nested."""
+    STRACE = """#!/bin/sh
+while [ "$1" != -- ]; do [ "$1" = -o ] && trace=$2; shift; done
+shift
+for last; do :; done
+echo "openat(AT_FDCWD</>, \\"$last\\", O_RDONLY) = 3<$last>" >"$trace.1"
+exec "$@"
+"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(os.path.realpath(directory.name))
+        self.source, self.build = root / "source", root / "build"
+        tests = Path(SCRIPT).parent.parent / "tests"
+        for path in (self.source, root / "bin"):
+            path.mkdir()
+        (root / "bin/strace").write_text(self.STRACE)
+        (root / "bin/strace").chmod(0o755)
+        for name in "ab":
+            (self.source / name).write_text(name)
+        (self.source / "CMakeLists.txt").write_text(f"""
+cmake_minimum_required(VERSION 3.28)
+project(small LANGUAGES NONE)
+enable_testing()
+foreach(name IN ITEMS a b)
+    add_test(NAME ${{name}} COMMAND "{tests}/with-inputs" ${{name}} "${{PROJECT_BINARY_DIR}}"
+        cat "${{PROJECT_SOURCE_DIR}}/${{name}}")
+    set_tests_properties(${{name}} PROPERTIES FIXTURES_REQUIRED source-tree)
+endforeach()
+add_test(NAME source-tree-before COMMAND "${{CMAKE_COMMAND}}" -E true)
+set_tests_properties(source-tree-before PROPERTIES FIXTURES_SETUP source-tree)
+add_test(NAME source-tree-unchanged COMMAND "${{CMAKE_COMMAND}}" -E true)
+set_tests_properties(source-tree-unchanged PROPERTIES FIXTURES_CLEANUP source-tree)
+""")
+        self.environment = {**os.environ, "PATH": f"{root}/bin:{os.environ['PATH']}"}
+        self.command("cmake", "-S", self.source, "-B", self.build, "-G", "Ninja")
+        time.sleep(0.06)  # the files are older than the first run
+
+    def command(self, *command, **environment):
+        result = subprocess.run(command, env={**self.environment, **environment}, text=True,
+                                capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def check(self):
+        """Select and run. Returns the selected tests, without the two around every run."""
+        names = self.command(SCRIPT, self.build).split()
+        only = [] if names == ["ALL"] else ["-R", f"^({'|'.join(names)})$"]
+        self.command("ctest", "--test-dir", self.build, "--output-on-failure", *only,
+                     IPUT_CACHE_TESTS="1")
+        return sorted({*names} - {"source-tree-before", "source-tree-unchanged"})
+
+    def test_an_unchanged_tree_keeps_its_passes(self):
+        self.assertEqual(self.check(), ["ALL"])
+        self.assertEqual(self.check(), ["a"])  # one kept pass is repeated
+        self.assertEqual(self.check(), ["b"])
+        (self.source / "b").write_text("changed")
+        time.sleep(0.06)
+        self.assertEqual(self.check(), ["a", "b"])
+        self.assertEqual(len(self.check()), 1)
 
 
 class Runs(InTree):
