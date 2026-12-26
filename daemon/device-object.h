@@ -131,6 +131,7 @@ private:
     bool startCheckAfterSetup();
     void syncAndEjectAfterPrepare(const WorkResult &out);
     void startAutoSync(bool firstConnect);
+    void dropRefusedAutoSync();
     void sessionChecked(const Attachment &live, const WorkResult &out);
     void openAppIfReady(const WorkResult &session);
     void showOfflineStaging();

@@ -1896,7 +1896,9 @@ void DeviceQueueTest::refusedAutoSyncStaysPending_data() {
     QTest::addColumn<QString>("then");
     QTest::newRow("the next look starts it") << u"look"_s;
     QTest::newRow("a restarted daemon starts it") << u"restart"_s;
-    QTest::newRow("the user syncs first") << u"user"_s;
+    QTest::newRow("the user syncs first") << u"sync"_s;
+    QTest::newRow("the user restores first") << u"restore"_s;
+    QTest::newRow("the user's eject fails") << u"eject"_s;
     QTest::newRow("other work comes first") << u"work"_s;
     QTest::newRow("the iPod leaves") << u"detach"_s;
     QTest::newRow("the user turns it off") << u"off"_s;
@@ -1938,7 +1940,12 @@ void DeviceQueueTest::refusedAutoSyncStaysPending() {
         syncs += request.operation == Operation::Sync;
         if (request.operation == Operation::Eject) {
             ++ejects;
-            out.ejectOutcome = EjectOutcome::PoweredOff;
+            if (then == u"eject") { // The iPod stays where it is.
+                out.result = {u"Failed"_s, u"Injected eject failure"_s};
+                out.sameMountAfterEject = true;
+            } else {
+                out.ejectOutcome = EjectOutcome::PoweredOff;
+            }
         }
         return out;
     };
@@ -1964,10 +1971,18 @@ void DeviceQueueTest::refusedAutoSyncStaysPending() {
     if (then == u"restart") {
         device = std::make_unique<DeviceObject>(bus, paths, guid, callbacks, nullptr);
         device->updateDisk(disk);
-    } else if (then == u"user") {
+    } else if (then == u"sync" || then == u"restore" || then == u"eject") {
         automatic = 0;
-        QVERIFY(device->job(Operation::Sync) != noObject());
-        QTRY_COMPARE(syncs.load(), 1);
+        const auto operation = then == u"sync"      ? Operation::Sync
+                               : then == u"restore" ? Operation::Restore
+                                                    : Operation::Eject;
+        QVERIFY(device->job(operation) != noObject());
+        QTRY_COMPARE(log.finished.last(), then);
+        QTRY_VERIFY(settled());
+        // Nobody asked for more, also not after a restart with the same iPod.
+        QVERIFY(claimed());
+        device = std::make_unique<DeviceObject>(bus, paths, guid, callbacks, nullptr);
+        device->updateDisk(disk);
     } else if (then == u"work") {
         QVERIFY(device->job(Operation::Refresh) != noObject());
         device->reconsider(); // Too early: the iPod is busy.
@@ -1987,9 +2002,9 @@ void DeviceQueueTest::refusedAutoSyncStaysPending() {
         device->reconsider();
     }
     QTRY_VERIFY(settled());
-    QTRY_COMPARE(ejects.load(), automatic);
-    QCOMPARE(syncs.load(), then == u"user" ? 1 : automatic);
-    QCOMPARE(claimed(), automatic == 1);
+    QTRY_COMPARE(ejects.load(), then == u"eject" ? 1 : automatic);
+    QCOMPARE(syncs.load(), then == u"sync" ? 1 : automatic);
+    QCOMPARE(claimed(), then != u"detach" && then != u"off");
 }
 
 void DeviceQueueTest::presenceNeverRescansStaging() {

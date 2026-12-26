@@ -870,7 +870,7 @@ void DeviceObject::startJob(QueuedJob queued) {
     m_ejectRunning = op == Operation::Eject;
     m_backupRunning = op == Operation::Backup && !combined;
     if (op == Operation::Sync || op == Operation::Restore || op == Operation::Eject)
-        m_readiness.autoSyncRefused.reset(); // The user was faster, or wants something else.
+        dropRefusedAutoSync();
     if (!m_backupRunning)
         clearFirstSyncChoice();
     m_refreshing = op == Operation::Refresh;
@@ -1182,6 +1182,13 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
 void DeviceObject::syncAndEjectAfterPrepare(const WorkResult &out) {
     if (out.hasPlan() || m_readiness.firstSyncPlan)
         startAutoSync(out.firstConnect);
+}
+
+// The user was faster, or wants something else. The claim says so after a restart, too.
+void DeviceObject::dropRefusedAutoSync() {
+    if (std::exchange(m_readiness.autoSyncRefused, std::nullopt) &&
+        !claimPlugAction(m_plugJournal, m_boot, m_disk.sequence, core::PlugAction::SyncAndEject))
+        qWarning().noquote() << "Cannot record that the automatic sync is done:" << m_guid;
 }
 
 void DeviceObject::startAutoSync(bool firstConnect) {
