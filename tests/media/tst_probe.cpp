@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "cadence_fixture.h"
 #include "ffmpeg_fixture.h"
 #include "media/primary_stream.h"
 #include "media/probe.h"
@@ -12,6 +13,8 @@
 
 using namespace iput::core;
 using namespace Qt::StringLiterals;
+using iput::test::frameRate;
+using iput::test::packetRate;
 
 namespace {
 
@@ -115,14 +118,12 @@ private slots:
     void cadence() {
         const auto a = QByteArray("frame|best_effort_timestamp=0|side_data|");
         const auto b = QByteArray("\nframe|best_effort_timestamp=");
-        QCOMPARE(classifyFrameRate(measureFrameRate(a + b + "33" + b + "66", {1, 1000})),
+        QCOMPARE(classifyFrameRate(frameRate(a + b + "33" + b + "66", {1, 1000})),
                  FrameRateLimit::WithinLimit);
-        QCOMPARE(classifyFrameRate(measureFrameRate(a + b + "40" + b + "51", {1, 1000})),
+        QCOMPARE(classifyFrameRate(frameRate(a + b + "40" + b + "51", {1, 1000})),
                  FrameRateLimit::AboveLimit);
-        QCOMPARE(classifyFrameRate(measureFrameRate(a + b + "N/A", {1, 1000})),
-                 FrameRateLimit::Unknown);
-        QCOMPARE(classifyFrameRate(measureFrameRate(a + b + "0", {1, 1000})),
-                 FrameRateLimit::Unknown);
+        QCOMPARE(classifyFrameRate(frameRate(a + b + "N/A", {1, 1000})), FrameRateLimit::Unknown);
+        QCOMPARE(classifyFrameRate(frameRate(a + b + "0", {1, 1000})), FrameRateLimit::Unknown);
     }
 
     void classicLayout() {
@@ -166,7 +167,7 @@ private slots:
         for (const int n : {0, 3, 1, 2})
             packets += "packet|pts=" + QByteArray::number(n * ticks) +
                        "|dts=N/A|duration=" + QByteArray::number(ticks) + '\n';
-        const auto rate = measurePacketFrameRate(packets, {1, base});
+        const auto rate = packetRate(packets, {1, base});
         QCOMPARE(rate.numerator, numerator);
         QCOMPARE(rate.denominator, denominator);
     }
@@ -174,15 +175,17 @@ private slots:
     void variableAndMissingPacketCadence() {
         const auto vfr = "packet|pts=0|duration=40\npacket|pts=40|duration=40\n"
                          "packet|pts=50|duration=40\n";
-        QCOMPARE(measurePacketFrameRate(vfr, {1, 1000}).numerator, 100);
+        QCOMPARE(packetRate(vfr, {1, 1000}).numerator, 100);
         const auto dts = "packet|pts=N/A|dts=-40\npacket|dts=0|pts=N/A\n";
-        QCOMPARE(measurePacketFrameRate(dts, {1, 1000}).numerator, 25);
+        QCOMPARE(packetRate(dts, {1, 1000}).numerator, 25);
         const auto durations = "packet|duration=40\npacket|duration=20\n";
-        QCOMPARE(measurePacketFrameRate(durations, {1, 1000}).numerator, 50);
+        QCOMPARE(packetRate(durations, {1, 1000}).numerator, 50);
         const auto malformed = "packet|pts=garbage|duration=40\npacket|pts=80|duration=40\n";
-        QCOMPARE(measurePacketFrameRate(malformed, {1, 1000}).denominator, 0);
+        QCOMPARE(packetRate(malformed, {1, 1000}).denominator, 0);
         const auto repeated = "packet|pts=0|dts=0\npacket|pts=0|dts=40\n";
-        QCOMPARE(measurePacketFrameRate(repeated, {1, 1000}).denominator, 0);
+        QCOMPARE(packetRate(repeated, {1, 1000}).denominator, 0);
+        const auto repeatedField = "packet|pts=0|dts=0|dts=0\npacket|pts=40|dts=40\n";
+        QCOMPARE(packetRate(repeatedField, {1, 1000}).denominator, 0);
     }
 
     void probeCache() {
