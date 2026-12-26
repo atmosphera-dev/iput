@@ -30,7 +30,7 @@ iput_add_isolated_test(NAME iput-new-ipod-setup COMMAND $<TARGET_FILE:tst_new_ip
     typedStates managedRetirementResetsOneTimer jobLifetime terminalReclamation acknowledgementExtendsOnlyOnce
     cachedResultSurvivesReclamationAndOwnerLoss runningJobSurvivesDeviceReplacement
     setupAdvancesQueue setupReasonTracksPrepare setupImportFollowsAttachment
-    setupDefersExistingStagingScan finishDuringWork)
+    setupDefersExistingStagingScan finishDuringWork finishBeforeCheckCanStart)
 add_test(NAME iput-setup-first-import COMMAND tst_new_ipod_setup firstImportAfterSetup:dbus)
 set_tests_properties(iput-setup-first-import PROPERTIES LABELS real-device RUN_SERIAL TRUE)
 add_test(NAME iput-setup-first-import-cli COMMAND tst_new_ipod_setup firstImportAfterSetup:cli)
