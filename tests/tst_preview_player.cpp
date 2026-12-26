@@ -185,6 +185,7 @@ private slots:
     void mutePolicy();
     void volumeScalesPcm();
     void audioFeedRejectsStaleGeneration();
+    void sharedAudioThread();
     void audioOpenFailureIsUnavailable();
     void playbackEndedOnlyAtEof();
     void nextPlayable();
@@ -546,6 +547,30 @@ void PreviewPlayerTest::audioFeedRejectsStaleGeneration() {
     QCOMPARE(audio.state(2)->queued, size_t(1));
     const std::array<float, 4> expected{second[0], second[1], 0, 0};
     QCOMPARE(PreviewAudioTestAccess::render(audio), expected);
+}
+
+void PreviewPlayerTest::sharedAudioThread() {
+    if (qEnvironmentVariable("SDL_AUDIODRIVER") != u"dummy"_s)
+        QSKIP("The dummy lane plays through an open audio device.");
+    // SDL runs one thread per output device: while the first stream is open, its
+    // thread also calls back into every later one.
+    const auto start = [](PreviewAudio &audio) {
+        audio.reset(1);
+        audio.configure(1, {48000, 2});
+        audio.feed(1, {}, PreviewAudio::capacity);
+        audio.play(1, true);
+    };
+    PreviewAudio first;
+    start(first);
+    QVERIFY(first.state(1)->available);
+    QTRY_COMPARE(first.state(1)->queued, size_t(0));
+    for (int i = 0; i < 5; ++i) {
+        // Destroyed while playing: the thread goes on for the first stream.
+        PreviewAudio later;
+        start(later);
+        QVERIFY(later.state(1)->available);
+        QTRY_COMPARE(later.state(1)->queued, size_t(0));
+    }
 }
 
 void PreviewPlayerTest::audioOpenFailureIsUnavailable() {
