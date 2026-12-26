@@ -152,8 +152,10 @@ struct App {
         iput::core::LibraryPlaylist list{
             root.filePath(u"Playlists/On the way home.m3u8"_s), {}, true, {}};
         for (const int index : {0, 1, 2, 0})
-            list.content.entries.append({{}, root.filePath(ids.at(index)), {}});
-        list.content.entries.append({{}, root.filePath(u"Music/unavailable.mp3"_s), {}});
+            list.content.entries.append(
+                iput::core::PlaylistEntry{{}, root.filePath(ids.at(index)), {}});
+        list.content.entries.append(
+            iput::core::PlaylistEntry{{}, root.filePath(u"Music/unavailable.mp3"_s), {}});
         devices.first()->setPlaylistFixture(empty ? Rows{} : tracks,
                                             empty ? QList<iput::core::LibraryPlaylist>{}
                                                   : QList<iput::core::LibraryPlaylist>{list});
@@ -540,7 +542,7 @@ private slots:
         iput::core::LibraryPlaylist list{
             root.filePath(u"Playlists/On the way home.m3u8"_s), {}, true, {}};
         for (const auto &id : entries)
-            list.content.entries.append({{}, root.filePath(id), {}});
+            list.content.entries.append(iput::core::PlaylistEntry{{}, root.filePath(id), {}});
         app.devices.first()->setPlaylistFixture(tracks, {list});
         QTRY_COMPARE(draft.candidates().size(), 9);
         QCOMPARE(draft.name(), u"Unsaved draft"_s);
@@ -578,7 +580,8 @@ private slots:
         for (const auto &name : names) {
             iput::core::LibraryPlaylist list{
                 root.filePath(u"Playlists/%1.m3u8"_s.arg(name)), {}, true, {}};
-            list.content.entries.append({{}, root.filePath(app.ids.first()), {}});
+            list.content.entries.append(
+                iput::core::PlaylistEntry{{}, root.filePath(app.ids.first()), {}});
             lists.append(list);
         }
         auto tracks = app.devices.first()->ListStaging(u"songs"_s, {});

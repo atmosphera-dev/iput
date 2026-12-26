@@ -320,7 +320,7 @@ void FakeDevice::seedStaging(const QString &state) {
         for (const int index : indices) {
             const auto path = m_tracks.at(index).value(u"id"_s).toString();
             members.append(path);
-            list.content.entries.append({{}, root.filePath(path), {}});
+            list.content.entries.append(PlaylistEntry{{}, root.filePath(path), {}});
         }
         if (synced)
             m_syncedPlaylists.insert(root.relativeFilePath(list.path), members);
@@ -566,7 +566,7 @@ QDBusObjectPath FakeDevice::SavePlaylist(const QString &id, const QString &revis
                 if (index >= 0 && index < previous.size())
                     list.content.entries.append(previous.at(index));
             } else {
-                list.content.entries.append({{}, root.filePath(entry), {}});
+                list.content.entries.append(PlaylistEntry{{}, root.filePath(entry), {}});
             }
         }
         m_playlists.removeIf(
@@ -683,7 +683,7 @@ Result FakeDevice::stageItems(const QStringList &ids, bool paths) {
             id = stagingPlaylistPath(it->name, occupied);
         LibraryPlaylist list{root.filePath(id), {}, true, {}};
         for (const auto &member : it->members)
-            list.content.entries.append({{}, root.filePath(staged.value(member)), {}});
+            list.content.entries.append(PlaylistEntry{{}, root.filePath(staged.value(member)), {}});
         m_playlists.removeIf([&list](const auto &old) { return old.path == list.path; });
         m_playlists.append(list);
         m_playlistLinks.insert(it.key(), id);
@@ -1398,7 +1398,7 @@ void FakeService::seedLibrary() {
                          false,
                          SourceStatus::Available};
     for (const auto &path : {second, first, second, playlistVideo})
-        list.content.entries.append({{}, path, {}});
+        list.content.entries.append(PlaylistEntry{{}, path, {}});
     m_library.playlists.append(list);
 }
 
