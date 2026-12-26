@@ -36,6 +36,8 @@ CACHE_FLAG = "IPUT_CACHE_TESTS"
 KEPT_PASSES = 8  # per test, so switching between two states of the tree still hits
 CLOCK_MARGIN_NS = 50_000_000  # file times come from a coarser clock than time_ns()
 
+# CTest lists the fixture that every test requires as a dependency. It gives them nothing to read.
+SOURCE_TREE_TEST = "source-tree-before"
 # CTest properties that don't change what an exit code of 0 means.
 PLAIN_PROPERTIES = {"ENVIRONMENT", "FIXTURES_REQUIRED", "LABELS", "PROCESSORS", "RUN_SERIAL", "TIMEOUT",
                     "WORKING_DIRECTORY"}
@@ -414,8 +416,10 @@ def cannot_cache(test):
     """Why this test always has to run, or None."""
     if UNTRACED in properties(test).get("LABELS", []):
         return "is too sensitive to timing to be traced"
-    other = sorted(set(properties(test)) - PLAIN_PROPERTIES)
-    return f"has {', '.join(other)}" if other else None
+    other = set(properties(test)) - PLAIN_PROPERTIES
+    if properties(test).get("DEPENDS") == [SOURCE_TREE_TEST]:
+        other.remove("DEPENDS")
+    return f"has {', '.join(sorted(other))}" if other else None
 
 
 def is_listed(test, command):

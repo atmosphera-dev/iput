@@ -229,8 +229,12 @@ class KeepsPasses(InTree):
 
     def test_only_plain_exit_codes_count(self):
         self.assertIsNone(affected.cannot_cache(self.TEST))
-        test = {**self.TEST, "properties": [{"name": "FIXTURES_REQUIRED", "value": ["f"]}]}
+        test = {**self.TEST, "properties": [
+            {"name": "FIXTURES_REQUIRED", "value": ["source-tree"]},
+            {"name": "DEPENDS", "value": ["source-tree-before"]}]}
         self.assertIsNone(affected.cannot_cache(test))
+        test["properties"][1]["value"].append("other")
+        self.assertEqual(affected.cannot_cache(test), "has DEPENDS")
         for name in ("WILL_FAIL", "SKIP_RETURN_CODE", "PASS_REGULAR_EXPRESSION", "DEPENDS"):
             test = {**self.TEST, "properties": [{"name": name, "value": "1"}]}
             self.assertEqual(affected.cannot_cache(test), f"has {name}")
