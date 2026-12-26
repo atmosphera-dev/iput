@@ -166,16 +166,28 @@ bool inScope(const QString &path, bool directory, Scope scope) {
     return path == controlName || scope == Scope::Initial || smallEntry(path, directory);
 }
 
+// Where the bytes of a backup come from: what the phase reads, a local file that stands in for it,
+// or the new copy, which is read once more to check it.
+enum class BytesFrom { Source, LocalCopy, Check };
+
+// The files of a new backup that don't have to be read from the device.
+struct LocalFiles {
+    QSet<QString> paths;
+    quint64 bytes = 0;
+};
+
 class BackupReporter {
 public:
     explicit BackupReporter(const ReportBackup &report) : m_report(report) {}
 
     void start(const QString &phase, const QString &root, const Inventory &files, Scope scope,
-               const QList<quint64> &extraSizes = {}) {
+               const QList<quint64> &extraSizes = {},
+               const std::optional<LocalFiles> &newBackup = std::nullopt) {
         if (!m_report)
             return;
         m_progress = {};
         m_progress.phase = phase;
+        m_checking = phase == u"verify"_s;
         const QDir dir(root);
         for (auto it = files.cbegin(); it != files.cend(); ++it) {
             if (!it.value() && inScope(it.key(), false, scope)) {
@@ -187,32 +199,57 @@ public:
             ++m_progress.itemsTotal;
             m_progress.bytesTotal += size;
         }
+        m_localFiles = newBackup ? newBackup->paths : QSet<QString>{};
+        m_work.reset();
+        if (newBackup)
+            m_work.emplace(backupWork(m_progress.bytesTotal, newBackup->bytes));
         publish();
     }
 
-    void beginItem(const QString &path) {
+    void beginItem(const QString &path, quint64 bytes = 0) {
         if (!m_report)
             return;
         m_progress.currentItem = path;
+        m_itemCounted = m_itemTried = 0;
+        if (m_work)
+            m_work->beginItem(bytes, m_localFiles.contains(path));
         if (m_progress.itemsDone == 0 || m_timer.elapsed() >= 100)
             publish();
     }
 
-    void advance(quint64 bytes, bool read = true) {
+    void advance(quint64 bytes, BytesFrom from = BytesFrom::Source) {
         if (!m_report)
             return;
-        if (read)
+        const bool source = from == BytesFrom::Source;
+        if (source)
             m_progress.bytesRead += bytes;
-        m_progress.bytesDone += qMin(bytes, m_progress.bytesTotal - m_progress.bytesDone);
-        if (m_progress.bytesDone - m_publishedBytes >= 1024 * 1024 &&
-            (m_publishedBytes == 0 || m_timer.elapsed() >= 100))
+        if (!source || m_checking)
+            m_progress.diskBytes += bytes;
+        if (m_work && source)
+            m_work->readDevice(bytes);
+        else if (m_work)
+            m_work->usedDisk(bytes);
+        if (from != BytesFrom::Check)
+            count(bytes);
+        m_moved += bytes;
+        if (m_moved - m_publishedMoved >= 1024 * 1024 &&
+            (m_publishedMoved == 0 || m_timer.elapsed() >= 100))
             publish();
+    }
+
+    // The current file is read from the device, although a local copy was expected or tried.
+    void readsDevice() {
+        m_itemTried = 0;
+        if (m_work)
+            m_work->localCopyRejected();
     }
 
     void endItem() {
         if (!m_report)
             return;
         ++m_progress.itemsDone;
+        if (m_work)
+            m_work->endItem();
         if (m_progress.itemsDone == m_progress.itemsTotal) {
             m_progress.bytesDone = m_progress.bytesTotal;
             m_progress.currentItem.clear();
@@ -223,26 +260,40 @@ public:
     }
 
 private:
+    // A second try at the same file counts only what goes beyond the first one.
+    void count(quint64 bytes) {
+        m_itemTried += bytes;
+        if (m_itemTried <= m_itemCounted)
+            return;
+        const auto more = m_itemTried - std::exchange(m_itemCounted, m_itemTried);
+        m_progress.bytesDone += qMin(more, m_progress.bytesTotal - m_progress.bytesDone);
+    }
+
     void publish() {
         m_timer.start();
-        m_publishedBytes = m_progress.bytesDone;
+        m_publishedMoved = m_moved;
+        if (m_checking)
+            m_progress.left = backupCheckWork(m_progress.bytesTotal - m_progress.bytesDone);
+        else if (m_work)
+            m_progress.left = m_work->left();
         m_report(m_progress);
     }
 
     const ReportBackup &m_report;
     BackupProgress m_progress;
-    quint64 m_publishedBytes = 0;
+    quint64 m_moved = 0, m_publishedMoved = 0;
+    quint64 m_itemTried = 0, m_itemCounted = 0;
+    bool m_checking = false;
+    QSet<QString> m_localFiles;
+    std::optional<BackupCountdown> m_work; // Only for a new backup.
     QElapsedTimer m_timer;
 };
-
-// Whether a file belongs to what the phase reads, or stands in for it from the local disk.
-enum class BytesFrom { Source, LocalCopy };
 
 bool hashBackupChunk(QCryptographicHash &hash, BackupReporter *progress, QByteArrayView chunk,
                      BytesFrom from = BytesFrom::Source) {
     hash.addData(chunk);
     if (progress)
-        progress->advance(chunk.size(), from == BytesFrom::Source);
+        progress->advance(chunk.size(), from);
     return true;
 }
 
@@ -315,7 +366,7 @@ QString copyHashed(const QString &source, const QString &dest, QByteArray &diges
     const bool committed = output.commit();
     // Durability point: release the queued cache with it.
     WritebackQueue::shared().flush();
-    if (!committed || hashFile(dest) != copied)
+    if (!committed || hashFile(dest, progress, BytesFrom::Check) != copied)
         return u"Cannot commit or verify copy: %1"_s.arg(dest);
     digest = copied;
     return {};
@@ -349,7 +400,7 @@ QString copyBackupEntry(const QString &source, const QString &dest, const QStrin
     QString error;
     if (!entryNeedsCopy(dest, relative, expected)) {
         if (progress)
-            progress->advance(QFileInfo(dest).size(), false);
+            progress->advance(QFileInfo(dest).size(), BytesFrom::LocalCopy);
     } else {
         error = copyVerified(source, dest, expected, guard, progress);
     }
@@ -616,25 +667,45 @@ struct LocalSources {
     FindStoredCopy storedCopy;
 };
 
+struct LocalFile {
+    QString path;
+    QByteArray digest;
+    bool mayHardlink = false;
+};
+
+std::optional<LocalFile> localFileFor(const LocalSources &local, const QString &mount,
+                                      const QString &relative) {
+    if (const auto known = local.previous.value(relative); !known.isEmpty())
+        return LocalFile{QDir(local.previousRoot).filePath(relative), known, true};
+    if (!local.storedCopy || smallEntry(relative, false))
+        return std::nullopt;
+    const auto file = MountedFileGeneration::find(mount, QDir(mount).filePath(relative));
+    const auto stored = file ? local.storedCopy(*file) : std::nullopt;
+    return stored ? std::optional(LocalFile{stored->path, stored->sha256.toHex(), false})
+                  : std::nullopt;
+}
+
+LocalFiles expectedLocalFiles(const LocalSources &local, const QString &mount, const Stats &stats) {
+    LocalFiles files;
+    for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
+        if (it->size < 0 || !localFileFor(local, mount, it.key()))
+            continue;
+        files.paths.insert(it.key());
+        files.bytes += quint64(it->size);
+    }
+    return files;
+}
+
 // Copies one file into a new backup and returns its digest.
 QString backupFile(const QString &mount, const QString &relative, const FileStat &inspected,
                    const QString &dest, const LocalSources &local, const BackupGuard &guard,
                    BackupReporter *progress, const CountChunk &counted, QByteArray &digest) {
     const auto source = QDir(mount).filePath(relative);
-    const auto take = [&](const QString &copy, const QByteArray &expected, bool mayHardlink) {
-        if (!takeLocalCopy(copy, dest, expected, mayHardlink, guard, progress).isEmpty())
-            return false;
-        digest = expected;
-        return true;
-    };
-    if (const auto known = local.previous.value(relative); !known.isEmpty()) {
-        if (take(QDir(local.previousRoot).filePath(relative), known, true))
-            return {};
-    } else if (local.storedCopy && !smallEntry(relative, false)) {
-        const auto file = MountedFileGeneration::find(mount, source);
-        const auto stored = file ? local.storedCopy(*file) : std::nullopt;
-        if (stored && take(stored->path, stored->sha256.toHex(), false))
-            return {};
+    if (const auto file = localFileFor(local, mount, relative);
+        file && takeLocalCopy(file->path, dest, file->digest, file->mayHardlink, guard, progress)
+                    .isEmpty()) {
+        digest = file->digest;
+        return {};
     }
     // Taking a local copy may have ended because the backup was cancelled or the device left.
     if (const auto error = check(guard); !error.isEmpty())
@@ -644,6 +715,8 @@ QString backupFile(const QString &mount, const QString &relative, const FileStat
         return u"Cannot read %1 in %2"_s.arg(relative, mount);
     if (statOf(*opened.identity) != inspected)
         return u"Source changed during backup: %1"_s.arg(source);
+    if (progress)
+        progress->readsDevice();
     digest.clear();
     if (const auto error = copyHashed(opened.descriptorPath(), dest, digest, guard, progress,
                                       counted, BytesFrom::Source);
@@ -669,7 +742,7 @@ QString copyDevice(const QString &mount, const QString &to, const Inventory &all
         QByteArray digest; // Stays empty for a directory.
         if (!directory) {
             if (progress)
-                progress->beginItem(relative);
+                progress->beginItem(relative, quint64(qMax<qint64>(0, stats.value(relative).size)));
             const auto error =
                 backupFile(mount, relative, stats.value(relative), target.filePath(), local, guard,
                            progress, countFor(sourceRead, relative), digest);
@@ -759,7 +832,8 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
     for (const auto &bytes : std::as_const(extraFiles))
         extraSizes.append(bytes.size());
     BackupReporter progress(report);
-    progress.start(u"copy"_s, mountPoint, all, scope, extraSizes);
+    progress.start(u"copy"_s, mountPoint, all, scope, extraSizes,
+                   report ? expectedLocalFiles(local, mountPoint, stats) : LocalFiles{});
     QString error = copyDevice(mountPoint, partial, all, scope, stats, local, guard,
                                report ? &progress : nullptr, sourceRead, manifest);
     if (error.isEmpty())
@@ -767,11 +841,11 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
     if (error.isEmpty())
         error = check(guard);
     for (auto it = extraFiles.cbegin(); error.isEmpty() && it != extraFiles.cend(); ++it) {
-        progress.beginItem(it.key());
+        progress.beginItem(it.key(), quint64(it.value().size()));
         error = writeBytes(QDir(partial).filePath(it.key()), it.value());
         if (!error.isEmpty())
             break;
-        progress.advance(it.value().size(), false);
+        progress.advance(it.value().size(), BytesFrom::LocalCopy);
         progress.endItem();
         manifest.insert(it.key(),
                         QCryptographicHash::hash(it.value(), QCryptographicHash::Sha256).toHex());
@@ -794,7 +868,7 @@ QString createBackup(const QString &mountPoint, const QString &dest, Scope scope
     if (error.isEmpty())
         error = check(guard);
     if (error.isEmpty() && report)
-        report({.phase = u"publish"_s});
+        report({.phase = u"publish"_s, .left = BackupWork{}});
     if (error.isEmpty() && !QDir().rename(partial, final.filePath()))
         error = u"Cannot publish backup at %1"_s.arg(dest);
     // Keep a failed workspace visibly partial. Never remove a user's earlier backup.

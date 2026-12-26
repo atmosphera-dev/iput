@@ -2122,11 +2122,15 @@ void DeviceQueueTest::firstSyncChoice() {
     std::atomic_uint backupCount = 0;
     const bool syncNow = choice == u"sync-now";
     callbacks.runWork = [&](const DeviceRequest &req, const std::atomic_bool &cancel,
-                            const Report &) {
+                            const Report &report) {
         WorkResult out;
         if (req.operation == Operation::Backup) {
-            if (backupCount.fetch_add(1) == 0 && connectBackup)
+            if (backupCount.fetch_add(1) == 0 && connectBackup) {
+                report({.phase = BackgroundPhase::VerifyBackup,
+                        .backupLeft = core::BackupWork{700'000'000, 2'000'000'000},
+                        .diskBytesPerSecond = 500'000'000});
                 firstBackupBarrier.acquire();
+            }
             if (cancel.load())
                 out.result = cancelled();
             out.properties.insert(u"HasInitialBackup"_s, !cancel.load());
@@ -2171,6 +2175,8 @@ void DeviceQueueTest::firstSyncChoice() {
     device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
     QVERIFY(device.property("CanSync").toBool());
     QCOMPARE(device.property("CanBackup").toBool(), !connectBackup);
+    if (connectBackup)
+        QTRY_VERIFY(device.m_progress.backupLeft);
     const auto sync = call(u"Sync"_s);
     if (choice.isEmpty()) {
         QCOMPARE(sync.type(), QDBusMessage::ReplyMessage);
@@ -2185,7 +2191,8 @@ void DeviceQueueTest::firstSyncChoice() {
         const auto fields =
             qdbus_cast<QVariantMap>(offer.arguments().first().value<QDBusVariant>().variant());
         QCOMPARE(fields.size(), 8);
-        QCOMPARE(fields.value("backupSeconds").toUInt(), 1043u);
+        // While the backup runs, what is left counts instead: 700 MB of the iPod and 2 GB of disk.
+        QCOMPARE(fields.value("backupSeconds").toUInt(), connectBackup ? 50u + 4u : 1043u);
         QVERIFY(fields.value("warningText").toString().contains(u"3 tracks"));
         QCOMPARE(call(u"ChooseFirstSync"_s, {u"bogus"_s}).errorName(),
                  dbus::ErrorPrefix + u"InvalidArgument"_s);

@@ -339,6 +339,8 @@ private slots:
     void importStopsWhenStagingFails();
     void recordsFollowTheFilesToTheDisk();
     void backupTrustsOnlyReadsOfThisConnection();
+    void estimateCountsOnlyIntactCopies_data();
+    void estimateCountsOnlyIntactCopies();
     void importedTracksAreInspectedOnce();
     void firstConnectionReadsEachTrackOnce_data();
     void firstConnectionReadsEachTrackOnce();
@@ -1833,6 +1835,43 @@ void LogicTest::backupTrustsOnlyReadsOfThisConnection() {
     QVERIFY2(later.ok(), qPrintable(later.message));
     QCOMPARE(sha256File(QDir(destination).filePath(ipod.mount.relativeFilePath(changed))),
              sha256File(changed));
+}
+
+void LogicTest::estimateCountsOnlyIntactCopies_data() {
+    QTest::addColumn<QString>("staged");
+    QTest::newRow("untouched") << QString{};
+    QTest::newRow("edited") << u"edited"_s;
+    QTest::newRow("deleted") << u"deleted"_s;
+    QTest::newRow("replaced, same size") << u"replaced"_s;
+}
+
+// The time for a backup is shorter only by the copies that it can still use.
+void LogicTest::estimateCountsOnlyIntactCopies() {
+    QFETCH(QString, staged);
+    ImportFixture ipod;
+    QVERIFY(ipod.create(
+        {QByteArray(3000, 'a'), QByteArray(4000, 'b'), "broken" + QByteArray(5000, 'c')}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    quint64 before = 0, after = 0;
+    const auto result = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
+        before = work.storedCopyBytes({Operation::Prepare});
+        for (const auto &relative : ipod.stagedFiles()) {
+            const auto path = ipod.staging.filePath(relative);
+            if (staged.isEmpty() || QFileInfo(path).size() != 3000)
+                continue;
+            if (staged == u"deleted" ? !QFile::remove(path)
+                : staged == u"edited"
+                    ? !writeBytes(path, "edited")
+                    : !(QFile::remove(path) && writeBytes(path, QByteArray(3000, 'n'))))
+                return Result{u"Failed"_s, u"Cannot change the staged file"_s};
+        }
+        after = work.storedCopyBytes({Operation::Prepare});
+        return Result{};
+    });
+    QVERIFY2(result.ok(), qPrintable(result.message));
+    QCOMPARE(before, 7000ULL); // The refused track has no copy.
+    QCOMPARE(after, staged.isEmpty() ? 7000ULL : 4000ULL);
 }
 
 void LogicTest::importedTracksAreInspectedOnce() {

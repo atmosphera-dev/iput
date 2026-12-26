@@ -7,6 +7,7 @@
 #include <QString>
 #include <functional>
 #include <optional>
+#include "backup/backup_work.h"
 #include "files/stored_copy.h"
 #include "model/sync_types.h"
 
@@ -22,6 +23,10 @@ struct BackupProgress {
     quint64 bytesDone = 0, bytesTotal = 0;
     QString currentItem;
     quint64 bytesRead = 0;
+    quint64 diskBytes = 0; // Copied or checked on the computer's disk in this phase.
+    // Of a new backup, over all its phases; of a check, what is left of it. Unknown before the copy
+    // begins.
+    std::optional<BackupWork> left;
 };
 // Counters are per phase: reading the source, copying, or verifying the backup.
 using ReportBackup = std::function<void(const BackupProgress &)>;

@@ -1994,8 +1994,15 @@ Result DeviceWork::captureBackupState(BackupState &snapshot) const {
 void DeviceWork::rememberRead(const DeviceRequest &request, DeviceRead read) {
     if (m_reads.live.lock() != request.live || m_reads.mountId != m_mountId)
         m_reads = {request.live, m_mountId, {}};
+    read.stagedFile = FileGeneration::read(read.staged);
     if (read.readAt) // Otherwise the bytes came from a backup, not from the iPod.
         m_reads.tracks.insert(read.source.path, std::move(read));
+}
+
+// Whether a staged file still looks as the import left it. The backup checks the bytes, too.
+static bool looksUntouched(const QString &path, const std::optional<FileGeneration> &before) {
+    const auto now = FileGeneration::read(path);
+    return before && now && before->sameMovedObject(*now);
 }
 
 // Only what iPut itself read since this iPod was connected and mounted. After a reconnect another
@@ -2005,10 +2012,24 @@ FindStoredCopy DeviceWork::storedDeviceCopies(const DeviceRequest &request) cons
         return {};
     return [tracks = m_reads.tracks](const MountedFileGeneration &file) {
         const auto read = tracks.constFind(file.path);
-        return read != tracks.cend() && read->source == file && file.settledAt(read->readAt)
+        return read != tracks.cend() && read->source == file && file.settledAt(read->readAt) &&
+                       looksUntouched(read->staged, read->stagedFile)
                    ? std::optional(StoredCopy{read->sha256, read->staged})
                    : std::nullopt;
     };
+}
+
+quint64 DeviceWork::storedCopyBytes(const DeviceRequest &request) const {
+    const auto stored = storedDeviceCopies(request);
+    quint64 bytes = 0;
+    for (const auto &track : m_tracks) {
+        const auto file = stored && track.filePresent
+                              ? MountedFileGeneration::find(m_mount, track.mediaPath)
+                              : std::nullopt;
+        if (file && stored(*file))
+            bytes += quint64(file->size);
+    }
+    return bytes;
 }
 
 Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &cancel,
@@ -4470,6 +4491,7 @@ Progress backupJobProgress(const BackupProgress &backup) {
     else if (backup.phase == u"finish-restore"_s)
         result.phase = BackgroundPhase::FinishRestore;
     result.bytesRead = backup.bytesRead;
+    result.backupLeft = backup.left;
     if (result.phase != BackgroundPhase::VerifyBackup && backup.bytesTotal)
         result.fraction = double(backup.bytesDone) / backup.bytesTotal;
     return result;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "first-sync.h"
 #include "presentation.h"
+#include "work.h"
 
 #include <QtTest>
 #include <limits>
@@ -55,15 +56,21 @@ private slots:
     void firstImportEstimates() {
         const auto estimate = estimateFirstImport(1020, 12'600'000'000, 13'020'000'000);
         QCOMPARE(estimate.importSeconds, 900u);
-        QCOMPARE(estimate.backupSeconds, 30u); // Only what the import didn't read.
+        // 0.42 GB from the iPod, and 51.66 GB of work on a disk that is taken for a slow one.
+        QCOMPARE(estimate.backupSeconds, 547u);
         const auto slow = estimateFirstImport(1020, 12'600'000'000, 13'020'000'000, {7'000'000});
         QCOMPARE(slow.importSeconds, 1800u);
-        QCOMPARE(slow.backupSeconds, 60u);
+        QCOMPARE(slow.backupSeconds, 577u);
+        const auto fast = estimateFirstImport(1020, 12'600'000'000, 13'020'000'000,
+                                              {.diskBytesPerSecond = 1'000'000'000});
+        QCOMPARE(fast.importSeconds, 900u);
+        QCOMPARE(fast.backupSeconds, 82u);
         // A backup that follows is always mentioned, whatever the iPod reports as used.
         QCOMPARE(estimateFirstImport(1, 5000, 5000).backupSeconds, 1u);
         QCOMPARE(estimateFirstImport(1, 5000, 0).backupSeconds, 1u);
-        QCOMPARE(bytesLeftForBackup(10, 4), 6ULL);
-        QCOMPARE(bytesLeftForBackup(4, 10), 0ULL);
+        // Copied and checked, then checked twice as a whole.
+        QCOMPARE(firstBackupWork(10, 4), (BackupWork{6, 6 + 2 * 4 + 10 + 10}));
+        QCOMPARE(firstBackupWork(4, 10), (BackupWork{0, 2 * 4 + 4 + 4}));
         for (const auto policy : {BackupPolicy::Off, BackupPolicy::Sync})
             QCOMPARE(
                 estimateFirstImport(1020, 12'600'000'000, 13'020'000'000, {}, policy).backupSeconds,
@@ -79,7 +86,7 @@ private slots:
         QCOMPARE(fields.value("bytes").toULongLong(), 12'600'000'000ULL);
         QCOMPARE(fields.value("summary").toString(),
                  u"1,020 songs and videos (12.6 GB). About 15 min."_s);
-        QCOMPARE(fields.value("backup").toString(), u"Then a backup. About 1 min more."_s);
+        QCOMPARE(fields.value("backup").toString(), u"Then a backup. About 9 min more."_s);
         const auto one = presentFirstImport(estimateFirstImport(1, 14'000'000, 15'000'000),
                                             u"Gift iPod"_s, true);
         QCOMPARE(one.value("summary").toString(), u"1 song or video (14 MB). Less than 1 min."_s);
@@ -107,19 +114,66 @@ private slots:
                                                 });
         QCOMPARE(items, (QStringList{u"new"_s, u"updated"_s, u"convert"_s}));
         QCOMPARE(defaults.backupBytes, 14'600'000'000ULL);
-        QCOMPARE(defaults.backupSeconds, 1043u);
+        QCOMPARE(defaults.backupSeconds, 1481u);
         QCOMPARE(defaults.syncBytes, 600'000'000ULL);
         QCOMPARE(defaults.syncSeconds, 120u);
         QCOMPARE(defaults.removesOrReplaces, 3u);
         const auto measured =
             estimateFirstSync(14'600'000'000, 0, plan, staging, {7'300'000, 20'000'000, 0.5});
-        QCOMPARE(measured.backupSeconds, 2000u);
+        QCOMPARE(measured.backupSeconds, 2438u);
         const auto imported = estimateFirstSync(14'600'000'000, 14'180'000'000, plan, staging);
-        QCOMPARE(imported.backupSeconds, 30u);
+        QCOMPARE(imported.backupSeconds, 610u);
         QCOMPARE(imported.backupBytes, 14'600'000'000ULL);
         QCOMPARE(measured.syncSeconds, 60u);
-        QCOMPARE(remainingBackupSeconds(defaults.backupSeconds, 50, 100), 522u);
         QCOMPARE(measuredRate(600, std::chrono::milliseconds(1500)), 400.0);
+        // Half of the iPod's bytes are read, or only disk work is left.
+        QCOMPARE(backupSeconds({7'300'000'000, 0}, defaults.rates), 522u);
+        QCOMPARE(backupSeconds({0, 1'000'000'000}, defaults.rates), 10u);
+        QCOMPARE(backupSeconds({0, 1'000'000'000}, {.diskBytesPerSecond = 50'000'000}), 20u);
+        QCOMPARE(backupSeconds({}, {}), 0u);
+        QCOMPARE(loadFirstSyncRates({{u"DiskBytesPerSecond"_s, 5e8}}).diskBytesPerSecond, 5e8);
+    }
+
+    void measuresTheDiskAlone() {
+        using namespace std::chrono_literals;
+        constexpr quint64 mb = 1'000'000;
+        const auto at = [](const QString &phase, quint64 disk, quint64 device) {
+            return BackupProgress{.phase = phase, .diskBytes = disk, .left = BackupWork{device, 0}};
+        };
+        DiskRateMeter meter;
+        meter.observe(at(u"copy"_s, 0, 900), 0s);
+        meter.observe(at(u"copy"_s, 20 * mb, 900), 1s);
+        QCOMPARE(meter.bytesPerSecond(), 0.0); // Too little to tell.
+        meter.observe(at(u"copy"_s, 60 * mb, 900), 2s);
+        QCOMPARE(meter.bytesPerSecond(), 30.0 * mb);
+        meter.observe(at(u"copy"_s, 61 * mb, 100), 100s); // Mostly waiting for the iPod.
+        meter.observe(at(u"copy"_s, 61 * mb, 100), 200s); // Or for something else.
+        meter.observe({.phase = u"list"_s}, 300s);
+        meter.observe(at(u"verify"_s, 5 * mb, 0), 400s); // A new phase counts from here.
+        QCOMPARE(meter.bytesPerSecond(), 30.0 * mb);
+        meter.observe(at(u"verify"_s, 65 * mb, 0), 401s);
+        QCOMPARE(meter.bytesPerSecond(), 40.0 * mb);
+    }
+
+    // A first backup is checked once more when it is finished; that is part of what is left.
+    void backupJobKnowsWhatIsLeft() {
+        using namespace std::chrono_literals;
+        const auto left = [](const Progress &p) { return p.backupLeft.value_or(BackupWork{9, 9}); };
+        BackupJobMonitor monitor;
+        monitor.expectFinalCheck(true);
+        QVERIFY(!monitor.progress({.phase = u"inspect-source"_s}, 0s).backupLeft);
+        QCOMPARE(left(monitor.progress(
+                     {.phase = u"copy"_s, .bytesTotal = 100, .left = BackupWork{60, 200}}, 1s)),
+                 (BackupWork{60, 300}));
+        QCOMPARE(left(monitor.progress(
+                     {.phase = u"verify"_s, .bytesTotal = 100, .left = BackupWork{0, 40}}, 2s)),
+                 (BackupWork{0, 140}));
+        QCOMPARE(left(monitor.progress({.phase = u"publish"_s, .left = BackupWork{}}, 3s)),
+                 (BackupWork{0, 100}));
+        monitor.expectFinalCheck(false);
+        QCOMPARE(left(monitor.progress(
+                     {.phase = u"verify"_s, .bytesTotal = 100, .left = BackupWork{0, 30}}, 4s)),
+                 (BackupWork{0, 30}));
     }
     void presentsExactWireShape() {
         QCOMPARE(formatFirstSyncTime(120), u"about 2 min"_s);

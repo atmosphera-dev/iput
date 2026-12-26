@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 
 using namespace iput::core;
@@ -83,7 +84,9 @@ private slots:
     void remountStopsRestoreBeforeDeletingExtras();
     void incrementalBackupReadsOnlyChangedMedia();
     void legacyFullBackupServesAsBase();
+    void countsWorkDown();
     void firstBackupTakesStoredCopies();
+    void rejectedCopiesCountOnce();
     void sourceChangeStopsBackup_data();
     void sourceChangeStopsBackup();
 };
@@ -155,6 +158,106 @@ void BackupTest::incrementalBackupReadsOnlyChangedMedia() {
     QCOMPARE(readFile(mount, changed), QByteArray(2048, 'C'));
     QCOMPARE(readFile(mount, db), QByteArray("db 2"));
     QVERIFY(!mount.exists(deleted));
+}
+
+void BackupTest::countsWorkDown() {
+    QCOMPARE(backupWork(100, 30), (BackupWork{70, 70 + 60 + 100}));
+    QCOMPARE(backupWork(100, 300), (BackupWork{0, 200 + 100}));
+    BackupCountdown work(backupWork(100, 30));
+    work.beginItem(70, false);
+    work.readDevice(50);
+    QCOMPARE(work.left(), (BackupWork{20, 230}));
+    work.readDevice(50); // It grew. That takes nothing from the other files.
+    work.usedDisk(1000);
+    QCOMPARE(work.left(), (BackupWork{0, 160}));
+    work.endItem();
+    QCOMPARE(work.left(), (BackupWork{0, 160}));
+    work.beginItem(30, true);
+    work.usedDisk(30);
+    QCOMPARE(work.left(), (BackupWork{0, 130}));
+    work.localCopyRejected(); // Now it has to come from the iPod after all.
+    QCOMPARE(work.left(), (BackupWork{30, 130}));
+    work.localCopyRejected();
+    QCOMPARE(work.left(), (BackupWork{30, 130}));
+    work.readDevice(30);
+    work.endItem();
+    QCOMPARE(work.left(), backupCheckWork(100));
+}
+
+// A copy that turns out to be another file is read again from the iPod. The bar must not count
+// that file twice, and what is left must include the second read.
+void BackupTest::rejectedCopiesCountOnce() {
+    const QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir mount(temp.filePath(u"ipod"_s)), staged(temp.filePath(u"staged"_s));
+    constexpr qint64 mb = 1024 * 1024;
+    const QMap<QString, qint64> sizes{
+        {u"a.mp3"_s, 3 * mb}, {u"b.mp3"_s, 5 * mb}, {u"c.mp3"_s, 2 * mb}, {u"d.mp3"_s, 4 * mb}};
+    QMap<QString, StoredCopy> copies;
+    quint64 total = 0;
+    for (auto it = sizes.cbegin(); it != sizes.cend(); ++it) {
+        const QByteArray bytes(it.value(), it.key().front().toLatin1());
+        QVERIFY(putFile(mount, u"iPod_Control/Music/F00/"_s + it.key(), bytes));
+        QVERIFY(putFile(staged, it.key(), bytes));
+        total += quint64(it.value());
+        if (it.key() != u"d.mp3")
+            copies.insert(u"ipod_control/music/f00/"_s + it.key(),
+                          {QCryptographicHash::hash(bytes, QCryptographicHash::Sha256),
+                           staged.filePath(it.key())});
+    }
+    QVERIFY(putFile(staged, u"b.mp3"_s, QByteArray(5 * mb, '?'))); // Same size, other bytes.
+    QVERIFY(QFile::remove(staged.filePath(u"c.mp3"_s)));
+    QVERIFY(putFile(mount, db, "db"));
+    total += 2;
+
+    QList<BackupProgress> copy, check;
+    const auto backup = temp.filePath(u"backup"_s);
+    // Each report comes only after a while, so make every chunk and check take that long.
+    const auto slow = [] { QThread::msleep(101); };
+    QCOMPARE(createInitialBackup(
+                 mount.path(), backup, {},
+                 [&] {
+                     slow();
+                     return QString{};
+                 },
+                 [&](const BackupProgress &p) {
+                     if (p.phase == u"copy")
+                         copy.append(p);
+                     if (p.phase == u"verify")
+                         check.append(p);
+                 },
+                 std::nullopt, [&](const QString &, quint64) { slow(); },
+                 [&](const MountedFileGeneration &file) -> std::optional<StoredCopy> {
+                     const auto found = copies.constFind(file.path);
+                     return found == copies.cend() ? std::nullopt : std::optional(*found);
+                 }),
+             QString{});
+    QVERIFY(!copy.isEmpty() && !check.isEmpty());
+    // Expected from local copies: a, b and c.
+    QCOMPARE(copy.first().left, std::optional(backupWork(total, 10 * mb)));
+    quint64 finished = 0, done = 0;
+    QString item;
+    bool sawSecondRead = false;
+    for (const auto &p : std::as_const(copy)) {
+        if (!p.currentItem.isEmpty() && p.currentItem != item) {
+            finished += quint64(sizes.value(QFileInfo(item).fileName()));
+            item = p.currentItem;
+        }
+        const auto size = quint64(sizes.value(QFileInfo(item).fileName()));
+        QVERIFY2(p.bytesDone <= finished + size + 2, qPrintable(item));
+        QVERIFY(p.bytesDone >= done);
+        done = p.bytesDone;
+        QVERIFY(p.left);
+        // b: tried locally, and now 5 MB more to read than expected.
+        sawSecondRead |= item.endsWith(u"b.mp3") && p.left->deviceBytes > quint64(5 * mb) + 2;
+    }
+    QVERIFY(sawSecondRead);
+    QCOMPARE(done, total);
+    QCOMPARE(copy.last().bytesRead, quint64(5 + 2 + 4) * mb + 2);
+    QCOMPARE(copy.last().left, std::optional(backupCheckWork(total)));
+    QCOMPARE(check.first().left, std::optional(backupCheckWork(total)));
+    QCOMPARE(check.last().left, std::optional(BackupWork{}));
+    QCOMPARE(check.last().diskBytes, total);
 }
 
 void BackupTest::firstBackupTakesStoredCopies() {

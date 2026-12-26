@@ -5,6 +5,7 @@
 
 #include <QFileInfo>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 
 #include <algorithm>
@@ -33,8 +34,8 @@ FirstSyncEstimate estimateFirstSync(quint64 usedBytes, quint64 copiedBytes,
                                     const ReportFirstSyncEstimate &report) {
     FirstSyncEstimate estimate;
     estimate.backupBytes = usedBytes;
-    estimate.backupSeconds = wholeSeconds(double(bytesLeftForBackup(usedBytes, copiedBytes)) /
-                                          rateOrDefault(rates.readBytesPerSecond, 14'000'000));
+    estimate.backupSeconds = backupSeconds(firstBackupWork(usedBytes, copiedBytes), rates);
+    estimate.rates = rates;
     estimate.removesOrReplaces = uint(plan.removes.size() + plan.updates.size());
     double conversionSeconds = 0;
     uint done = 0;
@@ -104,20 +105,26 @@ Result confirmFirstImport(Settings &state) {
     return state.saveDurable(consent);
 }
 
-quint64 bytesLeftForBackup(quint64 usedBytes, quint64 copiedBytes) {
-    return usedBytes - std::min(usedBytes, copiedBytes);
+core::BackupWork firstBackupWork(quint64 usedBytes, quint64 copiedBytes) {
+    return core::backupWork(usedBytes, copiedBytes) + core::backupCheckWork(usedBytes);
+}
+
+uint backupSeconds(const core::BackupWork &work, const FirstSyncRates &rates) {
+    return wholeSeconds(double(work.deviceBytes) /
+                            rateOrDefault(rates.readBytesPerSecond, defaultReadBytesPerSecond) +
+                        double(work.diskBytes) /
+                            rateOrDefault(rates.diskBytesPerSecond, defaultDiskBytesPerSecond));
 }
 
 FirstImportEstimate estimateFirstImport(quint64 tracks, quint64 bytes, quint64 usedBytes,
                                         const FirstSyncRates &rates, BackupPolicy policy) {
     if (!tracks)
         return {};
-    const double rate = rateOrDefault(rates.readBytesPerSecond, 14'000'000);
-    return {tracks, bytes, wholeSeconds(double(bytes) / rate * firstImportUsbPasses),
-            // Never 0 when a backup follows, however little is left to read.
+    const double rate = rateOrDefault(rates.readBytesPerSecond, defaultReadBytesPerSecond);
+    return {tracks, bytes, wholeSeconds(double(bytes) / rate),
+            // Never 0 when a backup follows, however little is left to do.
             policy == BackupPolicy::Connect
-                ? std::max(1u, wholeSeconds(double(bytesLeftForBackup(usedBytes, bytes)) / rate *
-                                            firstImportBackupUsbPasses))
+                ? std::max(1u, backupSeconds(firstBackupWork(usedBytes, bytes), rates))
                 : 0u};
 }
 
@@ -149,7 +156,8 @@ QString firstSyncDecisionKey(FirstSyncDecision decision) {
 FirstSyncRates loadFirstSyncRates(const QJsonObject &state) {
     return {state.value(u"ReadBytesPerSecond"_s).toDouble(),
             state.value(u"WriteBytesPerSecond"_s).toDouble(),
-            state.value(u"EncodeSecondsPerMediaSecond"_s).toDouble()};
+            state.value(u"EncodeSecondsPerMediaSecond"_s).toDouble(),
+            state.value(u"DiskBytesPerSecond"_s).toDouble()};
 }
 
 double measuredRate(quint64 amount, std::chrono::nanoseconds elapsed) {
@@ -157,9 +165,35 @@ double measuredRate(quint64 amount, std::chrono::nanoseconds elapsed) {
                                : 0;
 }
 
-uint remainingBackupSeconds(uint seconds, quint64 done, quint64 total) {
-    return total ? wholeSeconds(seconds * (1.0 - double(std::min(done, total)) / double(total)))
-                 : seconds;
+void DiskRateMeter::observe(const core::BackupProgress &progress, std::chrono::nanoseconds now) {
+    // Only the time between two reports that saw the disk at work and the iPod idle.
+    const auto deviceLeft = progress.left ? progress.left->deviceBytes : 0;
+    if (progress.left && progress.phase == m_phase && deviceLeft == m_deviceLeft &&
+        progress.diskBytes > m_diskBytes) {
+        m_seen.bytes += progress.diskBytes - m_diskBytes;
+        m_seen.elapsed += now - m_time;
+    }
+    m_phase = progress.phase;
+    m_deviceLeft = deviceLeft;
+    m_diskBytes = progress.diskBytes;
+    m_time = now;
+}
+
+double DiskRateMeter::bytesPerSecond() const {
+    constexpr quint64 enough = 32 * 1024 * 1024; // Less says more about small files than the disk.
+    return m_seen.bytes >= enough ? measuredRate(m_seen.bytes, m_seen.elapsed) : 0;
+}
+
+Progress BackupJobMonitor::progress(const core::BackupProgress &backup,
+                                    std::chrono::nanoseconds now) {
+    m_disk.observe(backup, now);
+    if (backup.bytesTotal)
+        m_backupBytes = backup.bytesTotal;
+    auto job = backupJobProgress(backup);
+    if (m_finalCheck && job.backupLeft)
+        job.backupLeft = *job.backupLeft + core::backupCheckWork(m_backupBytes);
+    job.diskBytesPerSecond = m_disk.bytesPerSecond();
+    return job;
 }
 
 void DeviceObject::clearFirstSyncChoice() {
@@ -223,9 +257,11 @@ QDBusObjectPath DeviceObject::requestSync(bool combined) {
         return noObject();
     }
     auto estimate = *m_firstSyncEstimate;
-    if (m_backupRunning && m_progress.totalBytes && m_progress.phase == BackgroundPhase::CopyBackup)
-        estimate.backupSeconds =
-            remainingBackupSeconds(estimate.backupSeconds, m_progress.bytes, m_progress.totalBytes);
+    if (m_backupRunning && m_progress.backupLeft) {
+        if (m_progress.diskBytesPerSecond > 0)
+            estimate.rates.diskBytesPerSecond = m_progress.diskBytesPerSecond;
+        estimate.backupSeconds = backupSeconds(*m_progress.backupLeft, estimate.rates);
+    }
     const auto sender = calledFromDBus() ? message().service() : QString();
     m_firstSyncRequests.insert(sender, combined);
     publish({{u"FirstSyncChoice"_s, presentFirstSync(estimate)}});
@@ -294,18 +330,26 @@ void DeviceObject::resetBackupAttachment() {
 Result DeviceWork::fullBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
                               const Report &report) {
     const auto initial = m_state.value.value(u"InitialBackup"_s).toString();
-    const auto progress = [&report](const core::BackupProgress &p) {
+    BackupJobMonitor monitor;
+    QElapsedTimer clock;
+    clock.start();
+    const auto progress = [&](const core::BackupProgress &p) {
+        const auto job = monitor.progress(p, std::chrono::nanoseconds(clock.nsecsElapsed()));
         if (report)
-            report(backupJobProgress(p));
+            report(job);
     };
     const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
                                             m_backupSizes, false, cancel, progress);
     if (verified.code == u"Cancelled")
         return verified;
     const bool first = !verified.ok();
+    monitor.expectFinalCheck(first);
     QString source;
-    if (const auto saved = backup(request, cancel, first, &source, progress); !saved.ok())
+    const auto saved = backup(request, cancel, first, &source, progress);
+    rememberRate(u"DiskBytesPerSecond"_s, monitor.diskBytesPerSecond());
+    if (!saved.ok())
         return saved;
+    monitor.expectFinalCheck(false);
     if (first) {
         const auto id = QFileInfo(source).fileName();
         const auto result = initialBackupGate(m_paths.backups(m_guid), id, m_verifiedInitial,
@@ -380,18 +424,10 @@ void DeviceWork::updateFirstSyncEstimate(const DeviceRequest &request, WorkResul
                                          const Report &report) const {
     const auto capacity = m_state.value.value(u"CapacityBytes"_s).toString().toULongLong();
     const auto free = m_state.value.value(u"FreeBytes"_s).toString().toULongLong();
-    quint64 copied = 0;
     // The question about the first backup is over once there is one.
-    if (m_state.value.value(u"InitialBackup"_s).toString().isEmpty()) {
-        const auto stored = storedDeviceCopies(request);
-        for (const auto &track : m_tracks) {
-            const auto file = stored && track.filePresent
-                                  ? core::MountedFileGeneration::find(m_mount, track.mediaPath)
-                                  : std::nullopt;
-            if (file && stored(*file))
-                copied += quint64(file->size);
-        }
-    }
+    const auto copied = m_state.value.value(u"InitialBackup"_s).toString().isEmpty()
+                            ? storedCopyBytes(request)
+                            : quint64(0);
     out.firstSyncEstimate = estimateFirstSync(
         capacity - std::min(capacity, free), copied, m_plan, m_snapshot,
         loadFirstSyncRates(m_state.value), [&report](uint done, uint total, const QString &path) {
