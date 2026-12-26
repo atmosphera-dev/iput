@@ -51,5 +51,11 @@ ConvertResult runConversionWithEncoder(const ProbeResult &probe, Framing framing
                                        const QString &destination, VideoEncoder encoder,
                                        const ConvertOptions &options = {});
 bool isClassicVideoDerivative(const ProbeResult &probe);
+bool isClassicAudioDerivative(const ProbeResult &probe, MusicAudioFormat format,
+                              qint64 sourceDurationMs);
+QString effectiveAudioEncodeRecipe(const ProbeResult &probe, MusicAudioFormat format,
+                                   const QString &toolVersion);
+ConvertResult runAudioConversion(const ProbeResult &probe, MusicAudioFormat format,
+                                 const QString &destination, const ConvertOptions &options = {});
 
 } // namespace iput::core

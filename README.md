@@ -13,6 +13,11 @@ browse. Hover or focus a row to see its path and available actions. Removing a
 row leaves the file on disk; deleting it asks for confirmation with the exact
 path, moves it to Trash, and offers Undo.
 
+The Music Library accepts MP3, supported AAC-LC M4A, and FLAC songs. FLAC is
+converted to AAC when added to an iPod, or MP3 if selected in that iPod's
+settings. Existing iPod copies and Library files are never changed by that
+setting.
+
 ## Command line
 
 Use `iput devices` to find a device GUID, or use its exact name. Quote names,
@@ -46,6 +51,7 @@ paths, handles and colors that the shell would otherwise split or interpret.
 | 24 | `iput library browse --view files [--path <dir>]` (or `iput browse library files [--path <dir>]`) | Folders & Files: the library folders, or the subfolders and then the songs, music videos and playlists in `<dir>`, by name. Columns: handle (`directory:<path>` for folders), name, counts or title, state. |
 | 25 | `iput library add --folder <dir> <device>` | Add every song, music video and playlist below `<dir>` to the iPod. |
 | 26 | `iput library fix-metadata\|remove\|trash --folder <dir>` | Fix the tracks below `<dir>`, hide its files from the Library, or move the folder itself to desktop Trash (printing `undo-token`; a library folder itself is refused). |
+| 27 | `iput audio-format <device> aac\|mp3` | Choose the format for newly added FLAC songs (AAC by default). Existing iPod copies stay unchanged. Also available as "Convert FLAC to" in the iPod's Settings tab. |
 
 Browse views are `playlists`, `artists`, `albums`, `songs` and `music-videos`;
 the Library also has `files`. A `<dir>` is a path (relative to the working

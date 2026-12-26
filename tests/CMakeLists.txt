@@ -195,6 +195,15 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-preview-570-autoplay PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
+    add_executable(tst_preview_source_order tst_preview_source_order.cpp)
+    set_target_properties(tst_preview_source_order PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_preview_source_order PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(tst_preview_source_order PRIVATE iput-playback Qt6::Test)
+    iput_add_isolated_test(NAME iput-preview-source-order COMMAND
+        $<TARGET_FILE:tst_preview_source_order>)
+    set_tests_properties(iput-preview-source-order PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
+
     add_executable(tst_video_surface_handoff tst_video_surface_handoff.cpp
         ../app/preview/video-surface.cpp)
     set_target_properties(tst_video_surface_handoff PROPERTIES AUTOMOC ON)
@@ -322,6 +331,25 @@ if(IPUT_BUILD_APP)
     target_include_directories(tst_library_folders PRIVATE "${PROJECT_BINARY_DIR}/app")
     target_compile_definitions(tst_library_folders PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
     find_package(Qt6 6.8 REQUIRED COMPONENTS QuickTest)
+    add_executable(tst_audio_format_settings tst_audio_format_settings.cpp
+        ../app/app-icon.cpp ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
+    qt_add_resources(tst_audio_format_settings audio-format-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_audio_format_settings audio-format-icons PREFIX /iput/icons
+        BASE "${app_dir}/icons" FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_audio_format_settings PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_audio_format_settings PRIVATE "${app_dir}/preview")
+    target_compile_definitions(tst_audio_format_settings PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}")
+    target_link_libraries(tst_audio_format_settings PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-qml-warning-test Qt6::QuickTest Qt6::Test)
+    add_dependencies(tst_audio_format_settings iput-app)
+    iput_add_isolated_test(NAME iput-audio-format-settings COMMAND $<TARGET_FILE:tst_audio_format_settings>
+        settingsCaptures)
+    iput_add_isolated_test(NAME iput-audio-format-app-daemon COMMAND
+        $<TARGET_FILE:Python3::Interpreter> -B "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-clients.py"
+        $<TARGET_FILE:iputd> $<TARGET_FILE:iput> $<TARGET_FILE:tst_audio_format_settings>)
+    set_tests_properties(iput-audio-format-settings iput-audio-format-app-daemon PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
     target_link_libraries(tst_library_folders PRIVATE iput-app-test-bridge iput-fake-fixture
         iput-dbus-contract Qt6::DBus Qt6::Test Qt6::QuickTest)
     add_dependencies(tst_library_folders iput-app)
@@ -455,7 +483,8 @@ if(IPUT_BUILD_APP)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIODRIVER=dummy")
 
     foreach(unit IN ITEMS accent_bridge app_switch app_tooltip av_buffers av_owners no_truncation preview_570_autoplay
-            choice_menus library_folders preview_autoplay_soak preview_player scaled_frame_bounds
+            choice_menus library_folders preview_autoplay_soak preview_player preview_source_order
+            scaled_frame_bounds
             sync_eject_focus
             video_card_geometry video_surface_handoff volume_popup worker_supervisor)
         target_link_libraries(tst_${unit} PRIVATE iput-qml-warning-test)

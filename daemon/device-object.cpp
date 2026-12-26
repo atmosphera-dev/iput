@@ -172,6 +172,7 @@ void DeviceObject::applySettings() {
              {u"PlugAction"_s, settings.value(u"plugAction"_s).toString(u"open"_s)},
              {u"BackupPolicy"_s, policy},
              {u"VideoFraming"_s, settings.value(u"videoFraming"_s).toString(u"fill"_s)},
+             {u"AudioFormat"_s, settings.value(u"audioFormat"_s).toString(u"aac"_s)},
              {u"SyncEjectLinked"_s, syncEjectLinked(settings)},
              {u"SettingsRevision"_s, m_settings.revision}});
     const auto body = property("BodyColor").toString();

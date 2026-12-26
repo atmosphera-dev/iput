@@ -362,6 +362,7 @@ bool validDeviceSettings(const QJsonObject &object) {
             (key == u"plugAction"_s &&
              (text == u"nothing"_s || text == u"open"_s || text == u"sync-eject"_s)) ||
             (key == u"videoFraming"_s && (text == u"fill"_s || text == u"whole"_s)) ||
+            (key == u"audioFormat"_s && (text == u"aac"_s || text == u"mp3"_s)) ||
             (key == u"backupPolicy"_s && parseBackupPolicy(text).has_value()) ||
             ((key == u"setupCompleted"_s || key == u"linkSyncEject"_s) && it.value().isBool()) ||
             (key == u"setupStep"_s && it.value().isDouble() &&

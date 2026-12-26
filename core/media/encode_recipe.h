@@ -2,6 +2,7 @@
 #pragma once
 
 #include "media/framing.h"
+#include "media/compatibility.h"
 #include "media/picture_area.h"
 #include "model/probe_result.h"
 
@@ -21,5 +22,8 @@ struct EncodeOptions {
 // Args only (no executable), or an empty list if the input cannot be mapped safely.
 QStringList buildEncodeArgs(const ProbeResult &probe, Framing framing,
                             const EncodeOptions &encoder);
+int audioEncodeSampleRate(int sourceRate);
+QStringList buildAudioEncodeArgs(const ProbeResult &probe, MusicAudioFormat format,
+                                 const QString &output);
 
 } // namespace iput::core

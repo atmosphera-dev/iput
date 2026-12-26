@@ -1451,6 +1451,8 @@ static StageOptions stageOptions(const DeviceRequest &request, const Paths &path
     options.cacheDirectory = paths.cache + u"/converted"_s;
     if (request.settings.value(u"videoFraming"_s).toString() == u"whole"_s)
         options.framing = FramingPreference::ShowWholePicture;
+    if (request.settings.value(u"audioFormat"_s).toString() == u"mp3"_s)
+        options.audioFormat = MusicAudioFormat::Mp3;
     const auto conversion = request.appSettings.value(u"conversion"_s).toObject();
     options.conversion.renderNode =
         conversion.value(u"renderNode"_s).toString(options.conversion.renderNode);
@@ -1708,6 +1710,19 @@ void applyCopyProgress(Progress &progress, const QString &path, CopyEvent event,
     }
 }
 
+QStringList returnedFolders(const QStringList &folders, const Rows &before, const Rows &now) {
+    const auto available = [](const Rows &rows, const QString &folder) {
+        return std::ranges::any_of(rows, [&](const auto &row) {
+            return row.value(u"id"_s) == folder && row.value(u"available"_s).toBool();
+        });
+    };
+    QStringList result;
+    for (const auto &folder : folders)
+        if (available(now, folder) && !available(before, folder))
+            result.append(folder);
+    return result;
+}
+
 WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool scan,
                           const std::atomic_bool &cancel, const Report &report,
                           const QString &onlyFolder, LibraryReaders readers,
@@ -1783,6 +1798,7 @@ WorkResult refreshLibrary(const Paths &paths, const QJsonObject &settings, bool 
             out.result = failed(error);
         return out;
     }
+    out.convertibleFolders = snapshot->convertibleFolders;
     if (!scan && !verifyRoots.isEmpty()) {
         const auto changed = index.changedFolders(
             &error, [&] { return cancel.load(); }, verifyRoots, &out.libraryObservedPaths);
@@ -3039,7 +3055,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                                                     false, recipe, artworkGeneration);
             !result.ok())
             return result;
-        if (encodeTimer.isValid() && item.durationMs > 0)
+        if (item.kind == LibraryKind::MusicVideo && encodeTimer.isValid() && item.durationMs > 0)
             rememberRate(u"EncodeSecondsPerMediaSecond"_s,
                          double(encodeTimer.nsecsElapsed()) / 1'000'000 / item.durationMs);
         staged.insert(item.id, *relative);

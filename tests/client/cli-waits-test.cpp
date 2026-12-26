@@ -5,6 +5,7 @@
 #undef main
 #include "wait-until.h"
 
+#include <QAbstractEventDispatcher>
 #include <QDBusVirtualObject>
 #include <QJsonDocument>
 #include <QtTest>
@@ -31,19 +32,8 @@ public:
                                          {"LibrarySummary", "Ordered snapshot"},
                                          {"SettingsRevision", QString::number(patches.size())},
                                          {"Devices", QVariant::fromValue(QList<QDBusObjectPath>{})},
-                                         {"Jobs", QVariant::fromValue(QList<QDBusObjectPath>{})}};
-            if (!bus.send(request.createReply(QVariant::fromValue(properties))))
-                return false;
-            if (announceJob) {
-                auto signal = QDBusMessage::createSignal(
-                    rootPath, u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s);
-                signal << serviceName
-                       << QVariantMap{{"Jobs",
-                                       QVariant::fromValue(QList{QDBusObjectPath(jobPath)})}}
-                       << QStringList{};
-                return bus.send(signal);
-            }
-            return true;
+                                         {"Jobs", QVariant::fromValue(jobs)}};
+            return bus.send(request.createReply(QVariant::fromValue(properties)));
         }
         if (request.member() == u"UpdateSettings") {
             patches.append(request.arguments().last().toString());
@@ -52,12 +42,22 @@ public:
         return false;
     }
 
+    bool announceJob(const QDBusConnection &bus) {
+        jobs = {QDBusObjectPath(jobPath)};
+        auto signal = QDBusMessage::createSignal(rootPath, u"org.freedesktop.DBus.Properties"_s,
+                                                 u"PropertiesChanged"_s);
+        signal << serviceName << QVariantMap{{"Jobs", QVariant::fromValue(jobs)}} << QStringList{};
+        return bus.send(signal);
+    }
+
+    bool jobHeld() const { return heldJob.type() == QDBusMessage::MethodCallMessage; }
+
     bool releaseJob(const QDBusConnection &bus) {
         return bus.send(heldJob.createReply(
             QVariant::fromValue(QVariantMap{{"State", "running"}, {"Kind", "scan"}})));
     }
 
-    bool announceJob = false;
+    QList<QDBusObjectPath> jobs;
     QDBusMessage heldJob;
     QStringList patches;
 };
@@ -178,14 +178,40 @@ private slots:
         QCOMPARE(service.settingsRevision({}), u"2"_s);
     }
 
+    void newJobAfterReadyWakeup() {
+        ServiceConnection service;
+        bool reordered = false;
+        // Install after waitForSnapshot has installed its wake-up connection.
+        QTimer::singleShot(0, &service, [&] {
+            connect(&service, &ServiceConnection::changed, &service, [&] {
+                if (reordered || !service.ready())
+                    return;
+                reordered = true;
+                // The ready wake-up is already sent. Deliver a new job before the wait can
+                // look, whatever the bus does with two separate messages.
+                QVERIFY(m_stub->announceJob(m_server));
+                QTRY_VERIFY(!service.ready() && m_stub->jobHeld());
+                // The event loop starts again only when the wait has looked and goes on.
+                connect(
+                    QAbstractEventDispatcher::instance(), &QAbstractEventDispatcher::aboutToBlock,
+                    &service, [&] { QVERIFY(m_stub->releaseJob(m_server)); },
+                    Qt::SingleShotConnection);
+            });
+        });
+        QCOMPARE(waitForSnapshot(service), QString());
+        QVERIFY(reordered);
+        QVERIFY(service.ready());
+        QCOMPARE(service.snapshot().jobs.value(jobPath).value("State").toString(), u"running"_s);
+    }
+
     void realCliWaitsForHeldJob() {
-        m_stub->announceJob = true;
+        // Listed from the start: a job announced later may come after the CLI has finished.
+        m_stub->jobs = {QDBusObjectPath(jobPath)};
         QProcess cli;
         cli.start(QString::fromUtf8(IPUT_WAIT_CLI), {u"status"_s});
         QVERIFY(cli.waitForStarted());
-        QTRY_VERIFY(m_stub->heldJob.type() == QDBusMessage::MethodCallMessage ||
-                    cli.state() == QProcess::NotRunning);
-        QVERIFY(m_stub->heldJob.type() == QDBusMessage::MethodCallMessage);
+        QTRY_VERIFY(m_stub->jobHeld() || cli.state() == QProcess::NotRunning);
+        QVERIFY(m_stub->jobHeld());
         // Release by the observed GetAll event, never by sleeping for a reply.
         QVERIFY(m_stub->releaseJob(m_server));
         QTRY_COMPARE(cli.state(), QProcess::NotRunning);

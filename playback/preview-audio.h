@@ -81,6 +81,7 @@ private:
 
     SdlDevice m_device;
     int m_streamLockToken = 0;
+    int m_deviceToken = 0;
     bool m_initialized = false;
     bool m_playing = false;
     size_t m_period = 0;

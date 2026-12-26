@@ -264,6 +264,16 @@ ColumnLayout {
                 }
                 FormRow {
                     Layout.fillWidth: true
+                    label: "Convert FLAC to"
+                    firstControlHeight: Theme.radioHeight
+                    controls: AudioFormatPicker {
+                        enabled: screen.device?.settingsReady ?? false
+                        value: screen.device?.audioFormat ?? ""
+                        onPicked: value => screen.device?.setAudioFormat(value)
+                    }
+                }
+                FormRow {
+                    Layout.fillWidth: true
                     label: "Video framing"
                     divider: false
                     controls: VideoFramingCards {
