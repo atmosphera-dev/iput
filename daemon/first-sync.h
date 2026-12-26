@@ -2,6 +2,7 @@
 #pragma once
 
 #include "model/sync_types.h"
+#include "settings.h"
 #include <QJsonObject>
 #include <chrono>
 #include <functional>
@@ -32,6 +33,22 @@ FirstSyncEstimate estimateFirstSync(quint64 usedBytes, const core::SyncPlan &pla
                                     const ReportFirstSyncEstimate &report = {});
 
 enum class BackupPolicy { Off, Connect, Sync };
+enum class FirstImportAction { Setup, Ask, Continue };
+FirstImportAction firstImportAction(bool setupCompleted, bool started, bool imported,
+                                    quint64 tracks);
+bool firstImportStarted(const QJsonObject &state, bool setupCompleted, bool hasStaging);
+// Saves the user's consent before any import work. A marker that is already set may come from
+// a write whose flush failed, so it is saved again.
+Result confirmFirstImport(Settings &state);
+inline constexpr uint firstImportUsbPasses = 3;
+inline constexpr uint firstImportBackupUsbPasses = 2;
+struct FirstImportEstimate {
+    quint64 tracks = 0, bytes = 0;
+    uint importSeconds = 0, backupSeconds = 0;
+};
+FirstImportEstimate estimateFirstImport(quint64 tracks, quint64 bytes,
+                                        const FirstSyncRates &rates = {},
+                                        BackupPolicy policy = BackupPolicy::Connect);
 enum class FirstSyncDecision { None, BackupFirst, SyncNow };
 std::optional<BackupPolicy> parseBackupPolicy(const QString &policy);
 BackupPolicy backupPolicy(const QJsonObject &settings);

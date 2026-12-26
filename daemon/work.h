@@ -8,6 +8,7 @@
 #include "udisks-watcher.h"
 #include "device/device_database.h"
 #include "device/device_identity.h"
+#include "device/scsi_sysinfo.h"
 #include "device/new_ipod.h"
 #include "staging/staging_folder.h"
 #include "sync.h"
@@ -23,6 +24,7 @@ namespace iput::daemon {
 Q_NAMESPACE
 
 class MediaWorkGate;
+class DeviceQueueTest;
 
 enum class BackgroundPhase {
     None,
@@ -138,6 +140,9 @@ struct WorkResult {
     bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;
+    bool waitingForSetup = false;
+    bool waitingForFirstImport = false;
+    std::optional<FirstImportEstimate> firstImportEstimate;
     std::optional<FirstSyncEstimate> firstSyncEstimate;
     std::optional<FirstSyncDecision> rememberedFirstSync;
     bool needsPostSyncBackup = false;
@@ -247,12 +252,14 @@ private:
 class DeviceWork {
 public:
     DeviceWork(Paths paths, QString guid, core::LibraryReaders readers = {},
-               IndexSavedFile indexSavedFile = {});
+               IndexSavedFile indexSavedFile = {}, Settings::Flush stateFlush = {});
     WorkResult run(const DeviceRequest &request, const std::atomic_bool &cancel,
                    const Report &report);
 
 private:
     friend class ::LogicTest;
+    friend class DeviceQueueTest;
+    Result readScsiIdentity(const DeviceRequest &request, QString &identityError);
     Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
     Result finishSetup(const DeviceRequest &request, WorkResult &out,
@@ -334,6 +341,8 @@ private:
     std::unique_ptr<core::StagingFolder> m_staging;
     StagingWatcher m_stagingWatcher;
     QByteArray m_raw;
+    std::function<core::SysInfoReadResult(const QString &)> m_readSysInfoExtended =
+        core::readSysInfoExtended;
     QString m_mount;
     quint64 m_mountId = 0;
     std::weak_ptr<std::atomic_bool> m_failedRecoveryAttachment;

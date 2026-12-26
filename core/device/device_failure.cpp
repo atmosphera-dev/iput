@@ -14,7 +14,7 @@ constexpr std::array keys{
     u"DeviceInvalidRequest",      u"DeviceVerificationFailed", u"DeviceBackupFailed",
     u"DeviceRestoreFailed",       u"DeviceRecordsUnreadable",  u"DeviceRecordsWriteFailed",
     u"DeviceFileUnavailable",     u"DeviceBackupMediaMissing", u"DevicePowerOffFailed",
-    u"DeviceEjectFailed"};
+    u"DeviceEjectFailed",         u"DeviceVolumeCorrupt",      u"DeviceVolumeWrongFormat"};
 }
 
 QString deviceFailureKey(DeviceFailure failure) {

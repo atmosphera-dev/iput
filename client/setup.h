@@ -31,6 +31,7 @@ struct SetupState {
     QString suggestedName, plugAction;
     bool pending = false, chooserBusy = false, hasFolders = false, foldersLoaded = false;
     QString folderError;
+    QString setupBlockedReason;
 };
 
 class SetupDraft {

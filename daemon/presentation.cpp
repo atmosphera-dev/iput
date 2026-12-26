@@ -55,6 +55,10 @@ QString deviceReason(core::DeviceFailure failure) {
         return u"iPut couldn't save its settings or device records. Check available storage and access permissions, then try again."_s;
     case EjectFailed:
         return u"iPut couldn't eject this iPod. Keep it connected and try again."_s;
+    case VolumeCorrupt:
+        return u"This iPod reports that its storage is damaged or not recognized, so iPut won't write to it. Nothing was changed."_s;
+    case VolumeWrongFormat:
+        return u"This iPod isn't formatted as FAT32, so iPut can't sync it. Nothing was changed."_s;
     case PowerOffFailed:
         return u"This iPod was unmounted, but iPut couldn't power it off. Keep it connected and try ejecting again."_s;
     case FileUnavailable:
@@ -264,6 +268,34 @@ QString formatDuration(qulonglong milliseconds) {
         return QString::number(seconds / 60) + u':' + tail;
     return QString::number(seconds / 3600) + u':' +
            QString::number(seconds / 60 % 60).rightJustified(2, u'0') + u':' + tail;
+}
+
+QVariantMap presentFirstImport(const FirstImportEstimate &estimate, const QString &name,
+                               bool backupOnConnect) {
+    if (!estimate.tracks)
+        return {};
+    const auto backupSeconds = backupOnConnect ? estimate.backupSeconds : 0u;
+    auto importTime = formatFirstSyncTime(estimate.importSeconds);
+    importTime[0] = importTime[0].toUpper();
+    auto backupTime = formatFirstSyncTime(backupSeconds);
+    backupTime[0] = backupTime[0].toUpper();
+    const auto count = estimate.tracks == 1
+                           ? u"1 song or video"_s
+                           : u"%1 songs and videos"_s.arg(
+                                 QLocale(QLocale::English).toString(qulonglong(estimate.tracks)));
+    const auto summary = u"%1 (%2). %3."_s.arg(count, formatSize(estimate.bytes), importTime);
+    const auto backup = backupSeconds ? u"Then a backup. %1 more."_s.arg(backupTime) : QString();
+    return {{u"tracks"_s, estimate.tracks},
+            {u"bytes"_s, estimate.bytes},
+            {u"importSeconds"_s, estimate.importSeconds},
+            {u"backupSeconds"_s, backupSeconds},
+            {u"title"_s, u"Copy the music from %1 to this computer?"_s.arg(name)},
+            {u"summary"_s, summary},
+            {u"backup"_s, backup},
+            {u"detail"_s, u"You can keep using iPut meanwhile, and eject at any time."_s},
+            {u"startLabel"_s, u"Start now"_s},
+            {u"laterLabel"_s, u"Later"_s},
+            {u"ejectLabel"_s, u"Eject iPod"_s}};
 }
 
 QString formatFirstSyncTime(quint64 seconds) {

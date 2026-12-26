@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.18] - 2026-12-26
+
+- **A new iPod can be set up right away.** iPut no longer copies its music first. After setup it asks before copying the music to this computer, and says about how long that takes (`41f9a22`, `e63d310`).
+- When a setting can't be saved, iPut says why (`5950c84`).
+- Stop works right after a backup or copy starts (`2e1d066`).
+- Some MP3s with a damaged embedded-object tag were refused with FFmpeg 9.1. They work again (`9af06f9`).
+- **Edit playlists** in the app or with `iput playlist`: create and rename them, add, remove and reorder tracks, or delete them. It works while the iPod is unplugged; the next Sync applies the changes (`26413b4`, `9a7a64f`).
+
 ## [0.1.17] - 2026-12-21
 
 - **Add folder finds new nested songs and videos**, refreshes the current totals, and keeps folder playlists from adding tracks outside that folder (`59d863f`, `81c3299`, `7ab4a2d`).

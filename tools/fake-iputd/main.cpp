@@ -10,11 +10,14 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QCommandLineParser parser;
     parser.addHelpOption();
-    const QCommandLineOption mode(QStringLiteral("state"),
-                                  QStringLiteral("idle, syncing, backup, first-sync, disconnected, "
-                                                 "null, wizard, failed-import, or "
-                                                 "scanning-library"),
-                                  QStringLiteral("state"), QStringLiteral("idle"));
+    const QCommandLineOption mode(
+        QStringLiteral("state"),
+        QStringLiteral("idle, syncing, backup, first-sync, disconnected, "
+                       "null, wizard, wizard-checking, failed-import, "
+                       "first-import, first-import-off, first-import-long, "
+                       "first-import-long-off, or "
+                       "scanning-library"),
+        QStringLiteral("state"), QStringLiteral("idle"));
     parser.addOption(mode);
     const QCommandLineOption audio(QStringLiteral("preview-audio"),
                                    QStringLiteral("Real audio file for the preview fixture"),
@@ -45,7 +48,9 @@ int main(int argc, char **argv) {
     const auto state = parser.value(mode);
     if (state != "idle" && state != "syncing" && state != "backup" && state != "first-sync" &&
         state != "disconnected" && state != "null" && state != "wizard" &&
-        state != "failed-import" && state != "scanning-library")
+        state != "failed-import" && state != "scanning-library" && state != "wizard-checking" &&
+        state != "first-import" && state != "first-import-off" && state != "first-import-long" &&
+        state != "first-import-long-off")
         parser.showHelp(2);
 
     qDBusRegisterMetaType<Rows>();

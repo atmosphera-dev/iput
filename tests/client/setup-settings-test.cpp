@@ -25,6 +25,32 @@ class SetupSettingsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void setupReadinessBlocksOnlyFinish() {
+        SetupDraft draft;
+        auto state = initial();
+        state.setupBlockedReason = u"iPut is still checking this iPod. This takes a few seconds."_s;
+        draft.update(state);
+        QVERIFY(draft.continueEnabled());
+        state.progress.observe(1);
+        draft.update(state);
+        QVERIFY(draft.continueEnabled());
+        state.progress.observe(2);
+        draft.update(state);
+        QCOMPARE(draft.blockedReason(Action::Finish), u"Library folders are still loading."_s);
+        state.foldersLoaded = true;
+        draft.update(state);
+        QCOMPARE(draft.blockedReason(Action::Finish), state.setupBlockedReason);
+        QCOMPARE(draft.blockedReason(Action::Continue), state.setupBlockedReason);
+        QVERIFY(!draft.continueEnabled());
+        QVERIFY(draft.navigate(Action::Finish).isEmpty());
+        QVERIFY(draft.navigate(Action::Continue).isEmpty());
+        QVERIFY(draft.backEnabled());
+        state.setupBlockedReason.clear(); // An older daemon also supplies an empty value.
+        draft.update(state);
+        QVERIFY(draft.continueEnabled());
+        QVERIFY(!draft.navigate(Action::Finish).isEmpty());
+    }
+
     void setupNameAndNavigation() {
         SetupDraft draft;
         auto state = initial();

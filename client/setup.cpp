@@ -133,6 +133,8 @@ QString SetupDraft::blockedReason(Action action, int index) const {
         !m_state.foldersLoaded)
         return m_state.folderError.isEmpty() ? u"Library folders are still loading."_s
                                              : m_state.folderError;
+    if ((action == Action::Continue || action == Action::Finish) && step() == 2)
+        return m_state.setupBlockedReason;
     return {};
 }
 

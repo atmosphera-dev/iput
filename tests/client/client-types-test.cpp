@@ -13,6 +13,54 @@ class ClientTypesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void firstImportPromptLifetime() {
+        FirstImportPrompt prompt;
+        QVariantMap device{{"State", "ready"},
+                           {"NeedsSetup", true},
+                           {"FirstImportChoice", QVariantMap{{"title", "Copy Gift?"}}}};
+        prompt.observe(device);
+        QVERIFY(!prompt.open());
+        device.insert("NeedsSetup", false);
+        prompt.observe(device);
+        QVERIFY(prompt.open());
+        prompt.dismiss();
+        QVERIFY(!prompt.open());
+        device.insert("Name", "Updated name");
+        prompt.observe(device);
+        QVERIFY(!prompt.open());
+        auto busy = device;
+        busy.insert("FirstImportChoice", QVariantMap{});
+        prompt.observe(busy);
+        QVERIFY(!prompt.open());
+        prompt.observe(device);
+        QVERIFY(!prompt.open()); // A hidden offer is not a new attachment.
+        prompt.request();
+        QVERIFY(prompt.open());
+        prompt.dismiss();
+        device.insert("State", "disconnected");
+        prompt.observe(device);
+        prompt.request();
+        QVERIFY(!prompt.open());
+        device.insert("State", "ready");
+        prompt.observe(device);
+        QVERIFY(prompt.open());
+        device.insert("FirstImportChoice", QVariantMap{});
+        prompt.observe(device);
+        QVERIFY(!prompt.open());
+        prompt.request();
+        QVERIFY(!prompt.open());
+        FirstImportPrompt reopenedApp;
+        device.insert("FirstImportChoice", QVariantMap{{"title", "Copy Gift?"}});
+        reopenedApp.observe(device);
+        QVERIFY(reopenedApp.open());
+        device.insert("State", "safe-to-unplug");
+        reopenedApp.observe(device);
+        QVERIFY(!reopenedApp.open());
+        QVERIFY(offersFirstImportChoice(
+            intentOutcome(QString::fromLatin1(iput::dbus::NeedsFirstImportChoice), {}, true)));
+        QVERIFY(!offersFirstImportChoice(
+            intentOutcome(QString::fromLatin1(iput::dbus::NeedsFirstSyncChoice), {}, true)));
+    }
     void unpackWireTypes();
     void mergePartialProperties();
     void lcdBatteryPresentation();

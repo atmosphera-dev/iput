@@ -599,6 +599,27 @@ ResolvedDevice resolveDevice(const Client::ObjectProperties &devices, const QStr
     return {names.isEmpty() ? DeviceMatch::NotFound : DeviceMatch::Ambiguous, {}};
 }
 
+QString firstImportHint(const QString &guid, const QVariantMap &choice) {
+    if (choice.isEmpty())
+        return {};
+    QStringList parts{choice.value("title").toString(), choice.value("summary").toString()};
+    if (!choice.value("backup").toString().isEmpty())
+        parts.append(choice.value("backup").toString());
+    parts.append(QStringLiteral("Run iput prepare %1 to start.").arg(guid));
+    return parts.join(u' ').simplified();
+}
+
+QString firstImportAnswer(const QString &answer) {
+    const auto key = answer.trimmed().toLower();
+    if (key.isEmpty() || key == u"1")
+        return QStringLiteral("start");
+    if (key == u"2" || key == u"l")
+        return QStringLiteral("later");
+    if (key == u"3" || key == u"e")
+        return QStringLiteral("eject");
+    return {};
+}
+
 QStringList firstSyncPromptLines(const QString &title, const QVariantMap &choice) {
     QStringList lines{title, QStringLiteral("1. ") + choice.value("backupText").toString(),
                       QStringLiteral("2. ") + choice.value("syncText").toString()};

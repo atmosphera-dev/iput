@@ -1899,10 +1899,10 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
 }
 
 DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers,
-                       IndexSavedFile indexSavedFile)
+                       IndexSavedFile indexSavedFile, Settings::Flush stateFlush)
     : m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
       m_indexSavedFile(std::move(indexSavedFile)), m_guid(std::move(guid)),
-      m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState) {}
+      m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState, std::move(stateFlush)) {}
 
 Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) const {
     if ((checkSeat && !activeSeat(request.disk)) ||
@@ -2100,6 +2100,25 @@ static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, cons
     return catalog;
 }
 
+Result DeviceWork::readScsiIdentity(const DeviceRequest &request, QString &identityError) {
+    const auto capture = m_readSysInfoExtended(request.disk.node);
+    m_raw = capture.bytes;
+    m_identity = parseIdentity(m_raw, m_guid);
+    identityError = capture.error;
+    switch (parseVolumeHealth(m_raw)) {
+    case VolumeHealth::Corrupt:
+        return deviceFailureResult(deviceFailureKey(DeviceFailure::VolumeCorrupt),
+                                   DeviceFailure::VolumeCorrupt);
+    case VolumeHealth::WrongFormat:
+        return deviceFailureResult(deviceFailureKey(DeviceFailure::VolumeWrongFormat),
+                                   DeviceFailure::VolumeWrongFormat);
+    case VolumeHealth::Ok:
+    case VolumeHealth::NotReported:
+        return {};
+    }
+    Q_UNREACHABLE();
+}
+
 Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                            const std::atomic_bool &cancel, const Report &report) {
     const auto previousMount = m_mount;
@@ -2120,14 +2139,11 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         return {u"NotConnected"_s, u"Waiting for an active session on the iPod's seat"_s};
     QString identityError;
     const bool fromFiles = request.disk.identitySource == IdentitySource::DeviceFiles;
-    if (!fromFiles) {
-        const auto capture = readSysInfoExtended(request.disk.node);
-        m_raw = capture.bytes;
-        m_identity = parseIdentity(m_raw, m_guid);
-        identityError = capture.error;
-    }
+    const auto volume = fromFiles ? Result{} : readScsiIdentity(request, identityError);
     if (!attachmentPresent(request.disk, request.live))
         return {u"NotConnected"_s, u"The iPod was unplugged during identity probe"_s};
+    if (!volume.ok())
+        return volume;
     QString error;
     m_mount = resume ? previousMount : mountDevice(request.disk, request.live, &error);
     if (m_mount.isEmpty())
@@ -2192,27 +2208,53 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         state.insert(u"Serial"_s, m_identity.serial);
     if (const auto saved = m_state.save(state); !saved.ok())
         return saved;
+    const bool setupCompleted = !waitForSetupBeforeImport(request.settings);
+    const bool started =
+        firstImportStarted(m_state.value, setupCompleted,
+                           QFileInfo(m_state.value.value(u"StagingPath"_s).toString()).isDir());
     out.databaseState = classifyDeviceDatabase(m_mount);
     if (*out.databaseState == DeviceDatabaseState::New) {
         // There is no database or media to preserve. Persist the backup exemption
         // only after initialization, so a database appearing meanwhile is protected.
         out.initialBackupSkipped = true;
-        state.insert(u"InitialImport"_s, true);
-        if (const auto saved = m_state.save(state); !saved.ok())
-            return saved;
         out.databaseReadable = false;
         out.problems.plan = Rows{};
         out.problems.imports = Rows{};
         out.problems.staging = Rows{};
+        if (!setupCompleted) {
+            out.waitingForSetup = true;
+            return {};
+        }
+        state.insert(u"InitialImport"_s, true);
+        if (const auto saved = m_state.save(state); !saved.ok())
+            return saved;
         return ensureStaging(request);
     }
     const auto initial = state.value(u"InitialBackup"_s).toString();
     const auto reportBackup = [&report](const BackupProgress &p) { report(backupJobProgress(p)); };
-    Result verified;
-    if (!initial.isEmpty()) {
-        verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
-                                     m_backupSizes, true, cancel, reportBackup);
+    const auto verifyInitialBackup = [&] {
+        const auto verified = initialBackupGate(m_paths.backups(m_guid), initial, m_verifiedInitial,
+                                                m_backupSizes, true, cancel, reportBackup);
         out.initialBackupChecked = verified.code != u"Cancelled"_s;
+        return verified;
+    };
+    const bool recovering =
+        recovered || state.contains(u"PendingPublication"_s) || state.contains(u"PendingRestore"_s);
+    FirstSyncReadSample read;
+    std::optional<DeviceCatalog> catalog;
+    // Only an actual pending import question may defer the normal backup check.
+    // Read its catalog first when needed, without inspecting any media.
+    const bool mayAsk =
+        setupCompleted && firstImportAction(true, started, state.value(u"InitialImport"_s).toBool(),
+                                            1) == FirstImportAction::Ask;
+    const auto catalogStaging =
+        setupCompleted && !mayAsk ? state.value(u"StagingPath"_s).toString() : QString();
+    if (!initial.isEmpty() && !recovering && mayAsk &&
+        *out.databaseState == DeviceDatabaseState::Ok)
+        catalog = loadDeviceCatalog(m_mount, catalogStaging, error, read);
+    const bool asking = catalog && !catalog->tracks.isEmpty();
+    if (!initial.isEmpty() && (recovering || (setupCompleted && !asking))) {
+        const auto verified = verifyInitialBackup();
         if (!out.initialBackupChecked)
             return verified;
     }
@@ -2223,11 +2265,17 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         out.requiresRestore = !listBackups(m_paths.backups(m_guid)).isEmpty();
         return result;
     }
+    // Resuming opens media, starting with the cached catalog.
+    if (setupCompleted && started) {
+        if (const auto confirmed = confirmFirstImport(m_state); !confirmed.ok()) {
+            out.databaseReadable = true; // Checked above; only this record failed.
+            return confirmed;
+        }
+    }
     report({.current = u"iTunesDB"_s, .phase = BackgroundPhase::ReadDevice});
     out.databaseReadable = false;
-    FirstSyncReadSample read;
-    auto catalog =
-        loadDeviceCatalog(m_mount, state.value(u"StagingPath"_s).toString(), error, read);
+    if (!catalog)
+        catalog = loadDeviceCatalog(m_mount, catalogStaging, error, read);
     if (!catalog)
         return failed(error);
     out.databaseReadable = true;
@@ -2236,10 +2284,38 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                         .observedProperties = trackFacts(catalog->tracks)});
     if (cancel.load())
         return cancelled();
-    out.firstConnect = initial.isEmpty() || !state.value(u"InitialImport"_s).toBool();
     if (!out.mountedIdentity && !identityError.isEmpty())
         return deviceFailureResult(identityError, DeviceFailure::IdentityUnavailable,
                                    request.disk.node);
+    const auto action =
+        firstImportAction(setupCompleted, started, m_state.value.value(u"InitialImport"_s).toBool(),
+                          quint64(catalog->tracks.size()));
+    if (action != FirstImportAction::Continue) {
+        const auto facts = trackFacts(catalog->tracks);
+        out.properties.insert(facts);
+        auto observed = m_state.value;
+        if (!observed.contains(u"FirstImportStarted"_s))
+            observed.insert(u"FirstImportStarted"_s, false);
+        for (const auto &key : {u"MusicBytes"_s, u"VideoBytes"_s})
+            observed.insert(key, QString::number(facts.value(key).toULongLong()));
+        const auto saved = m_state.saveDurable(observed);
+        out.waitingForSetup = saved.ok() && action == FirstImportAction::Setup;
+        out.waitingForFirstImport = saved.ok() && action == FirstImportAction::Ask;
+        if (saved.ok() && !started && !m_state.value.value(u"InitialImport"_s).toBool() &&
+            !catalog->tracks.isEmpty()) {
+            const auto bytes = facts.value(u"MusicBytes"_s).toULongLong() +
+                               facts.value(u"VideoBytes"_s).toULongLong();
+            out.firstImportEstimate = estimateFirstImport(quint64(catalog->tracks.size()), bytes,
+                                                          loadFirstSyncRates(m_state.value));
+        }
+        return saved;
+    }
+    if (!initial.isEmpty() && !out.initialBackupChecked) {
+        const auto verified = verifyInitialBackup();
+        if (!out.initialBackupChecked)
+            return verified;
+    }
+    out.firstConnect = initial.isEmpty() || !state.value(u"InitialImport"_s).toBool();
     const auto source = out.firstConnect && hasVerifiedInitialBackup(initial, m_verifiedInitial)
                             ? QDir(m_paths.backups(m_guid)).filePath(initial)
                             : QString();
