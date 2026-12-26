@@ -51,6 +51,7 @@ enum class Command {
     Color,
     Accent,
     Framing,
+    AudioFormat,
     AppIcon,
     Setup
 };

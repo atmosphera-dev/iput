@@ -54,6 +54,24 @@ class LibraryIndexTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void flacUsesTheMusicFolderRules() {
+        auto probe = fakeProbe(u"/Music/song.flac"_s);
+        probe.container = Container::Other;
+        probe.sizeBytes = 1000;
+        probe.streams[0].type = StreamType::Audio;
+        probe.streams[0].codec = u"flac"_s;
+        probe.streams[0].index = 0;
+        QCOMPARE(libraryKindFor(probe, FolderKind::Music), std::optional{LibraryKind::Music});
+        QCOMPARE(libraryKindFor(probe, FolderKind::All), std::optional{LibraryKind::Music});
+        QVERIFY(!libraryKindFor(probe, FolderKind::MusicVideos));
+        QVERIFY(libraryMusicSuffix(u"FLAC"_s));
+        QVERIFY(libraryMusicSuffix(u"MP3"_s));
+        QVERIFY(libraryMusicSuffix(u"m4a"_s));
+        QVERIFY(!libraryMusicSuffix(u"ogg"_s));
+        QVERIFY(!unsupportedLibraryAudioSuffix(u"flac"_s));
+        QVERIFY(unsupportedLibraryAudioSuffix(u"OGG"_s));
+    }
+
     void exclusionSurvivesDanglingAlias() {
         const QTemporaryDir dir;
         const auto physical = dir.filePath(u"physical"_s);

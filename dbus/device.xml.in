@@ -61,6 +61,7 @@
     </property>
     <property name="PlugAction" type="s" access="read"/>
     <property name="VideoFraming" type="s" access="read"/>
+    <property name="AudioFormat" type="s" access="read"/>
     <property name="SyncEjectLinked" type="b" access="read"/>
     <property name="StagingPath" type="s" access="read"/>
     <property name="PendingAdds" type="u" access="read"/>

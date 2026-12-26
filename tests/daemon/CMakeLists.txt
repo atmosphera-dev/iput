@@ -64,6 +64,20 @@ add_dependencies(tst_daemon_logic iput)
 target_link_libraries(tst_daemon_library_staging PRIVATE iput-test-daemon-launch)
 target_link_libraries(tst_daemon_library_upgrade PRIVATE iput-test-daemon-launch)
 
+add_executable(tst_daemon_flac_audio tst_flac_audio.cpp)
+set_target_properties(tst_daemon_flac_audio PROPERTIES AUTOMOC ON)
+target_link_libraries(tst_daemon_flac_audio PRIVATE iput-daemon Qt6::Test
+    PkgConfig::SQLITE3 iput-test-daemon-launch)
+iput_add_isolated_test(NAME iput-daemon-flac-audio COMMAND
+    "${CMAKE_CURRENT_SOURCE_DIR}/run-device-queue-tests"
+    $<TARGET_FILE:tst_daemon_flac_audio> mockIpodSyncAndReadback)
+add_test(NAME iput-flac-real-device COMMAND tst_daemon_flac_audio mockIpodSyncAndReadback)
+set_tests_properties(iput-flac-real-device PROPERTIES LABELS real-device RUN_SERIAL TRUE)
+
+iput_add_isolated_test(NAME iput-audio-format-restart COMMAND
+    $<TARGET_FILE:Python3::Interpreter> -B
+    "${PROJECT_SOURCE_DIR}/tests/vm/test-audio-format-restart.py" $<TARGET_FILE:iputd>)
+
 add_executable(tst_daemon_profile_upgrade tst_profile_upgrade.cpp)
 set_target_properties(tst_daemon_profile_upgrade PROPERTIES AUTOMOC ON)
 target_link_libraries(tst_daemon_profile_upgrade PRIVATE iput-daemon Qt6::Test iput-test-daemon-launch)
