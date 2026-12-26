@@ -56,5 +56,14 @@ include(GNUInstallDirs)
 install(FILES LICENSE LICENSES/MIT-tabler-icons.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/iput")
 
 if(BUILD_TESTING)
+    # Qt puts each test's absolute source and build directory on its compile command, so ccache
+    # would miss in every other directory. Only the tests below get them: they call QFINDTESTDATA,
+    # which doesn't compile in any other test.
+    set(QT_SKIP_DEFAULT_TESTCASE_DIRS ON)
+    add_compile_definitions("$<$<BOOL:$<TARGET_PROPERTY:QT_SKIP_DEFAULT_TESTCASE_DIRS>>:\
+QT_TESTCASE_BUILDDIR=nullptr;QT_TESTCASE_SOURCEDIR=add_this_test_to_the_QFINDTESTDATA_list>")
     add_subdirectory(tests)
+    set_target_properties(tst_daemon_logic tst_daemon_memory_report tst_daemon_sync tst_fake_iputd
+        tst_gpod_roundtrip tst_native_music tst_new_ipod tst_probe PROPERTIES
+        QT_SKIP_DEFAULT_TESTCASE_DIRS OFF QT_TESTCASE_BUILDDIR "${PROJECT_SOURCE_DIR}")
 endif()
