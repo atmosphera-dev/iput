@@ -285,9 +285,7 @@ QDBusObjectPath DeviceObject::StartFirstImport() {
         sendError(loaded);
         return noObject();
     }
-    auto consent = state.value;
-    consent.insert(u"FirstImportStarted"_s, true);
-    if (const auto saved = state.saveDurable(consent); !saved.ok()) {
+    if (const auto saved = confirmFirstImport(state); !saved.ok()) {
         sendError(saved);
         return noObject();
     }

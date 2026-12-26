@@ -349,6 +349,7 @@ private slots:
         QTest::newRow("cli") << true << u"fresh"_s;
         QTest::newRow("finished") << false << u"finished"_s;
         QTest::newRow("partial") << false << u"partial"_s;
+        QTest::newRow("unconfirmed") << false << u"unconfirmed"_s;
         QTest::newRow("empty") << false << u"empty"_s;
         QTest::newRow("completed-new") << false << u"completed-new"_s;
         QTest::newRow("completed-damaged") << false << u"completed-damaged"_s;
@@ -357,8 +358,8 @@ private slots:
     void firstImportAfterSetup() {
         QFETCH(bool, viaCli);
         QFETCH(QString, prior);
-        const bool seeded =
-            prior == u"finished" || prior == u"partial" || prior == u"completed-damaged";
+        const bool seeded = prior == u"finished" || prior == u"partial" ||
+                            prior == u"completed-damaged" || prior == u"unconfirmed";
         const bool noQuestion = prior == u"finished" || prior == u"empty";
         const bool completed = prior.startsWith(u"completed-");
         uint trackCount = prior == u"empty" || prior == u"completed-new" ? 0u : 1u;
@@ -456,6 +457,35 @@ private slots:
             legacy.insert(u"InitialImport"_s, prior != u"partial");
             priorReadRate = legacy.value(u"ReadBytesPerSecond"_s).toDouble();
             QVERIFY(seedState.saveDurable(legacy).ok());
+            if (prior == u"unconfirmed") {
+                // The marker is in the file, but the flush that should have kept it failed.
+                legacy.insert(u"FirstImportStarted"_s, true);
+                legacy.insert(u"InitialImport"_s, false);
+                QVERIFY(seedState.saveDurable(legacy).ok());
+                QVERIFY(::inotify_add_watch(monitor, QFile::encodeName(media).constData(),
+                                            IN_OPEN) >= 0);
+                bool failFlush = true;
+                int flushes = 0;
+                DeviceWork resumed(paths, guid, {}, {}, [&](const QString &) -> Result {
+                    ++flushes;
+                    return failFlush ? Result{u"Failed"_s, u"Injected flush failure"_s} : Result{};
+                });
+                request.operation = Operation::Prepare;
+                char opened[4096];
+                const auto stopped = resumed.run(request, cancel, [](const Progress &) {});
+                QCOMPARE(stopped.result.message, u"Injected flush failure"_s);
+                QCOMPARE(flushes, 1);
+                QCOMPARE(::read(monitor, opened, sizeof(opened)), ssize_t(-1));
+                QCOMPARE(stopped.databaseState, DeviceDatabaseState::Ok);
+                QVERIFY(stopped.databaseReadable.value_or(false)); // Offer Retry, not Restore.
+                QVERIFY(!stopped.importComplete);
+                failFlush = false;
+                const auto finished = resumed.run(request, cancel, [](const Progress &) {});
+                QVERIFY2(finished.result.ok(), qPrintable(finished.result.message));
+                QVERIFY(finished.importComplete);
+                QCOMPARE(sha256File(priorStagedFile), priorStagedHash);
+                return;
+            }
         }
         if (prior == u"partial") {
             const auto second = profile.filePath(u"Second.mp3"_s);

@@ -97,6 +97,12 @@ bool firstImportStarted(const QJsonObject &state, bool setupCompleted, bool hasS
            (!state.contains(u"FirstImportStarted"_s) && setupCompleted && hasStaging);
 }
 
+Result confirmFirstImport(Settings &state) {
+    auto consent = state.value;
+    consent.insert(u"FirstImportStarted"_s, true);
+    return state.saveDurable(consent);
+}
+
 FirstImportEstimate estimateFirstImport(quint64 tracks, quint64 bytes, const FirstSyncRates &rates,
                                         BackupPolicy policy) {
     if (!tracks)
