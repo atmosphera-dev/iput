@@ -37,7 +37,7 @@ KEPT_PASSES = 8  # per test, so switching between two states of the tree still h
 CLOCK_MARGIN_NS = 50_000_000  # file times come from a coarser clock than time_ns()
 
 # CTest properties that don't change what an exit code of 0 means.
-PLAIN_PROPERTIES = {"ENVIRONMENT", "LABELS", "PROCESSORS", "RUN_SERIAL", "TIMEOUT",
+PLAIN_PROPERTIES = {"ENVIRONMENT", "FIXTURES_REQUIRED", "LABELS", "PROCESSORS", "RUN_SERIAL", "TIMEOUT",
                     "WORKING_DIRECTORY"}
 UNTRACED = "untraced"  # CTest label
 # Set by the shell, the terminal or CTest itself; everything else is an input.

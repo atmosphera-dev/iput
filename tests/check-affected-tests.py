@@ -12,7 +12,6 @@ import time
 import unittest
 from unittest import mock
 
-sys.dont_write_bytecode = True
 SCRIPT = os.path.abspath(sys.argv.pop(1))
 loader = importlib.machinery.SourceFileLoader("affected_tests", SCRIPT)
 affected = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -230,6 +229,8 @@ class KeepsPasses(InTree):
 
     def test_only_plain_exit_codes_count(self):
         self.assertIsNone(affected.cannot_cache(self.TEST))
+        test = {**self.TEST, "properties": [{"name": "FIXTURES_REQUIRED", "value": ["f"]}]}
+        self.assertIsNone(affected.cannot_cache(test))
         for name in ("WILL_FAIL", "SKIP_RETURN_CODE", "PASS_REGULAR_EXPRESSION", "DEPENDS"):
             test = {**self.TEST, "properties": [{"name": name, "value": "1"}]}
             self.assertEqual(affected.cannot_cache(test), f"has {name}")

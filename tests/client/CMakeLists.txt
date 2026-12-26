@@ -76,7 +76,7 @@ set_tests_properties(iput-cli-fake-fixture PROPERTIES TIMEOUT 90)
 
 foreach(order IN ITEMS before after finished)
     iput_add_isolated_test(NAME iput-cli-job-removal-${order} COMMAND
-        $<TARGET_FILE:Python3::Interpreter> -B "${CMAKE_CURRENT_SOURCE_DIR}/cli-job-removal.py"
+        $<TARGET_FILE:Python3::Interpreter> "${CMAKE_CURRENT_SOURCE_DIR}/cli-job-removal.py"
         $<TARGET_FILE:iput> $<TARGET_FILE:fake-iputd> ${order})
     set_tests_properties(iput-cli-job-removal-${order} PROPERTIES TIMEOUT 30)
 endforeach()

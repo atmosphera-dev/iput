@@ -45,6 +45,11 @@ function(check_registrations)
             continue()
         endif()
 
+        # Python script checks around the whole run.
+        if(name MATCHES "^source-tree-(before|unchanged)$")
+            continue()
+        endif()
+
         # Non-daemon CMake script checks need no launcher.
         set(script_checks test-bus-isolation test-bus-long-paths iput-dbus-contract
             iput-configure-without-qt-test qml-is-ui-only qml-is-ui-only-checker

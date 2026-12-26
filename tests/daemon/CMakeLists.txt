@@ -86,23 +86,23 @@ iput_add_split_test(NAME iput-fake-iputd COMMAND $<TARGET_FILE:tst_fake_iputd>
     PART library-scan libraryScanPublishesPendingFolderAndQueuesSecondAdd)
 
 iput_add_isolated_test(NAME iput-media-failure-reasons COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-media-failure-reasons.py"
     $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)
 
 iput_add_isolated_test(NAME iput-media-work-gate-stage COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-media-work-gate.py" $<TARGET_FILE:iputd>)
 
 iput_add_isolated_test(NAME iput-staging-undo-restart COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-staging-undo-restart.py" $<TARGET_FILE:iputd>)
 
 iput_add_isolated_test(NAME iput-staged-playlists COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-staged-playlists.py" $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)
 
 iput_add_isolated_test(NAME iput-library-file-actions COMMAND
-    $<TARGET_FILE:Python3::Interpreter> -B
+    $<TARGET_FILE:Python3::Interpreter>
     "${PROJECT_SOURCE_DIR}/tests/vm/test-library-file-actions.py"
     $<TARGET_FILE:iputd> $<TARGET_FILE:iput>)

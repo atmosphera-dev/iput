@@ -550,3 +550,20 @@ add_test(NAME iput-sanitize-option-validation COMMAND "${CMAKE_COMMAND}"
     "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/sanitize-option"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check-sanitize-option.cmake")
 set_tests_properties(iput-sanitize-option-validation PROPERTIES ENVIRONMENT "TMPDIR=${PROJECT_BINARY_DIR}")
+
+# No test may write to the source tree. These two run before and after all the others.
+set(source_tree "${CMAKE_CURRENT_SOURCE_DIR}/source-tree.py")
+iput_add_isolated_test(NAME source-tree-self-test COMMAND $<TARGET_FILE:Python3::Interpreter>
+    "${source_tree}" --self-test)
+get_property(test_dirs DIRECTORY PROPERTY SUBDIRECTORIES)
+foreach(dir IN LISTS test_dirs ITEMS "${CMAKE_CURRENT_SOURCE_DIR}")
+    get_property(tests DIRECTORY "${dir}" PROPERTY TESTS)
+    set_tests_properties(${tests} DIRECTORY "${dir}" PROPERTIES FIXTURES_REQUIRED source-tree)
+endforeach()
+set(source_tree_state "${CMAKE_CURRENT_BINARY_DIR}/source-tree.json")
+add_test(NAME source-tree-before COMMAND $<TARGET_FILE:Python3::Interpreter> "${source_tree}"
+    save "${PROJECT_SOURCE_DIR}" "${source_tree_state}")
+add_test(NAME source-tree-unchanged COMMAND $<TARGET_FILE:Python3::Interpreter> "${source_tree}"
+    compare "${PROJECT_SOURCE_DIR}" "${source_tree_state}")
+set_tests_properties(source-tree-before PROPERTIES FIXTURES_SETUP source-tree)
+set_tests_properties(source-tree-unchanged PROPERTIES FIXTURES_CLEANUP source-tree)
