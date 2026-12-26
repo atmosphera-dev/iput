@@ -270,7 +270,7 @@ bool DeviceObject::startConnectBackup() {
         !actions().canBackup || property("BackupPolicy").toString() != u"connect" ||
         !m_callbacks.addJob)
         return false;
-    return m_connectBackupStarted = job(Operation::Backup, {}, {}, true) != noObject();
+    return m_connectBackupStarted = admitJob(Operation::Backup, {}, {}, true).result.ok();
 }
 
 void DeviceObject::resetBackupAttachment() {

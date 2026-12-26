@@ -90,6 +90,15 @@ private:
         bool combined = false;
     };
     DeviceRequest request(Operation operation, const QStringList &ids, const QString &argument);
+    struct Admission {
+        Result result;
+        QDBusObjectPath path = noObject();
+    };
+    // Starts or queues work and reports a refusal only to the caller, for work the daemon
+    // starts itself. job() is for D-Bus methods: it also answers their call with the refusal.
+    Admission admitJob(Operation operation, const QStringList &ids = {},
+                       const QString &argument = {}, bool automatic = false,
+                       const std::optional<EditFields> &edit = {}, bool combined = false);
     QDBusObjectPath job(Operation operation, const QStringList &ids = {},
                         const QString &argument = {}, bool automatic = false,
                         const std::optional<EditFields> &edit = {}, bool combined = false);

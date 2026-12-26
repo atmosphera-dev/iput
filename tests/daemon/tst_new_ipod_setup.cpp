@@ -342,6 +342,113 @@ private slots:
             offered);
     }
 
+    void finishBeforeCheckCanStart_data() {
+        QTest::addColumn<QString>("obstacle");
+        QTest::newRow("no-job-object") << u"export"_s;
+        QTest::newRow("eject-cancelled") << u"cancelled"_s;
+        QTest::newRow("eject-failed") << u"failed"_s;
+    }
+
+    // The setting is saved either way, so Finish succeeds. The check starts as soon as it can.
+    void finishBeforeCheckCanStart() {
+        QFETCH(QString, obstacle);
+        const bool exporting = obstacle == u"export";
+        const QTemporaryDir profile;
+        const Paths paths{profile.filePath(u"config"_s), profile.filePath(u"data"_s),
+                          profile.filePath(u"cache"_s), profile.filePath(u"stage"_s)};
+        auto bus = QDBusConnection::sessionBus();
+        Service service(paths, bus);
+        service.m_attached = 1;
+        service.setProperty("ApiVersion", 1u);
+        QVERIFY(service.exportObject());
+        QVERIFY(bus.registerService(dbus::Service));
+        const auto unregister = qScopeGuard([&] { bus.unregisterService(dbus::Service); });
+        auto *device = service.addDevice(u"000A27000000F00D"_s);
+        QVERIFY(device);
+        device->setDiscoveryAvailable(true);
+        device->m_live = std::make_shared<std::atomic_bool>(true);
+        device->changeState(DeviceEvent::Attach);
+        std::atomic_int prepares = 0, checks = 0;
+        device->m_callbacks.runWork = [&](const DeviceRequest &request, const auto &,
+                                          const auto &) {
+            WorkResult out;
+            if (request.operation == Operation::Eject) {
+                out.result = {u"Failed"_s, u"Injected eject failure"_s};
+                out.sameMountAfterEject = true;
+            }
+            if (request.operation != Operation::Prepare)
+                return out;
+            ++prepares;
+            out.explicitPrepare = request.argument == explicitPrepareArgument;
+            checks += out.explicitPrepare;
+            out.active = out.mountedIdentity = true;
+            out.databaseState = DeviceDatabaseState::Ok;
+            out.databaseReadable = true;
+            out.waitingForSetup = waitForSetupBeforeImport(request.settings);
+            out.importComplete = out.initialBackupSkipped = !out.waitingForSetup;
+            if (!out.waitingForSetup)
+                out.firstSyncEstimate.emplace();
+            return out;
+        };
+        QSemaphore probing, probed;
+        std::atomic_bool holdProbe = true;
+        device->m_callbacks.probeSession = [&](const auto &, const auto &, bool) {
+            if (holdProbe.exchange(false)) {
+                probing.release();
+                probed.acquire();
+            }
+            return WorkResult{};
+        };
+        const auto addJob = device->m_callbacks.addJob;
+        bool refuse = false;
+        device->m_callbacks.addJob = [&](const QString &kind,
+                                         const QDBusObjectPath &path) -> JobObject * {
+            return refuse ? nullptr : addJob(kind, path);
+        };
+        const auto unblock = qScopeGuard([&] {
+            probed.release();
+            device->m_worker.reset();
+            device->m_deviceProbeWorker.reset();
+        });
+        QVERIFY(device->job(Operation::Prepare) != noObject());
+        QTRY_VERIFY(prepares.load() == 1 && !device->m_busy);
+        IPut::Client::ServiceConnection client;
+        client.start();
+        const auto path = device->path().path();
+        QTRY_VERIFY(client.ready() && !client.settingsRevision(path).isEmpty());
+        if (!exporting) {
+            device->m_waitForGui = true;
+            device->reconsider();
+            QTRY_VERIFY(probing.available());
+            QVERIFY(device->Eject() != noObject());
+            QVERIFY(device->m_pendingEject && !device->m_busy);
+        }
+        refuse = exporting;
+        QSignalSpy replies(&client, &IPut::Client::ServiceConnection::intentFinished);
+        client.updateDeviceSettings(path, client.settingsRevision(path),
+                                    uR"({"setupCompleted":true})"_s);
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(replies.first()[2].toString(), QString());
+        QCOMPARE(replies.first()[1].toString(), device->m_settings.revision);
+        QVERIFY(!device->property("NeedsSetup").toBool());
+        QCOMPARE(checks.load(), 0);
+        QVERIFY(!device->property("CanSync").toBool());
+        // With nothing else to wait for, the user can start the check.
+        QCOMPARE(device->property("RecoveryAction").toString(),
+                 exporting ? u"retry-prepare"_s : QString());
+        refuse = false;
+        if (exporting)
+            QVERIFY(device->job(Operation::Refresh) != noObject());
+        if (obstacle == u"cancelled")
+            device->m_pendingEject->object->requestCancel();
+        probed.release();
+        QTRY_COMPARE(checks.load(), 1);
+        QTRY_VERIFY(!device->m_busy);
+        QCOMPARE(prepares.load(), 2);
+        QVERIFY(device->property("CanSync").toBool());
+        QVERIFY(device->property("RecoveryAction").toString().isEmpty());
+    }
+
     void firstImportAfterSetup_data() {
         QTest::addColumn<bool>("viaCli");
         QTest::addColumn<QString>("prior");
