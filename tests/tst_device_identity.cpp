@@ -42,6 +42,8 @@ class DeviceIdentityTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void volumeHealth_data();
+    void volumeHealth();
     void readsMalformedPlistShape();
     void readsExplicitModel();
     void gateRejectsMissingInvalidOrDifferentGuid();
@@ -49,6 +51,61 @@ private slots:
     void noWritesWithoutExtendedGuid();
     void readsAndPreservesDeviceFiles();
 };
+
+void DeviceIdentityTest::volumeHealth_data() {
+    QTest::addColumn<QByteArray>("raw");
+    QTest::addColumn<VolumeHealth>("expected");
+    QTest::newRow("corrupt-fat32") << plist("<key>VolumeFormat</key><string>FAT32</string>"
+                                            "<key>CorruptDataPartition</key><true/>")
+                                   << VolumeHealth::Corrupt;
+    QTest::newRow("corrupt-unknown") << plist("<key>VolumeFormat</key><string>Unknown</string>"
+                                              "<key>CorruptDataPartition</key><true/>")
+                                     << VolumeHealth::Corrupt;
+    QTest::newRow("corrupt-without-format")
+        << plist("<key>CorruptDataPartition</key><true/>") << VolumeHealth::Corrupt;
+    QTest::newRow("blank") << plist("<key>VolumeFormat</key><string> \n </string>")
+                           << VolumeHealth::NotReported;
+    QTest::newRow("fat32") << plist("<key>VolumeFormat</key><string> FAT32\n</string>"
+                                    "<key>CorruptDataPartition</key><false/>")
+                           << VolumeHealth::Ok;
+    QTest::newRow("unknown") << plist("<key>VolumeFormat</key><string>Unknown</string>")
+                             << VolumeHealth::WrongFormat;
+    QTest::newRow("hfs") << plist("<key>VolumeFormat</key><string>HFS+</string>")
+                         << VolumeHealth::WrongFormat;
+    QTest::newRow("case-sensitive")
+        << plist("<key>VolumeFormat</key><string>fat32</string>") << VolumeHealth::WrongFormat;
+    QTest::newRow("nested-ignored")
+        << plist("<key>Other</key><dict><key>CorruptDataPartition</key><true/>"
+                 "<key>VolumeFormat</key><string>HFS+</string></dict>")
+        << VolumeHealth::NotReported;
+    QTest::newRow("boolean-not-string")
+        << plist("<key>CorruptDataPartition</key><string>true</string>"
+                 "<key>VolumeFormat</key><string>FAT32</string>")
+        << VolumeHealth::Ok;
+    QTest::newRow("format-not-string")
+        << plist("<key>VolumeFormat</key><integer>32</integer>") << VolumeHealth::NotReported;
+    QTest::newRow("padding") << (plist("<key>VolumeFormat</key><string>FAT32</string>") +
+                                 QByteArray(4, '\0'))
+                             << VolumeHealth::Ok;
+    QTest::newRow("empty") << QByteArray{} << VolumeHealth::NotReported;
+    QTest::newRow("garbage") << QByteArray("garbage") << VolumeHealth::NotReported;
+    QTest::newRow("truncated") << QByteArray("<plist><dict><key>CorruptDataPartition</key><true/>")
+                               << VolumeHealth::NotReported;
+    QTest::newRow("trailing-garbage")
+        << (plist("<key>CorruptDataPartition</key><true/>") + "garbage")
+        << VolumeHealth::NotReported;
+    QFile fixture(QFINDTESTDATA("fixtures/SysInfoExtended"));
+    QVERIFY(fixture.open(QIODevice::ReadOnly));
+    QTest::newRow("committed-fixture") << fixture.readAll() << VolumeHealth::NotReported;
+}
+
+void DeviceIdentityTest::volumeHealth() {
+    QFETCH(QByteArray, raw);
+    QFETCH(VolumeHealth, expected);
+    const auto original = raw;
+    QCOMPARE(parseVolumeHealth(raw), expected);
+    QCOMPARE(raw, original);
+}
 
 void DeviceIdentityTest::readsMalformedPlistShape() {
     const auto byId = u"/dev/disk/by-id/usb-Apple_iPod_000a27000000f00d-0:0"_s;
@@ -123,6 +180,8 @@ void DeviceIdentityTest::readsAndPreservesDeviceFiles() {
     QVERIFY(putFile(plain, original));
     QVERIFY(!readDeviceFileIdentity(temp.path()).error.isEmpty());
     const auto xml = plist("<key>DBVersion</key><integer>3</integer>"
+                           "<key>CorruptDataPartition</key><true/>"
+                           "<key>VolumeFormat</key><string>HFS+</string>"
                            "<key>FireWireGUID</key><string>000A27000000F00D</string>");
     QVERIFY(putFile(extended, xml));
     const auto capture = readDeviceFileIdentity(temp.path());

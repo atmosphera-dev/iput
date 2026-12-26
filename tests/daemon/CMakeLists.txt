@@ -9,7 +9,7 @@ foreach(unit IN ITEMS logic sync presentation first_sync device_queue item_outco
         target_compile_definitions(tst_daemon_device_queue PRIVATE IPUT_TEST_CLI="$<TARGET_FILE:iput>")
         add_dependencies(tst_daemon_device_queue iput)
         # Eject unmounts the mock iPod, so it must run after prepare recovery.
-        set(real_device_cases remountKeepsDeviceCachesOnMockDevice prepareRecoveryOnMockDevice
+        set(real_device_cases volumeGateOnMockDevice remountKeepsDeviceCachesOnMockDevice prepareRecoveryOnMockDevice
             ejectReachesUdisksWithDamagedState)
         iput_add_isolated_test(NAME iput-daemon-${unit} COMMAND
             "${CMAKE_CURRENT_SOURCE_DIR}/run-device-queue-tests"
