@@ -104,6 +104,8 @@ ColumnLayout {
             required property browserRow rowInfo
             required property browserActions rowActions
             required property int index
+            readonly property bool previewActive: browser.items.previewIndex === index
+            readonly property bool previewPlaying: previewActive && browser.preview.playing
             width: view.width
             spacing: Theme.zero
 
@@ -130,8 +132,8 @@ ColumnLayout {
                 library: browser.items.library
                 addText: browser.items.device?.addText ?? ""
                 highlighted: view.currentIndex === listRow.index && view.activeFocus
-                previewActive: browser.items.previewIndex === listRow.index
-                previewPlaying: previewActive && browser.preview.playing
+                previewActive: listRow.previewActive
+                previewPlaying: listRow.previewPlaying
                 onPicked: {
                     view.currentIndex = listRow.index
                     view.forceActiveFocus(Qt.MouseFocusReason)
@@ -151,6 +153,7 @@ ColumnLayout {
                 actions: listRow.rowActions
                 addText: browser.items.device?.addText ?? ""
                 compact: browser.height < Theme.minimumHeight
+                previewPlaying: listRow.previewPlaying
                 highlighted: view.currentIndex === listRow.index && view.activeFocus
                 onFocusEntered: view.currentIndex = listRow.index
                 onPicked: {

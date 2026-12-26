@@ -7,6 +7,7 @@
 #include "device-artwork.h"
 #include "files-view-fixture.h"
 #include "iput-dbus-contract.h"
+#include "media/ffmpeg_fixture.h"
 #include "qml-warning-test.h"
 #include "settings-bridge.h"
 #include "video-surface.h"
@@ -23,6 +24,7 @@
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QStyleHints>
+#include <QTemporaryDir>
 #include <QtTest>
 #include <memory>
 
@@ -87,9 +89,9 @@ struct App {
         bus.unregisterService(iput::dbus::Service);
         QDBusConnection::disconnectFromBus(u"files-view-daemon"_s);
     }
-    void show(QSize size) {
+    void show(QSize size, const QMap<QString, Rows> &fixture = filesViewFixture()) {
         QVERIFY(daemon.start(u"idle"_s));
-        daemon.setFilesFixture(filesViewFixture());
+        daemon.setFilesFixture(fixture);
         QVERIFY(bus.registerService(iput::dbus::Service));
         QQmlComponent component(&engine, u"IPut.App"_s, u"Main"_s);
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
@@ -127,6 +129,12 @@ struct App {
         row(index)->forceActiveFocus(Qt::TabFocusReason);
         QTest::mouseMove(window.get(), QPoint(20, 20));
     }
+    // The mouse leaves the list. After opening a folder, no row has focus then either.
+    void rest() {
+        window->contentItem()->forceActiveFocus(Qt::OtherFocusReason);
+        QTest::mouseMove(window.get(), QPoint(20, 20));
+    }
+    QQuickItem *play(int index) { return named(row(index), u"fileSystemPlay"_s); }
     void capture(const QString &frame) {
         const auto directory = qEnvironmentVariable("IPUT_FF_CAPTURE_DIR");
         if (directory.isEmpty())
@@ -147,11 +155,52 @@ struct App {
     std::unique_ptr<QQuickWindow> window;
     BrowserModel *model = nullptr;
 };
+
+const auto LongName = u"Машина времени и Андрей Макаревич - Пятьдесят лет на сцене (юбилейный "
+                      "концерт) - 07 - Поворот (концертная запись, 1999).flac"_s;
+const auto Unreadable = u"Library file cannot be read"_s;
+
+// The mixed folder with real media: 2 and 4 are songs, 3 is a video, 6 is a song that can't be
+// read, 0 and 1 are folders, 5 is a playlist.
+QMap<QString, Rows> playableFixture(const QString &song, const QString &video) {
+    auto fixture = filesViewFixture();
+    auto &rows = fixture[FilesDecade];
+    rows[2] = filesLeaf(LongName, u"Машина времени"_s, 412, 48000000, u"song"_s);
+    rows[2].insert(u"previewPath"_s, song);
+    rows[3].insert(u"previewPath"_s, video);
+    rows[4].insert(u"previewPath"_s, song);
+    rows[6].insert(u"available"_s, false);
+    rows[6].insert(u"state"_s, u"unreadable"_s);
+    rows[6].insert(u"reason"_s, Unreadable);
+    for (const auto &action : {u"canEdit"_s, u"canFix"_s, u"canTrash"_s})
+        rows[6].insert(action, false);
+    return fixture;
+}
+
+QString glyphName(const QQuickItem *button) {
+    return button->property("glyph").toUrl().fileName();
+}
+
+QString accessibleName(QObject *item) {
+    auto *accessible = QAccessible::queryAccessibleInterface(item);
+    return accessible ? accessible->text(QAccessible::Name) : QString();
+}
 } // namespace
 
 class FilesViewTest : public QmlWarningTest {
     Q_OBJECT
 private:
+    QTemporaryDir m_media;
+    QString m_song, m_video;
+    void openPlayable(App &app, QSize size) {
+        app.show(size, playableFixture(m_song, m_video));
+        QVERIFY(!QTest::currentTestFailed());
+        app.mixed();
+        QVERIFY(!QTest::currentTestFailed());
+        app.rest();
+        for (const int media : {2, 3, 4, 6})
+            QVERIFY2(app.play(media), "a song or video has no visible Play button");
+    }
     void setUpTestCase() override {
         qDBusRegisterMetaType<Rows>();
         qDBusRegisterMetaType<QList<QDBusObjectPath>>();
@@ -162,6 +211,13 @@ private:
             SettingsPanel, PreviewPlayer, SetupWizard, StatusModel, iput::preview::VideoSurface>(
             "IPut.App", 1);
         qmlRegisterModule("IPut.App", 1, 0);
+        QVERIFY(m_media.isValid());
+        m_song = m_media.filePath(u"song.wav"_s);
+        m_video = m_media.filePath(u"video.mp4"_s);
+        QByteArray error;
+        QVERIFY2(ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=60"_s, m_song}, error),
+                 error.constData());
+        QVERIFY2(videoFixture(m_video, error), error.constData());
     }
 private slots:
     void rowPresentation() {
@@ -196,6 +252,24 @@ private slots:
         item.video = true;
         QCOMPARE(BrowserRow(item, {}).fileSystemGlyph(), u"movie"_s);
     }
+    void previewPresentation() {
+        IPut::Client::Item item;
+        item.fileName = u"set.flac"_s;
+        for (const auto &kind : {u"directory"_s, u"playlist"_s, u"folder"_s}) {
+            item.kind = kind;
+            QVERIFY(!BrowserRow(item, {}).media());
+        }
+        for (const auto &kind : {u"song"_s, u"music-video"_s}) {
+            item.kind = kind;
+            QVERIFY(BrowserRow(item, {}).media());
+        }
+        QCOMPARE(BrowserRow(item, {}).previewLabel(false), u"Play - set.flac"_s);
+        QCOMPARE(BrowserRow(item, {}).previewLabel(true), u"Pause - set.flac"_s);
+        item.reason = u"Library file is missing"_s;
+        QCOMPARE(BrowserRow(item, {}).previewLabel(false), u"Library file is missing"_s);
+        item.canPreview = true;
+        QCOMPARE(BrowserRow(item, {}).previewLabel(false), u"Play - set.flac"_s);
+    }
     void cleanFixActionExplainsWhyItIsDisabled() {
         App app;
         app.show({1280, 800});
@@ -225,6 +299,143 @@ private slots:
         accessible = QAccessible::queryAccessibleInterface(fix);
         QVERIFY(accessible);
         QVERIFY(accessible->text(QAccessible::Description).isEmpty());
+    }
+
+    void playButtonIsAlwaysThereForMedia_data() { browser_data(); }
+    void playButtonIsAlwaysThereForMedia() {
+        QFETCH(QSize, size);
+        App app;
+        openPlayable(app, size);
+        QVERIFY(!QTest::currentTestFailed());
+        for (const int folderOrPlaylist : {0, 1, 5})
+            QVERIFY(!app.play(folderOrPlaylist));
+        const auto column = scene(app.play(2));
+        const auto metricEdge = scene(named(app.row(0), u"fileSystemMetric"_s)).right();
+        QVERIFY(metricEdge <= column.left());
+        for (int i = 0; i < 7; ++i) {
+            auto *row = app.row(i);
+            QVERIFY(!named(row, u"fileSystemShow"_s)); // The other actions still wait.
+            QCOMPARE(scene(named(row, u"fileSystemMetric"_s)).right(), metricEdge);
+            const auto *name = named(row, u"fileSystemName"_s);
+            QVERIFY(!name->property("truncated").toBool());
+            QVERIFY(scene(name).right() <= scene(named(row, u"fileSystemMetric"_s)).left());
+            QVERIFY(scene(row).contains(scene(name)));
+        }
+        for (const int media : {2, 3, 4, 6}) {
+            const auto button = scene(app.play(media));
+            QCOMPARE(button.size(), QSizeF(36, 36));
+            QCOMPARE(button.left(), column.left());
+            QVERIFY(qAbs(button.center().y() - scene(app.row(media)).center().y()) <= 0.5);
+            QCOMPARE(glyphName(app.play(media)), u"i-player-play.svg"_s);
+        }
+        const auto name = u"Play - 10 - Город золотой.flac"_s;
+        QCOMPARE(app.play(4)->property("tooltip").toString(), name);
+        QCOMPARE(accessibleName(app.play(4)), name);
+        // Play comes first; revealing the others moves nothing.
+        app.focus(4);
+        QTRY_VERIFY(named(app.row(4), u"fileSystemShow"_s));
+        QCOMPARE(scene(app.play(4)).left(), column.left());
+        const auto show = scene(named(app.row(4), u"fileSystemShow"_s));
+        const auto edit = scene(named(app.row(4), u"fileSystemEdit"_s));
+        const auto trash = scene(named(app.row(4), u"fileSystemTrash"_s));
+        QCOMPARE(show.left() - column.right(), edit.left() - show.right());
+        app.focus(5); // Fewer actions end at the same place.
+        QTRY_VERIFY(named(app.row(5), u"fileSystemTrash"_s));
+        QCOMPARE(scene(named(app.row(5), u"fileSystemTrash"_s)).left(), trash.left());
+    }
+    void playButtonStartsAndPausesThePreview() {
+        App app;
+        openPlayable(app, {1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *preview = app.model->preview();
+        click(*app.window, app.play(4));
+        QTRY_VERIFY(app.model->audioPreviewActive() && preview->playing());
+        QCOMPARE(app.model->previewIndex(), 4);
+        app.rest();
+        QCOMPARE(glyphName(app.play(4)), u"i-player-pause.svg"_s);
+        QCOMPARE(accessibleName(app.play(4)), u"Pause - 10 - Город золотой.flac"_s);
+        for (const int other : {2, 3, 6})
+            QCOMPARE(glyphName(app.play(other)), u"i-player-play.svg"_s);
+        click(*app.window, app.play(4));
+        QTRY_VERIFY(!preview->playing());
+        QCOMPARE(glyphName(app.play(4)), u"i-player-play.svg"_s);
+        QCOMPARE(app.model->previewIndex(), 4);
+
+        // Focus stays on Play although the list makes its row the current one.
+        app.play(2)->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(app.play(2)->hasActiveFocus());
+        QVERIFY(app.play(2)->property("visualFocus").toBool());
+        QTest::keyClick(app.window.get(), Qt::Key_Return);
+        QTRY_VERIFY(app.model->previewIndex() == 2 && preview->playing());
+        QCOMPARE(glyphName(app.play(2)), u"i-player-pause.svg"_s);
+        QTest::keyClick(app.window.get(), Qt::Key_Space);
+        QTRY_VERIFY(!preview->playing());
+        QTest::keyClick(app.window.get(), Qt::Key_Space);
+        QTRY_VERIFY(preview->playing());
+        QCOMPARE(app.model->previewIndex(), 2);
+        for (const auto *device : app.daemon.findChildren<FakeDevice *>())
+            QVERIFY(device->stageRequests.isEmpty()); // Enter played it, and added nothing.
+
+        // The type icon keeps working.
+        const auto row = scene(app.row(4));
+        QTest::mouseClick(app.window.get(), Qt::LeftButton, Qt::NoModifier,
+                          QPoint(int(row.left()) + 24, int(row.center().y())));
+        QTRY_VERIFY(app.model->previewIndex() == 4 && preview->playing());
+        QCOMPARE(glyphName(app.play(4)), u"i-player-pause.svg"_s);
+
+        click(*app.window, app.play(3));
+        QTRY_VERIFY(app.model->videoPreviewActive());
+        QCOMPARE(app.model->previewIndex(), 3);
+        app.model->closeVideoPreview();
+    }
+    void playButtonExplainsWhyAFileCannotBePlayed() {
+        App app;
+        openPlayable(app, {1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        auto *play = app.play(6);
+        QVERIFY(!play->isEnabled());
+        // Dimmed, not the grey disabled box.
+        QVERIFY(play->property("usesNormalFaceColors").toBool());
+        QVERIFY(play->property("faceOpacity").toReal() < 1);
+        QCOMPARE(play->property("tooltip").toString(), Unreadable);
+        QCOMPARE(accessibleName(play), Unreadable);
+        const auto center = scene(play).center().toPoint();
+        QTest::mouseMove(app.window.get(), center);
+        auto *tip = play->findChild<QObject *>(u"appToolTip"_s);
+        QVERIFY(tip);
+        QTRY_VERIFY(tip->property("visible").toBool());
+        QCOMPARE(tip->property("text").toString(), Unreadable);
+        QVERIFY(!app.row(6)->property("reveal").toBool());
+        QTest::mouseClick(app.window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        QTest::qWait(100);
+        QCOMPARE(app.model->previewIndex(), -1);
+        QVERIFY(app.model->preview()->session().source().isEmpty());
+    }
+    void coverRowsKnowWhichRowPlays() {
+        App app;
+        app.show({1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        QVERIFY(app.daemon.setPreviewFiles(m_song, {}));
+        app.model->selectContentType(u"music"_s);
+        app.model->selectViewChoice(u"songs"_s);
+        QTRY_VERIFY(app.model->loaded() && app.model->view() == u"songs"_s);
+        const auto &rows = app.model->browser().rows();
+        const auto song = std::find_if(rows.cbegin(), rows.cend(),
+                                       [](const auto &item) { return item.canPreview; });
+        QVERIFY(song != rows.cend());
+        app.model->requestPreview(int(song - rows.cbegin()), song->id);
+        QTRY_VERIFY(app.model->audioPreviewActive() && app.model->preview()->playing());
+        const auto delegates = visibleItems(app.window->contentItem(), u"browserItemRow"_s);
+        const auto playing = [&](const char *property) {
+            return std::count_if(delegates.cbegin(), delegates.cend(), [property](const auto *row) {
+                return row->property(property).toBool();
+            });
+        };
+        QCOMPARE(playing("previewPlaying"), 1);
+        QCOMPARE(playing("previewActive"), 1);
+        app.model->toggleAudioPreview();
+        QTRY_COMPARE(playing("previewPlaying"), 0);
+        QCOMPARE(playing("previewActive"), 1);
     }
 
     void browser_data() {

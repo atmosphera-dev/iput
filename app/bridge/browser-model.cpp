@@ -20,6 +20,10 @@ using iput::preview::PreviewSession;
 namespace {
 enum RowRole { RowInfo = Qt::UserRole + 1, Actions };
 
+bool isMedia(const Item &row) {
+    return row.kind == u"song"_s || row.kind == u"music-video"_s;
+}
+
 QVariantList presentFolderChoices(const QList<BrowseFolderChoice> &choices) {
     QVariantList result;
     for (const auto &folder : choices) {
@@ -35,6 +39,16 @@ QVariantList presentFolderChoices(const QList<BrowseFolderChoice> &choices) {
 
 bool BrowserRow::directory() const {
     return m_row.kind == u"directory"_s;
+}
+
+bool BrowserRow::media() const {
+    return isMedia(m_row);
+}
+
+QString BrowserRow::previewLabel(bool playing) const {
+    if (!m_row.canPreview && !m_row.reason.isEmpty())
+        return m_row.reason;
+    return (playing ? u"Pause - "_s : u"Play - "_s) + fileSystemName();
 }
 
 QString BrowserRow::fileSystemName() const {
@@ -350,8 +364,7 @@ bool BrowserModel::canNewPlaylist() const {
 }
 
 bool BrowserModel::canAddToPlaylist(const Item &row) const {
-    return canNewPlaylist() && (row.kind == u"song"_s || row.kind == u"music-video"_s) &&
-           row.available && row.state != u"will-be-removed"_s;
+    return canNewPlaylist() && isMedia(row) && row.available && row.state != u"will-be-removed"_s;
 }
 
 void BrowserModel::beginPlaylist(const QString &id, const QString &add) {

@@ -250,7 +250,8 @@ QtObject {
     readonly property int filesTypeColumn: 54
     readonly property int filesFolderMetric: 136
     readonly property int filesFileMetric: 92
-    readonly property int filesActionsColumn: 202
+    readonly property int filesRevealedActions: 5 * filesTarget + 4 * hairGap + smallGap // Show to Delete
+    readonly property int filesActionsColumn: gap + filesTarget + hairGap + filesRevealedActions // Play first
     readonly property int filesAddColumn: 60
     readonly property int filesSizeColumn: 80
     readonly property int filesTarget: 36
