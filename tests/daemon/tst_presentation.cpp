@@ -414,11 +414,9 @@ private slots:
     void separateUnplugWarning() {
         using enum BackgroundPhase;
         Progress progress;
-        for (const auto phase : {ReadBackupSource, CopyBackup}) {
-            progress.phase = phase;
-            QVERIFY(formatBackgroundProgress(progress).endsWith(u" -- do not unplug"_s));
-            QVERIFY(unplugWarning(u"backup"_s, progress, true).isEmpty());
-        }
+        progress.phase = CopyBackup;
+        QVERIFY(formatBackgroundProgress(progress).endsWith(u" -- do not unplug"_s));
+        QVERIFY(unplugWarning(u"backup"_s, progress, true).isEmpty());
         progress.phase = VerifyBackup;
         QCOMPARE(unplugWarning(u"backup"_s, progress, true), u"Do not unplug"_s);
         progress.phase = Mount;

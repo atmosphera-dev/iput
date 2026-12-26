@@ -36,6 +36,14 @@ void ConnectTiming::update(const Progress &progress) {
     m_phaseBytes = qMax(m_phaseBytes, progress.bytesRead);
 }
 
+Report ConnectTiming::observe(const Report &report) {
+    return [this, report](const Progress &progress) {
+        update(progress);
+        if (report)
+            report(progress);
+    };
+}
+
 void ConnectTiming::logPhase() {
     if (m_phase == BackgroundPhase::None)
         return;

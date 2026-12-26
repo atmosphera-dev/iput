@@ -840,7 +840,7 @@ QVariantMap FakeDevice::firstImportChoice() const {
     if (!m_firstImportPending || m_active || property("NeedsSetup").toBool() ||
         m_state == DeviceState::Disconnected || m_state == DeviceState::SafeToUnplug)
         return {};
-    return presentFirstImport(estimateFirstImport(1020, 12'600'000'000),
+    return presentFirstImport(estimateFirstImport(1020, 12'600'000'000, 13'020'000'000),
                               property("Name").toString(), m_backupPolicy == u"connect");
 }
 

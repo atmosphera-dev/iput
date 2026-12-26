@@ -26,14 +26,15 @@ uint wholeSeconds(double seconds) {
 
 } // namespace
 
-FirstSyncEstimate estimateFirstSync(quint64 usedBytes, const core::SyncPlan &plan,
+FirstSyncEstimate estimateFirstSync(quint64 usedBytes, quint64 copiedBytes,
+                                    const core::SyncPlan &plan,
                                     const core::StagingSnapshot &staging,
                                     const FirstSyncRates &rates,
                                     const ReportFirstSyncEstimate &report) {
     FirstSyncEstimate estimate;
     estimate.backupBytes = usedBytes;
-    estimate.backupSeconds =
-        wholeSeconds(double(usedBytes) / rateOrDefault(rates.readBytesPerSecond, 14'000'000));
+    estimate.backupSeconds = wholeSeconds(double(bytesLeftForBackup(usedBytes, copiedBytes)) /
+                                          rateOrDefault(rates.readBytesPerSecond, 14'000'000));
     estimate.removesOrReplaces = uint(plan.removes.size() + plan.updates.size());
     double conversionSeconds = 0;
     uint done = 0;
@@ -103,14 +104,20 @@ Result confirmFirstImport(Settings &state) {
     return state.saveDurable(consent);
 }
 
-FirstImportEstimate estimateFirstImport(quint64 tracks, quint64 bytes, const FirstSyncRates &rates,
-                                        BackupPolicy policy) {
+quint64 bytesLeftForBackup(quint64 usedBytes, quint64 copiedBytes) {
+    return usedBytes - std::min(usedBytes, copiedBytes);
+}
+
+FirstImportEstimate estimateFirstImport(quint64 tracks, quint64 bytes, quint64 usedBytes,
+                                        const FirstSyncRates &rates, BackupPolicy policy) {
     if (!tracks)
         return {};
     const double rate = rateOrDefault(rates.readBytesPerSecond, 14'000'000);
     return {tracks, bytes, wholeSeconds(double(bytes) / rate * firstImportUsbPasses),
+            // Never 0 when a backup follows, however little is left to read.
             policy == BackupPolicy::Connect
-                ? wholeSeconds(double(bytes) / rate * firstImportBackupUsbPasses)
+                ? std::max(1u, wholeSeconds(double(bytesLeftForBackup(usedBytes, bytes)) / rate *
+                                            firstImportBackupUsbPasses))
                 : 0u};
 }
 
@@ -372,9 +379,21 @@ Result DeviceWork::checkSyncBackup(const DeviceRequest &request, const std::atom
 void DeviceWork::updateFirstSyncEstimate(WorkResult &out, const Report &report) const {
     const auto capacity = m_state.value.value(u"CapacityBytes"_s).toString().toULongLong();
     const auto free = m_state.value.value(u"FreeBytes"_s).toString().toULongLong();
+    quint64 copied = 0;
+    // The question about the first backup is over once there is one.
+    if (m_state.value.value(u"InitialBackup"_s).toString().isEmpty()) {
+        const auto stored = storedDeviceCopies();
+        for (const auto &track : m_tracks) {
+            const auto file = stored && track.filePresent
+                                  ? core::MountedFileGeneration::find(m_mount, track.mediaPath)
+                                  : std::nullopt;
+            if (file && stored(*file))
+                copied += quint64(file->size);
+        }
+    }
     out.firstSyncEstimate = estimateFirstSync(
-        capacity - std::min(capacity, free), m_plan, m_snapshot, loadFirstSyncRates(m_state.value),
-        [&report](uint done, uint total, const QString &path) {
+        capacity - std::min(capacity, free), copied, m_plan, m_snapshot,
+        loadFirstSyncRates(m_state.value), [&report](uint done, uint total, const QString &path) {
             if (report)
                 report({.current = path,
                         .done = done,

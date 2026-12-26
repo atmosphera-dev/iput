@@ -28,7 +28,6 @@ class MediaWorkGate;
 enum class BackgroundPhase {
     None,
     Mount,
-    ReadBackupSource,
     CopyBackup,
     VerifyBackup,
     ScanStaging,
@@ -304,8 +303,14 @@ private:
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
                   QString *dest = nullptr, const core::ReportBackup &report = {});
+    // `mount` stays bound to the checked mount for the whole backup.
+    Result backupMount(const QString &mount, const DeviceRequest &request,
+                       const std::atomic_bool &cancel, bool initial, QString *dest,
+                       const core::ReportBackup &report);
     Result restore(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
+    // Staged files that a backup may copy instead of reading the iPod again.
+    core::FindStoredCopy storedDeviceCopies() const;
     Result fullBackup(const DeviceRequest &request, const std::atomic_bool &cancel,
                       const Report &report);
     Result requireSyncBackup(const DeviceRequest &request, WorkResult &out,

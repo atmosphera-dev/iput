@@ -62,6 +62,10 @@ struct MountedFileGeneration {
         return now.size == size && fatSeconds(now.mtimeSeconds) == mtimeSeconds;
     }
 
+    // FAT keeps times in 2 s steps, so a file written again right after it was read can look
+    // unchanged. Only a file older than that when it was read is known by its identity.
+    bool settledAt(qint64 seconds) const { return mtimeSeconds + 2 < seconds; }
+
     static qint64 fatSeconds(qint64 seconds) { return seconds - ((seconds % 2) + 2) % 2; }
 
     static std::optional<MountedFileGeneration> of(const QString &mount, const QString &file,

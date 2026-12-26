@@ -30,6 +30,24 @@ private slots:
         timing.update({.done = 3, .phase = BackgroundPhase::CheckDevice});
     }
 
+    void timingForwardsWhatItLogs() {
+        const auto line = [](const QString &text) {
+            QTest::ignoreMessage(QtInfoMsg, QRegularExpression(text + u" duration_ms=[0-9]+$"_s));
+        };
+        line(u"Connect phase device=test phase=Mount items=0 bytes_read=0"_s);
+        line(u"Connect phase device=test phase=CopyBackup items=4 bytes_read=64"_s);
+        line(u"Connect summary device=test phases=2 bytes_read=64 backup_bytes_read=0"_s);
+        QList<Progress> seen;
+        {
+            ConnectTiming timing(u"test"_s);
+            const auto report = timing.observe([&](const Progress &p) { seen.append(p); });
+            report({.done = 4, .phase = BackgroundPhase::CopyBackup, .bytesRead = 64});
+            timing.observe({})({.phase = BackgroundPhase::CopyBackup, .bytesRead = 32});
+        }
+        QCOMPARE(seen.size(), 1);
+        QCOMPARE(seen.first().bytesRead, 64ULL);
+    }
+
     void everyPhaseHasADistinctLabel() {
         const auto phases = QMetaEnum::fromType<BackgroundPhase>();
         QSet<QString> full, shortLabels;
@@ -57,8 +75,8 @@ private slots:
                                           CheckDevice, PreparePlan, EstimateFirstSync};
         QTest::newRow("backup") << u"backup"_s
                                 << QList{ListBackupFiles,   InspectBackupSource, FindBackupBase,
-                                         CompareBackupBase, ReadBackupSource,    CopyBackup,
-                                         ListBackupFiles,   VerifyBackup,        PublishBackup};
+                                         CompareBackupBase, CopyBackup,          ListBackupFiles,
+                                         VerifyBackup,      PublishBackup};
         QTest::newRow("sync") << u"sync"_s
                               << QList{PrepareSync,  CopyDevice,  EditDevice,   PublishDevice,
                                        VerifyDevice, CleanDevice, VerifyDevice, RecordSync};

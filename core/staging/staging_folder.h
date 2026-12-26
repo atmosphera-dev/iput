@@ -4,6 +4,7 @@
 #include "model/item_outcome.h"
 
 #include "device/device_database.h"
+#include "files/stored_copy.h"
 #include "library/library_index.h"
 #include "media/cleanup.h"
 #include "media/conversion_cache.h"
@@ -74,6 +75,7 @@ struct ImportedCopy {
     QByteArray fingerprint; // Of the bytes copied to staging.
     quint64 bytesRead = 0;  // From the iPod, also when the import failed.
     qint64 readNsecs = 0;
+    qint64 readAt = 0; // When reading from the iPod started, in seconds since 1970.
     // Staging itself could not be written, so no other track can be imported either.
     std::optional<CopyFailure> stagingFailure;
     // What a staging scan would find out about the published file; empty when it isn't certain.
@@ -190,6 +192,8 @@ public:
                            const ReportDeviceScan &report, const MediaProcess &process) const;
     // Saves what the import learned, so the next scan and track check read none of these files.
     void rememberImports(const QList<ImportedFile> &files) const;
+    // Finds staged copies of unchanged iPod files that were read before. Reads no media.
+    FindStoredCopy storedDeviceCopies(const StagingSnapshot &snapshot) const;
     // Removes the work directories that a killed import left behind. Call only when no import into
     // this folder runs.
     void removeUnfinishedImports() const;

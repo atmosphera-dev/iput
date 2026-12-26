@@ -457,10 +457,8 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
     switch (progress.phase) {
     case Mount:
         return shortForm ? u"Mounting iPod"_s : u"Mounting iPod..."_s;
-    case ReadBackupSource:
     case CopyBackup: {
-        const auto text =
-            items(progress.phase == CopyBackup ? u"Backing up iPod"_s : u"Reading iPod files"_s);
+        const auto text = items(u"Backing up iPod"_s);
         return shortForm ? text : text + u" -- do not unplug"_s;
     }
     case VerifyBackup:
@@ -544,7 +542,7 @@ QString backgroundPhaseKey(BackgroundPhase phase) {
 
 QString unplugWarning(const QString &runningJobKind, const Progress &progress, bool onMountedIpod) {
     using enum BackgroundPhase;
-    if (!onMountedIpod || progress.phase == ReadBackupSource || progress.phase == CopyBackup)
+    if (!onMountedIpod || progress.phase == CopyBackup)
         return {};
     if (runningJobKind == u"backup"_s || runningJobKind == u"prepare"_s ||
         runningJobKind == u"sync"_s || runningJobKind == u"restore"_s)

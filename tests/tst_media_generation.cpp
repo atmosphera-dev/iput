@@ -57,6 +57,14 @@ private slots:
         QVERIFY(!planned.sameFile({9, 9, 4096, 1700000002, 0, 0, 0}));
     }
 
+    void onlyOlderFilesAreKnownByTheirIdentity() {
+        const MountedFileGeneration file{u"a.mp3"_s, 4096, 1700000000};
+        QVERIFY(file.settledAt(1700000003));
+        QVERIFY(!file.settledAt(1700000002));
+        QVERIFY(!file.settledAt(1600000000)); // Written "in the future" by another clock.
+        QVERIFY(!file.settledAt(0));
+    }
+
     void findsTheFileThatIsThereNow() {
         const QTemporaryDir mount;
         QVERIFY(mount.isValid());

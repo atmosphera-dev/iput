@@ -100,7 +100,7 @@ private slots:
                 out.importComplete = out.initialBackupSkipped = true;
             }
             if (!started)
-                out.firstImportEstimate = estimateFirstImport(1, 1000);
+                out.firstImportEstimate = estimateFirstImport(1, 1000, 1000);
             return out;
         };
         const auto join = qScopeGuard([&] { device->m_worker.reset(); });
@@ -296,7 +296,7 @@ private slots:
             if (!out.waitingForSetup)
                 out.firstSyncEstimate.emplace(); // A full check also plans the first sync.
             else if (estimate)
-                out.firstImportEstimate = estimateFirstImport(1, 1000);
+                out.firstImportEstimate = estimateFirstImport(1, 1000, 1000);
             return out;
         };
         const auto unblock = qScopeGuard([&] {

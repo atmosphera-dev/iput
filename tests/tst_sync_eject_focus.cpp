@@ -2009,7 +2009,7 @@ private slots:
         QCOMPARE(backupLine->isVisible(), backup);
         if (backup)
             QCOMPARE(backupLine->property("text").toString(),
-                     u"Then a backup. About 30 min more."_s);
+                     u"Then a backup. About 1 min more."_s);
         QTest::keyClick(&window, Qt::Key_Return);
         QTRY_VERIFY(!device->firstImportOpen());
         auto *progress = itemNamed(overlay, u"backgroundProgressText"_s);

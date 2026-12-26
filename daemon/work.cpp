@@ -1975,6 +1975,10 @@ Result DeviceWork::captureBackupState(BackupState &snapshot) const {
     return {};
 }
 
+FindStoredCopy DeviceWork::storedDeviceCopies() const {
+    return m_staging ? m_staging->storedDeviceCopies(m_snapshot) : FindStoredCopy{};
+}
+
 Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &cancel,
                           bool initial, QString *dest, const ReportBackup &report) {
     if (cancel.load())
@@ -1984,12 +1988,18 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
     const MountHandle mount(m_mount, m_mountId);
     if (mount.path().isEmpty())
         return {u"NotConnected"_s, u"Cannot bind the iPod backup to its mount"_s};
+    return backupMount(mount.path(), request, cancel, initial, dest, report);
+}
+
+Result DeviceWork::backupMount(const QString &mount, const DeviceRequest &request,
+                               const std::atomic_bool &cancel, bool initial, QString *dest,
+                               const ReportBackup &report) {
     const auto root = m_paths.backups(m_guid);
     if (!QDir().mkpath(root))
         return failed(u"Cannot create backup directory"_s);
     if (report)
         report({.phase = u"list"_s});
-    const auto needed = treeBytes(QDir(mount.path()).filePath(u"iPod_Control"_s), report);
+    const auto needed = treeBytes(QDir(mount).filePath(u"iPod_Control"_s), report);
     if (cancel.load())
         return cancelled();
     if (const auto result = checkMount(request); !result.ok())
@@ -2005,12 +2015,12 @@ Result DeviceWork::backup(const DeviceRequest &request, const std::atomic_bool &
         return captured;
     Result checked;
     const auto error = createInitialBackup(
-        mount.path(), path, m_raw,
+        mount, path, m_raw,
         [&] {
             checked = cancel.load() ? cancelled() : checkMount(request);
             return checked.message;
         },
-        report, snapshot);
+        report, snapshot, {}, storedDeviceCopies());
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
@@ -2291,8 +2301,11 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
             !catalog->tracks.isEmpty()) {
             const auto bytes = facts.value(u"MusicBytes"_s).toULongLong() +
                                facts.value(u"VideoBytes"_s).toULongLong();
+            const auto storage = storageFacts(QStorageInfo(m_mount));
+            const auto used = storage.value(u"CapacityBytes"_s).toULongLong() -
+                              storage.value(u"FreeBytes"_s).toULongLong();
             out.firstImportEstimate = estimateFirstImport(quint64(catalog->tracks.size()), bytes,
-                                                          loadFirstSyncRates(m_state.value));
+                                                          used, loadFirstSyncRates(m_state.value));
         }
         return saved;
     }
@@ -4330,8 +4343,6 @@ Progress backupJobProgress(const BackupProgress &backup) {
         result.phase = BackgroundPhase::CopyBackup;
     else if (backup.phase == u"verify"_s)
         result.phase = BackgroundPhase::VerifyBackup;
-    else if (backup.phase == u"read"_s)
-        result.phase = BackgroundPhase::ReadBackupSource;
     else if (backup.phase == u"list"_s)
         result.phase = BackgroundPhase::ListBackupFiles;
     else if (backup.phase == u"inspect-source"_s)
@@ -4482,15 +4493,13 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.result = failed(u"Prepare must check the iPod after its records were recovered"_s);
     else if (op == Operation::Prepare) {
         ConnectTiming timing(m_guid);
-        out.result = prepare(request, out, cancel, [&](const Progress &progress) {
-            timing.update(progress);
-            report(progress);
-        });
+        out.result = prepare(request, out, cancel, timing.observe(report));
     } else if (op == Operation::FinishSetup) {
         out.result = finishSetup(request, out, cancel, report);
     } else if (op == Operation::Backup) {
         out.firstConnect = m_state.value.value(u"InitialBackup"_s).toString().isEmpty();
-        out.result = fullBackup(request, cancel, report);
+        ConnectTiming timing(m_guid); // The first connection's backup is a job of its own.
+        out.result = fullBackup(request, cancel, timing.observe(report));
     } else if (op == Operation::Restore) {
         out.result = restore(request, out, cancel, report);
         out.undoExpired = out.result.ok();

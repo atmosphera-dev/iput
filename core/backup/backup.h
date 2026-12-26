@@ -7,6 +7,7 @@
 #include <QString>
 #include <functional>
 #include <optional>
+#include "files/stored_copy.h"
 #include "model/sync_types.h"
 
 namespace iput::core {
@@ -39,14 +40,18 @@ QString createSmallBackup(const QString &mountPoint, const QString &dest,
                           const BackupGuard &guard = {},
                           const std::optional<BackupState> &state = std::nullopt,
                           const ReportBackup &progress = {});
+// Every file is read from the device at most once: it is hashed while it is copied.
 // Media files unchanged since the newest full backup beside dest (same path, size and
 // mtime) are reflinked, hardlinked or copied from it with its digest, not read from the
+// device. Others are reflinked or copied from the local copy that storedCopy finds, never
+// hardlinked: that file can still be edited. A copy whose bytes differ is replaced from the
 // device. Database and control files are always read. Each backup stays complete.
 QString createInitialBackup(const QString &mountPoint, const QString &dest,
                             const QByteArray &rawSysInfoExtended = {},
                             const BackupGuard &guard = {}, const ReportBackup &progress = {},
                             const std::optional<BackupState> &state = std::nullopt,
-                            const CountSourceRead &sourceRead = {});
+                            const CountSourceRead &sourceRead = {},
+                            const FindStoredCopy &storedCopy = {});
 enum class BackupScope { Full, Database };
 std::optional<BackupScope> backupScope(const QString &directory);
 QString backupScopeName(BackupScope scope);

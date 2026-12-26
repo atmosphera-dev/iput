@@ -21,6 +21,7 @@
 #include "staging/staging_path.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -210,6 +211,16 @@ QString scanToolKey(const StagingMedia &media) {
     const auto tool = QStandardPaths::findExecutable(u"ffprobe"_s);
     const auto file = FileGeneration::read(tool);
     return file ? tool + u':' + file->key() : QString{};
+}
+
+// A device hash, with the time its file was read. Records from earlier versions have no time.
+MediaScanCache::Record deviceRecord(const QByteArray &fingerprint, qint64 readAt) {
+    return {fingerprint,
+            QJsonDocument(QJsonObject{{u"readAt"_s, readAt}}).toJson(QJsonDocument::Compact)};
+}
+
+qint64 deviceReadAt(const MediaScanCache::Record &record) {
+    return QJsonDocument::fromJson(record.inspection).object().value(u"readAt"_s).toInteger();
 }
 
 QString devicePath(const QString &root) {
@@ -1271,6 +1282,7 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
             auto record = cache.lookup(*device);
             const bool miss = record.fingerprint.isEmpty();
             if (miss) {
+                const auto readAt = QDateTime::currentSecsSinceEpoch();
                 QElapsedTimer readTimer;
                 readTimer.start();
                 quint64 bytesRead = 0;
@@ -1286,6 +1298,7 @@ StagingFolder::scanDeviceFingerprints(const QString &mount, const QStringList &p
                         }
                         return !process.cancelled();
                     });
+                record = deviceRecord(record.fingerprint, readAt);
                 progress.bytesRead += bytesRead;
                 if (bytesRead)
                     progress.readNsecs += readTimer.nsecsElapsed();
@@ -1314,10 +1327,27 @@ void StagingFolder::rememberImports(const QList<ImportedFile> &files) const {
         if (!file.copy.generation.isEmpty())
             staged.remember(QDir(m_root).filePath(file.path), file.copy.generation,
                             {file.copy.fingerprint, file.copy.inspection});
-        device.remember(file.source, {file.copy.fingerprint, {}});
+        if (file.copy.readAt) // Otherwise the track check has read and remembered it.
+            device.remember(file.source, deviceRecord(file.copy.fingerprint, file.copy.readAt));
     }
     staged.save();
     device.save();
+}
+
+FindStoredCopy StagingFolder::storedDeviceCopies(const StagingSnapshot &snapshot) const {
+    QHash<QByteArray, QString> copies;
+    for (auto item = snapshot.cbegin(); item != snapshot.cend(); ++item) {
+        if (item->filePresent && !item->fingerprint.isEmpty())
+            copies.insert(item->fingerprint, QDir(m_root).filePath(item.key()));
+    }
+    const auto device = std::make_shared<const MediaScanCache>(m_root, u"device"_s);
+    return [copies, device](const MountedFileGeneration &file) -> std::optional<StoredCopy> {
+        const auto known = device->lookup(file);
+        const auto copy = copies.constFind(known.fingerprint);
+        if (copy == copies.cend() || !file.settledAt(deviceReadAt(known)))
+            return std::nullopt;
+        return StoredCopy{known.fingerprint, *copy};
+    };
 }
 
 void StagingFolder::removeUnfinishedImports() const {
@@ -2606,6 +2636,7 @@ HashedCopy copyDeviceMedia(const QString &source, const QString &target,
     const OpenMediaGeneration opened(source, true);
     if (opened.identity && expected.generation && !expected.generation->sameFile(*opened.identity))
         return {CopyFailure::Changed, {}};
+    result.readAt = QDateTime::currentSecsSinceEpoch();
     QElapsedTimer timer;
     timer.start();
     const auto copied = copy(opened, target, [&](QByteArrayView chunk) {
