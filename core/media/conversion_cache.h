@@ -33,6 +33,9 @@ CopyResult reflinkOrCopy(const QString &src, const QString &dst, bool forceCopy 
 // Whether an error text from Qt means a full disk or quota. Qt keeps no error number.
 bool isDiskFullError(const QString &error);
 enum class CopyFailure { None, Read, Changed, Write, NoSpace, Cancelled };
+// Why a directory to work in couldn't be created, from the error text of QTemporaryDir. Without
+// space only this file has no place; any other reason will meet every file.
+CopyFailure workDirectoryFailure(const QString &error);
 struct HashedCopy {
     CopyFailure failure = CopyFailure::None;
     QByteArray sha256; // Of the bytes read, which are the bytes written.

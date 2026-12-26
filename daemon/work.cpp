@@ -2665,25 +2665,30 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
         QSet<QString> ownCopies;
         uint unsaved = 0;
         QStringList unflushed; // Staged files whose records are not saved yet.
-        QStringList adopted;   // Those of them that an earlier run published.
-        bool lostAdopted = false;
+        QSet<QString> adopted; // Those of them that an earlier run published.
+        bool lostFiles = false;
         // A kill loses at most the tracks since the last save. Their files are found again by size
         // and hash, so they are neither imported twice nor lost.
         const auto saveRecords = [&] {
             if (!std::exchange(unsaved, 0))
                 return Result{};
             // The files must survive a power loss before anything says that they are here.
-            if (!m_staging->flushFiles(std::exchange(unflushed, {})))
+            const auto recording = std::exchange(unflushed, {});
+            if (!m_staging->flushFiles(recording))
                 return importStorageResult(stagingPath);
             // A record for a file that is gone by now would count as a removal by the user.
-            // Without one, the next connection matches or imports the track again.
-            for (const auto &path : std::exchange(adopted, {})) {
-                if (m_staging->isScannedFile(path, m_snapshot.value(path)))
+            // Without one, the next connection matches or imports the track again. An adopted file
+            // must be the one that was matched. A new copy came from the track itself, so an edit
+            // since then is a change to that track.
+            for (const auto &path : recording) {
+                if (adopted.remove(path) ? m_staging->isScannedFile(path, m_snapshot.value(path))
+                                         : m_staging->containsItem(path))
                     continue;
                 m_previous.remove(path);
                 imported.remove(path);
                 m_plan.unchanged.remove(path);
-                lostAdopted = true;
+                files.removeIf([&](const ImportedFile &file) { return file.path == path; });
+                lostFiles = true;
             }
             m_staging->rememberImports(files);
             m_staging->rememberRefusals(std::exchange(refused, {}));
@@ -2716,7 +2721,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             m_previous.insert(it.key(), {it.value(), m_snapshot.value(it.key()).fingerprint});
             imported.insert(it.key());
             unflushed.append(it.key());
-            adopted.append(it.key());
+            adopted.insert(it.key());
             ++unsaved;
         }
         if (const auto saved = saveRecords(); !saved.ok())
@@ -2760,7 +2765,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                     if (it->fingerprint == fingerprint && !m_previous.contains(it.key()) &&
                         !m_plan.unchanged.contains(it.key())) {
                         relative = it.key();
-                        adopted.append(relative);
+                        adopted.insert(relative);
                         break;
                     }
                 }
@@ -2863,7 +2868,7 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
             if (const auto saved = m_state.save(state); !saved.ok())
                 return saved;
         }
-        if (successful || lostAdopted) {
+        if (successful || lostFiles) {
             scan = scanStaging(out, error, report, false, stagingMedia, dedupSizes, ownCopies);
             if (!scan)
                 return cancel.load() ? cancelled() : failed(error);

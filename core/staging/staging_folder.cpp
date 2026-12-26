@@ -2801,8 +2801,9 @@ StagingFolder::importDeviceTrack(const QString &sourcePath, TrackTags tags, bool
     const auto source = absolute(sourcePath);
     const QTemporaryDir work(QDir(m_root).filePath(u".iput/import-XXXXXX"_s));
     if (!work.isValid()) {
-        result.stagingFailed = true;
-        return reject(MediaFailure::Io);
+        const auto failure = workDirectoryFailure(work.errorString());
+        result.stagingFailed = failure == CopyFailure::Write;
+        return rejectKey(copyFailureKey(failure));
     }
     const auto suffix = QFileInfo(source).suffix();
     const auto copy = work.filePath(suffix.isEmpty() ? u"media"_s : u"media."_s + suffix);

@@ -230,6 +230,10 @@ bool isDiskFullError(const QString &error) {
     return error == qt_error_string(ENOSPC) || error == qt_error_string(EDQUOT);
 }
 
+CopyFailure workDirectoryFailure(const QString &error) {
+    return isDiskFullError(error) ? CopyFailure::NoSpace : CopyFailure::Write;
+}
+
 static bool diskFull(const QFileDevice &file) {
     return file.error() != QFileDevice::NoError && isDiskFullError(file.errorString());
 }

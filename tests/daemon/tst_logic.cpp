@@ -320,6 +320,8 @@ private slots:
     void importKeepsLibraryCopies();
     void adoptsOnlyFilesThatAreStillThere_data();
     void adoptsOnlyFilesThatAreStillThere();
+    void recordsOnlyNewCopiesThatAreStillThere_data();
+    void recordsOnlyNewCopiesThatAreStillThere();
     void importSkipsOnlyTheFailingTrack_data();
     void importSkipsOnlyTheFailingTrack();
     void refusedTracksAreReadOnce_data();
@@ -1112,6 +1114,66 @@ void LogicTest::adoptsOnlyFilesThatAreStillThere() {
     if (ready) { // The fixture's probe refuses the other one, so it can't be imported.
         QVERIFY(recorded(adopted));
         QCOMPARE(ipod.stagedFiles().size(), removed ? 2 : 3);
+    }
+}
+
+void LogicTest::recordsOnlyNewCopiesThatAreStillThere_data() {
+    QTest::addColumn<bool>("removed");
+    QTest::addColumn<bool>("syncing");
+    for (const bool removed : {true, false})
+        for (const bool syncing : {false, true})
+            QTest::addRow("%s, %s", removed ? "removed" : "edited", syncing ? "sync" : "connection")
+                << removed << syncing;
+}
+
+// Another program can touch a new copy before its batch is recorded. If the copy is gone, a record
+// would make the next sync delete the track on the iPod. If it was edited, no record would leave
+// the edited file and the track beside each other.
+void LogicTest::recordsOnlyNewCopiesThatAreStillThere() {
+    QFETCH(bool, removed);
+    QFETCH(bool, syncing);
+    ImportFixture ipod;
+    QVERIFY(ipod.create(manyTracks(4, 0)));
+    QString touched; // Relative to staging.
+    QByteArray original;
+    ipod.flush = [&](const QString &directory) {
+        if (touched.isEmpty()) {
+            touched = ipod.stagedFiles().first();
+            const auto file = ipod.staging.filePath(touched);
+            original = sha256File(file);
+            if (!(removed ? QFile::remove(file) : writeBytes(file, QByteArray(7000, 'n'))))
+                return false;
+        }
+        return flushFilesystem(directory);
+    };
+    if (syncing)
+        ipod.operation = Operation::Sync;
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    const auto result = connectOnce(ipod, out, cancel);
+    QVERIFY2(result.ok(), qPrintable(result.message));
+    const auto victim = ipod.hashes.key(original);
+    QVERIFY(victim);
+    QCOMPARE(out.properties.value(u"PendingRemoves"_s).toUInt(), 0u);
+    QCOMPARE(out.properties.value(u"PendingAdds"_s).toUInt(), 0u);
+    QCOMPARE(out.properties.value(u"PendingUpdates"_s).toUInt(), removed ? 0u : 1u);
+    const auto record = StagingFolder(ipod.staging.path()).readLastSync();
+    QVERIFY(record);
+    QCOMPARE(record->contains(touched), !removed);
+    Settings state(ipod.paths.deviceState(ipod.guid));
+    QVERIFY(state.load().ok());
+    QCOMPARE(state.value.value(u"Imported"_s).toArray().contains(touched), !removed);
+
+    ipod.operation = Operation::Prepare;
+    WorkResult next;
+    const auto again = connectOnce(ipod, next, cancel);
+    QVERIFY2(again.ok(), qPrintable(again.message));
+    QCOMPARE(next.importedCount, removed ? 1u : 0u);
+    QCOMPARE(next.properties.value(u"PendingRemoves"_s).toUInt(), 0u);
+    QCOMPARE(ipod.stagedFiles().size(), 4);
+    if (removed) {
+        const auto ids = ipod.media.keys();
+        verifyImported(ipod, QSet<quint64>(ids.cbegin(), ids.cend()));
     }
 }
 

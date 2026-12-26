@@ -177,6 +177,9 @@ private slots:
         QVERIFY(isDiskFullError(qt_error_string(EDQUOT)));
         QVERIFY(!isDiskFullError(qt_error_string(EACCES)));
         QVERIFY(!isDiskFullError({}));
+        QCOMPARE(workDirectoryFailure(qt_error_string(ENOSPC)), CopyFailure::NoSpace);
+        QCOMPARE(workDirectoryFailure(qt_error_string(EDQUOT)), CopyFailure::NoSpace);
+        QCOMPARE(workDirectoryFailure(qt_error_string(EACCES)), CopyFailure::Write);
     }
 
     void actualReflink() {
