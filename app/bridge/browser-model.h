@@ -311,9 +311,9 @@ public:
     Q_INVOKABLE void showFolder(const QString &id);
     Q_INVOKABLE void showItem(int index, const QString &id);
     Q_INVOKABLE void setCurrentRow(int index);
-    // A row's ID, and where that row is after a reload: -1 if it is gone.
-    Q_INVOKABLE QString rowId(int index) const;
-    Q_INVOKABLE int findRow(int index, const QString &id) const;
+    // Where a row from before the last reload is now. -1 if it is gone, or if its ID was or is
+    // there more than once and rows changed: then it could be any of them.
+    Q_INVOKABLE int rowAfterReload(int index) const;
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
     Q_INVOKABLE void act(Action action, int index, const QString &id);
     Q_INVOKABLE void requestPreview(int index, const QString &id);
@@ -356,6 +356,8 @@ private:
     void syncDevice();
     void updateActions();
     void refreshLibraryFixCounts();
+    QStringList rowIds() const;
+    int retainedRow() const;
     QString previewContextKey() const;
     void syncPreviewContext(bool rowsReplaced = false);
     QList<iput::preview::PreviewEntry> previewEntries() const;
@@ -366,7 +368,7 @@ private:
     AppSession &m_session;
     IPut::Client::Browser m_browser;
     int m_currentRow = -1;
-    QString m_currentRowBeforeReset;
+    QStringList m_rowIdsBeforeReset;
     IPut::Client::UndoBanner m_undo;
     IPut::Client::LibraryUndoRequests m_libraryUndo;
     QTimer m_libraryUndoTimeout;

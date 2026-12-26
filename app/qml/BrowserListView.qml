@@ -29,22 +29,25 @@ ListView {
         }
         const index = item && steps.length > 0 ? list.indexAt(item.x, item.y) : -1
         return index < 0 ? null : {
-            index: index, id: list.browserModel.rowId(index), steps: steps,
+            index: index, steps: steps,
             reason: (control as T.Control)?.focusReason ?? Qt.OtherFocusReason
         }
     }
 
-    // Focuses that control in the new rows. Without its row or the control, the list keeps the focus.
+    // Focuses that control in the new rows. Without the control, its row becomes the current one, so
+    // that Enter acts on it. Without the row, the list keeps the focus.
     function focusControl(saved: var) {
-        const index = saved ? list.browserModel.findRow(saved.index, saved.id) : -1
+        const index = saved ? list.browserModel.rowAfterReload(saved.index) : -1
         if (index < 0)
             return
         list.forceLayout()
         const control = saved.steps.reduce((item, step) => item?.children[step] ?? null, list.itemAtIndex(index))
         // A row shows its actions only once it has the focus, so whether this one is there comes after.
         control?.forceActiveFocus(saved.reason)
-        if (control && !(control.visible && control.enabled))
-            list.currentItem.forceActiveFocus(Qt.OtherFocusReason)
+        if (control && !(control.visible && control.enabled)) {
+            list.currentIndex = index
+            list.itemAtIndex(index).forceActiveFocus(Qt.OtherFocusReason)
+        }
     }
 
     Connections {

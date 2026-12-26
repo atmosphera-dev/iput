@@ -154,11 +154,11 @@ BrowserModel::BrowserModel(QObject *parent)
     connect(&m_session, &AppSession::listsInvalidated, &m_playlist, &PlaylistDraft::refreshStaging);
     connect(&m_session, &AppSession::foldersInvalidated, &m_browser, &Browser::invalidateFolders);
     connect(&m_browser, &Browser::rowsAboutToChange, this, [this] {
-        m_currentRowBeforeReset = rowId(m_currentRow);
+        m_rowIdsBeforeReset = rowIds();
         beginResetModel();
     });
     connect(&m_browser, &Browser::rowsReplaced, this, [this](bool contextChanged) {
-        const int keepRow = contextChanged ? -1 : findRow(m_currentRow, m_currentRowBeforeReset);
+        const int keepRow = contextChanged ? -1 : retainedRow();
         endResetModel();
         emit rowsReplaced(contextChanged, keepRow);
         syncPreviewContext(true);
@@ -221,21 +221,32 @@ void BrowserModel::setCurrentRow(int index) {
     m_currentRow = index;
 }
 
-QString BrowserModel::rowId(int index) const {
-    const auto &rows = m_browser.rows();
-    return index >= 0 && index < rows.size() ? rows.at(index).id : QString();
+QStringList BrowserModel::rowIds() const {
+    QStringList ids;
+    ids.reserve(rowCount());
+    for (const auto &row : m_browser.rows())
+        ids.append(row.id);
+    return ids;
 }
 
-int BrowserModel::findRow(int index, const QString &id) const {
+int BrowserModel::retainedRow() const {
+    const auto id = m_rowIdsBeforeReset.value(m_currentRow);
     if (id.isEmpty())
         return -1;
-    const auto &rows = m_browser.rows();
     // Group members may repeat a row ID. Prefer the same occurrence if it is still there.
-    if (indexedRow(rows, index, id))
+    if (indexedRow(m_browser.rows(), m_currentRow, id))
+        return m_currentRow;
+    return int(rowIds().indexOf(id));
+}
+
+int BrowserModel::rowAfterReload(int index) const {
+    const auto id = m_rowIdsBeforeReset.value(index);
+    const auto ids = rowIds();
+    if (id.isEmpty())
+        return -1;
+    if (ids == m_rowIdsBeforeReset)
         return index;
-    const auto row = std::find_if(rows.cbegin(), rows.cend(),
-                                  [&id](const Item &entry) { return entry.id == id; });
-    return row == rows.cend() ? -1 : int(row - rows.cbegin());
+    return m_rowIdsBeforeReset.count(id) == 1 && ids.count(id) == 1 ? int(ids.indexOf(id)) : -1;
 }
 
 QHash<int, QByteArray> BrowserModel::roleNames() const {
