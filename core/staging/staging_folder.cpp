@@ -208,9 +208,11 @@ QString devicePath(const QString &root) {
 
 QString mediaProblem(const ProbeResult &probe, MediaKind kind) {
     if (kind == MediaKind::Music) {
-        if (convertibleMusicSuffix(QFileInfo(probe.inputPath).suffix()) && !convertibleMusic(probe))
+        const auto music = musicAudioFormat(probe);
+        if (!music.format && !convertibleMusic(probe) &&
+            convertibleMusicSuffix(QFileInfo(probe.inputPath).suffix()))
             return userReason(MediaFailure::Unreadable, MediaOperation::Inspect);
-        return musicAudioFormat(probe).compatibility.reason;
+        return music.compatibility.reason;
     }
     if (probe.container != Container::Mp4)
         return u"Music Videos require Classic-compatible MP4"_s;

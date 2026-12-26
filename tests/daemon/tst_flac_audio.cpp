@@ -265,6 +265,47 @@ private slots:
         QCOMPARE(sha256File(source), hash);
     }
 
+    void mislabeledFlacIsAddedAsTheFormatItContains_data() {
+        QTest::addColumn<QString>("format");
+        QTest::newRow("MP3") << u"mp3"_s;
+        QTest::newRow("M4A") << u"m4a"_s;
+    }
+
+    void mislabeledFlacIsAddedAsTheFormatItContains() {
+        QFETCH(QString, format);
+        const QTemporaryDir dir;
+        const auto folder = dir.filePath(u"music"_s);
+        QVERIFY(QDir().mkpath(folder));
+        const auto encoded = dir.filePath(u"encoded."_s + format);
+        const auto source = folder + u"/Song.flac"_s;
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=2"_s, u"-ac"_s,
+                                     u"2"_s, u"-b:a"_s, u"128k"_s, encoded},
+                                    error),
+                 error.constData());
+        QVERIFY(QFile::rename(encoded, source));
+        const auto hash = sha256File(source);
+        const LibraryIndex index(dir.filePath(u"library.db"_s));
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto items = index.items();
+        QVERIFY(items && items->size() == 1);
+        const auto root = dir.filePath(u"stage"_s);
+        StagingFolder staging(root);
+        QVERIFY(staging.initialize({guid, u"MC297"_s, {}}));
+        StageOptions options;
+        options.cacheDirectory = dir.filePath(u"cache"_s);
+        int encodes = 0;
+        options.conversion.progress = [&](const auto &) { ++encodes; };
+        QString problem;
+        const auto staged = staging.stageFromLibrary(items->first(), options, &problem);
+        QVERIFY2(staged, qPrintable(problem));
+        QVERIFY(staged->endsWith(u'.' + format));
+        QCOMPARE(encodes, 0);
+        const auto probe = runProbe(QDir(root).filePath(*staged));
+        QCOMPARE(musicAudioFormat(probe).compatibility.status, CompatibilityStatus::Ready);
+        QCOMPARE(sha256File(source), hash);
+    }
+
     void settingAffectsNextSongOnlyAndKeepsVideoRate() {
         const QTemporaryDir dir;
         const auto paths = pathsFor(dir);
