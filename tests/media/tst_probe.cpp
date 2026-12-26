@@ -73,6 +73,46 @@ private slots:
         QVERIFY(!selectPrimaryStream(probe, StreamType::Video));
     }
 
+    void skippedGeobDiagnostic_data() {
+        QTest::addColumn<QString>("detail");
+        QTest::addColumn<bool>("accepted");
+        const auto bom = u"Incorrect BOM value: 0x6600"_s;
+        const auto skipped = u"Error reading frame GEOB, skipped"_s;
+        const auto prefix = u"[mp3 @ 0x557c82e66f40] "_s;
+        const auto plain = bom + u'\n' + skipped;
+        const auto prefixed = prefix + bom + u'\n' + prefix + skipped;
+        QTest::newRow("FFmpeg 9.0") << plain << true;
+        QTest::newRow("FFmpeg 9.0, two frames") << plain + u'\n' + plain << true;
+        QTest::newRow("FFmpeg 9.0, CRLF") << bom + u"\r\n"_s + skipped << true;
+        QTest::newRow("FFmpeg 9.1") << prefixed << true;
+        QTest::newRow("FFmpeg 9.1, two frames") << prefixed + u'\n' + prefixed << true;
+        QTest::newRow("FFmpeg 9.1, CRLF") << prefix + bom + u"\r\n"_s + prefix + skipped << true;
+
+        const auto other = u"Header missing"_s;
+        QTest::newRow("empty") << QString() << false;
+        QTest::newRow("unpaired BOM") << bom << false;
+        QTest::newRow("prefixed unpaired BOM") << prefix + bom << false;
+        QTest::newRow("trailing unpaired BOM") << prefixed + u'\n' + prefix + bom << false;
+        QTest::newRow("unpaired skip") << skipped << false;
+        QTest::newRow("prefixed unpaired skip") << prefix + skipped << false;
+        QTest::newRow("another frame")
+            << prefix + bom + u'\n' + prefix + u"Error reading frame APIC, skipped"_s << false;
+        QTest::newRow("another message") << plain + u'\n' + other << false;
+        QTest::newRow("prefixed other message") << prefixed + u'\n' + prefix + other << false;
+        QTest::newRow("message before") << prefix + other + u'\n' + prefixed << false;
+        QTest::newRow("prefix alone") << prefix + u'\n' + prefixed << false;
+        QTest::newRow("another component")
+            << u"[mov @ 0x1] "_s + bom + u'\n' + u"[mov @ 0x1] "_s + skipped << false;
+        QTest::newRow("two contexts")
+            << prefix + bom + u'\n' + u"[mp3 @ 0x1] "_s + skipped << false;
+    }
+
+    void skippedGeobDiagnostic() {
+        QFETCH(QString, detail);
+        QFETCH(bool, accepted);
+        QCOMPARE(onlySkippedGeobDiagnostic(detail), accepted);
+    }
+
     void mp3WithSkippedGeob() {
         if (QStandardPaths::findExecutable(u"ffmpeg"_s).isEmpty() ||
             QStandardPaths::findExecutable(u"ffprobe"_s).isEmpty())

@@ -116,7 +116,10 @@ private:
     void publishDisplay();
     void setBusy(bool busy);
     QString setupBlockedReason() const;
+    SetupWait currentSetupWait() const;
+    void setupFinished();
     void offerFirstImportAfterSetup();
+    bool startCheckAfterSetup();
     void syncAndEjectAfterPrepare(const WorkResult &out);
     void sessionChecked(const Attachment &live, const WorkResult &out);
     void openAppIfReady(const WorkResult &session);

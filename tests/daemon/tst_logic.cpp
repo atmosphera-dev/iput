@@ -220,6 +220,7 @@ private slots:
     void setupBlocksSyncOnly();
     void setupImportDecision();
     void setupFinishReason();
+    void setupWaitFollowsSetting();
     void prepareRecoveryModes();
     void managedObjects();
     void mountBinding();
@@ -1440,6 +1441,17 @@ void LogicTest::setupImportDecision() {
     QVERIFY(offered.recoveryAction.isEmpty());
     waiting.needsSetup = true;
     QVERIFY(!deviceActions(DeviceState::Ready, true, waiting, false, false).canSync);
+}
+
+void LogicTest::setupWaitFollowsSetting() {
+    for (const bool completed : {false, true}) {
+        for (const bool estimate : {false, true}) {
+            QCOMPARE(setupWait(false, completed, estimate), SetupWait::None);
+            QCOMPARE(setupWait(true, completed, estimate), !completed ? SetupWait::Setup
+                                                           : estimate ? SetupWait::Question
+                                                                      : SetupWait::Check);
+        }
+    }
 }
 
 void LogicTest::setupFinishReason() {

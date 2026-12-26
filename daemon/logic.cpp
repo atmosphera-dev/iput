@@ -423,6 +423,14 @@ bool waitForSetupBeforeImport(const QJsonObject &settings) {
     return !settings.value(QStringLiteral("setupCompleted")).toBool();
 }
 
+SetupWait setupWait(bool waiting, bool setupCompleted, bool hasImportEstimate) {
+    if (!waiting)
+        return SetupWait::None;
+    if (!setupCompleted)
+        return SetupWait::Setup;
+    return hasImportEstimate ? SetupWait::Question : SetupWait::Check;
+}
+
 QString setupFinishBlockedReason(bool attached, bool databaseKnown, bool busy, bool newIpod) {
     if (!attached)
         return {};

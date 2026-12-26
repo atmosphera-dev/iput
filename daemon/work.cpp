@@ -1899,10 +1899,10 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
 }
 
 DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers,
-                       IndexSavedFile indexSavedFile)
+                       IndexSavedFile indexSavedFile, Settings::Flush stateFlush)
     : m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
       m_indexSavedFile(std::move(indexSavedFile)), m_guid(std::move(guid)),
-      m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState) {}
+      m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState, std::move(stateFlush)) {}
 
 Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) const {
     if (m_mountCheck)
@@ -2251,6 +2251,13 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         out.requiresRestore = !listBackups(m_paths.backups(m_guid)).isEmpty();
         return result;
     }
+    // Resuming opens media, starting with the cached catalog.
+    if (setupCompleted && started) {
+        if (const auto confirmed = confirmFirstImport(m_state); !confirmed.ok()) {
+            out.databaseReadable = true; // Checked above; only this record failed.
+            return confirmed;
+        }
+    }
     report({.current = u"iTunesDB"_s, .phase = BackgroundPhase::ReadDevice});
     out.databaseReadable = false;
     if (!catalog)
@@ -2288,12 +2295,6 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                                                           loadFirstSyncRates(m_state.value));
         }
         return saved;
-    }
-    if (started && !m_state.value.value(u"FirstImportStarted"_s).toBool()) {
-        auto consent = m_state.value;
-        consent.insert(u"FirstImportStarted"_s, true);
-        if (const auto saved = m_state.saveDurable(consent); !saved.ok())
-            return saved;
     }
     if (!initial.isEmpty() && !out.initialBackupChecked) {
         const auto verified = verifyInitialBackup();

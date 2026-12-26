@@ -2,6 +2,7 @@
 #pragma once
 
 #include "model/sync_types.h"
+#include "settings.h"
 #include <QJsonObject>
 #include <chrono>
 #include <functional>
@@ -36,6 +37,9 @@ enum class FirstImportAction { Setup, Ask, Continue };
 FirstImportAction firstImportAction(bool setupCompleted, bool started, bool imported,
                                     quint64 tracks);
 bool firstImportStarted(const QJsonObject &state, bool setupCompleted, bool hasStaging);
+// Saves the user's consent before any import work. A marker that is already set may come from
+// a write whose flush failed, so it is saved again.
+Result confirmFirstImport(Settings &state);
 inline constexpr uint firstImportUsbPasses = 1;
 inline constexpr uint firstImportBackupUsbPasses = 2;
 struct FirstImportEstimate {

@@ -29,6 +29,29 @@ private slots:
         QVERIFY(!firstImportStarted({{u"FirstImportStarted"_s, false}}, true, true));
     }
 
+    void confirmsImportConsentEveryTime() {
+        const QTemporaryDir temp;
+        const auto path = temp.filePath(u"device.json"_s);
+        bool failFlush = true;
+        int flushes = 0;
+        const auto flush = [&](const QString &) -> Result {
+            ++flushes;
+            return failFlush ? Result{u"Failed"_s, u"Injected flush failure"_s} : Result{};
+        };
+        Settings first(path, SettingsFile::DeviceState, flush);
+        first.value = {{u"Serial"_s, u"kept"_s}};
+        QCOMPARE(confirmFirstImport(first).message, u"Injected flush failure"_s);
+        Settings later(path, SettingsFile::DeviceState, flush);
+        QVERIFY(later.load().ok());
+        QVERIFY(firstImportStarted(later.value, true, false)); // Set, but never confirmed.
+        QVERIFY(!confirmFirstImport(later).ok());
+        QCOMPARE(flushes, 2);
+        failFlush = false;
+        QVERIFY(confirmFirstImport(later).ok());
+        QCOMPARE(flushes, 3);
+        QCOMPARE(later.value.value(u"Serial"_s).toString(), u"kept"_s);
+    }
+
     void firstImportEstimates() {
         const auto estimate = estimateFirstImport(1020, 12'600'000'000);
         QCOMPARE(estimate.importSeconds, 900u);

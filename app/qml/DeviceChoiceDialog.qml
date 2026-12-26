@@ -12,7 +12,6 @@ OverlayDialog {
     property bool wanted: false
     property var lines: []
     property var actions: []
-    property bool showText: false
     property string closingAction: ""
     property bool modelClosing: false
     signal chosen(string action)
@@ -118,8 +117,6 @@ OverlayDialog {
                     implicitHeight: Theme.libraryTrashButtonSize
                     text: modelData.text ?? ""
                     glyph: modelData.glyph ?? ""
-                    display: dialog.showText ? AbstractButton.TextBesideIcon
-                        : AbstractButton.IconOnly
                     surface: primary ? palette.highlight : Theme.field
                     foreground: primary ? palette.highlightedText : Theme.ink
                     edge: primary ? AccentColors.line(palette.highlight) : Theme.buttonLine

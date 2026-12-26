@@ -198,6 +198,24 @@ void verifyChoiceLineGlyph(QQuickWindow &window, QQuickItem *root, const QString
         QVERIFY(qAbs(sceneRect(image).top() - sceneRect(text).top()) < 0.5);
 }
 
+// An action shows its glyph only. Its name is in the tooltip, which keyboard focus opens
+// too, and in the accessible name.
+void verifyFocusedIconAction(QQuickItem *action, const QString &name) {
+    QVERIFY(action->hasActiveFocus());
+    QCOMPARE(action->width(), action->height());
+    const auto *face = action->property("contentItem").value<QQuickItem *>();
+    QVERIFY(face);
+    for (const auto *child : face->findChildren<QQuickItem *>())
+        QVERIFY(!child->inherits("QQuickText") || !child->isVisible());
+    QVERIFY(!action->property("glyph").toUrl().isEmpty());
+    QCOMPARE(QQmlProperty(action, u"Accessible.name"_s, qmlContext(action)).read().toString(),
+             name);
+    auto *tip = action->findChild<QObject *>(u"appToolTip"_s);
+    QVERIFY(tip);
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QCOMPARE(tip->property("text").toString(), name);
+}
+
 // A fake daemon on its own connection, with the app's connection on the session bus.
 struct LiveDaemon {
     explicit LiveDaemon(const QString &state) {
@@ -280,6 +298,17 @@ struct DeviceViewFixture {
         QTRY_VERIFY(window.isActive());
     }
 };
+
+// The other iPod of a two-iPod fixture, once the client has read every iPod it lists.
+DeviceHandle *otherDevice(DeviceViewFixture &test, const DeviceHandle *device) {
+    if (!test.connection.ready())
+        return nullptr;
+    for (const auto &path : test.session.devices()->paths())
+        if (path != device->objectPath())
+            return test.session.deviceAt(path);
+    return nullptr;
+}
+
 } // namespace
 
 class SyncEjectFocusTest : public iput::test::QmlWarningTest {
@@ -1867,12 +1896,18 @@ private slots:
         QTRY_COMPARE(window.activeFocusItem(), start);
         QTest::keyClick(&window, Qt::Key_Backtab);
         QTRY_COMPARE(window.activeFocusItem(), later);
+        verifyFocusedIconAction(later, u"Later"_s);
+        QVERIFY(!QTest::currentTestFailed());
         QTest::keyClick(&window, Qt::Key_Backtab);
         QTRY_COMPARE(window.activeFocusItem(), eject);
+        verifyFocusedIconAction(eject, u"Eject iPod"_s);
+        QVERIFY(!QTest::currentTestFailed());
         QTest::keyClick(&window, Qt::Key_Tab);
         QTRY_COMPARE(window.activeFocusItem(), later);
         QTest::keyClick(&window, Qt::Key_Tab);
         QTRY_COMPARE(window.activeFocusItem(), start);
+        verifyFocusedIconAction(start, u"Start now"_s);
+        QVERIFY(!QTest::currentTestFailed());
         QTest::keyClick(&window, Qt::Key_Escape);
         QTRY_VERIFY(!device->firstImportOpen());
         QTRY_VERIFY(!start->isVisible());
@@ -2013,14 +2048,11 @@ private slots:
         DeviceHandle *device = nullptr;
         QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
                     device->firstImportOpen());
+        DeviceHandle *other = nullptr;
+        QTRY_VERIFY((other = otherDevice(test, device)));
         auto values = test.connection.snapshot().devices.value(device->objectPath());
         values.insert("NeedsSetup", true);
         device->update(values, {});
-        DeviceHandle *other = nullptr;
-        for (const auto &path : test.session.devices()->paths())
-            if (path != device->objectPath())
-                other = test.session.deviceAt(path);
-        QVERIFY(other);
         auto otherValues = test.connection.snapshot().devices.value(other->objectPath());
         otherValues.insert("State", "ready");
         otherValues.insert("NeedsSetup", false);
@@ -2072,11 +2104,7 @@ private slots:
         QTRY_VERIFY((first = test.session.selectedDevice(u"000A270021000001"_s)) &&
                     first->firstImportOpen());
         DeviceHandle *second = nullptr;
-        for (const auto &path : test.session.devices()->paths()) {
-            if (path != first->objectPath())
-                second = test.session.deviceAt(path);
-        }
-        QVERIFY(second);
+        QTRY_VERIFY((second = otherDevice(test, first)));
         auto values = test.connection.snapshot().devices.value(second->objectPath());
         auto choice = first->firstImportDialog();
         choice.insert("title", u"Copy the music from the other iPod to this computer?"_s);

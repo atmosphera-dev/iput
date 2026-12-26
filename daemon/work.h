@@ -260,7 +260,7 @@ private:
 class DeviceWork {
 public:
     DeviceWork(Paths paths, QString guid, core::LibraryReaders readers = {},
-               IndexSavedFile indexSavedFile = {});
+               IndexSavedFile indexSavedFile = {}, Settings::Flush stateFlush = {});
     WorkResult run(const DeviceRequest &request, const std::atomic_bool &cancel,
                    const Report &report);
 

@@ -231,6 +231,117 @@ private slots:
         QVERIFY(writer.ready());
     }
 
+    void finishDuringWork_data() {
+        QTest::addColumn<QString>("work");
+        QTest::addColumn<bool>("estimate");
+        QTest::addColumn<bool>("finish");
+        QTest::addColumn<bool>("fail");
+        QTest::newRow("question") << u"prepare"_s << true << true << false;
+        QTest::newRow("no-question") << u"prepare"_s << false << true << false;
+        QTest::newRow("still-incomplete") << u"prepare"_s << true << false << false;
+        QTest::newRow("failed") << u"prepare"_s << true << true << true;
+        QTest::newRow("failed-no-question") << u"prepare"_s << false << true << true;
+        QTest::newRow("no-question-scan") << u"refresh"_s << false << true << false;
+        QTest::newRow("no-question-backup-list") << u"backups"_s << false << true << false;
+    }
+
+    // Finish is allowed while other work runs on a known iPod. That work's result was made
+    // with the older settings and must not bring the wait for setup back.
+    void finishDuringWork() {
+        QFETCH(QString, work);
+        QFETCH(bool, estimate);
+        QFETCH(bool, finish);
+        QFETCH(bool, fail);
+        const QTemporaryDir profile;
+        const Paths paths{profile.filePath(u"config"_s), profile.filePath(u"data"_s),
+                          profile.filePath(u"cache"_s), profile.filePath(u"stage"_s)};
+        auto bus = QDBusConnection::sessionBus();
+        Service service(paths, bus);
+        service.m_attached = 1;
+        service.setProperty("ApiVersion", 1u);
+        QVERIFY(service.exportObject());
+        QVERIFY(bus.registerService(dbus::Service));
+        const auto unregister = qScopeGuard([&] { bus.unregisterService(dbus::Service); });
+        auto *device = service.addDevice(u"000A27000000F00D"_s);
+        QVERIFY(device);
+        device->setDiscoveryAvailable(true);
+        device->m_live = std::make_shared<std::atomic_bool>(true);
+        device->changeState(DeviceEvent::Attach);
+        QSemaphore entered, release;
+        std::atomic_bool hold = false;
+        std::atomic_int prepares = 0, checks = 0;
+        device->m_callbacks.runWork = [&](const DeviceRequest &request, const auto &,
+                                          const auto &) {
+            WorkResult out;
+            const bool preparing = request.operation == Operation::Prepare;
+            out.explicitPrepare = preparing && request.argument == explicitPrepareArgument;
+            prepares += preparing;
+            checks += out.explicitPrepare;
+            const bool held = hold.exchange(false);
+            if (held) {
+                entered.release();
+                release.acquire();
+            }
+            if (!preparing)
+                return out;
+            out.active = out.mountedIdentity = true;
+            out.databaseState = DeviceDatabaseState::Ok;
+            if (held && fail) {
+                out.result = {u"Failed"_s, u"Injected check failure"_s};
+                return out;
+            }
+            out.databaseReadable = true;
+            out.waitingForSetup = waitForSetupBeforeImport(request.settings);
+            out.importComplete = out.initialBackupSkipped = !out.waitingForSetup;
+            if (!out.waitingForSetup)
+                out.firstSyncEstimate.emplace(); // A full check also plans the first sync.
+            else if (estimate)
+                out.firstImportEstimate = estimateFirstImport(1, 1000);
+            return out;
+        };
+        const auto unblock = qScopeGuard([&] {
+            release.release();
+            device->m_worker.reset();
+        });
+        QVERIFY(device->job(Operation::Prepare) != noObject());
+        QTRY_VERIFY(prepares.load() == 1 && !device->m_busy);
+        QVERIFY(device->property("NeedsSetup").toBool());
+        IPut::Client::ServiceConnection client;
+        client.start();
+        const auto path = device->path().path();
+        QTRY_VERIFY(client.ready() && !client.settingsRevision(path).isEmpty());
+        hold = true;
+        if (work == u"backups")
+            device->ListBackups();
+        else
+            QVERIFY(device->job(work == u"prepare" ? Operation::Prepare : Operation::Refresh) !=
+                    noObject());
+        QTRY_VERIFY(entered.available());
+        QVERIFY(device->m_busy);
+        QSignalSpy replies(&client, &IPut::Client::ServiceConnection::intentFinished);
+        client.updateDeviceSettings(path, client.settingsRevision(path),
+                                    finish ? uR"({"setupCompleted":true})"_s
+                                           : uR"({"name":"Gift"})"_s);
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(replies.first()[2].toString(), QString()); // Saved, so not an error.
+        QCOMPARE(device->property("NeedsSetup").toBool(), !finish);
+        release.release();
+        const bool offered = finish && estimate && !fail, checked = finish && !estimate && !fail;
+        QTRY_COMPARE(checks.load(), checked ? 1 : 0);
+        QTRY_VERIFY(!device->m_busy);
+        QCoreApplication::processEvents();
+        QVERIFY(!device->m_busy);
+        QCOMPARE(prepares.load(), 1 + (work == u"prepare") + checked);
+        QCOMPARE(device->property("NeedsSetup").toBool(), !finish);
+        QCOMPARE(!device->property("FirstImportChoice").toMap().isEmpty(), offered);
+        QCOMPARE(device->property("CanSync").toBool(), offered || checked);
+        QCOMPARE(device->property("RecoveryAction").toString(),
+                 fail ? u"retry-prepare"_s : QString());
+        QTRY_COMPARE(
+            !client.snapshot().devices.value(path).value("FirstImportChoice").toMap().isEmpty(),
+            offered);
+    }
+
     void firstImportAfterSetup_data() {
         QTest::addColumn<bool>("viaCli");
         QTest::addColumn<QString>("prior");
@@ -238,6 +349,7 @@ private slots:
         QTest::newRow("cli") << true << u"fresh"_s;
         QTest::newRow("finished") << false << u"finished"_s;
         QTest::newRow("partial") << false << u"partial"_s;
+        QTest::newRow("unconfirmed") << false << u"unconfirmed"_s;
         QTest::newRow("empty") << false << u"empty"_s;
         QTest::newRow("completed-new") << false << u"completed-new"_s;
         QTest::newRow("completed-damaged") << false << u"completed-damaged"_s;
@@ -246,8 +358,8 @@ private slots:
     void firstImportAfterSetup() {
         QFETCH(bool, viaCli);
         QFETCH(QString, prior);
-        const bool seeded =
-            prior == u"finished" || prior == u"partial" || prior == u"completed-damaged";
+        const bool seeded = prior == u"finished" || prior == u"partial" ||
+                            prior == u"completed-damaged" || prior == u"unconfirmed";
         const bool noQuestion = prior == u"finished" || prior == u"empty";
         const bool completed = prior.startsWith(u"completed-");
         uint trackCount = prior == u"empty" || prior == u"completed-new" ? 0u : 1u;
@@ -345,6 +457,35 @@ private slots:
             legacy.insert(u"InitialImport"_s, prior != u"partial");
             priorReadRate = legacy.value(u"ReadBytesPerSecond"_s).toDouble();
             QVERIFY(seedState.saveDurable(legacy).ok());
+            if (prior == u"unconfirmed") {
+                // The marker is in the file, but the flush that should have kept it failed.
+                legacy.insert(u"FirstImportStarted"_s, true);
+                legacy.insert(u"InitialImport"_s, false);
+                QVERIFY(seedState.saveDurable(legacy).ok());
+                QVERIFY(::inotify_add_watch(monitor, QFile::encodeName(media).constData(),
+                                            IN_OPEN) >= 0);
+                bool failFlush = true;
+                int flushes = 0;
+                DeviceWork resumed(paths, guid, {}, {}, [&](const QString &) -> Result {
+                    ++flushes;
+                    return failFlush ? Result{u"Failed"_s, u"Injected flush failure"_s} : Result{};
+                });
+                request.operation = Operation::Prepare;
+                char opened[4096];
+                const auto stopped = resumed.run(request, cancel, [](const Progress &) {});
+                QCOMPARE(stopped.result.message, u"Injected flush failure"_s);
+                QCOMPARE(flushes, 1);
+                QCOMPARE(::read(monitor, opened, sizeof(opened)), ssize_t(-1));
+                QCOMPARE(stopped.databaseState, DeviceDatabaseState::Ok);
+                QVERIFY(stopped.databaseReadable.value_or(false)); // Offer Retry, not Restore.
+                QVERIFY(!stopped.importComplete);
+                failFlush = false;
+                const auto finished = resumed.run(request, cancel, [](const Progress &) {});
+                QVERIFY2(finished.result.ok(), qPrintable(finished.result.message));
+                QVERIFY(finished.importComplete);
+                QCOMPARE(sha256File(priorStagedFile), priorStagedHash);
+                return;
+            }
         }
         if (prior == u"partial") {
             const auto second = profile.filePath(u"Second.mp3"_s);
