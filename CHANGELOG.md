@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.19] - 2026-12-26
+
+- **A new iPod is ready sooner.** The first import and the first backup together read each song from the iPod once instead of five times (`4cc0e78`, `3833184`, `a2e001c`).
+- **FLAC songs can be added to an iPod.** iPut converts them to AAC, or to MP3 if you choose so under "Convert FLAC to" in the iPod's settings or with `iput audio-format`. The files in the Library stay as they are (`bfb10cc`, `a9d3864`).
+- When songs from the iPod don't fit on this computer's disk, the import skips and lists them, and goes on with the others (`5c7bcbd`).
+- iPut doesn't write to an iPod that reports damaged storage or a format other than FAT32, and says why (`4e6f77a`).
+- Edit works right after a playlist was renamed. The editor could open with 0 tracks and an error (`446b5ce`).
+- A preview stops when its file is deleted just as it starts (`0e4898b`, `d1d51a8`, `d0bf981`).
+- `iput` commands no longer time out at once while the service starts, or report a setting as saved too early (`aa80bb0`).
+- Finishing the setup of an iPod no longer shows an error after it was saved (`096c57e`).
+- If the computer loses power during an import, the next sync no longer takes the unsaved songs for deleted ones (`5c7bcbd`).
+
 ## [0.1.18] - 2026-12-26
 
 - **A new iPod can be set up right away.** iPut no longer copies its music first. After setup it asks before copying the music to this computer, and says about how long that takes (`41f9a22`, `e63d310`).
