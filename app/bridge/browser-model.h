@@ -311,6 +311,9 @@ public:
     Q_INVOKABLE void showFolder(const QString &id);
     Q_INVOKABLE void showItem(int index, const QString &id);
     Q_INVOKABLE void setCurrentRow(int index);
+    // A row's ID, and where that row is after a reload: -1 if it is gone.
+    Q_INVOKABLE QString rowId(int index) const;
+    Q_INVOKABLE int findRow(int index, const QString &id) const;
     Q_INVOKABLE Action keyboardAction(int index, const QString &id, bool revealed) const;
     Q_INVOKABLE void act(Action action, int index, const QString &id);
     Q_INVOKABLE void requestPreview(int index, const QString &id);
@@ -353,7 +356,6 @@ private:
     void syncDevice();
     void updateActions();
     void refreshLibraryFixCounts();
-    int retainedRow() const;
     QString previewContextKey() const;
     void syncPreviewContext(bool rowsReplaced = false);
     QList<iput::preview::PreviewEntry> previewEntries() const;
