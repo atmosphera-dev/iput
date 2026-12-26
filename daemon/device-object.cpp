@@ -234,13 +234,36 @@ QString DeviceObject::setupBlockedReason() const {
                                     m_databaseState.has_value(), m_busy, m_readiness.newIpod);
 }
 
-void DeviceObject::offerFirstImportAfterSetup() {
-    m_readiness.waitingForSetup = false;
-    m_readiness.waitingForFirstImport = m_firstImportEstimate.has_value();
+SetupWait DeviceObject::currentSetupWait() const {
+    // A new iPod finishes setup through its own job, which also creates the database.
+    return setupWait(m_readiness.waitingForSetup,
+                     !m_readiness.newIpod && !waitForSetupBeforeImport(m_settings.value),
+                     m_firstImportEstimate.has_value());
+}
+
+void DeviceObject::setupFinished() {
+    m_readiness.waitingForSetup = m_live && m_live->load() && !m_ejected;
+    m_readiness.waitingForFirstImport = false;
     m_autoSyncOnAttachment = false;
+    offerFirstImportAfterSetup();
+    startCheckAfterSetup();
+}
+
+void DeviceObject::offerFirstImportAfterSetup() {
+    if (currentSetupWait() == SetupWait::Question) {
+        m_readiness.waitingForSetup = false;
+        m_readiness.waitingForFirstImport = true;
+    }
     publishActions();
-    if (!m_readiness.waitingForFirstImport && m_live && m_live->load() && !m_ejected)
-        job(Operation::Prepare, {}, explicitPrepareArgument);
+}
+
+// Without a question the import has nothing to ask, only to check. Other work comes first.
+bool DeviceObject::startCheckAfterSetup() {
+    if (m_busy || currentSetupWait() != SetupWait::Check)
+        return false;
+    m_readiness.waitingForSetup = false;
+    publishActions();
+    return job(Operation::Prepare, {}, explicitPrepareArgument) != noObject();
 }
 
 QDBusObjectPath DeviceObject::StartFirstImport() {
@@ -1068,6 +1091,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
         apply(out);
     else // Saved records persist, but a past attachment's errors must not reappear.
         applyProblems({.stateRecovery = out.problems.stateRecovery});
+    if (current && op == Operation::Prepare)
+        offerFirstImportAfterSetup();
     if (!current && !m_live && op == Operation::Eject && out.result.ok()) {
         // PowerOff normally removes objects before its method reply is delivered.
         changeState(DeviceEvent::PoweredOff);
@@ -1132,7 +1157,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     } else if (ejectsAfterSync(automatic && op == Operation::Sync, cancelRequested, out.result.ok(),
                                current))
         job(Operation::Eject);
-    if (!startPrepareIfReady())
+    if (!startPrepareIfReady() && !startCheckAfterSetup())
         startQueuedJob();
     // A completed repair must not retry itself on failure. Other work releasing
     // the device wakes a retained request that its earlier timer could not run.
@@ -1181,7 +1206,7 @@ void DeviceObject::localCall(Operation operation, const QStringList &ids, const 
                m_callbacks.pendingCalls(-1);
                if (startPendingEject())
                    return;
-               if (m_waitForSeat)
+               if (!startCheckAfterSetup() && m_waitForSeat)
                    reconsider();
            });
 }
@@ -1452,7 +1477,7 @@ QString DeviceObject::UpdateSettings(const QString &expected, const QString &pat
     const auto previous = property("Name");
     applySettings();
     if (result.ok() && finishing && !wasCompleted)
-        offerFirstImportAfterSetup();
+        setupFinished();
     if (previous != property("Name"))
         emit LibraryTargetChanged();
     return result.ok() ? m_settings.revision : QString();

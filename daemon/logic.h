@@ -152,6 +152,10 @@ struct DeviceReadiness {
     bool waitingForFirstImport = false;
 };
 bool waitForSetupBeforeImport(const QJsonObject &settings);
+// What comes after waiting for setup, by the setting as it is now. A Prepare started before
+// Finish still answers for the older setting.
+enum class SetupWait { None, Setup, Question, Check };
+SetupWait setupWait(bool waiting, bool setupCompleted, bool hasImportEstimate);
 QString setupFinishBlockedReason(bool attached, bool databaseKnown, bool busy, bool newIpod);
 enum class PrepareMode { Unavailable, Resume, Full };
 PrepareMode prepareMode(DeviceState state, bool attached, bool mountedIdentity, bool busy);
