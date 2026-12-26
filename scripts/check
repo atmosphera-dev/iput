@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 
 PROJECT = Path(__file__).resolve().parent.parent
 VARIANTS = {"app": [], "cli": ["-DIPUT_BUILD_APP=OFF"]}
-# Plays in real time, so it fails when other work takes its CPUs.
+# This test plays in real time, so it fails when other work takes its CPUs.
 PREVIEW_TEST = "iput-preview-player-dummy"
 PREVIEW_CPUS = 2
 KEPT_LOGS = 10
@@ -132,6 +132,11 @@ def suite_problems(junit, selected):
     words = {"run": None, "fail": "failed"}
     return [f"{name} {words.get(status.get(name), 'did not run')}" for name in selected
             if words.get(status.get(name), "did not run")]
+
+
+def is_preview(name):
+    """The preview player test, whole or one of its parts."""
+    return name == PREVIEW_TEST or name.startswith(PREVIEW_TEST + "-")
 
 
 def split_cpus(cpus):
@@ -245,14 +250,15 @@ class Check:
     def test(self):
         selected = {variant: self.select(variant) for variant in VARIANTS}
         cpus, reserved = split_cpus(os.sched_getaffinity(0))
-        preview = [name for name in selected["app"] if name == PREVIEW_TEST]
-        selected["app"] = [name for name in selected["app"] if name != PREVIEW_TEST]
+        preview = [name for name in selected["app"] if is_preview(name)]
+        selected["app"] = [name for name in selected["app"] if not is_preview(name)]
         jobs = max(1, len(cpus) // 2)
         with ThreadPoolExecutor() as pool:
             suites = [pool.submit(self.suite, f"{variant}-tests", variant, names, jobs, cpus)
                       for variant, names in selected.items()]
             if reserved:
-                suites.append(pool.submit(self.suite, "preview-test", "app", preview, 1, reserved))
+                suites.append(pool.submit(self.suite, "preview-test", "app", preview,
+                                          len(reserved), reserved))
         self.problems += [problem for suite in suites for problem in suite.result()]
         if not reserved:
             self.problems += self.suite("preview-test", "app", preview, 1, cpus)

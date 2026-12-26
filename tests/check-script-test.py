@@ -139,6 +139,11 @@ class Selection(Case):
             self.assertIn("-DCMAKE_LINKER_TYPE=DEFAULT", plain)
         self.assertFalse([option for option in full if "FLAGS" in option], "--full keeps the normal flags")
 
+    def test_preview(self):
+        names = ["iput-preview-player-dummy", "iput-preview-player-dummy-queue",
+                 "iput-preview-player-no-audio-device", "iput-preview-player-dummyish"]
+        self.assertEqual([name for name in names if check.is_preview(name)], names[:2])
+
     def test_cpus(self):
         self.assertEqual(check.split_cpus({3, 1, 2, 0}), ([0, 1, 2, 3], []))
         self.assertEqual(check.split_cpus(range(8)), ([0, 1, 2, 3, 4, 5], [6, 7]))
