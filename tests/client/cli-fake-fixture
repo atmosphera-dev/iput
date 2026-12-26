@@ -300,6 +300,12 @@ device_property AccentColor | grep -F '#141517'
 device_property SecondaryAccentColor | grep -F '#26272B'
 run 0 framing "$online" whole
 device_property VideoFraming | grep -F 'string "whole"'
+run 0 audio-format "$online" mp3
+device_property AudioFormat | grep -F 'string "mp3"'
+run 0 audio-format "$online" aac
+device_property AudioFormat | grep -F 'string "aac"'
+run 2 audio-format "$online" flac
+device_property AudioFormat | grep -F 'string "aac"'
 run 0 app-icon drawing
 property "$root" "$service" AppIconStyle | grep -F 'string "drawing"'
 

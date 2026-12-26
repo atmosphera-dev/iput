@@ -68,6 +68,58 @@ class CompatibilityTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void onlyMeasuredUnambiguousFlacMusicConverts() {
+        auto flac = mp3Probe();
+        flac.inputPath = u"/Music/song.flac"_s;
+        flac.container = Container::Other;
+        flac.streams[0].codec = u"flac"_s;
+        QVERIFY(convertibleMusic(flac));
+        QVERIFY(!musicAudioFormat(flac).format);
+        QVERIFY(!isIpodReady(flac));
+        auto bad = flac;
+        bad.durationMs = 0;
+        QVERIFY(!convertibleMusic(bad));
+        bad = flac;
+        bad.sizeBytes = 0;
+        QVERIFY(!convertibleMusic(bad));
+        bad = flac;
+        bad.container = Container::Unknown;
+        QVERIFY(!convertibleMusic(bad));
+        for (const auto &codec : {u"opus"_s, u"vorbis"_s, u"wmav2"_s, u"aac"_s}) {
+            bad = flac;
+            bad.streams[0].codec = codec;
+            QVERIFY(!convertibleMusic(bad));
+        }
+        bad = flac;
+        bad.inputPath = u"/Music/song.M4P"_s;
+        // Container/codec decide conversion; real protected M4P probes as MP4.
+        bad.container = Container::Mp4;
+        QVERIFY(!convertibleMusic(bad));
+        bad = flac;
+        bad.streams.append(bad.streams.first());
+        bad.streams.last().index = 1;
+        QVERIFY(!convertibleMusic(bad));
+        bad.streams.first().isDefault = true;
+        QVERIFY(convertibleMusic(bad));
+        bad.streams.last().isDefault = true;
+        QVERIFY(!convertibleMusic(bad));
+        bad = flac;
+        auto video = mp4Probe().streams.first();
+        video.attachedPicture = true;
+        bad.streams.append(video);
+        QVERIFY(convertibleMusic(bad));
+        bad.streams.last().attachedPicture = false;
+        QVERIFY(!convertibleMusic(bad));
+    }
+
+    void convertibleMusicSuffixIsFlacOnly() {
+        QVERIFY(convertibleMusicSuffix(u"flac"_s));
+        QVERIFY(convertibleMusicSuffix(u"FLAC"_s));
+        for (const auto &suffix :
+             {u"mp3"_s, u"m4a"_s, u"m4p"_s, u"ogg"_s, u"opus"_s, u"wma"_s, QString{}})
+            QVERIFY(!convertibleMusicSuffix(suffix));
+    }
+
     void aacMusicFormats_data() {
         QTest::addColumn<QString>("codec");
         QTest::addColumn<QString>("profile");

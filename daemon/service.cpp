@@ -515,6 +515,14 @@ void Service::applyLibrary(WorkResult &out) {
     publish(out.properties);
     if (out.libraryChanged) {
         ++m_libraryVersion;
+        // Every folder state passes here, so a returning folder is seen whatever noticed it.
+        // A folder that stays available is not queued again, even if its scan failed.
+        const auto returned = returnedFolders(out.convertibleFolders, m_folders, out.folders);
+        m_startupScans.append(returned);
+        m_startupScans.removeDuplicates();
+        for (auto &folder : out.folders)
+            if (returned.contains(folder.value(u"id"_s).toString()))
+                folder.insert(u"covered"_s, false);
         m_tracks = std::move(out.tracks);
         m_playlists = std::move(out.playlists);
         for (const auto &folder : out.folders)

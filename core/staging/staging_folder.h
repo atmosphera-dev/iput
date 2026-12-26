@@ -28,6 +28,7 @@ struct StagingDevice {
 enum class StageAction { Copy, Convert, Reject };
 StageAction decideStagingAction(const ProbeResult &probe, MediaKind kind);
 QString conversionRecipeId(Framing framing, VideoEncoder encoder);
+QString audioConversionRecipeId(MusicAudioFormat format);
 // What a conversion makes of its source (framing and cropped picture), independent of the
 // encoder. A staged copy made with another recipe is stale.
 QString derivedRecipe(Framing framing, const std::optional<PictureArea> &picture);
@@ -47,6 +48,7 @@ using CopyDeviceMedia = std::function<HashedCopy(const OpenMediaGeneration &, co
 struct StageOptions {
     QString cacheDirectory;
     FramingPreference framing = FramingPreference::Fill;
+    MusicAudioFormat audioFormat = MusicAudioFormat::AacM4a;
     ConvertOptions conversion;
     std::function<void(const QString &relativePath)> converting;
     ArtistAliases artistAliases;

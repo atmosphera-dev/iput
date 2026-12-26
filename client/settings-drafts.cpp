@@ -45,6 +45,10 @@ QJsonObject framingPatch(const QString &key) {
     return choicePatch(ChoiceKind::Framing, u"videoFraming"_s, key);
 }
 
+QJsonObject audioFormatPatch(const QString &key) {
+    return choicePatch(ChoiceKind::AudioFormat, u"audioFormat"_s, key);
+}
+
 QJsonObject appIconPatch(const QString &key) {
     return choicePatch(ChoiceKind::AppIcon, u"appIconStyle"_s, key);
 }

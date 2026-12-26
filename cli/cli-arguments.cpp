@@ -541,6 +541,9 @@ Arguments parseArguments(const QStringList &args) {
             return {Command::Accent, device, operands};
         if (verb == "framing" && canonicalChoice(Client::ChoiceKind::Framing, operands.first()))
             return {Command::Framing, device, operands};
+        if (verb == "audio-format" &&
+            canonicalChoice(Client::ChoiceKind::AudioFormat, operands.first()))
+            return {Command::AudioFormat, device, operands};
         if (verb == "restore")
             return {Command::Restore, device, operands};
         if (verb == "plug-action" &&

@@ -218,8 +218,7 @@ bool mediaCandidate(const QFileInfo &info) {
     static const QStringList extensions{u"mp4"_s, u"m4v"_s,  u"mkv"_s, u"webm"_s, u"mov"_s,
                                         u"avi"_s, u"mpeg"_s, u"mpg"_s, u"wmv"_s,  u"ts"_s,
                                         u"mts"_s, u"flv"_s,  u"3gp"_s, u"ogv"_s};
-    return musicAudioFormatForSuffix(info.suffix()).has_value() ||
-           extensions.contains(info.suffix().toLower());
+    return libraryMusicSuffix(info.suffix()) || extensions.contains(info.suffix().toLower());
 }
 
 std::optional<LibraryItem> inspectGeneration(const QString &path, const QString &descriptorPath,
@@ -464,7 +463,7 @@ QString folderKindLabel(FolderKind kind) {
 }
 
 std::optional<LibraryKind> libraryKindFor(const ProbeResult &probe, FolderKind kind) {
-    if (musicAudioFormat(probe).format)
+    if (musicAudioFormat(probe).format || convertibleMusic(probe))
         return classifyLibraryMedia(MediaKind::Music, kind);
     if (selectPrimaryStream(probe, StreamType::Video))
         return classifyLibraryMedia(MediaKind::MusicVideo, kind);
@@ -494,8 +493,11 @@ LibraryIndex::LibraryIndex(const QString &dbPath, LibraryReaders readers, MediaP
 
 bool unsupportedLibraryAudioSuffix(const QString &suffix) {
     const auto ext = suffix.toLower();
-    return ext == u"flac"_s || ext == u"ogg"_s || ext == u"opus"_s || ext == u"wma"_s ||
-           ext == u"m4p"_s;
+    return ext == u"ogg"_s || ext == u"opus"_s || ext == u"wma"_s || ext == u"m4p"_s;
+}
+
+bool libraryMusicSuffix(const QString &suffix) {
+    return musicAudioFormatForSuffix(suffix).has_value() || convertibleMusicSuffix(suffix);
 }
 
 QString libraryScanIssueReason(QStringView key) {
@@ -774,7 +776,7 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
         }
         if (detail::isPlaylist(info) ||
             (mediaCandidate(info) &&
-             (kind != FolderKind::Music || musicAudioFormatForSuffix(info.suffix()))))
+             (kind != FolderKind::Music || libraryMusicSuffix(info.suffix()))))
             candidates.append(std::move(info));
     }
     uint done = 0;
@@ -818,10 +820,12 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
                 indexed.append(*inspection.item);
             } else if (!libraryKindFor(probe, FolderKind::All) || probe.durationMs <= 0) {
                 const auto compatibility = musicAudioFormat(probe).compatibility;
-                auto diagnosis = compatibility.reason;
+                const bool flac = convertibleMusicSuffix(info.suffix());
+                auto diagnosis = flac ? userReason(MediaFailure::Unreadable, MediaOperation::Scan)
+                                      : compatibility.reason;
                 if (diagnosis.isEmpty())
                     diagnosis = u"Unreadable or unsupported media"_s;
-                auto *target = compatibility.status == CompatibilityStatus::NeedsConversion
+                auto *target = !flac && compatibility.status == CompatibilityStatus::NeedsConversion
                                    ? &unsupported
                                    : &unreadable;
                 target->skip(file, file, info.completeBaseName(), diagnosis);
@@ -1430,9 +1434,11 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
                                       "scan_issues ORDER BY folder,path,reason");
     ItemOutcomes outcomes;
     QSet<QString> unsupportedPaths;
+    QStringList convertibleFolders;
     int rc = SQLITE_ERROR;
     while (stmt && (rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
-        if (!foldersById.contains(SqliteStore::text(stmt.get(), 0)))
+        const auto folder = SqliteStore::text(stmt.get(), 0);
+        if (!foldersById.contains(folder))
             continue;
         const auto path = SqliteStore::text(stmt.get(), 1);
         const auto unsupported = sqlite3_column_int(stmt.get(), 5) != 0;
@@ -1442,15 +1448,20 @@ std::optional<LibrarySnapshot> LibraryIndex::snapshot(QString *error) const {
         const auto kind = SqliteStore::text(stmt.get(), 2);
         outcomes.skip(path, path, QFileInfo(path).completeBaseName(),
                       scanIssueReason(kind, classification), {}, kind);
-        if (unsupported)
-            unsupportedPaths.insert(path);
+        if (!unsupported)
+            continue;
+        unsupportedPaths.insert(path);
+        if (convertibleMusicSuffix(QFileInfo(path).suffix()) &&
+            !convertibleFolders.contains(folder))
+            convertibleFolders.append(folder);
     }
     if (rc != SQLITE_DONE) {
         fail(error, db.error());
         return std::nullopt;
     }
-    return LibrarySnapshot{std::move(*folders), std::move(*items), std::move(*lists),
-                           std::move(outcomes), std::move(unsupportedPaths)};
+    return LibrarySnapshot{std::move(*folders),         std::move(*items),
+                           std::move(*lists),           std::move(outcomes),
+                           std::move(unsupportedPaths), std::move(convertibleFolders)};
 }
 
 } // namespace iput::core

@@ -263,6 +263,10 @@ void DeviceHandle::setPlugAction(const QString &value) {
 void DeviceHandle::setVideoFraming(const QString &value) {
     writeSettings(IPut::Client::framingPatch(value));
 }
+
+void DeviceHandle::setAudioFormat(const QString &value) {
+    writeSettings(IPut::Client::audioFormatPatch(value));
+}
 void DeviceHandle::setSyncEjectLinked(bool linked) {
     writeSettings(IPut::Client::syncEjectLinkPatch(linked));
 }

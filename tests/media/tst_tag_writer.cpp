@@ -20,6 +20,8 @@
 #include <limits>
 #include <sys/wait.h>
 #include <taglib/attachedpictureframe.h>
+#include <taglib/flacfile.h>
+#include <taglib/flacpicture.h>
 #include <taglib/id3v2tag.h>
 #include <taglib/mp4file.h>
 #include <taglib/mp4tag.h>
@@ -135,6 +137,46 @@ class TagWriterTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void flacPrefersFrontCoverAndFallsBackToFirstReadableImage() {
+        const QTemporaryDir dir;
+        const auto source = dir.filePath(u"song.flac"_s);
+        const auto image = dir.filePath(u"cover.png"_s);
+        const auto jpeg = dir.filePath(u"cover.jpg"_s);
+        QByteArray error;
+        QVERIFY2(iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s, source},
+                                    error),
+                 error.constData());
+        QVERIFY(imageFixture(image, error));
+        QVERIFY(imageFixture(jpeg, error));
+        const auto png = fileBytes(image);
+        const auto jpg = fileBytes(jpeg);
+        {
+            TagLib::FLAC::File file(QFile::encodeName(source).constData(), false);
+            QVERIFY(file.isValid());
+            const auto add = [&](const QByteArray &bytes, TagLib::FLAC::Picture::Type type) {
+                auto *picture = new TagLib::FLAC::Picture;
+                picture->setType(type);
+                picture->setMimeType("image/png");
+                picture->setData(TagLib::ByteVector(bytes.data(), unsigned(bytes.size())));
+                file.addPicture(picture);
+            };
+            add("invalid image", TagLib::FLAC::Picture::FrontCover);
+            add(png, TagLib::FLAC::Picture::BackCover);
+            add(jpg, TagLib::FLAC::Picture::FrontCover);
+            QVERIFY(file.save());
+        }
+        QCOMPARE(readTags(source)->cover, jpg);
+        {
+            TagLib::FLAC::File file(QFile::encodeName(source).constData(), false);
+            const auto pictures = file.pictureList();
+            for (auto *picture : pictures)
+                if (picture->type() == TagLib::FLAC::Picture::FrontCover)
+                    file.removePicture(picture);
+            QVERIFY(file.save());
+        }
+        QCOMPARE(readTags(source)->cover, png);
+    }
+
     void id3VersionIsPartOfPreservation() {
         const QTemporaryDir dir;
         const auto v3 = dir.filePath(u"v3.mp3"_s);
