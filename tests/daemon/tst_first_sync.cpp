@@ -3,6 +3,7 @@
 #include "presentation.h"
 
 #include <QtTest>
+#include <limits>
 
 using namespace iput::daemon;
 using namespace iput::core;
@@ -11,6 +12,74 @@ using namespace Qt::StringLiterals;
 class FirstSyncTest : public QObject {
     Q_OBJECT
 private slots:
+    void firstImportRules() {
+        using A = FirstImportAction;
+        QCOMPARE(firstImportAction(false, false, false, 10), A::Setup);
+        QCOMPARE(firstImportAction(false, true, true, 10), A::Setup);
+        QCOMPARE(firstImportAction(true, false, false, 10), A::Ask);
+        QCOMPARE(firstImportAction(true, true, false, 10), A::Continue);
+        QCOMPARE(firstImportAction(true, false, true, 10), A::Continue);
+        QCOMPARE(firstImportAction(true, true, true, 10), A::Continue);
+        QCOMPARE(firstImportAction(true, false, false, 0), A::Continue);
+        QVERIFY(!firstImportStarted({}, false, false));
+        QVERIFY(!firstImportStarted({}, false, true));
+        QVERIFY(firstImportStarted({}, true, true));
+        QVERIFY(!firstImportStarted({}, true, false));
+        QVERIFY(firstImportStarted({{u"FirstImportStarted"_s, true}}, false, false));
+        QVERIFY(!firstImportStarted({{u"FirstImportStarted"_s, false}}, true, true));
+    }
+
+    void confirmsImportConsentEveryTime() {
+        const QTemporaryDir temp;
+        const auto path = temp.filePath(u"device.json"_s);
+        bool failFlush = true;
+        int flushes = 0;
+        const auto flush = [&](const QString &) -> Result {
+            ++flushes;
+            return failFlush ? Result{u"Failed"_s, u"Injected flush failure"_s} : Result{};
+        };
+        Settings first(path, SettingsFile::DeviceState, flush);
+        first.value = {{u"Serial"_s, u"kept"_s}};
+        QCOMPARE(confirmFirstImport(first).message, u"Injected flush failure"_s);
+        Settings later(path, SettingsFile::DeviceState, flush);
+        QVERIFY(later.load().ok());
+        QVERIFY(firstImportStarted(later.value, true, false)); // Set, but never confirmed.
+        QVERIFY(!confirmFirstImport(later).ok());
+        QCOMPARE(flushes, 2);
+        failFlush = false;
+        QVERIFY(confirmFirstImport(later).ok());
+        QCOMPARE(flushes, 3);
+        QCOMPARE(later.value.value(u"Serial"_s).toString(), u"kept"_s);
+    }
+
+    void firstImportEstimates() {
+        const auto estimate = estimateFirstImport(1020, 12'600'000'000);
+        QCOMPARE(estimate.importSeconds, 2700u);
+        QCOMPARE(estimate.backupSeconds, 1800u);
+        QCOMPARE(estimateFirstImport(1020, 12'600'000'000, {7'000'000}).importSeconds, 5400u);
+        for (const auto policy : {BackupPolicy::Off, BackupPolicy::Sync})
+            QCOMPARE(estimateFirstImport(1020, 12'600'000'000, {}, policy).backupSeconds, 0u);
+        QCOMPARE(estimateFirstImport(0, 1000).importSeconds, 0u);
+        QCOMPARE(estimateFirstImport(0, 1000).backupSeconds, 0u);
+        QVERIFY(presentFirstImport({}, u"Empty iPod"_s, true).isEmpty());
+        QCOMPARE(estimateFirstImport(1, std::numeric_limits<quint64>::max()).importSeconds,
+                 std::numeric_limits<uint>::max());
+        QCOMPARE(estimateFirstImport(1, 140, {-1}).importSeconds, 1u);
+        const auto fields = presentFirstImport(estimate, u"Gift iPod"_s, true);
+        QCOMPARE(fields.value("tracks").toULongLong(), 1020ULL);
+        QCOMPARE(fields.value("bytes").toULongLong(), 12'600'000'000ULL);
+        QCOMPARE(fields.value("summary").toString(),
+                 u"1,020 songs and videos (12.6 GB). About 45 min."_s);
+        QCOMPARE(fields.value("backup").toString(), u"Then a backup. About 30 min more."_s);
+        const auto one =
+            presentFirstImport(estimateFirstImport(1, 14'000'000), u"Gift iPod"_s, true);
+        QCOMPARE(one.value("summary").toString(), u"1 song or video (14 MB). Less than 1 min."_s);
+        QCOMPARE(one.value("backup").toString(), u"Then a backup. Less than 1 min more."_s);
+        const auto off = presentFirstImport(estimate, u"Gift iPod"_s, false);
+        QVERIFY(off.value("backup").toString().isEmpty());
+        QCOMPARE(off.value("backupSeconds").toUInt(), 0u);
+    }
+
     void estimatesDefaultsAndMeasuredRates() {
         const SyncPlan plan{.adds = {u"new"_s},
                             .updates = {{u"updated"_s, 1}},

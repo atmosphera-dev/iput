@@ -112,6 +112,9 @@ can turn a placeholder into an available artwork patch through LibraryChanged.
 | Property | `Name` | `s` | - | Display name |
 | Property | `NeedsSetup` | `b` | - | Device onboarding has not been completed |
 | Property | `SetupStep` | `u` | - | Persisted zero-based onboarding step (0 through 2) |
+| Property | `SetupBlockedReason` | `s` | - | Why Finish is temporarily blocked; empty when available. Missing on older daemons means empty. |
+| Property | `FirstImportChoice` | `a{sv}` | - | Pending first-import offer; empty during setup or when no consent is needed |
+| Method | `StartFirstImport` | `-` | `o` | Persist consent and start Prepare, followed by connect backup; never sync or eject |
 | Property | `SuggestedName` | `s` | - | Custom name, or `My iPod` for an empty or generated name |
 | Property | `ModelNumber` | `s` | - | e.g. `MC297` |
 | Property | `ModelName` | `s` | - | Model display name |
@@ -226,6 +229,16 @@ and first-sync offers. `connect` starts a cancellable background backup after
 preparation; Eject cancels that backup. `sync` starts each sync with a backup.
 A running backup reports the normal backup job phases, with device `State`
 set to `backup` for display.
+
+`FirstImportChoice` contains `tracks` and `bytes` (`t`), `importSeconds` and
+`backupSeconds` (`u`), and `title`, `summary`, `backup`, `detail`, `startLabel`,
+`laterLabel`, `ejectLabel` (`s`). The backup text is empty and backup seconds
+are zero unless Backup is On connect. `Sync` returns `NeedsFirstImportChoice`
+while this offer is pending. `Prepare` explicitly accepts the offer, like
+`StartFirstImport`. Later is client-local; nothing runs and reconnect or Sync
+offers again. Consent is durable before any track read, so interrupted imports
+resume without asking. An existing staging folder on a setup-completed iPod
+counts as prior consent when upgrading.
 
 `NeedsFirstSyncChoice` supplies the prompt title as its error message. Read
 `FirstSyncChoice` for `backupBytes` (`t`), `backupSeconds` (`u`), `syncBytes`
@@ -531,7 +544,7 @@ operation runs again. Skip rows (these, `ImportSkipped` and
 daemon process ran it.
 
 Named errors use prefix `io.github.alexindigo.IPut.Service.Error.` plus `Conflict`, `NotFound`, `NotReady`,
-`NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`, `NeedsFirstSyncChoice`,
+`NotConnected`, `Busy`, `InvalidArgument`, `NoSpace`, `NeedsInitialBackup`, `NeedsFirstSyncChoice`, `NeedsFirstImportChoice`,
 `DeviceIdentityMissing`, `VerifyFailed`, or `Failed`. Job cancellation uses
 the unqualified result code `Cancelled`. Standard D-Bus transport/object
 errors are independent of iPut errors.

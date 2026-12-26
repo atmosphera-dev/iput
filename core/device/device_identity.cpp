@@ -89,6 +89,14 @@ bool readArtworkFormats(QXmlStreamReader &xml) {
     return valid && found.size() == qsizetype(classicArtworkFormats.size());
 }
 
+QByteArray unpaddedSysInfo(const QByteArray &raw) {
+    // Firmware pads its reply with NULs; preserve the original bytes for storage.
+    auto xml = QByteArrayView(raw);
+    while (!xml.isEmpty() && xml.back() == '\0')
+        xml.chop(1);
+    return xml.toByteArray();
+}
+
 QHash<QString, QString> identityFields(const QByteArray &raw) {
     // Apple puts stray <key> tags inside arrays. Read only selected scalars in
     // the outer dict, not the plist schema, and never touch the original bytes.
@@ -107,9 +115,10 @@ QHash<QString, QString> identityFields(const QByteArray &raw) {
             return {};
         const bool version = key == u"DBVersion"_s;
         const bool albumArt = key == u"AlbumArt"_s || key == u"AlbumArt2"_s;
-        const bool sqlite = key == u"SQLiteDB"_s;
+        const bool booleanScalar = key == u"SQLiteDB"_s || key == u"CorruptDataPartition"_s;
         if (!version && key != u"FireWireGUID"_s && key != u"SerialNumber"_s &&
-            key != u"ModelNumStr"_s && key != u"ModelNumber"_s && !albumArt && !sqlite) {
+            key != u"ModelNumStr"_s && key != u"ModelNumber"_s && key != u"VolumeFormat"_s &&
+            !albumArt && !booleanScalar) {
             xml.skipCurrentElement();
             continue;
         }
@@ -119,7 +128,7 @@ QHash<QString, QString> identityFields(const QByteArray &raw) {
         seen.insert(key);
         if (albumArt) {
             fields.insert(key, readArtworkFormats(xml) ? u"yes"_s : u"no"_s);
-        } else if (sqlite) {
+        } else if (booleanScalar) {
             fields.insert(key, xml.name().toString());
             xml.skipCurrentElement();
         } else if (xml.name() == (version ? u"integer" : u"string")) {
@@ -239,11 +248,7 @@ bool DeviceIdentity::hasFireWireGuid() const {
 }
 
 DeviceIdentity parseIdentity(const QByteArray &rawSysInfoExtended, const QString &usbSerial) {
-    // Libgpod's helper used C strings; allow trailing NUL padding for parsing only.
-    auto xml = QByteArrayView(rawSysInfoExtended);
-    while (!xml.isEmpty() && xml.back() == '\0')
-        xml.chop(1);
-    const auto fields = identityFields(xml.toByteArray());
+    const auto fields = identityFields(unpaddedSysInfo(rawSysInfoExtended));
     DeviceIdentity result;
     result.fireWireGuid = normalizeGuid(fields.value(u"FireWireGUID"_s));
     result.guid = usbSerial.isEmpty() ? result.fireWireGuid : usbGuid(usbSerial.trimmed());
@@ -254,6 +259,16 @@ DeviceIdentity parseIdentity(const QByteArray &rawSysInfoExtended, const QString
     result.hasNativeArtwork = fields.value(u"AlbumArt"_s, fields.value(u"AlbumArt2"_s)) == u"yes"_s;
     result.usesSqlite = fields.value(u"SQLiteDB"_s) == u"true"_s;
     return result;
+}
+
+VolumeHealth parseVolumeHealth(const QByteArray &rawSysInfoExtended) {
+    const auto fields = identityFields(unpaddedSysInfo(rawSysInfoExtended));
+    if (fields.value(u"CorruptDataPartition"_s) == u"true"_s)
+        return VolumeHealth::Corrupt;
+    const auto format = fields.value(u"VolumeFormat"_s).trimmed();
+    if (format.isEmpty())
+        return VolumeHealth::NotReported;
+    return format == u"FAT32"_s ? VolumeHealth::Ok : VolumeHealth::WrongFormat;
 }
 
 DeviceFileIdentity readDeviceFileIdentity(const QString &mountPoint, const QString &expectedGuid) {

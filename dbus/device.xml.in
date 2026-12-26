@@ -7,6 +7,10 @@
     <property name="Name" type="s" access="read"/>
     <property name="NeedsSetup" type="b" access="read"/>
     <property name="SetupStep" type="u" access="read"/>
+    <property name="SetupBlockedReason" type="s" access="read"/>
+    <property name="FirstImportChoice" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+    </property>
     <property name="SuggestedName" type="s" access="read"/>
     <property name="ModelNumber" type="s" access="read"/>
     <property name="ModelName" type="s" access="read"/>
@@ -74,6 +78,9 @@
     </property>
     <property name="SettingsRevision" type="s" access="read"/>
     <property name="ActiveJob" type="o" access="read"/>
+    <method name="StartFirstImport">
+      <arg name="job" type="o" direction="out"/>
+    </method>
     <method name="ListStaging">
       <arg name="view" type="s" direction="in"/>
       <arg name="query" type="a{sv}" direction="in"/>

@@ -25,7 +25,9 @@ enum class DeviceFailure {
     FileUnavailable,
     BackupMediaMissing,
     PowerOffFailed,
-    EjectFailed
+    EjectFailed,
+    VolumeCorrupt,
+    VolumeWrongFormat
 };
 
 QString deviceFailureKey(DeviceFailure failure);

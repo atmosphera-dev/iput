@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
+#include <algorithm>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -687,6 +688,18 @@ void ServiceConnection::finish(quint64 id, const QVariant &value, const QString 
     }
 }
 
+bool ServiceConnection::canInvokeJob(const QString &path) const {
+    if (!isJobPath(path))
+        return false;
+    if (m_snapshot.jobs.contains(path) ||
+        m_snapshot.root.value("Jobs").toStringList().contains(path))
+        return true;
+    // Device/root references are authoritative before the job's GetAll completes.
+    return std::any_of(
+        m_snapshot.devices.cbegin(), m_snapshot.devices.cend(),
+        [&](const QVariantMap &device) { return device.value("ActiveJob").toString() == path; });
+}
+
 template <typename Proxy, typename Call>
 quint64 ServiceConnection::invoke(const QString &path, Call call, const QString &kind) {
     const auto id = ++m_nextIntent;
@@ -700,7 +713,7 @@ quint64 ServiceConnection::invoke(const QString &path, Call call, const QString 
     const bool validPath =
         (std::is_same_v<Proxy, IPutROOTProxy> && path == Root) ||
         (std::is_same_v<Proxy, IPutDEVICEProxy> && m_snapshot.devices.contains(path)) ||
-        (std::is_same_v<Proxy, IPutJOBProxy> && m_snapshot.jobs.contains(path));
+        (std::is_same_v<Proxy, IPutJOBProxy> && canInvokeJob(path));
     if (m_owner.isEmpty() || m_snapshot.root.value("ApiVersion").toUInt() != 1 || !validPath) {
         QTimer::singleShot(0, this, [this, id] {
             finish(id, {}, iput::dbus::Unavailable, "The iPut object is not available.");
@@ -760,6 +773,14 @@ quint64 ServiceConnection::invoke(const QString &path, Call call, const QString 
 }
 
 quint64 ServiceConnection::readFirstSyncChoice(const QString &path) {
+    return readDeviceChoice(path, QStringLiteral("FirstSyncChoice"));
+}
+
+quint64 ServiceConnection::readFirstImportChoice(const QString &path) {
+    return readDeviceChoice(path, QStringLiteral("FirstImportChoice"));
+}
+
+quint64 ServiceConnection::readDeviceChoice(const QString &path, const QString &property) {
     const auto id = ++m_nextIntent;
     m_intents.insert(id, false);
     if (!ready() || !m_snapshot.devices.contains(path)) {
@@ -770,23 +791,26 @@ quint64 ServiceConnection::readFirstSyncChoice(const QString &path) {
     }
     const auto epoch = m_generation;
     auto request = QDBusMessage::createMethodCall(m_owner, path, Properties, "Get");
-    request << IPutDEVICEProxy::staticInterfaceName() << QStringLiteral("FirstSyncChoice");
+    request << IPutDEVICEProxy::staticInterfaceName() << property;
     m_intents[id] = true;
-    watch(m_bus.asyncCall(request, TimeoutMs), [this, id, epoch](const QDBusMessage &message) {
-        if (epoch != m_generation)
-            return;
-        const QDBusPendingReply<QDBusVariant> reply(message);
-        if (reply.isError()) {
-            finish(id, {}, reply.error().name(), reply.error().message());
-            return;
-        }
-        const auto choice = unpack(reply.value().variant()).toMap();
-        if (choice.isEmpty())
-            finish(id, {}, iput::dbus::InvalidReply,
-                   "The first sync choice is no longer available.");
-        else
-            finish(id, choice);
-    });
+    watch(m_bus.asyncCall(request, TimeoutMs),
+          [this, id, epoch, property](const QDBusMessage &message) {
+              if (epoch != m_generation)
+                  return;
+              const QDBusPendingReply<QDBusVariant> reply(message);
+              if (reply.isError()) {
+                  finish(id, {}, reply.error().name(), reply.error().message());
+                  return;
+              }
+              const auto choice = unpack(reply.value().variant()).toMap();
+              if (choice.isEmpty())
+                  finish(id, {}, iput::dbus::InvalidReply,
+                         property == QStringLiteral("FirstSyncChoice")
+                             ? QStringLiteral("The first sync choice is no longer available.")
+                             : QStringLiteral("The first import choice is no longer available."));
+              else
+                  finish(id, choice);
+          });
     return id;
 }
 
@@ -958,6 +982,11 @@ quint64 ServiceConnection::backup(const QString &device) {
 
 quint64 ServiceConnection::prepare(const QString &device) {
     return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Prepare(); }, "prepare");
+}
+
+quint64 ServiceConnection::startFirstImport(const QString &device) {
+    return invoke<IPutDEVICEProxy>(
+        device, [](auto &proxy) { return proxy.StartFirstImport(); }, "prepare");
 }
 
 quint64 ServiceConnection::listBackups(const QString &device) {

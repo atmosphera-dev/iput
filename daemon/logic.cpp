@@ -218,7 +218,9 @@ bool isBlockingProblem(core::SyncProblemKind kind) {
 bool isBlockingProblem(const QString &code) {
     using enum core::SyncProblemKind;
     if (code == u"DeviceIdentityMissing"_s ||
-        code == core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable))
+        code == core::deviceFailureKey(core::DeviceFailure::IdentityUnavailable) ||
+        code == core::deviceFailureKey(core::DeviceFailure::VolumeCorrupt) ||
+        code == core::deviceFailureKey(core::DeviceFailure::VolumeWrongFormat))
         return true;
     for (const auto kind : {MissingStagingFile, MissingDeviceTrack, MissingDeviceFile,
                             NeedsConversion, NotEnoughDeviceSpace, FileTooLarge}) {
@@ -419,6 +421,28 @@ bool hasUnreadableStagingItems(const QList<QVariantMap> &problems) {
     });
 }
 
+bool waitForSetupBeforeImport(const QJsonObject &settings) {
+    return !settings.value(QStringLiteral("setupCompleted")).toBool();
+}
+
+SetupWait setupWait(bool waiting, bool setupCompleted, bool hasImportEstimate) {
+    if (!waiting)
+        return SetupWait::None;
+    if (!setupCompleted)
+        return SetupWait::Setup;
+    return hasImportEstimate ? SetupWait::Question : SetupWait::Check;
+}
+
+QString setupFinishBlockedReason(bool attached, bool databaseKnown, bool busy, bool newIpod) {
+    if (!attached)
+        return {};
+    if (!databaseKnown)
+        return busy ? u"iPut is still checking this iPod. This takes a few seconds."_s
+                    : u"iPut couldn't check this iPod yet. See the message above."_s;
+    return newIpod && busy ? u"iPut is still checking this iPod. This takes a few seconds."_s
+                           : QString();
+}
+
 DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadiness &facts,
                             bool busy, bool cancellableSync, const DeviceProblems &problems,
                             bool ejectBlocked) {
@@ -428,6 +452,10 @@ DeviceActions deviceActions(DeviceState state, bool attached, const DeviceReadin
     if (state == S::Syncing)
         return {
             .canSync = false, .canEject = !ejectBlocked, .canStopSync = busy && cancellableSync};
+    if (facts.waitingForSetup)
+        return {.canSync = false, .canEject = !ejectBlocked};
+    if (facts.waitingForFirstImport)
+        return {.canSync = !busy && !facts.needsSetup, .canEject = !ejectBlocked};
     const bool mounted = !busy && facts.mountedIdentity;
     const bool recoveryState = state == S::Ready || state == S::Problem;
     const auto prepare = prepareMode(state, attached, facts.mountedIdentity, busy);

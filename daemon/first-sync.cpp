@@ -85,6 +85,35 @@ std::optional<BackupPolicy> parseBackupPolicy(const QString &policy) {
     return std::nullopt;
 }
 
+FirstImportAction firstImportAction(bool setupCompleted, bool started, bool imported,
+                                    quint64 tracks) {
+    if (!setupCompleted)
+        return FirstImportAction::Setup;
+    return tracks && !started && !imported ? FirstImportAction::Ask : FirstImportAction::Continue;
+}
+
+bool firstImportStarted(const QJsonObject &state, bool setupCompleted, bool hasStaging) {
+    return state.value(u"FirstImportStarted"_s).toBool() ||
+           (!state.contains(u"FirstImportStarted"_s) && setupCompleted && hasStaging);
+}
+
+Result confirmFirstImport(Settings &state) {
+    auto consent = state.value;
+    consent.insert(u"FirstImportStarted"_s, true);
+    return state.saveDurable(consent);
+}
+
+FirstImportEstimate estimateFirstImport(quint64 tracks, quint64 bytes, const FirstSyncRates &rates,
+                                        BackupPolicy policy) {
+    if (!tracks)
+        return {};
+    const double rate = rateOrDefault(rates.readBytesPerSecond, 14'000'000);
+    return {tracks, bytes, wholeSeconds(double(bytes) / rate * firstImportUsbPasses),
+            policy == BackupPolicy::Connect
+                ? wholeSeconds(double(bytes) / rate * firstImportBackupUsbPasses)
+                : 0u};
+}
+
 BackupPolicy backupPolicy(const QJsonObject &settings) {
     return parseBackupPolicy(settings.value(u"backupPolicy"_s).toString())
         .value_or(BackupPolicy::Connect);
@@ -163,6 +192,11 @@ void DeviceObject::SetBackupPolicy(const QString &policy) {
 }
 
 QDBusObjectPath DeviceObject::requestSync(bool combined) {
+    if (!property("FirstImportChoice").toMap().isEmpty()) {
+        sendError({u"NeedsFirstImportChoice"_s,
+                   property("FirstImportChoice").toMap().value(u"title"_s).toString()});
+        return noObject();
+    }
     if (!m_backupRunning) {
         if (const auto admitted = available(Operation::Sync); !admitted.ok()) {
             sendError(admitted);

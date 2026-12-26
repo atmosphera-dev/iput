@@ -166,7 +166,10 @@ def test_save(executable, cli):
     state = Path(os.environ["XDG_DATA_HOME"]) / f"iput/devices/{GUID}.json"
     write_json(state, dict(StagingPath=str(staging)))
     with launch_daemon([executable], os.environ) as daemon:
-        [row] = [item for item in songs(daemon) if item["path"] == str(original)]
+        # A new staging folder makes the daemon scan the Library again at start.
+        [row] = wait_for(lambda: [item for item in songs(daemon) if item["path"] == str(original)],
+                         lambda rows: rows and rows[0]["available"])
+
         def stage_when_ready():
             try:
                 return daemon.call(DEVICE, DEVICE_IFACE, "Stage", "as", "1", row["id"])

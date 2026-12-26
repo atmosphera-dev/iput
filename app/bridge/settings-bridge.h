@@ -169,6 +169,7 @@ class SetupWizard : public QObject {
     Q_PROPERTY(bool backEnabled READ backEnabled NOTIFY changed)
     Q_PROPERTY(bool skipEnabled READ skipEnabled NOTIFY changed)
     Q_PROPERTY(bool continueEnabled READ continueEnabled NOTIFY changed)
+    Q_PROPERTY(QString blockedReason READ blockedReason NOTIFY changed)
 
 public:
     explicit SetupWizard(QObject *parent = nullptr);
@@ -187,6 +188,9 @@ public:
     bool backEnabled() const { return m_setup.backEnabled(); }
     bool skipEnabled() const { return m_setup.skipEnabled(); }
     bool continueEnabled() const { return m_setup.continueEnabled(); }
+    QString blockedReason() const {
+        return m_setup.blockedReason(IPut::Client::SetupDraft::Action::Continue);
+    }
     Q_INVOKABLE QString colorName(const QString &part, const QColor &color,
                                   const QColor &defaultColor, const QVariantList &palette) const;
     Q_INVOKABLE void editName(const QString &text);

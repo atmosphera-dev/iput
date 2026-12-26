@@ -126,6 +126,18 @@ bool deviceBackingUp(const QVariantMap &device, const QVariantMap &activeJob);
 QVariantMap firstSyncDialog(const QVariantMap &device);
 // Sync was answered with the first-sync choice rather than a failure.
 bool offersFirstSyncChoice(const OperationOutcome &outcome);
+bool offersFirstImportChoice(const OperationOutcome &outcome);
+// An offer is shown once per attachment/setup completion, or after explicit Sync.
+class FirstImportPrompt {
+public:
+    void observe(const QVariantMap &device);
+    void request();
+    void dismiss();
+    bool open() const { return m_available && m_requested; }
+
+private:
+    bool m_available = false, m_requested = false, m_seenOffer = false;
+};
 QString restoreHint(const QVariantMap &device);
 // The device setting that shows Sync and Eject as one Sync + Eject action.
 bool syncEjectLinked(const QVariantMap &device);

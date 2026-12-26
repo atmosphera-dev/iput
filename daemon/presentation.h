@@ -48,6 +48,9 @@ QString formatFirstSyncTime(quint64 seconds);
 struct FirstSyncEstimate;
 QVariantMap presentFirstSync(const FirstSyncEstimate &estimate);
 QString firstSyncTitle(const QString &name);
+struct FirstImportEstimate;
+QVariantMap presentFirstImport(const FirstImportEstimate &estimate, const QString &name,
+                               bool backupOnConnect);
 QString deviceLcdState(const QString &state, bool backingUp);
 QString storageHeadline(qulonglong free, qulonglong capacity);
 QString batteryText(const core::BatteryReading &reading);

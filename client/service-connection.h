@@ -72,6 +72,8 @@ public:
     quint64 syncAndEject(const QString &device);
     quint64 chooseFirstSync(const QString &device, const QString &choice);
     quint64 readFirstSyncChoice(const QString &device);
+    quint64 readFirstImportChoice(const QString &device);
+    quint64 startFirstImport(const QString &device);
     quint64 setBackupPolicy(const QString &device, const QString &policy);
     quint64 stopSync(const QString &device);
     quint64 eject(const QString &device);
@@ -120,6 +122,7 @@ private slots:
                        const QDBusMessage &message);
 
 private:
+    quint64 readDeviceChoice(const QString &path, const QString &property);
     struct Read {
         quint64 serial;
         QVariantMap changed;
@@ -151,6 +154,7 @@ private:
     void abandonSettingsRefreshes(const QString &path);
     void finish(quint64 id, const QVariant &value, const QString &error = {},
                 const QString &text = {}, const QString &job = {});
+    bool canInvokeJob(const QString &path) const;
     template <typename Proxy, typename Call>
     quint64 invoke(const QString &path, Call call, const QString &kind = {});
 

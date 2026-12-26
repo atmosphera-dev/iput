@@ -62,10 +62,13 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(QString, backupPolicy)
     IPUT_DEVICE_ROLE(QVariantMap, firstSyncDialog)
     IPUT_DEVICE_ROLE(bool, firstSyncOpen)
+    IPUT_DEVICE_ROLE(QVariantMap, firstImportDialog)
+    IPUT_DEVICE_ROLE(bool, firstImportOpen)
     IPUT_DEVICE_ROLE(bool, syncEjectLinked)
     IPUT_DEVICE_ROLE(QString, fixAllLabel)
     IPUT_DEVICE_ROLE(int, needsInfoCount)
     IPUT_DEVICE_ROLE(bool, needsSetup)
+    IPUT_DEVICE_ROLE(QString, setupBlockedReason)
     IPUT_DEVICE_ROLE(QString, bodyColor)
     IPUT_DEVICE_ROLE(QString, wheelColor)
     IPUT_DEVICE_ROLE(QString, accentColor)
@@ -152,6 +155,7 @@ public:
     IPUT_DEVICE_STRING(videoFraming, "VideoFraming")
     IPUT_DEVICE_STRING(audioFormat, "AudioFormat")
     IPUT_DEVICE_STRING(recoveryAction, "RecoveryAction")
+    IPUT_DEVICE_STRING(setupBlockedReason, "SetupBlockedReason")
     IPUT_DEVICE_STRING(backupPolicy, "BackupPolicy")
 #undef IPUT_DEVICE_STRING
     QString batteryDetail() const { return m_lcd.detail; }
@@ -180,6 +184,9 @@ public:
     bool firstSyncOpen() const { return m_firstSyncRequested && !firstSyncDialog().isEmpty(); }
     // Sync was answered with the first-sync choice: show it until it is chosen or dismissed.
     void offerFirstSync();
+    QVariantMap firstImportDialog() const { return m_device.value("FirstImportChoice").toMap(); }
+    bool firstImportOpen() const { return ready() && m_firstImportPrompt.open(); }
+    void offerFirstImport();
     bool canCleanUp() const { return m_device.value("CanCleanUp").toBool(); }
     bool lightAccentText() const { return m_device.value("LightAccentText").toBool(); }
 
@@ -191,6 +198,8 @@ public:
     Q_INVOKABLE void stopBackup();
     Q_INVOKABLE void chooseFirstSync(const QString &choice);
     Q_INVOKABLE void dismissFirstSync();
+    Q_INVOKABLE void chooseFirstImport(const QString &choice);
+    Q_INVOKABLE void dismissFirstImport();
     Q_INVOKABLE void setBackupPolicy(const QString &value);
     Q_INVOKABLE void prepare();
     Q_INVOKABLE void restore(const QString &backupId);
@@ -223,4 +232,5 @@ private:
     IPut::Client::SetupProgress m_setupProgress;
     bool m_current = true;
     bool m_firstSyncRequested = false;
+    IPut::Client::FirstImportPrompt m_firstImportPrompt;
 };

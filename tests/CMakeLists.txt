@@ -280,7 +280,8 @@ if(IPUT_BUILD_APP)
     iput_add_isolated_test(NAME iput-portal-chooser COMMAND $<TARGET_FILE:tst_portal_chooser>)
     set_tests_properties(iput-portal-chooser PROPERTIES TIMEOUT 30)
 
-    foreach(state IN ITEMS idle syncing disconnected backup first-sync null wizard failed-import scanning-library)
+    foreach(state IN ITEMS idle syncing disconnected backup first-sync null wizard failed-import scanning-library
+            first-import first-import-off first-import-long first-import-long-off)
         iput_add_isolated_test(NAME iput-app-cold-load-${state}
             COMMAND bash
                 "${CMAKE_CURRENT_SOURCE_DIR}/app-cold-load"
