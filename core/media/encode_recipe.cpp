@@ -4,6 +4,49 @@
 
 namespace iput::core {
 
+int audioEncodeSampleRate(int sourceRate) {
+    return sourceRate > 0 && sourceRate % 48000 == 0 ? 48000 : 44100;
+}
+
+QStringList buildAudioEncodeArgs(const ProbeResult &probe, MusicAudioFormat format,
+                                 const QString &output) {
+    using namespace Qt::StringLiterals;
+    if (!convertibleMusic(probe) || !probe.inputPath.startsWith(u'/') || !output.startsWith(u'/') ||
+        probe.inputPath.contains(u'\0') || output.contains(u'\0') || probe.inputPath == output)
+        return {};
+    const auto audio = selectPrimaryStream(probe, StreamType::Audio);
+    QStringList args{u"-hide_banner"_s,
+                     u"-nostdin"_s,
+                     u"-nostats"_s,
+                     u"-stats_period"_s,
+                     u"0.5"_s,
+                     u"-progress"_s,
+                     u"pipe:1"_s,
+                     u"-n"_s,
+                     u"-i"_s,
+                     probe.inputPath,
+                     u"-map"_s,
+                     u"0:%1"_s.arg(audio->index),
+                     u"-map_metadata"_s,
+                     u"-1"_s,
+                     u"-map_chapters"_s,
+                     u"-1"_s,
+                     u"-c:a"_s};
+    if (format == MusicAudioFormat::AacM4a)
+        args += {u"aac"_s, u"-profile:a"_s, u"aac_low"_s};
+    else
+        args += {u"libmp3lame"_s};
+    args +=
+        {u"-b:a"_s, u"256k"_s, u"-ar"_s, QString::number(audioEncodeSampleRate(audio->sampleRate)),
+         u"-ac"_s,  u"2"_s};
+    if (format == MusicAudioFormat::AacM4a)
+        args +=
+            {u"-movie_timescale"_s, u"1000"_s, u"-movflags"_s, u"+faststart"_s, u"-f"_s, u"ipod"_s};
+    else
+        args += {u"-f"_s, u"mp3"_s};
+    return args + QStringList{output};
+}
+
 QStringList buildEncodeArgs(const ProbeResult &probe, Framing framing,
                             const EncodeOptions &encoder) {
     using namespace Qt::StringLiterals;

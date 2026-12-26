@@ -192,6 +192,10 @@ QVariantList ChoiceCatalog::backupPolicies() const {
 QVariantList ChoiceCatalog::framing() const {
     return choiceRows(ChoiceKind::Framing);
 }
+
+QVariantList ChoiceCatalog::audioFormats() const {
+    return choiceRows(ChoiceKind::AudioFormat);
+}
 QVariantList ChoiceCatalog::mediaTabs() const {
     return choiceRows(stagingViews());
 }

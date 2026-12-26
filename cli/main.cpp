@@ -65,6 +65,7 @@ void printUsage(FILE *stream) {
         << "       iput save <dev> <library-folder> <kind:id>...\n"
         << "       iput rename <dev> <name> | color <dev> body|wheel <#rrggbb|default>\n"
         << "       iput accent <dev> body|wheel | framing <dev> fill|whole\n"
+        << "       iput audio-format <dev> aac|mp3\n"
         << "       iput app-icon plastic|neon|drawing\n"
         << "       iput setup <dev> [next|back|skip|finish|step <meet|library|plug-in>]\n"
         << "       iput fix-metadata <dev> [--all | --category <cat> | <staging-ids...>]\n"
@@ -883,6 +884,7 @@ int runCommand(const Arguments &original, ServiceConnection &service) {
     case Command::Color:
     case Command::Accent:
     case Command::Framing:
+    case Command::AudioFormat:
     case Command::LinkEject:
     case Command::AppIcon: {
         SettingsWriter writer(service, path);
@@ -900,6 +902,8 @@ int runCommand(const Arguments &original, ServiceConnection &service) {
         }
         if (args.command == Command::LinkEject)
             return applySettings(writer, syncEjectLinkPatch(value == u"on"));
+        if (args.command == Command::AudioFormat)
+            return applySettings(writer, audioFormatPatch(value));
         if (args.command == Command::Color) {
             const auto part = *appearancePart(value);
             const auto color = args.values.last();

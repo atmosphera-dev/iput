@@ -78,8 +78,11 @@ the daemon's settings.
 matched case-insensitively after removing transport characters. The default
 is an empty object. Successful edits can remember a new alias in this object.
 
-Library folder settings use `path` and `kind`. `music` indexes MP3 and supported
-AAC-LC M4A audio, `music-videos` indexes music videos, and `all` indexes both.
+Library folder settings use `path` and `kind`. `music` indexes MP3, supported
+AAC-LC M4A audio and FLAC, `music-videos` indexes music videos, and `all` indexes both.
+FLAC songs are converted when added to staging, never changed in the Library.
+The per-device `audioFormat` setting is `aac` (default) or `mp3`; it applies to
+subsequent additions, not copies already staged or synced.
 All three retain local playlists.
 Old `videoKind` settings retain their original meaning: `music-videos` maps to
 `all`, and `movies` still indexes music and classifies video as movies. Add returns
@@ -160,6 +163,7 @@ can turn a placeholder into an available artwork patch through LibraryChanged.
 | Property | `AppearanceLabels` | `a{sv}` | - | Display labels (`s`) for `body`, `wheel`, `accent`, and palette `credit` |
 | Property | `PlugAction` | `s` | - | `nothing`, `open`, `sync-eject` |
 | Property | `VideoFraming` | `s` | - | `fill`, `whole` |
+| Property | `AudioFormat` | `s` | - | `aac` (default), `mp3` |
 | Property | `SyncEjectLinked` | `b` | - | Device setting `linkSyncEject`: Sync and Eject are offered as one Sync + Eject action |
 | Property | `StagingPath` | `s` | - | Absolute staging folder path, or empty before initialization |
 | Property | `PendingAdds` | `u` | - | Planned track adds |

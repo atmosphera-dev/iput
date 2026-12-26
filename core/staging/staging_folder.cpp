@@ -206,9 +206,15 @@ QString devicePath(const QString &root) {
     return QDir(root).filePath(u".iput/device.json"_s);
 }
 
-QString mediaProblem(const ProbeResult &probe, MediaKind kind) {
-    if (kind == MediaKind::Music)
-        return musicAudioFormat(probe).compatibility.reason;
+// `name` is the file's real path when the probe refers to it by descriptor.
+QString mediaProblem(const ProbeResult &probe, MediaKind kind, const QString &name = {}) {
+    if (kind == MediaKind::Music) {
+        const auto music = musicAudioFormat(probe);
+        if (!music.format && !convertibleMusic(probe) &&
+            convertibleMusicSuffix(QFileInfo(name.isEmpty() ? probe.inputPath : name).suffix()))
+            return userReason(MediaFailure::Unreadable, MediaOperation::Inspect);
+        return music.compatibility.reason;
+    }
     if (probe.container != Container::Mp4)
         return u"Music Videos require Classic-compatible MP4"_s;
     const auto compatibility = ipodCompatibility(probe);
@@ -264,11 +270,13 @@ std::optional<PendingTarget> targetFor(StagingNameAllocator &names, const QStrin
                                        const TrackTags &tags, bool library, QString *error,
                                        const ProbeResult &probe, const QString &reuseSource = {},
                                        bool *reused = nullptr, const QString &current = {},
-                                       const LastSyncRecord &previous = {}) {
+                                       const LastSyncRecord &previous = {},
+                                       std::optional<MusicAudioFormat> convertedFormat = {}) {
     TrackTags naming = tags;
     if (library)
         naming.albumArtists = naming.artists;
-    const auto audioFormat = musicAudioFormat(probe).format.value_or(MusicAudioFormat::Mp3);
+    const auto audioFormat =
+        convertedFormat.value_or(musicAudioFormat(probe).format.value_or(MusicAudioFormat::Mp3));
     const auto typed = stagingPathFor(naming, tags.kind, {}, audioFormat);
     if (typed.isEmpty()) {
         fail(error, u"Unsupported staging media kind"_s);
@@ -417,10 +425,31 @@ std::optional<ConversionChoice> chooseConversion(const ProbeResult &probe, const
     return ConversionChoice{chooseFraming(*video, preference, picture), picture};
 }
 
+bool convertAudioToWork(const ProbeResult &probe, const QByteArray &hash, const QString &workPath,
+                        const QString &cache, const StageOptions &options,
+                        const MediaProcess &process, QString *error, QString *recipe) {
+    const auto id = audioConversionRecipeId(options.audioFormat);
+    if (recipe)
+        *recipe = id;
+    const auto version = mediaToolVersion(u"ffmpeg"_s, process.cancel);
+    const auto effective = effectiveAudioEncodeRecipe(probe, options.audioFormat, version);
+    const auto build = [&](const QString &output, QString *problem) {
+        const auto result =
+            runAudioConversion(probe, options.audioFormat, output, options.conversion);
+        if (!result.ok) {
+            process.logFailure(probe.inputPath, *result.error);
+            return fail(problem, userReason(result.error->kind, MediaOperation::Convert));
+        }
+        return (sha256File(probe.inputPath) == hash && !isCancelled(options)) ||
+               fail(problem, u"Conversion cancelled or source changed"_s);
+    };
+    return effective.isEmpty() ? build(workPath, error)
+                               : copyCachedDerivative(cache, hash, id + u'\n' + effective, workPath,
+                                                      build, options.conversion.cancel, error);
+}
+
 bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QString &workPath,
                    const StageOptions &options, QString *error, QString *recipe = nullptr) {
-    if (!selectPrimaryStream(probe, StreamType::Video))
-        return fail(error, u"No primary video stream"_s);
     const auto cacheBase = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
     if (options.cacheDirectory.isEmpty() && cacheBase.isEmpty())
         return fail(error, u"No writable cache directory configured"_s);
@@ -432,6 +461,10 @@ bool convertToWork(const ProbeResult &probe, const QByteArray &hash, const QStri
     QString diagnosis;
     const MediaProcess process{options.conversion.cancel, options.conversion.runner,
                                options.reportDiagnostic};
+    if (convertibleMusic(probe))
+        return convertAudioToWork(probe, hash, workPath, cache, options, process, error, recipe);
+    if (!selectPrimaryStream(probe, StreamType::Video))
+        return fail(error, u"No primary video stream"_s);
     const auto choice = chooseConversion(probe, hash, options.framing, process);
     if (!choice)
         return fail(error, u"Conversion cancelled"_s);
@@ -713,6 +746,8 @@ StageAction decideStagingAction(const ProbeResult &probe, MediaKind kind) {
         return StageAction::Reject;
     if (mediaProblem(probe, kind).isEmpty())
         return StageAction::Copy;
+    if (kind == MediaKind::Music && convertibleMusic(probe))
+        return StageAction::Convert;
     if (kind == MediaKind::MusicVideo && selectPrimaryStream(probe, StreamType::Audio) &&
         selectPrimaryStream(probe, StreamType::Video) && probe.ordinaryUnencryptedMp4 != false)
         return StageAction::Convert;
@@ -729,6 +764,11 @@ QString derivedRecipe(Framing framing, const std::optional<PictureArea> &picture
 QString conversionRecipeId(Framing framing, VideoEncoder encoder) {
     return u"classic-h264-v1/"_s + (framing == Framing::Crop ? u"crop/"_s : u"pad/"_s) +
            (encoder == VideoEncoder::Vaapi ? u"h264_vaapi"_s : u"libx264"_s);
+}
+
+QString audioConversionRecipeId(MusicAudioFormat format) {
+    return u"classic-audio-v1/"_s +
+           (format == MusicAudioFormat::AacM4a ? u"aac-256"_s : u"mp3-256"_s);
 }
 
 StagingFolder::StagingFolder(const QString &root, StagingMedia media)
@@ -1106,7 +1146,7 @@ StagingFolder::scan(QString *error, const ReportScan &report, ItemOutcomes *outc
             probe->inputPath = opened.descriptorPath();
             probe->sizeBytes = size;
             compatibility = probeError ? userReason(probeError->kind, MediaOperation::Scan)
-                                       : mediaProblem(*probe, kind);
+                                       : mediaProblem(*probe, kind, path);
             probe->inputPath = path;
             const auto metadata = m_media.readers.tags(path, probe->container);
             tags = metadata ? metadata->tags : TrackTags{};
@@ -1973,7 +2013,11 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
         DeterministicCleanup().propose({originals, source, options.artistAliases, cover}).tags;
     StagingNameAllocator local(m_root);
     auto &names = batch ? *batch : local;
-    auto relative = targetFor(names, m_root, tags, false, error, probe);
+    const auto convertedFormat = kind == MediaKind::Music && action == StageAction::Convert
+                                     ? std::optional{options.audioFormat}
+                                     : std::nullopt;
+    auto relative =
+        targetFor(names, m_root, tags, false, error, probe, {}, nullptr, {}, {}, convertedFormat);
     if (!relative)
         return std::nullopt;
     const auto destination = QDir(m_root).filePath(relative->relative);
@@ -2021,7 +2065,8 @@ std::optional<QString> StagingFolder::stageFromLibrary(const LibraryItem &item,
             fail(error, u"Source changed since the library scan; rescan before staging"_s);
             return std::nullopt;
         }
-        relative = targetFor(names, m_root, tags, false, error, probe);
+        relative = targetFor(names, m_root, tags, false, error, probe, {}, nullptr, {}, {},
+                             convertedFormat);
     } while (relative);
     return std::nullopt;
 }

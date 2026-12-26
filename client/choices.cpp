@@ -23,6 +23,7 @@ const QList<Choice> &choices(ChoiceKind kind) {
          u"Apply Library changes automatically, then eject your iPod."_s}};
     static const QList<Choice> framing{{u"fill"_s, u"Fill the screen"_s, {}},
                                        {u"whole"_s, u"Show the whole picture"_s, {}}};
+    static const QList<Choice> audioFormats{{u"aac"_s, u"AAC"_s, {}}, {u"mp3"_s, u"MP3"_s, {}}};
     static const QList<Choice> backupPolicies{{u"off"_s, u"Off"_s, {}},
                                               {u"connect"_s, u"On connect"_s, {}},
                                               {u"sync"_s, u"Before sync"_s, {}}};
@@ -45,6 +46,8 @@ const QList<Choice> &choices(ChoiceKind kind) {
         return backupPolicies;
     case ChoiceKind::Framing:
         return framing;
+    case ChoiceKind::AudioFormat:
+        return audioFormats;
     case ChoiceKind::MediaView:
         return views;
     }

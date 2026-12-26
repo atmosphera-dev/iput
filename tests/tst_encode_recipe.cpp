@@ -31,6 +31,51 @@ class EncodeRecipeTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void audioSampleRatesAndRecipes() {
+        for (const int rate : {48000, 96000, 192000})
+            QCOMPARE(audioEncodeSampleRate(rate), 48000);
+        for (const int rate : {0, -1, 8000, 32000, 44100, 88200, 176400})
+            QCOMPARE(audioEncodeSampleRate(rate), 44100);
+        auto probe = sourceProbe();
+        probe.container = Container::Other;
+        probe.sizeBytes = 100000;
+        probe.durationMs = 5000;
+        probe.streams.removeFirst();
+        probe.streams[0].codec = u"flac"_s;
+        probe.streams[0].sampleRate = 96000;
+        const auto output = u"/job/song.m4a"_s;
+        const QStringList common{u"-hide_banner"_s,
+                                 u"-nostdin"_s,
+                                 u"-nostats"_s,
+                                 u"-stats_period"_s,
+                                 u"0.5"_s,
+                                 u"-progress"_s,
+                                 u"pipe:1"_s,
+                                 u"-n"_s,
+                                 u"-i"_s,
+                                 probe.inputPath,
+                                 u"-map"_s,
+                                 u"0:7"_s,
+                                 u"-map_metadata"_s,
+                                 u"-1"_s,
+                                 u"-map_chapters"_s,
+                                 u"-1"_s,
+                                 u"-c:a"_s};
+        const QStringList aac{
+            u"aac"_s,  u"-profile:a"_s, u"aac_low"_s,    u"-b:a"_s, u"256k"_s,
+            u"-ar"_s,  u"48000"_s,      u"-ac"_s,        u"2"_s,    u"-movie_timescale"_s,
+            u"1000"_s, u"-movflags"_s,  u"+faststart"_s, u"-f"_s,   u"ipod"_s,
+            output};
+        const QStringList mp3{u"libmp3lame"_s, u"-b:a"_s, u"256k"_s, u"-ar"_s, u"48000"_s,
+                              u"-ac"_s,        u"2"_s,    u"-f"_s,   u"mp3"_s, output};
+        QCOMPARE(buildAudioEncodeArgs(probe, MusicAudioFormat::AacM4a, output), common + aac);
+        QCOMPARE(buildAudioEncodeArgs(probe, MusicAudioFormat::Mp3, output), common + mp3);
+        QVERIFY(buildAudioEncodeArgs(probe, MusicAudioFormat::Mp3, probe.inputPath).isEmpty());
+        QVERIFY(buildAudioEncodeArgs(probe, MusicAudioFormat::Mp3, u"relative"_s).isEmpty());
+        probe.streams[0].codec = u"opus"_s;
+        QVERIFY(buildAudioEncodeArgs(probe, MusicAudioFormat::Mp3, output).isEmpty());
+    }
+
     void buildsVaapiRecipeWithIntegerLevelAndCappedRate() {
         const ProbeResult probe = sourceProbe();
         const EncodeOptions encoder{VideoEncoder::Vaapi, u"/job/staged output.m4v"_s,

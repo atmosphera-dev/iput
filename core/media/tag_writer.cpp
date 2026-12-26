@@ -15,6 +15,8 @@
 #include <QTemporaryFile>
 #include <taglib/attachedpictureframe.h>
 #include <taglib/fileref.h>
+#include <taglib/flacfile.h>
+#include <taglib/flacpicture.h>
 #include <taglib/id3v2header.h>
 #include <taglib/id3v2tag.h>
 #include <taglib/mp4coverart.h>
@@ -126,6 +128,20 @@ QByteArray id3Cover(const TL::ID3v2::Tag &tag) {
         if (bytes.isEmpty())
             continue;
         if (picture->type() == Picture::FrontCover)
+            return bytes;
+        if (fallback.isEmpty())
+            fallback = bytes;
+    }
+    return fallback;
+}
+
+QByteArray flacCover(TL::FLAC::File &file) {
+    QByteArray fallback;
+    for (const auto *picture : file.pictureList()) {
+        const auto bytes = coverBytes(picture->data());
+        if (bytes.isEmpty())
+            continue;
+        if (picture->type() == TL::FLAC::Picture::FrontCover)
             return bytes;
         if (fallback.isEmpty())
             fallback = bytes;
@@ -338,6 +354,8 @@ std::optional<ReadTagsResult> readGeneric(const QByteArray &nativePath) {
         result.tags.compilation = firstText(properties["COMPILATION"]) == QStringLiteral("1");
     if (properties.contains("DISCNUMBER"))
         result.tags.discNumber = readDiscNumber(firstText(properties["DISCNUMBER"]));
+    if (auto *flac = dynamic_cast<TL::FLAC::File *>(file.file()))
+        result.cover = flacCover(*flac);
     return result;
 }
 
