@@ -61,6 +61,7 @@ private slots:
     void staleSessionProbeResumesPendingRepair();
     void keepsFilesUntilSyncFinishes();
     void rejectsExcessQueuedJobsWithBusy();
+    void waitingJobsFollowRenames();
     void suppressesDuplicateOpenAfterRestart();
     void activityFencesIdleExit_data();
     void activityFencesIdleExit();
@@ -1405,6 +1406,70 @@ void DeviceQueueTest::makeReady(DeviceObject &device, JobObject &prepareJob) {
     prepare.databaseReadable = true;
     prepare.explicitPrepare = true;
     device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+}
+
+// Real files: whatever waits behind a Fix that renames its song still finds that song.
+void DeviceQueueTest::waitingJobsFollowRenames() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.path()};
+    const QDir root(dir.filePath(u"staging"_s));
+    const auto old = u"Music/@Uploader/Unknown Album/00 TITLE GOES HERE!!!.mp3"_s;
+    QVERIFY(root.mkpath(QFileInfo(old).path()));
+    QVERIFY(core::StagingFolder(root.path()).initialize({guid, {}, {}}));
+    QByteArray error;
+    QVERIFY2(iput::test::ffmpeg(
+                 {u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s, root.filePath(old)}, error),
+             error.constData());
+    core::TrackTags tags;
+    tags.artists = {u"@Uploader"_s};
+    tags.title = u"TITLE GOES HERE!!!"_s;
+    QVERIFY(core::writeTags(root.filePath(old), tags));
+    QVERIFY(Settings(paths.deviceState(guid)).save({{u"StagingPath"_s, root.path()}}).ok());
+
+    const auto bus = QDBusConnection::sessionBus();
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    callbacks.appSettings = [] {
+        return QJsonObject{{u"artistAliases"_s, QJsonObject{{u"@uploader"_s, u"Known"_s}}}};
+    };
+    DeviceWork worker(paths, guid);
+    QSemaphore entered, release;
+    std::atomic_bool hold = true;
+    callbacks.runWork = [&](const DeviceRequest &request, const std::atomic_bool &cancel,
+                            const Report &report) {
+        if (hold.exchange(false)) {
+            entered.release();
+            release.acquire();
+        }
+        return worker.run(request, cancel, report);
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] { release.release(); });
+    const std::atomic_bool cancel{false};
+    device.m_tracks = worker.run({Operation::Refresh}, cancel, [](const Progress &) {}).tracks;
+    QCOMPARE(device.m_tracks.size(), 1);
+
+    QVERIFY(device.CleanUp(u"items"_s, {old}) != noObject());
+    QTRY_VERIFY(entered.available());
+    QVERIFY(device.CleanUp(u"items"_s, {old}) != noObject());
+    QVERIFY(device.CleanUp(u"items"_s, {u"@Uploader"_s}) != noObject()); // The artist's row.
+    QVERIFY(device.EditItem(old, {{u"title"_s, u"Edited"_s}}) != noObject());
+    QVERIFY(device.CleanUp(u"items"_s, {old}) != noObject());
+    QVERIFY(device.job(Operation::Unstage, {old}) != noObject());
+    release.release();
+    QTRY_COMPARE(log.jobs.size(), 6);
+    for (const auto &job : std::as_const(log.jobs)) {
+        QTRY_VERIFY(job->property("State") != u"queued"_s &&
+                    job->property("State") != u"running"_s);
+        QVERIFY2(job->property("State") == u"done"_s,
+                 qPrintable(job->property("Kind").toString() + u": "_s +
+                            job->property("Message").toString()));
+    }
+    QVERIFY(!root.exists(old));
+    QTRY_VERIFY(device.m_tracks.isEmpty()); // The last job removed the song itself.
 }
 
 void DeviceQueueTest::repairSurvivesCancelledQueuedSave_data() {

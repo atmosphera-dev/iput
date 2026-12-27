@@ -175,6 +175,8 @@ bool validView(const QString &view, bool library);
 bool validCleanupRequest(const QString &scope, const QStringList &ids);
 std::optional<QStringList> cleanupSelection(const Rows &tracks, const Rows &playlists,
                                             const QString &scope, const QStringList &ids);
+// The IDs after files were renamed. Old names map to new ones, all renamed in the same job.
+QStringList followRenames(QStringList ids, const QMap<QString, QString> &renamed);
 bool validQuery(const QVariantMap &query, bool library = false);
 bool validItemRequest(const QString &view, const QVariantMap &query, bool library, bool browse);
 QString queryDeviceGuid(const QVariant &device);

@@ -158,6 +158,7 @@ struct WorkResult {
     uint summaryRemovals = 0;
     std::optional<OfflineStaging> offlineStaging;
     QString undo;
+    QMap<QString, QString> renamedStaging; // Old to new ID of each staged file this job renamed.
     std::optional<std::pair<QString, QString>> unstageUndoDisplay;
     QString publicationNotice;
     QStringList pendingLibraryScans;

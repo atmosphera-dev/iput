@@ -503,6 +503,12 @@ IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCall
     return confirmed ? IdleDecision::Exit : IdleDecision::Confirm;
 }
 
+QStringList followRenames(QStringList ids, const QMap<QString, QString> &renamed) {
+    for (auto &id : ids)
+        id = renamed.value(id, id);
+    return ids;
+}
+
 bool validView(const QString &view, bool library) {
     return (library && (view == u"folders"_s || view == u"files"_s)) || view == u"playlists"_s ||
            view == u"artists"_s || view == u"albums"_s || view == u"songs"_s ||

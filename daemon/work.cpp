@@ -3754,7 +3754,8 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             cleanupSelection(tracks, playlistRows(*scan->playlists, byPath, root, false),
                              request.argument, request.ids);
         if (!selected)
-            return {u"NotFound"_s, u"Fix Metadata selection contains an unknown or empty group"_s};
+            return {u"NotFound"_s,
+                    u"There was nothing to fix: these songs are no longer on this iPod."_s};
         paths = *selected;
     }
 
@@ -3782,6 +3783,8 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             if (request.edit && request.edit->rememberArtistAlias &&
                 change->oldArtist != change->artist)
                 out.rememberedAlias = {change->oldArtist, change->artist};
+            if (change->relativePath != path)
+                out.renamedStaging.insert(path, change->relativePath);
             const auto migrated =
                 migrateRewriteState(m_state, root, path, change->relativePath, previous);
             if (!migrated.ok())

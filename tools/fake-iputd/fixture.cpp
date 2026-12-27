@@ -1163,7 +1163,8 @@ void FakeDevice::rewriteTrack(QVariantMap &row, const TrackTags &tags, const QSt
 Result FakeDevice::cleanUpItems(const QString &scope, const QStringList &ids, JobObject *job) {
     const auto selected = cleanupSelection(m_tracks, stagingPlaylists(m_tracks), scope, ids);
     if (!selected)
-        return {u"NotFound"_s, u"Fix Metadata selection contains an unknown or empty group"_s};
+        return {u"NotFound"_s,
+                u"There was nothing to fix: these songs are no longer on this iPod."_s};
     const QSet<QString> paths(selected->cbegin(), selected->cend());
     const auto aliases = m_service->aliases();
     uint done = 0;

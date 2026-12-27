@@ -2144,6 +2144,8 @@ void LogicTest::cleanupRequestsAndGroups() {
     QCOMPARE(cleanupSelection(tracks, lists, u"items"_s, {u"Artist"_s, a, playlist}).value(),
              (QStringList{b, a}));
     QVERIFY(!cleanupSelection(tracks, lists, u"items"_s, {c}));
+    // Every file is renamed once per job, so a freed name can be taken again.
+    QCOMPARE(followRenames({a, playlist, b}, {{a, b}, {b, c}}), (QStringList{b, playlist, c}));
     const auto albums = itemView(tracks, {}, {}, u"albums"_s, {});
     QCOMPARE(albums.size(), 1);
     QVERIFY(albums.first().value(u"canCleanUp"_s).toBool());
@@ -2230,6 +2232,7 @@ void LogicTest::stagingCleanupAndEditJobs() {
     QVERIFY(row.value(u"canCleanUp"_s).toBool());
     QVERIFY(!row.value(u"needsFix"_s).toBool());
     QVERIFY(!staging.containsItem(old));
+    QCOMPARE(result.renamedStaging, (QMap<QString, QString>{{old, row.value(u"id"_s).toString()}}));
 
     request.operation = Operation::Edit;
     request.ids = {row.value(u"id"_s).toString()};
