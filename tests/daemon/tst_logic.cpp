@@ -2214,8 +2214,13 @@ void LogicTest::stagingCleanupAndEditJobs() {
     request.argument = u"category"_s;
     request.ids = {u"songs"_s};
     request.appSettings = {{u"artistAliases"_s, QJsonObject{{u"@uploader"_s, u"Known Artist"_s}}}};
-    result = worker.run(request, cancel, ignore);
+    QStringList shown;
+    const auto show = [&shown](const Progress &p) { shown.append(formatBackgroundProgress(p)); };
+    result = worker.run(request, cancel, show);
     QVERIFY2(result.result.ok(), qPrintable(result.result.message));
+    const auto name = QFileInfo(old).fileName();
+    QVERIFY2(shown.contains(u"Fixing metadata (0 of 1): "_s + name), qPrintable(shown.join(u'\n')));
+    QVERIFY2(shown.contains(u"Fixing metadata (1 of 1): "_s + name), qPrintable(shown.join(u'\n')));
     QCOMPARE(result.tracks.size(), 1);
     const auto row = result.tracks.first();
     QCOMPARE(row.value(u"title"_s).toString(), u"Title goes here"_s);

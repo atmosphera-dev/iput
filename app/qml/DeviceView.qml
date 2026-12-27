@@ -397,19 +397,20 @@ ColumnLayout {
         items: stagingItems
         preview: screen.preview
         footerActions: [
-            ActionButton {
-                text: stagingItems.categoryCleanUpLabel
-                glyph: Theme.assets + "i-wand.svg"
+            FixButton {
+                objectName: "stagingFixView"
+                label: stagingItems.categoryCleanUpLabel
+                busy: stagingItems.fixingView
                 visible: text !== ""
-                quiet: true
                 enabled: screen.device?.canCleanUp ?? false
                 onClicked: stagingItems.cleanUpCategory()
             },
-            ActionButton {
-                text: screen.device?.fixAllLabel ?? ""
+            FixButton {
+                objectName: "stagingFixAll"
+                label: screen.device?.fixAllLabel ?? ""
                 glyph: Theme.assets + "i-sparkles.svg"
-                visible: text !== "" && (screen.device?.canCleanUp ?? false)
-                quiet: true
+                busy: stagingItems.fixingAll
+                visible: busy || label !== "" && (screen.device?.canCleanUp ?? false)
                 onClicked: stagingItems.cleanUpAll()
             }
         ]

@@ -582,6 +582,8 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
         out.result = failed(userReason(MediaFailure::Io, MediaOperation::Inspect));
         return out;
     }
+    Progress progress{.phase = edit ? BackgroundPhase::SaveChanges : BackgroundPhase::FixMetadata};
+    report(progress);
     const auto aliases = artistAliases(settings);
     const auto process = deviceMedia(cancel, u"Library metadata"_s);
     const auto artworkCache = QDir(paths.cache).filePath(u"artwork"_s);
@@ -621,7 +623,8 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
     }
     ItemOutcomes failures;
     bool refresh = false;
-    uint done = 0, successful = 0;
+    uint successful = 0;
+    progress.total = uint(ids.size());
     QString resultCode = u"LibraryFileSkipped"_s;
     for (const auto &id : ids) {
         if (cancel.load())
@@ -658,7 +661,9 @@ WorkResult runLibraryMetadataAction(const Paths &paths, const QJsonObject &setti
         } else {
             ++successful;
         }
-        report({item->tags.title, ++done, uint(ids.size())});
+        progress.current = item->tags.title;
+        ++progress.done;
+        report(progress);
     }
     if (refresh) {
         const std::atomic_bool finish{false};
@@ -3575,7 +3580,12 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         if (!m_staging->undoUnstage(QUuid::fromString(request.argument), &error))
             result = {u"NotFound"_s, deviceReasonText(error)};
     } else if (operation == Operation::Save) {
-        uint done = 0;
+        auto progress = initialBackgroundProgress(operation);
+        progress.total = uint(request.ids.size());
+        const auto itemDone = [&progress, &report] {
+            ++progress.done;
+            report(progress);
+        };
         const QDir staging(m_state.value.value(u"StagingPath"_s).toString());
         const auto links = m_state.value.value(u"LibraryLinks"_s).toObject();
         const auto byPath = reverseStagingLinks(m_state.value);
@@ -3590,7 +3600,8 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 result = cancelled();
                 break;
             }
-            report({id, done, uint(request.ids.size())});
+            progress.current = QFileInfo(id).fileName();
+            report(progress);
             const auto path = staging.filePath(id);
             const auto originIds = byPath.value(id);
             if (!originIds.isEmpty() && mediaKindForStagingPath(id) &&
@@ -3612,7 +3623,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                             break;
                         ++out.processedCount;
                     }
-                    report({id, ++done, uint(request.ids.size())});
+                    itemDone();
                     continue;
                 }
             }
@@ -3624,7 +3635,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             }
             if (!saved) {
                 out.saveSkips.skip(id, path, QFileInfo(id).completeBaseName(), error);
-                report({id, ++done, uint(request.ids.size())});
+                itemDone();
                 continue;
             }
             error.clear();
@@ -3639,7 +3650,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 if (!error.isEmpty())
                     qWarning().noquote() << *saved << error;
                 ++out.processedCount;
-                report({id, ++done, uint(request.ids.size())});
+                itemDone();
                 continue;
             }
             out.libraryChanged = true;
@@ -3647,7 +3658,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
             if (!result.ok())
                 break;
             ++out.processedCount;
-            report({id, ++done, uint(request.ids.size())});
+            itemDone();
         }
     }
     const std::atomic_bool refreshCancel{false};
@@ -3748,12 +3759,14 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
     }
 
     const auto aliases = artistAliases(request.appSettings);
-    uint done = 0;
+    auto progress = initialBackgroundProgress(request.operation);
+    progress.total = uint(paths.size());
     QStringList problems;
     for (const auto &path : paths) {
         if (cancel.load())
             return cancelled();
-        report({path, done, uint(paths.size())});
+        progress.current = QFileInfo(path).fileName();
+        report(progress);
         const auto previous = rewriteFingerprints(m_state, root, path);
         const auto process = deviceMedia(cancel, request.edit ? u"Edit"_s : u"Fix"_s, path);
         const auto change =
@@ -3774,7 +3787,8 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             if (!migrated.ok())
                 problems.append(path + u": "_s + migrated.message);
         }
-        report({path, ++done, uint(paths.size())});
+        ++progress.done;
+        report(progress);
     }
     return problems.isEmpty() ? Result{} : failed(problems.join(u"; "_s));
 }
@@ -4512,6 +4526,12 @@ Progress initialBackgroundProgress(Operation operation) {
         result.phase = BackgroundPhase::ListBackupFiles;
     else if (operation == Operation::Refresh)
         result.phase = BackgroundPhase::ScanStaging;
+    else if (operation == Operation::CleanUp)
+        result.phase = BackgroundPhase::FixMetadata;
+    else if (operation == Operation::Edit || operation == Operation::SavePlaylist)
+        result.phase = BackgroundPhase::SaveChanges;
+    else if (operation == Operation::Save)
+        result.phase = BackgroundPhase::SaveToLibrary;
     return result;
 }
 

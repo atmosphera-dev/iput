@@ -516,6 +516,12 @@ QString formatBackgroundProgress(const Progress &progress, bool shortForm) {
         return items(u"Checking for unchanged backup files"_s);
     case EstimateFirstSync:
         return items(u"Estimating the first sync"_s);
+    case FixMetadata:
+        return items(u"Fixing metadata"_s);
+    case SaveChanges:
+        return items(u"Saving changes"_s);
+    case SaveToLibrary:
+        return items(u"Saving to library"_s);
     case PublishBackup:
         return items(u"Saving backup"_s);
     case CheckRestore:

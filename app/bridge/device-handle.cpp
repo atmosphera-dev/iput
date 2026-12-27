@@ -66,10 +66,10 @@ double DeviceHandle::syncProgress() const {
 }
 
 bool DeviceHandle::showBackgroundProgress() const {
-    const auto kind = m_job.value("Kind").toString();
+    static const QSet<QString> kinds{u"backup"_s,  u"prepare"_s, u"scan"_s, u"sync"_s,
+                                     u"restore"_s, u"cleanup"_s, u"edit"_s, u"save-to-library"_s};
     return ready() && m_job.value("State") == u"running"_s &&
-           (kind == u"backup"_s || kind == u"prepare"_s || kind == u"scan"_s || kind == u"sync"_s ||
-            kind == u"restore"_s);
+           kinds.contains(m_job.value("Kind").toString());
 }
 
 bool DeviceHandle::showShortStatus() const {
@@ -230,9 +230,11 @@ void DeviceHandle::undo(const QString &token, const QString &label) {
         m_session.watchIntent(m_session.connection().undoUnstage(m_path, token), label, m_path);
 }
 
-void DeviceHandle::cleanUp(const QString &scope, const QStringList &ids, const QString &label) {
+void DeviceHandle::cleanUp(const QString &scope, const QStringList &ids, const QString &label,
+                           const QString &fix) {
     if (ready())
-        m_session.watchIntent(m_session.connection().cleanUp(m_path, scope, ids), label, m_path);
+        m_session.watchIntent(m_session.connection().cleanUp(m_path, scope, ids), label, m_path,
+                              fix);
 }
 
 void DeviceHandle::editItem(const QString &id, const QVariantMap &changes, const QString &label) {

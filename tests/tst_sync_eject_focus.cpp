@@ -2248,6 +2248,90 @@ private slots:
         checkRunningGeometry();
     }
 
+    // A Fix that waits for a backup shows it: its button is busy from the click until it is done.
+    void fixButtonIsBusyUntilTheFixIsDone() {
+        LiveDaemon live(u"backup"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        DeviceHandle *device = nullptr;
+        QTRY_VERIFY((device = test.session.selectedDevice(u"000A270021000001"_s)) &&
+                    device->ready() && device->backingUp());
+        test.show(u"DeviceView"_s, {{u"device"_s, QVariant::fromValue(device)},
+                                    {u"preview"_s, QVariant::fromValue(&test.player)},
+                                    {u"folders"_s, QVariant::fromValue(&test.folders)}});
+        QVERIFY(!QTest::currentTestFailed());
+        QQuickItem *fixAll = nullptr;
+        QTRY_VERIFY((fixAll = itemNamed(test.window.contentItem(), u"stagingFixAll"_s)) &&
+                    fixAll->isVisible() && fixAll->isEnabled());
+        auto *fixView = itemNamed(test.window.contentItem(), u"stagingFixView"_s);
+        auto *glyph = itemNamed(fixAll, u"actionGlyph"_s);
+        QVERIFY(fixView && glyph);
+        const auto idle = glyph->property("source");
+        const auto label = fixAll->property("text").toString();
+        const auto fixes = [&] {
+            int count = 0;
+            for (const auto &job : test.connection.snapshot().jobs)
+                count += job.value("Kind") == u"cleanup"_s;
+            return count;
+        };
+        QVERIFY(!fixAll->property("busy").toBool());
+        fixAll->forceActiveFocus();
+        QSignalSpy busy(fixAll, SIGNAL(busyChanged()));
+        click(test.window, fixAll);
+        QCOMPARE(busy.size(), 1); // At once, before the service has answered.
+        QVERIFY(fixAll->property("busy").toBool());
+        QVERIFY(!fixView->property("busy").toBool());
+        QCOMPARE(fixAll->property("text").toString(), u"Fixing metadata..."_s);
+        QVERIFY(glyph->property("source") != idle);
+        QTRY_COMPARE(fixes(), 1);
+        click(test.window, fixAll); // Asks for nothing more.
+        // The spinner turns on screen; its angle is only known to the render thread.
+        const auto spinner = [&] {
+            return test.window.grabWindow().copy(sceneRect(glyph).toAlignedRect());
+        };
+        const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        const auto frame = spinner();
+        if (!theme->property("reducedMotion").toBool())
+            QTRY_VERIFY(spinner() != frame);
+        QCOMPARE(fixes(), 1);
+        QVERIFY(device->backingUp()); // The fix still waits.
+        QVERIFY(fixAll->property("busy").toBool());
+        QCOMPARE(test.window.activeFocusItem(), fixAll);
+
+        device->stopBackup();
+        QTRY_COMPARE(busy.size(), 2);
+        QVERIFY(!fixAll->property("busy").toBool());
+        QCOMPARE(glyph->property("source"), idle);
+        QTRY_COMPARE(glyph->rotation(), 0);
+        QVERIFY(fixAll->property("text").toString() != u"Fixing metadata..."_s);
+        QVERIFY(!label.isEmpty());
+    }
+
+    // The status bar shows a library fix like a library scan.
+    void statusBarShowsLibraryFix() {
+        LiveDaemon live(u"idle"_s);
+        QVERIFY(live.started);
+        DeviceViewFixture test;
+        test.connection.start();
+        auto *status = test.session.status();
+        QTRY_VERIFY(test.session.ready());
+        QTRY_VERIFY(!status->running());
+        auto *job = live.daemon.startJob(u"fix-library-metadata"_s, iput::daemon::noObject());
+        QVERIFY(job);
+        job->start();
+        job->update({.current = u"Song"_s,
+                     .done = 3,
+                     .total = 12,
+                     .phase = iput::daemon::BackgroundPhase::FixMetadata});
+        QTRY_COMPARE(status->text(), u"Fixing metadata (3 of 12): Song"_s);
+        QVERIFY(status->running());
+        QCOMPARE(status->fraction(), 0.25);
+        live.daemon.finishJob(job, {});
+        QTRY_VERIFY(!status->running());
+    }
+
     // The status bar's layout is its own: no title, hint or unknown fraction moves or restyles it.
     void statusBarLayoutIgnoresItsContent() {
         DeviceViewFixture fixture;

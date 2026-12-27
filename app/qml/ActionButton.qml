@@ -9,6 +9,9 @@ T.Button {
     property bool large: false
     property bool quiet: false
     property bool dimAccentWhenDisabled: false
+    // Its work is running: the glyph is a spinner. The button stays enabled, so it keeps the focus;
+    // whoever runs the work ignores another click.
+    property bool busy: false
     property bool keyboardCurrent: false
     property url glyph
     // A picture card: as wide as it is tall, its side insets following topPadding.
@@ -18,8 +21,8 @@ T.Button {
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
     display: T.AbstractButton.IconOnly
     property string tooltip: display === T.AbstractButton.IconOnly ? text : ""
-    readonly property bool usesNormalFaceColors: enabled || dimAccentWhenDisabled
-    readonly property real faceOpacity: !enabled && dimAccentWhenDisabled ? Theme.disabledAccentOpacity : 1
+    readonly property bool usesNormalFaceColors: enabled || busy || dimAccentWhenDisabled
+    readonly property real faceOpacity: !enabled && !busy && dimAccentWhenDisabled ? Theme.disabledAccentOpacity : 1
     readonly property color displayInk: usesNormalFaceColors ? foreground : Theme.disabledInk
     readonly property color glyphFace: Qt.tint(Qt.tint(Theme.page, (background as Rectangle).color),
         enabled && (down || hovered) ? AccentColors.tint(Theme.ink, Theme.accentTintOpacity) : Theme.clear)
@@ -77,11 +80,22 @@ T.Button {
             width: Math.min(Math.ceil(implicitWidth), parent.width)
             spacing: Theme.gap
             SvgImage {
-                source: control.glyph
+                id: glyphImage
+                objectName: "actionGlyph"
+                source: control.busy ? Theme.assets + "i-loader.svg" : control.glyph
                 color: control.glyphInk
                 Layout.preferredWidth: control.icon.width
                 Layout.preferredHeight: control.icon.height
                 visible: control.glyph.toString() !== "" && control.display !== T.AbstractButton.TextOnly
+                RotationAnimator {
+                    target: glyphImage
+                    running: control.busy && glyphImage.visible && !Theme.reducedMotion
+                    loops: Animation.Infinite
+                    from: 0
+                    to: 360
+                    duration: Theme.spinnerDuration
+                    onStopped: glyphImage.rotation = 0
+                }
             }
             Text {
                 Layout.fillWidth: true

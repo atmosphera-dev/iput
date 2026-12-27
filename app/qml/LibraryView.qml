@@ -126,6 +126,7 @@ ColumnLayout {
                 controlName: "libraryFixView"
                 count: libraryItems.libraryFixViewCount
                 enabled: libraryItems.canFixLibraryView
+                busy: libraryItems.fixingView
                 label: "Fix metadata in this view"
                 glyph: Theme.assets + "i-wand.svg"
                 onRequested: libraryItems.cleanUpCategory()
@@ -134,6 +135,7 @@ ColumnLayout {
                 controlName: "libraryFixAll"
                 count: libraryItems.libraryFixAllCount
                 enabled: libraryItems.canFixLibraryAll
+                busy: libraryItems.fixingAll
                 label: "Fix all library metadata"
                 glyph: Theme.assets + "i-sparkles.svg"
                 onRequested: libraryItems.cleanUpAll()
@@ -149,15 +151,15 @@ ColumnLayout {
         required property int count
         required property string label
         required property url glyph
+        property alias busy: fixButton.busy
         property alias controlName: fixButton.objectName
         signal requested()
         spacing: Theme.tinyGap
-        ActionButton {
+        FixButton {
             id: fixButton
-            text: fix.label
+            label: fix.label
             glyph: fix.glyph
             dimAccentWhenDisabled: true
-            quiet: true
             edge: Theme.clear
             Accessible.description: String(fix.count)
             onClicked: fix.requested()

@@ -144,6 +144,10 @@ BrowserModel::BrowserModel(QObject *parent)
             &PlaylistDraft::completeSave);
     connect(&m_session, &AppSession::changed, this, &BrowserModel::syncDevice);
     connect(&m_session, &AppSession::generationChanged, this, &BrowserModel::syncDevice);
+    connect(&m_session, &AppSession::fixesChanged, this, [this] {
+        updateActions();
+        emit changed();
+    });
     connect(&m_reveal, &iput::app::FileManagerReveal::finished, this,
             [this](const QString &path, iput::app::RevealRoute route) {
                 if (route == iput::app::RevealRoute::Failed)
@@ -261,7 +265,8 @@ QVariant BrowserModel::data(const QModelIndex &index, int role) const {
         return QVariant::fromValue(
             BrowserRow(row, presentRowMarker(row, m_syncing), libraryPath(row.path)));
     if (role == Actions)
-        return QVariant::fromValue(BrowserActions(describe(row), canAddToPlaylist(row)));
+        return QVariant::fromValue(
+            BrowserActions(describe(row), canAddToPlaylist(row), m_session.fixing(rowFix(row))));
     return {};
 }
 
@@ -378,6 +383,19 @@ bool BrowserModel::canNewPlaylist() const {
 
 bool BrowserModel::canAddToPlaylist(const Item &row) const {
     return canNewPlaylist() && isMedia(row) && row.available && row.state != u"will-be-removed"_s;
+}
+
+bool BrowserModel::fixingView() const {
+    return m_session.fixing(viewFix());
+}
+
+bool BrowserModel::fixingAll() const {
+    return m_session.fixing(allFix());
+}
+
+QString BrowserModel::fixName(const QString &scope, const QString &item) const {
+    const auto target = library() ? u"library"_s : m_device ? m_device->objectPath() : QString();
+    return QStringList{target, scope, item}.join(u'\n');
 }
 
 void BrowserModel::beginPlaylist(const QString &id, const QString &add) {
@@ -717,6 +735,8 @@ void BrowserModel::act(Action action, int index, const QString &id) {
             m_browser.openGroup(index, id);
         return;
     }
+    if (action == CleanUp && m_session.fixing(rowFix(*row)))
+        return;
     if (action == Edit) {
         if (!library() && row->kind == u"playlist"_s && describe(*row).edit.enabled)
             beginPlaylist(id);
@@ -755,7 +775,7 @@ void BrowserModel::act(Action action, int index, const QString &id) {
                                       u"Remove from library"_s);
         } else if (action == CleanUp)
             m_session.watchIntent(connection.fixLibraryMetadata(intent->scope, intent->ids),
-                                  u"Fix Metadata"_s);
+                                  u"Fix Metadata"_s, {}, rowFix(*row));
         return;
     }
     if (!m_device)
@@ -778,7 +798,7 @@ void BrowserModel::act(Action action, int index, const QString &id) {
         m_device->undo(intent->token, intent->label);
         break;
     case CleanUp:
-        m_device->cleanUp(intent->scope, intent->ids, intent->label);
+        m_device->cleanUp(intent->scope, intent->ids, intent->label, rowFix(*row));
         break;
     default:
         break;
@@ -853,30 +873,34 @@ void BrowserModel::setUndoPaused(bool paused) {
 }
 
 void BrowserModel::cleanUpAll() {
+    if (fixingAll())
+        return;
     if (library()) {
         if (canFixLibraryAll())
             m_session.watchIntent(m_session.connection().fixLibraryMetadata(u"all"_s, {}),
-                                  u"Fix All Metadata"_s);
+                                  u"Fix All Metadata"_s, {}, allFix());
         return;
     }
     if (!m_device)
         return;
     if (auto intent = cleanupIntent(m_device->canCleanUp(), m_device->fixAllLabel()))
-        m_device->cleanUp(intent->scope, intent->ids, intent->label);
+        m_device->cleanUp(intent->scope, intent->ids, intent->label, allFix());
 }
 
 void BrowserModel::cleanUpCategory() {
+    if (fixingView())
+        return;
     if (library()) {
         if (canFixLibraryView())
             m_session.watchIntent(m_session.connection().fixLibraryMetadata(
                                       u"view"_s, {}, m_browser.libraryFixContext()),
-                                  u"Fix Metadata"_s);
+                                  u"Fix Metadata"_s, {}, viewFix());
         return;
     }
     if (!m_device)
         return;
     if (auto intent = cleanupIntent(m_device->canCleanUp(), categoryCleanUpLabel(), view()))
-        m_device->cleanUp(intent->scope, intent->ids, intent->label);
+        m_device->cleanUp(intent->scope, intent->ids, intent->label, viewFix());
 }
 
 void BrowserModel::refreshLibraryFixCounts() {

@@ -160,7 +160,7 @@ signals:
 
 private:
     DeviceHandle *progressDevice() const;
-    QVariantMap libraryScan() const;
+    QVariantMap libraryActivity() const;
     AppSession &m_session;
     QPointer<DeviceHandle> m_pageDevice;
 };
@@ -202,7 +202,7 @@ public:
     QString appIconStyle() const;
     DeviceHandle *firstImportDevice() const;
     bool appSettingsReady() const;
-    QVariantMap libraryScan() const;
+    QVariantMap libraryActivity() const;
     DeviceListModel *devices() { return &m_devices; }
     NoticeModel *notices() { return &m_notices; }
     StatusModel *status() { return &m_status; }
@@ -219,7 +219,10 @@ public:
     void addFolder(const QString &path, const QString &kind);
     void removeFolder(const QString &path);
     void changeFolderKind(const QString &path, const QString &kind);
-    void watchIntent(quint64 id, const QString &label, const QString &target = {});
+    // `fix` names the Fix button that asked for it: that button is busy until the intent finishes.
+    void watchIntent(quint64 id, const QString &label, const QString &target = {},
+                     const QString &fix = {});
+    bool fixing(const QString &fix) const;
 
 signals:
     void changed();
@@ -228,6 +231,7 @@ signals:
     void generationChanged();
     void listsInvalidated(const QString &device);
     void foldersInvalidated();
+    void fixesChanged();
 
 private:
     void update();
@@ -235,7 +239,7 @@ private:
                            const QString &owner);
     void advanceGeneration();
     struct Intent {
-        QString label, target;
+        QString label, target, fix;
     };
     IPut::Client::ServiceConnection &m_service;
     IPut::Client::SettingsWriter m_rootSettings;
