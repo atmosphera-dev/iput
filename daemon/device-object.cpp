@@ -855,7 +855,7 @@ DeviceObject::Admission DeviceObject::admitJob(Operation op, const QStringList &
 }
 
 // Work ahead in the queue can change an artist or album, and with it the ID of the group. A waiting
-// Fix keeps the files that were chosen; their own IDs follow renames, see jobFinished().
+// Fix keeps the files that were chosen; their own IDs follow the files, see jobFinished().
 QStringList DeviceObject::queuedSelection(Operation op, const QStringList &ids,
                                           const QString &argument) const {
     if (op != Operation::CleanUp || argument != u"items"_s)
@@ -1068,7 +1068,7 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     // Waiting jobs name library items when they stage, and staged files otherwise.
     for (auto &waiting : m_queue) {
         if (waiting.operation != Operation::Stage && waiting.operation != Operation::StagePaths)
-            waiting.ids = followRenames(waiting.ids, out.renamedStaging);
+            waiting.ids = followMoves(waiting.ids, out.stagingMoves);
     }
     const bool hadLiveRows = !m_copying.isEmpty() || !m_added.isEmpty();
     m_copying.clear();

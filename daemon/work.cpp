@@ -1472,6 +1472,10 @@ QString linkedStagingPath(const QJsonObject &link, const QByteArray &fingerprint
                : QString();
 }
 
+Result songsGone() {
+    return {u"NotFound"_s, u"Nothing was changed: these songs are no longer on this iPod."_s};
+}
+
 bool queuesBehindSync(Operation operation) {
     return operation == Operation::Stage || operation == Operation::StagePaths ||
            operation == Operation::Unstage || operation == Operation::Save ||
@@ -3265,6 +3269,7 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                 ++done;
                 continue;
             }
+            recordMove(out.stagingMoves, existing, *refreshed);
             staged.insert(item.id, *refreshed);
             ++out.processedCount;
             ++done;
@@ -3558,6 +3563,7 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 result = failed(error);
                 break;
             }
+            recordMove(out.stagingMoves, id, {});
             ++out.processedCount;
             if (report)
                 report({.current = id,
@@ -3571,6 +3577,8 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 if (!m_staging->undoUnstage(batch, &rollback)) {
                     result.message += u"; file remains in Trash: "_s + deviceReasonText(rollback);
                     out.undo = batch.toString(QUuid::WithoutBraces);
+                } else {
+                    out.stagingMoves.clear();
                 }
             }
         } else if (out.processedCount) {
@@ -3579,6 +3587,8 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
     } else if (operation == Operation::Undo) {
         if (!m_staging->undoUnstage(QUuid::fromString(request.argument), &error))
             result = {u"NotFound"_s, deviceReasonText(error)};
+    } else if (operation == Operation::Save && request.ids.isEmpty()) {
+        result = songsGone();
     } else if (operation == Operation::Save) {
         auto progress = initialBackgroundProgress(operation);
         progress.total = uint(request.ids.size());
@@ -3727,6 +3737,8 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
     QString error;
     QStringList paths;
     if (request.operation == Operation::Edit) {
+        if (request.ids.isEmpty())
+            return songsGone();
         if (request.ids.size() != 1 || !request.edit)
             return {u"InvalidArgument"_s,
                     u"Expected one staged media item and valid edit fields"_s};
@@ -3754,8 +3766,7 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             cleanupSelection(tracks, playlistRows(*scan->playlists, byPath, root, false),
                              request.argument, request.ids);
         if (!selected)
-            return {u"NotFound"_s,
-                    u"There was nothing to fix: these songs are no longer on this iPod."_s};
+            return songsGone();
         paths = *selected;
     }
 
@@ -3783,8 +3794,7 @@ Result DeviceWork::rewrite(const DeviceRequest &request, WorkResult &out,
             if (request.edit && request.edit->rememberArtistAlias &&
                 change->oldArtist != change->artist)
                 out.rememberedAlias = {change->oldArtist, change->artist};
-            if (change->relativePath != path)
-                out.renamedStaging.insert(path, change->relativePath);
+            recordMove(out.stagingMoves, path, change->relativePath);
             const auto migrated =
                 migrateRewriteState(m_state, root, path, change->relativePath, previous);
             if (!migrated.ok())

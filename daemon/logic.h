@@ -175,8 +175,12 @@ bool validView(const QString &view, bool library);
 bool validCleanupRequest(const QString &scope, const QStringList &ids);
 std::optional<QStringList> cleanupSelection(const Rows &tracks, const Rows &playlists,
                                             const QString &scope, const QStringList &ids);
-// The IDs after files were renamed. Old names map to new ones, all renamed in the same job.
-QStringList followRenames(QStringList ids, const QMap<QString, QString> &renamed);
+// What a job did to the files that were in staging when it started: their old ID to their new one,
+// empty for a file that left. A name that was freed can belong to another file afterwards.
+using StagingMoves = QMap<QString, QString>;
+void recordMove(StagingMoves &moves, const QString &from, const QString &to);
+// The same files after the moves, without those that left.
+QStringList followMoves(const QStringList &ids, const StagingMoves &moves);
 bool validQuery(const QVariantMap &query, bool library = false);
 bool validItemRequest(const QString &view, const QVariantMap &query, bool library, bool browse);
 QString queryDeviceGuid(const QVariant &device);
