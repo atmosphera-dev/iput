@@ -68,6 +68,16 @@ private slots:
             QVERIFY(devices->deviceAt(second)->showBackgroundProgress());
             QCOMPARE(status->fraction(), 0.8);
         }
+        // A fix on the shown iPod never hides that the other one must stay connected.
+        snapshot.jobs[two]["Kind"] = u"cleanup"_s;
+        snapshot.devices[second]["UnplugWarning"] = QString();
+        devices->update(snapshot, false);
+        QVERIFY(status->unplugWarning().isEmpty());
+        snapshot.devices[first]["UnplugWarning"] = u"Do not unplug"_s;
+        devices->update(snapshot, false);
+        QCOMPARE(status->text(), u"Syncing..."_s);
+        QCOMPARE(status->unplugWarning(), u"Do not unplug First"_s);
+        snapshot.devices[first]["UnplugWarning"] = QString();
         snapshot.jobs[two]["Kind"] = u"eject"_s; // The header shows it.
         devices->update(snapshot, false);
         QVERIFY(!devices->deviceAt(second)->showBackgroundProgress());

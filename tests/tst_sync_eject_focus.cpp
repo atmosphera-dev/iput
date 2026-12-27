@@ -2290,8 +2290,11 @@ private slots:
         const auto spinner = [&] {
             return test.window.grabWindow().copy(sceneRect(glyph).toAlignedRect());
         };
+        const auto *theme = test.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
         const auto frame = spinner();
-        QTRY_VERIFY(spinner() != frame);
+        if (!theme->property("reducedMotion").toBool())
+            QTRY_VERIFY(spinner() != frame);
         QCOMPARE(fixes(), 1);
         QVERIFY(device->backingUp()); // The fix still waits.
         QVERIFY(fixAll->property("busy").toBool());

@@ -573,8 +573,16 @@ double StatusModel::fraction() const {
 }
 
 QString StatusModel::unplugWarning() const {
-    const auto *device = progressDevice();
-    return device ? device->unplugWarning() : QString();
+    const auto *shown = progressDevice();
+    if (shown && !shown->unplugWarning().isEmpty())
+        return shown->unplugWarning();
+    // The bar shows other work, but the warning of any iPod still counts: name that iPod.
+    for (const auto &path : m_session.devices()->paths()) {
+        const auto *device = m_session.devices()->deviceAt(path);
+        if (device && device->ready() && !device->unplugWarning().isEmpty())
+            return device->unplugWarning() + u' ' + device->name();
+    }
+    return {};
 }
 
 QString StatusModel::backupHint() const {
