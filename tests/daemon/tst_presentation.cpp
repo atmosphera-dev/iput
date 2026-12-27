@@ -417,9 +417,11 @@ private slots:
         const auto copy =
             backupJobProgress({u"copy"_s, 120, 341, 4200000000ULL, 14600000000ULL, {}});
         const auto status = formatBackgroundProgress(copy);
-        QCOMPARE(status, u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB) -- do not unplug"_s);
-        QCOMPARE(formatBackgroundProgress(copy, true),
-                 u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB)"_s);
+        QCOMPARE(status, u"Backing up iPod (120 of 341) (4.2 GB of 14.6 GB)"_s);
+        QCOMPARE(formatBackgroundProgress(copy, true), status);
+        QCOMPARE(formatJobProgress(copy), status + u" -- do not unplug"_s);
+        QCOMPARE(formatJobProgress(backupJobProgress({u"verify"_s, 120, 341})),
+                 u"Verifying backup (120 of 341)..."_s);
         QCOMPARE(deviceStatus(u"first-connect"_s, 120, 341, false, status), status);
         QCOMPARE(formatBackgroundProgress(backupJobProgress({u"verify"_s, 120, 341})),
                  u"Verifying backup (120 of 341)..."_s);
@@ -429,24 +431,15 @@ private slots:
     }
 
     void separateUnplugWarning() {
-        using enum BackgroundPhase;
-        Progress progress;
-        progress.phase = CopyBackup;
-        QVERIFY(formatBackgroundProgress(progress).endsWith(u" -- do not unplug"_s));
-        QVERIFY(unplugWarning(u"backup"_s, progress, true).isEmpty());
-        progress.phase = VerifyBackup;
-        QCOMPARE(unplugWarning(u"backup"_s, progress, true), u"Do not unplug"_s);
-        progress.phase = Mount;
-        QCOMPARE(unplugWarning(u"prepare"_s, progress, true), u"Do not unplug"_s);
-        QCOMPARE(unplugWarning(u"sync"_s, {}, true), u"Do not unplug"_s);
-        QCOMPARE(unplugWarning(u"restore"_s, {}, true), u"Do not unplug"_s);
-        QVERIFY(unplugWarning(u"scan"_s, {}, true).isEmpty());
-        QVERIFY(unplugWarning({}, {}, true).isEmpty());
-        // A disconnected or ejected iPod can't be harmed by unplugging it.
-        for (const auto kind : {u"backup"_s, u"prepare"_s, u"sync"_s, u"restore"_s, u"scan"_s})
-            QVERIFY(unplugWarning(kind, {}, false).isEmpty());
-        progress.phase = ScanStaging;
-        QVERIFY(unplugWarning(u"scan"_s, progress, false).isEmpty());
+        for (const auto kind : {u"backup"_s, u"prepare"_s, u"sync"_s, u"restore"_s}) {
+            QCOMPARE(unplugWarning(kind, true), u"Do not unplug"_s);
+            // A disconnected or ejected iPod can't be harmed by unplugging it.
+            QVERIFY(unplugWarning(kind, false).isEmpty());
+        }
+        for (const auto &kind : {u"scan"_s, QString()}) {
+            QVERIFY(unplugWarning(kind, true).isEmpty());
+            QVERIFY(unplugWarning(kind, false).isEmpty());
+        }
     }
 
     void undo() {

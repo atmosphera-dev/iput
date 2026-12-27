@@ -68,7 +68,7 @@ void JobObject::update(const Progress &progress) {
         return;
     const auto phaseChanged = m_phase != progress.phase;
     m_phase = progress.phase;
-    m_backgroundText = formatBackgroundProgress(progress);
+    m_backgroundText = formatJobProgress(progress);
     const auto fraction = progress.fraction >= 0 || progress.total == 0
                               ? progress.fraction
                               : double(progress.done) / progress.total;
