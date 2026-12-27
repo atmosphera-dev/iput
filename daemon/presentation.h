@@ -63,8 +63,10 @@ QString folderDisplayPath(const QString &path);
 QVariantMap appearanceLabels();
 struct Progress;
 QString formatBackgroundProgress(const Progress &progress, bool shortForm = false);
+// A job's text stands alone, so it carries the warning that a device publishes as UnplugWarning.
+QString formatJobProgress(const Progress &progress);
 // Only work on a mounted iPod can be harmed by unplugging it.
-QString unplugWarning(const QString &runningJobKind, const Progress &progress, bool onMountedIpod);
+QString unplugWarning(const QString &runningJobKind, bool onMountedIpod);
 QString deviceStatus(const QString &state, uint done, uint total, bool shortForm = false,
                      const QString &background = {});
 QString planSummary(uint adds, uint updates, uint removes, uint converting, uint added,

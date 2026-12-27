@@ -102,6 +102,8 @@ QtObject {
     readonly property int headerDeviceSize: 200
     readonly property int lcdRotationDuration: 1800
     readonly property int footerBodyHeight: 34
+    readonly property int statusBarHeight: 34 // with its top rule, whatever the text
+    readonly property int statusBarInset: 12
     readonly property int previewHeight: 262 // .preview .diagram
     readonly property int dot: 11 // .line.dot::before, .key::before
     readonly property int meterHeight: 12 // .meter

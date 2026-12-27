@@ -347,7 +347,7 @@ void DeviceObject::publishDisplay() {
           databaseStatus && *m_databaseState != core::DeviceDatabaseState::Ok
               ? databaseStateText(*m_databaseState)
               : deviceStatus(state, done, total, true, formatBackgroundProgress(background, true))},
-         {u"UnplugWarning"_s, unplugWarning(runningKind, background, onMountedIpod)},
+         {u"UnplugWarning"_s, unplugWarning(runningKind, onMountedIpod)},
          {u"PlanSummary"_s,
           m_state == DeviceState::Syncing
               ? deviceStatus(state, done, total, true)

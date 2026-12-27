@@ -131,7 +131,7 @@ can turn a placeholder into an available artwork patch through LibraryChanged.
 | Property | `BackupPolicy` | `s` | - | `off`, `connect` (default) or `sync` |
 | Property | `StatusText` | `s` | - | Display status including active sync, preparation, backup or staging scan progress |
 | Property | `ShortStatusText` | `s` | - | Compact display status, including active background work |
-| Property | `UnplugWarning` | `s` | - | Separate unplug warning, empty if not needed or already included in `StatusText`; only work on a mounted iPod shows it |
+| Property | `UnplugWarning` | `s` | - | Unplug warning, empty if not needed; never part of `StatusText`; only work on a mounted iPod shows it |
 | Property | `BatteryPercent` | `i` | - | Charge from 0 to 100, or -1 when unknown or disconnected |
 | Property | `BatteryState` | `s` | - | `unknown`, `charging`, `charged`, `discharging`; reported even when the charge is unknown |
 | Property | `BatteryText` | `s` | - | Compact display text, e.g. `82%`; empty if charge is unknown |
