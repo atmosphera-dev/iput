@@ -18,6 +18,7 @@
 #include <QDBusVariant>
 #include <QDirIterator>
 #include <QFile>
+#include <QMutex>
 #include <QPointer>
 #include <QProcess>
 #include <QScopeGuard>
@@ -61,6 +62,8 @@ private slots:
     void staleSessionProbeResumesPendingRepair();
     void keepsFilesUntilSyncFinishes();
     void rejectsExcessQueuedJobsWithBusy();
+    void waitingJobsFollowRenames();
+    void waitingJobsNeverHitAnotherSong();
     void suppressesDuplicateOpenAfterRestart();
     void activityFencesIdleExit_data();
     void activityFencesIdleExit();
@@ -1405,6 +1408,154 @@ void DeviceQueueTest::makeReady(DeviceObject &device, JobObject &prepareJob) {
     prepare.databaseReadable = true;
     prepare.explicitPrepare = true;
     device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+}
+
+// Real files: whatever waits behind a Fix that renames its song still finds that song.
+void DeviceQueueTest::waitingJobsFollowRenames() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto guid = u"000A27000000F00D"_s;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.path()};
+    const QDir root(dir.filePath(u"staging"_s));
+    QVERIFY(root.mkpath(u"Music/@Uploader/Unknown Album"_s));
+    QVERIFY(core::StagingFolder(root.path()).initialize({guid, {}, {}}));
+    const auto addSong = [&root](const QString &title) {
+        const auto id = u"Music/@Uploader/Unknown Album/00 %1.mp3"_s.arg(title);
+        const auto path = root.filePath(id);
+        core::TrackTags tags;
+        tags.artists = {u"@Uploader"_s};
+        tags.title = title;
+        QByteArray error;
+        const bool added =
+            iput::test::ffmpeg({u"-f"_s, u"lavfi"_s, u"-i"_s, u"sine=duration=0.2"_s, path},
+                               error) &&
+            core::writeTags(path, tags);
+        return added ? id : QString();
+    };
+    const auto old = addSong(u"TITLE GOES HERE!!!"_s), other = addSong(u"OTHER SONG!!!"_s);
+    QVERIFY(!old.isEmpty() && !other.isEmpty());
+    const auto library = dir.filePath(u"library"_s);
+    QVERIFY(QDir().mkpath(library));
+    QVERIFY(core::LibraryIndex(paths.library()).scanFolder(library, core::FolderKind::Music));
+    QVERIFY(Settings(paths.deviceState(guid)).save({{u"StagingPath"_s, root.path()}}).ok());
+
+    const auto bus = QDBusConnection::sessionBus();
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    callbacks.appSettings = [] {
+        return QJsonObject{{u"artistAliases"_s, QJsonObject{{u"@uploader"_s, u"Known"_s}}}};
+    };
+    DeviceWork worker(paths, guid);
+    QSemaphore entered, release;
+    std::atomic_bool hold = true;
+    callbacks.runWork = [&](const DeviceRequest &request, const std::atomic_bool &cancel,
+                            const Report &report) {
+        if (hold.exchange(false)) {
+            entered.release();
+            release.acquire();
+        }
+        return worker.run(request, cancel, report);
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] { release.release(); });
+    const std::atomic_bool cancel{false};
+    device.m_tracks = worker.run({Operation::Refresh}, cancel, [](const Progress &) {}).tracks;
+    QCOMPARE(device.m_tracks.size(), 2);
+
+    QVERIFY(device.CleanUp(u"items"_s, {old}) != noObject());
+    QTRY_VERIFY(entered.available());
+    QVERIFY(device.CleanUp(u"items"_s, {old}) != noObject());
+    QVERIFY(device.EditItem(old, {{u"title"_s, u"Edited"_s}}) != noObject());
+    QVERIFY(device.SaveToLibrary({old}, library) != noObject());
+    QVERIFY(device.SavePlaylist({}, {}, u"Mix"_s, {old}) != noObject());
+    QVERIFY(device.job(Operation::Unstage, {old}) != noObject());
+    QVERIFY(device.CleanUp(u"items"_s, {u"@Uploader"_s}) != noObject()); // Only `other` is left.
+    QVERIFY(device.job(Operation::Unstage, {old}) != noObject());        // Already done.
+    release.release();
+    const auto finished = [](const JobObject *job) {
+        const auto state = job->property("State").toString();
+        return state != u"queued"_s && state != u"running"_s;
+    };
+    QCOMPARE(log.jobs.size(), 8);
+    for (const auto *job : std::as_const(log.jobs)) {
+        QTRY_VERIFY(finished(job));
+        QVERIFY2(job->property("State") == u"done"_s,
+                 qPrintable(job->property("Kind").toString() + u": "_s +
+                            job->property("Message").toString()));
+    }
+    const auto files = [](const QString &path) {
+        QStringList names;
+        for (QDirIterator it(path, {u"*.mp3"_s}, QDir::Files, QDirIterator::Subdirectories);
+             it.hasNext();)
+            names.append(it.next());
+        return names;
+    };
+    QCOMPARE(files(library).size(), 1);
+    QVERIFY(files(library).first().contains(u"Edited"_s));
+    QCOMPARE(files(root.filePath(u"Music"_s)).size(), 1);
+    QVERIFY(!root.exists(other)); // Fixed, and so renamed.
+    QTRY_COMPARE(device.m_tracks.size(), 1);
+    QCOMPARE(device.m_tracks.first().value(u"artist"_s).toString(), u"Known"_s);
+
+    // Work whose only song left meanwhile says so.
+    QTRY_VERIFY(!device.m_busy);
+    hold = true;
+    const auto last = device.m_tracks.first().value(u"id"_s).toString();
+    QVERIFY(device.job(Operation::Unstage, {last}) != noObject());
+    QTRY_COMPARE(entered.available(), 2);
+    QVERIFY(device.CleanUp(u"items"_s, {last}) != noObject());
+    QVERIFY(device.EditItem(last, {{u"title"_s, u"Late"_s}}) != noObject());
+    QVERIFY(device.SaveToLibrary({last}, library) != noObject());
+    release.release();
+    for (const auto *job : log.jobs.last(3)) {
+        QTRY_VERIFY(finished(job));
+        QCOMPARE(job->property("Message").toString(), songsGone().message);
+    }
+}
+
+// A removed song's name can be taken by another one. Waiting jobs mean the song, not the name.
+void DeviceQueueTest::waitingJobsNeverHitAnotherSong() {
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    const auto bus = QDBusConnection::sessionBus();
+    const auto removed = u"Music/A/B/01 Removed.mp3"_s, other = u"Music/A/B/02 Other.mp3"_s,
+               later = u"Music/A/B/03 Later.mp3"_s;
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    QSemaphore release;
+    QMutex mutex;
+    QList<QStringList> seen;
+    const QList<StagingMoves> moves{
+        {}, {}, {{removed, {}}}, {{other, removed}}, {{removed, later}}};
+    callbacks.runWork = [&](const DeviceRequest &request, const std::atomic_bool &,
+                            const Report &) {
+        qsizetype index;
+        {
+            const QMutexLocker lock(&mutex);
+            index = seen.size();
+            seen.append(request.ids);
+        }
+        if (index == 0)
+            release.acquire();
+        WorkResult out;
+        out.stagingMoves = moves.value(index);
+        return out;
+    };
+    DeviceObject device(bus, paths, u"000A27000000F00D"_s, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] { release.release(); });
+    const QVariantMap edit{{u"title"_s, u"Title"_s}};
+    QVERIFY(device.EditItem(other, edit) != noObject());
+    QVERIFY(device.EditItem(removed, edit) != noObject());
+    QVERIFY(device.job(Operation::Unstage, {removed}) != noObject());
+    QVERIFY(device.EditItem(other, edit) != noObject()); // Takes the removed song's name,
+    QVERIFY(device.EditItem(other, edit) != noObject()); // then gets another one.
+    QVERIFY(device.job(Operation::Unstage, {removed}) != noObject());
+    release.release();
+    QTRY_COMPARE(log.finished.size(), 6);
+    const QMutexLocker lock(&mutex);
+    QCOMPARE(seen, (QList<QStringList>{{other}, {removed}, {removed}, {other}, {removed}, {}}));
 }
 
 void DeviceQueueTest::repairSurvivesCancelledQueuedSave_data() {

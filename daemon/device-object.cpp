@@ -841,7 +841,10 @@ DeviceObject::Admission DeviceObject::admitJob(Operation op, const QStringList &
     auto *object = m_callbacks.addJob(jobKind(op), path());
     if (!object)
         return {{u"Failed"_s, u"Cannot export job"_s}};
-    QueuedJob next{op, ids, argument, object, automatic, edit, combined};
+    QueuedJob next{op,        queued ? queuedSelection(op, ids, argument) : ids,
+                   argument,  object,
+                   automatic, edit,
+                   combined};
     if (op == Operation::Eject)
         queueEject(std::move(next));
     else if (queued)
@@ -849,6 +852,15 @@ DeviceObject::Admission DeviceObject::admitJob(Operation op, const QStringList &
     else
         startJob(std::move(next));
     return {{}, object->path()};
+}
+
+// Work ahead in the queue can change an artist or album, and with it the ID of the group. A waiting
+// Fix keeps the files that were chosen; their own IDs follow the files, see jobFinished().
+QStringList DeviceObject::queuedSelection(Operation op, const QStringList &ids,
+                                          const QString &argument) const {
+    if (op != Operation::CleanUp || argument != u"items"_s)
+        return ids;
+    return cleanupSelection(m_tracks, m_playlists, argument, ids).value_or(ids);
 }
 
 QString DeviceObject::removalTitle(const QStringList &ids) const {
@@ -1053,6 +1065,11 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
     m_busy = false;
     m_job = nullptr;
     m_jobAttachment.reset();
+    // Waiting jobs name library items when they stage, and staged files otherwise.
+    for (auto &waiting : m_queue) {
+        if (waiting.operation != Operation::Stage && waiting.operation != Operation::StagePaths)
+            waiting.ids = followMoves(waiting.ids, out.stagingMoves);
+    }
     const bool hadLiveRows = !m_copying.isEmpty() || !m_added.isEmpty();
     m_copying.clear();
     m_added.clear();

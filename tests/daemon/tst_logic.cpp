@@ -2144,6 +2144,17 @@ void LogicTest::cleanupRequestsAndGroups() {
     QCOMPARE(cleanupSelection(tracks, lists, u"items"_s, {u"Artist"_s, a, playlist}).value(),
              (QStringList{b, a}));
     QVERIFY(!cleanupSelection(tracks, lists, u"items"_s, {c}));
+    QCOMPARE(cleanupSelection(tracks, lists, u"items"_s, {c, b}).value(), QStringList{b});
+    StagingMoves moves;
+    recordMove(moves, a, a);
+    QVERIFY(moves.isEmpty());
+    recordMove(moves, a, u"a2"_s); // a is renamed twice,
+    recordMove(moves, u"a2"_s, u"a3"_s);
+    recordMove(moves, b, {}); // b leaves,
+    recordMove(moves, c, b);  // c takes its name,
+    recordMove(moves, b, u"c2"_s);
+    recordMove(moves, a, u"new"_s); // and a new file came and went under a freed name.
+    QCOMPARE(followMoves({a, playlist, b, c}, moves), (QStringList{u"a3"_s, playlist, u"c2"_s}));
     const auto albums = itemView(tracks, {}, {}, u"albums"_s, {});
     QCOMPARE(albums.size(), 1);
     QVERIFY(albums.first().value(u"canCleanUp"_s).toBool());
@@ -2230,6 +2241,7 @@ void LogicTest::stagingCleanupAndEditJobs() {
     QVERIFY(row.value(u"canCleanUp"_s).toBool());
     QVERIFY(!row.value(u"needsFix"_s).toBool());
     QVERIFY(!staging.containsItem(old));
+    QCOMPARE(result.stagingMoves, (StagingMoves{{old, row.value(u"id"_s).toString()}}));
 
     request.operation = Operation::Edit;
     request.ids = {row.value(u"id"_s).toString()};

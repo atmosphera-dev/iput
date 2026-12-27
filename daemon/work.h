@@ -158,6 +158,7 @@ struct WorkResult {
     uint summaryRemovals = 0;
     std::optional<OfflineStaging> offlineStaging;
     QString undo;
+    StagingMoves stagingMoves;
     std::optional<std::pair<QString, QString>> unstageUndoDisplay;
     QString publicationNotice;
     QStringList pendingLibraryScans;
@@ -202,6 +203,8 @@ inline const auto fullPrepareArgument = QStringLiteral("retry-full-prepare");
 // Problems rows for the items a Stage, Save or Sync job skipped; nothing for other operations.
 std::optional<JobSkipUpdate> jobSkipUpdate(Operation operation, const WorkResult &out);
 bool queuesBehindSync(Operation operation);
+// For work whose songs all left staging while it waited.
+Result songsGone();
 Progress initialBackgroundProgress(Operation operation);
 WorkResult checkDeviceSession(const Disk &disk, const Attachment &live, bool checkGui);
 

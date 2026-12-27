@@ -90,6 +90,8 @@ private:
         bool combined = false;
     };
     DeviceRequest request(Operation operation, const QStringList &ids, const QString &argument);
+    QStringList queuedSelection(Operation op, const QStringList &ids,
+                                const QString &argument) const;
     struct Admission {
         Result result;
         QDBusObjectPath path = noObject();

@@ -503,6 +503,28 @@ IdleDecision idleDecision(bool attached, bool hasActiveJobs, bool hasPendingCall
     return confirmed ? IdleDecision::Exit : IdleDecision::Confirm;
 }
 
+void recordMove(StagingMoves &moves, const QString &from, const QString &to) {
+    if (from == to)
+        return;
+    for (auto &now : moves) {
+        if (now == from) { // Moved before in this job.
+            now = to;
+            return;
+        }
+    }
+    if (!moves.contains(from)) // Otherwise a new file under a name that was freed.
+        moves.insert(from, to);
+}
+
+QStringList followMoves(const QStringList &ids, const StagingMoves &moves) {
+    QStringList result;
+    for (const auto &id : ids) {
+        if (const auto now = moves.value(id, id); !now.isEmpty())
+            result.append(now);
+    }
+    return result;
+}
+
 bool validView(const QString &view, bool library) {
     return (library && (view == u"folders"_s || view == u"files"_s)) || view == u"playlists"_s ||
            view == u"artists"_s || view == u"albums"_s || view == u"songs"_s ||
@@ -934,10 +956,12 @@ std::optional<QStringList> cleanupSelection(const Rows &tracks, const Rows &play
             if (media.contains(id))
                 selected.insert(id);
             else if (!addMembers(artists, id, u"memberIds"_s) &&
-                     !addMembers(albums, id, u"memberIds"_s) &&
-                     !addMembers(playlists, id, u"itemIds"_s))
-                return std::nullopt;
+                     !addMembers(albums, id, u"memberIds"_s))
+                addMembers(playlists, id, u"itemIds"_s);
         }
+        // Items that are gone don't stop the others.
+        if (selected.isEmpty())
+            return std::nullopt;
     }
     auto ordered = selected.values();
     ordered.sort();
