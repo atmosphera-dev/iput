@@ -207,7 +207,8 @@ public:
     void stage(const QStringList &ids);
     void unstage(const QStringList &ids);
     void undo(const QString &token, const QString &label);
-    void cleanUp(const QString &scope, const QStringList &ids, const QString &label);
+    void cleanUp(const QString &scope, const QStringList &ids, const QString &label,
+                 const QString &fix);
     void editItem(const QString &id, const QVariantMap &changes, const QString &label);
     void saveToLibrary(const QString &id, const QString &folder);
 

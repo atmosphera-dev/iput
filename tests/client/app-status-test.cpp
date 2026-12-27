@@ -62,6 +62,16 @@ private slots:
         QCOMPARE(status->text(), u"Syncing..."_s);
         QCOMPARE(status->fraction(), 0.8);
         QCOMPARE(status->unplugWarning(), u"Do not unplug"_s);
+        for (const auto &kind : {u"cleanup"_s, u"edit"_s, u"save-to-library"_s}) {
+            snapshot.jobs[two]["Kind"] = kind;
+            devices->update(snapshot, false);
+            QVERIFY(devices->deviceAt(second)->showBackgroundProgress());
+            QCOMPARE(status->fraction(), 0.8);
+        }
+        snapshot.jobs[two]["Kind"] = u"eject"_s; // The header shows it.
+        devices->update(snapshot, false);
+        QVERIFY(!devices->deviceAt(second)->showBackgroundProgress());
+        snapshot.jobs[two]["Kind"] = u"sync"_s;
         snapshot.jobs[two]["State"] = u"done"_s;
         devices->update(snapshot, false);
         QCOMPARE(status->text(), u"First: Backing up iPod..."_s);

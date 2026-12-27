@@ -903,8 +903,8 @@ void DeviceObject::startJob(QueuedJob queued) {
         req.beginRestorePublication = [object] { return object->beginSyncPublication(); };
     const auto title = op == Operation::Unstage ? removalTitle(ids) : QString();
     object->start();
-    if (op == Operation::Prepare || op == Operation::Refresh || op == Operation::Backup) {
-        const auto initial = initialBackgroundProgress(op);
+    if (const auto initial = initialBackgroundProgress(op);
+        initial.phase != BackgroundPhase::None) {
         object->update(initial);
         updateProgress(initial);
     } else if (op == Operation::Eject && combined) {

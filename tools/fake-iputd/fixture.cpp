@@ -1065,6 +1065,8 @@ void FakeDevice::backupPreviewTick(quint64 bytes) {
         m_service->finishJob(job, complete ? Result{} : cancelled());
         if (std::exchange(m_syncAfterBackup, false) && complete)
             startSync(false);
+        else
+            drainQueue(); // Like the daemon: work that waited for the backup.
         return;
     }
     m_background = backupJobProgress({u"copy"_s, uint(bytes * totalItems / totalBytes), totalItems,

@@ -428,6 +428,16 @@ private slots:
         QCOMPARE(formatBackgroundProgress(stagingJobProgress({42, 337, u"clip.m4v"_s})),
                  u"Checking staging files: clip.m4v (42 of 337)..."_s);
         QVERIFY(formatBackgroundProgress({}).isEmpty());
+        QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::CleanUp)),
+                 u"Fixing metadata"_s);
+        for (const auto operation : {Operation::Edit, Operation::SavePlaylist})
+            QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(operation)),
+                     u"Saving changes"_s);
+        QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Save)),
+                 u"Saving to library"_s);
+        QCOMPARE(formatBackgroundProgress(
+                     {.current = u"song.mp3"_s, .done = 3, .total = 12, .phase = FixMetadata}),
+                 u"Fixing metadata (3 of 12): song.mp3"_s);
     }
 
     void separateUnplugWarning() {

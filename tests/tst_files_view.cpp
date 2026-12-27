@@ -772,7 +772,10 @@ private slots:
         QVERIFY(metric.right() <= actions.left());
         QVERIFY(scene(named(app.row(4), u"fileSystemSize"_s)).right() <= size.width());
         app.focus(0);
-        click(*app.window, named(app.row(0), u"fileSystemFix"_s));
+        auto *rowFix = named(app.row(0), u"fileSystemFix"_s);
+        QSignalSpy rowBusy(rowFix, SIGNAL(busyChanged()));
+        click(*app.window, rowFix);
+        QTRY_COMPARE(rowBusy.size(), 2); // Busy from the click until the fix is done.
         QTRY_COMPARE(app.daemon.libraryItemRequests.size(), 1);
         QCOMPARE(app.daemon.libraryItemRequests.last().first, u"fix-library-metadata"_s);
         QCOMPARE(app.daemon.libraryItemRequests.last().second,
@@ -792,7 +795,14 @@ private slots:
         QTRY_COMPARE(app.daemon.libraryItemRequests.size(), 4);
         QTRY_VERIFY(app.model->undoMessage().isEmpty());
         const auto fixesBefore = app.daemon.libraryFixRequests.size();
-        click(*app.window, named(app.window->contentItem(), u"libraryFixView"_s));
+        auto *viewFix = named(app.window->contentItem(), u"libraryFixView"_s);
+        auto *allFix = named(app.window->contentItem(), u"libraryFixAll"_s);
+        QSignalSpy viewBusy(viewFix, SIGNAL(busyChanged()));
+        QSignalSpy allBusy(allFix, SIGNAL(busyChanged()));
+        click(*app.window, viewFix);
+        QTRY_COMPARE(viewBusy.size(), 2);
+        QVERIFY(!viewFix->property("busy").toBool()); // Also when the fix is refused.
+        QCOMPARE(allBusy.size(), 0);                  // Only the clicked button.
         QTRY_COMPARE(app.daemon.libraryFixRequests.size(), fixesBefore + 1);
         QCOMPARE(app.daemon.libraryFixRequests.last().value(u"scope"_s).toString(), u"view"_s);
         QCOMPARE(app.daemon.libraryFixRequests.last()
@@ -801,7 +811,8 @@ private slots:
                      .value(u"path"_s)
                      .toString(),
                  FilesDecade);
-        click(*app.window, named(app.window->contentItem(), u"libraryFixAll"_s));
+        click(*app.window, allFix);
+        QTRY_COMPARE(allBusy.size(), 2);
         QTRY_COMPARE(app.daemon.libraryFixRequests.size(), fixesBefore + 2);
         QCOMPARE(app.daemon.libraryFixRequests.last().value(u"scope"_s).toString(), u"all"_s);
         click(*app.window, named(app.row(0), u"fileSystemAdd"_s));

@@ -549,11 +549,11 @@ DeviceHandle *StatusModel::progressDevice() const {
     return m_session.devices()->firstProgressDevice();
 }
 
-QVariantMap StatusModel::libraryScan() const {
-    return m_session.libraryScan();
+QVariantMap StatusModel::libraryActivity() const {
+    return m_session.libraryActivity();
 }
 bool StatusModel::running() const {
-    return progressDevice() || !libraryScan().isEmpty();
+    return progressDevice() || !libraryActivity().isEmpty();
 }
 
 QString StatusModel::text() const {
@@ -562,14 +562,14 @@ QString StatusModel::text() const {
         const auto text = device->backgroundText();
         return prefix + (text.isEmpty() ? u"Scanning library..."_s : text);
     }
-    const auto text = libraryScan().value("ProgressText").toString();
+    const auto text = libraryActivity().value("ProgressText").toString();
     return text.isEmpty() ? u"Scanning library..."_s : text;
 }
 
 double StatusModel::fraction() const {
     if (const auto *device = progressDevice())
         return device->backgroundProgress();
-    return libraryScan().value("Progress", -1.0).toDouble();
+    return libraryActivity().value("Progress", -1.0).toDouble();
 }
 
 QString StatusModel::unplugWarning() const {
@@ -647,13 +647,14 @@ bool AppSession::appSettingsReady() const {
     return m_rootSettings.ready() && !appIconStyle().isEmpty();
 }
 
-QVariantMap AppSession::libraryScan() const {
+QVariantMap AppSession::libraryActivity() const {
     if (!ready())
         return {};
+    static const QSet<QString> kinds{u"scan"_s, u"fix-library-metadata"_s, u"edit-library-item"_s};
     const auto &snapshot = m_service.snapshot();
     for (const auto &path : snapshot.root.value("Jobs").toStringList()) {
         const auto job = snapshot.jobs.value(path);
-        if (job.value("Kind") == u"scan"_s && job.value("Device") == u"/"_s &&
+        if (kinds.contains(job.value("Kind").toString()) && job.value("Device") == u"/"_s &&
             job.value("State") == u"running"_s)
             return job;
     }
@@ -721,8 +722,16 @@ void AppSession::changeFolderKind(const QString &path, const QString &kind) {
         watchIntent(m_service.addLibraryFolder(path, kind), u"Change folder kind"_s, path);
 }
 
-void AppSession::watchIntent(quint64 id, const QString &label, const QString &target) {
-    m_intents.insert(id, {label, target});
+void AppSession::watchIntent(quint64 id, const QString &label, const QString &target,
+                             const QString &fix) {
+    m_intents.insert(id, {label, target, fix});
+    if (!fix.isEmpty())
+        emit fixesChanged();
+}
+
+bool AppSession::fixing(const QString &fix) const {
+    return std::any_of(m_intents.cbegin(), m_intents.cend(),
+                       [&fix](const Intent &intent) { return intent.fix == fix; });
 }
 
 DeviceHandle *AppSession::firstImportDevice() const {
@@ -740,10 +749,14 @@ void AppSession::operationFinished(quint64 id, const OperationOutcome &outcome,
     const auto kind = outcome.jobKind.isEmpty() ? job.value("Kind").toString() : outcome.jobKind;
     if (id != 0 && !m_intents.contains(id))
         return;
-    const auto intent = id == 0 ? Intent{operationLabel(kind), outcome.devicePath.isEmpty()
-                                                                   ? job.value("Device").toString()
-                                                                   : outcome.devicePath}
-                                : m_intents.take(id);
+    const auto intent = id == 0
+                            ? Intent{operationLabel(kind),
+                                     outcome.devicePath.isEmpty() ? job.value("Device").toString()
+                                                                  : outcome.devicePath,
+                                     {}}
+                            : m_intents.take(id);
+    if (!intent.fix.isEmpty())
+        emit fixesChanged();
     if (IPut::Client::offersFirstSyncChoice(outcome)) {
         if (auto *device = deviceAt(intent.target))
             device->offerFirstSync();

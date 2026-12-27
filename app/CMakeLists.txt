@@ -18,7 +18,7 @@ set(qml_files
     qml/NoticeRow.qml qml/NoticeCount.qml qml/NoticeProblems.qml
     qml/InputFrame.qml qml/EmptyState.qml qml/AddFolderControl.qml qml/FolderKindPicker.qml
     qml/FolderAction.qml qml/FolderKindMenu.qml qml/LibraryFolderList.qml
-    qml/BackgroundProgressStrip.qml qml/NullStateView.qml qml/DeviceWizard.qml
+    qml/BackgroundProgressStrip.qml qml/FixButton.qml qml/NullStateView.qml qml/DeviceWizard.qml
     qml/ChoiceRadio.qml qml/VideoFramingCards.qml qml/PlugActionPicker.qml qml/BackupPolicyPicker.qml qml/AudioFormatPicker.qml qml/AccentPicker.qml
     qml/AudioPreviewBar.qml qml/VideoPreviewDialog.qml qml/PreviewControls.qml qml/VolumePopup.qml qml/MetadataBadge.qml
     qml/ChoiceBox.qml qml/ChoicePopup.qml qml/ChoiceDelegate.qml qml/AppToolTip.qml qml/AppTextField.qml

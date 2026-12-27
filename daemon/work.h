@@ -64,7 +64,10 @@ enum class BackgroundPhase {
     InspectBackupSource,
     FindBackupBase,
     CompareBackupBase,
-    EstimateFirstSync
+    EstimateFirstSync,
+    FixMetadata,
+    SaveChanges,
+    SaveToLibrary
 };
 Q_ENUM_NS(BackgroundPhase)
 

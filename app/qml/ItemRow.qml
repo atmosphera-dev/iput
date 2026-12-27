@@ -148,15 +148,13 @@ FocusScope {
         RowLayout {
             spacing: Theme.gap
             visible: !row.library && row.reveal && row.actions.showDeviceActions
-            ActionButton {
+            FixButton {
                 visible: row.actions.cleanUpVisible
                 enabled: row.actions.cleanUpEnabled
-                text: row.entry.cleanUpLabel ?? ""
+                label: row.entry.cleanUpLabel ?? ""
+                busy: row.actions.fixing
                 tooltip: row.actions.cleanUpReason || text
                 Accessible.description: row.actions.cleanUpReason
-                display: AbstractButton.IconOnly
-                glyph: Theme.assets + "i-wand.svg"
-                quiet: true
                 onClicked: row.actionRequested(BrowserModel.CleanUp)
             }
             ActionButton {
@@ -238,14 +236,13 @@ FocusScope {
                     edge: Theme.clear
                     onClicked: row.actionRequested(BrowserModel.Edit)
                 }
-                ActionButton {
+                FixButton {
                     visible: row.actions.cleanUpVisible
                     enabled: row.actions.cleanUpEnabled
-                    text: "Fix metadata"
+                    label: "Fix metadata"
+                    busy: row.actions.fixing
                     tooltip: row.actions.cleanUpReason || text
                     Accessible.description: row.actions.cleanUpReason
-                    glyph: Theme.assets + "i-wand.svg"
-                    quiet: true
                     edge: Theme.clear
                     onClicked: row.actionRequested(BrowserModel.CleanUp)
                 }

@@ -192,7 +192,8 @@ FocusScope {
                             objectName: "fileSystemFix"
                             visible: row.actions.cleanUpVisible
                             enabled: row.actions.cleanUpEnabled
-                            text: "Fix metadata - " + row.entry.fileSystemName
+                            busy: row.actions.fixing
+                            text: (busy ? "Fixing metadata - " : "Fix metadata - ") + row.entry.fileSystemName
                             tooltip: row.actions.cleanUpReason || text
                             Accessible.description: row.actions.cleanUpReason
                             glyph: Theme.assets + "i-wand.svg"

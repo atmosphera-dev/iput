@@ -129,12 +129,15 @@ private slots:
         QVERIFY(all && view);
         QCOMPARE(all->size(), 1);
         QCOMPARE(view->size(), 1);
-        uint done = 0;
+        QList<Progress> shown;
         const auto fixed =
             runLibraryMetadataAction(paths, settings, {}, {}, {.scope = u"all"_s}, cancel,
-                                     [&](const Progress &p) { done = p.done; });
+                                     [&](const Progress &p) { shown.append(p); });
         QVERIFY2(fixed.result.ok(), qPrintable(fixed.result.message));
-        QCOMPARE(done, uint(all->size()));
+        QCOMPARE(shown.last().done, uint(all->size()));
+        QCOMPARE(shown.first().done, 0u); // Shown before the first file is read.
+        for (const auto &progress : shown)
+            QCOMPARE(progress.phase, BackgroundPhase::FixMetadata);
         QCOMPARE(fixed.processedCount, qsizetype(all->size()));
         const auto after = readTags(video);
         QVERIFY(after && !after->cover.isEmpty());

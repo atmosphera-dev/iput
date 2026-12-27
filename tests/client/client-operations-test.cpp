@@ -596,6 +596,12 @@ private slots:
         QCOMPARE(announced, std::optional(notices.notices().first().id));
         QCOMPARE(notices.notices().first().message, kind.label + u" finished."_s);
         QVERIFY(!notices.notices().first().persistent);
+        // Only problems are counted: the same success again is still one plain message.
+        QCOMPARE(notices.collect(jobOutcome(u"/announced/2"_s, {u"done"_s, {}, {}, 0}),
+                                 {kind.label, u"/videos"_s, kind.jobKind, true}, u":1.2"_s),
+                 announced);
+        QCOMPARE(notices.notices().size(), 1);
+        QCOMPARE(notices.notices().first().count, 1u);
 
         NoticeCenter partial;
         const auto skipped = jobOutcome(job, {u"done"_s, {}, u"7 files skipped"_s, 7});

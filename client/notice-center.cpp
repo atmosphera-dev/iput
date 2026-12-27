@@ -128,7 +128,9 @@ std::optional<quint64> NoticeCenter::collect(const OperationOutcome &outcome,
         m_notices.append(next);
     } else if (entry->message == message && entry->persistent == next.persistent &&
                entry->severity == next.severity) {
-        ++entry->count;
+        // A count says that a problem keeps coming back. Good news twice is just good news.
+        if (!success)
+            ++entry->count;
         entry->jobPath = next.jobPath;
         id = entry->id;
     } else {

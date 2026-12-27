@@ -129,15 +129,18 @@ class BrowserActions {
 #undef IPUT_ACTION_ROLE
     Q_PROPERTY(QString cleanUpReason READ cleanUpReason CONSTANT)
     QString cleanUpReason() const { return m_actions.cleanUp.reason; }
+    Q_PROPERTY(bool fixing READ fixing CONSTANT)
+    bool fixing() const { return m_fixing; }
 
 public:
     BrowserActions() = default;
-    explicit BrowserActions(const IPut::Client::RowActions &actions, bool playlistAdd = false)
-        : m_actions(actions), m_playlistAdd(playlistAdd) {}
+    explicit BrowserActions(const IPut::Client::RowActions &actions, bool playlistAdd = false,
+                            bool fixing = false)
+        : m_actions(actions), m_playlistAdd(playlistAdd), m_fixing(fixing) {}
 
 private:
     IPut::Client::RowActions m_actions;
-    bool m_playlistAdd = false;
+    bool m_playlistAdd = false, m_fixing = false;
 };
 
 class BrowserModel : public QAbstractListModel {
@@ -183,6 +186,8 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(bool showLibraryBrowser READ showLibraryBrowser NOTIFY changed)
     Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
     Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
+    Q_PROPERTY(bool fixingView READ fixingView NOTIFY changed)
+    Q_PROPERTY(bool fixingAll READ fixingAll NOTIFY changed)
     Q_PROPERTY(QString undoMessage READ undoMessage NOTIFY undoMessageChanged)
     Q_PROPERTY(bool undoPaused READ undoPaused WRITE setUndoPaused NOTIFY undoMessageChanged)
     Q_PROPERTY(QString trashPath READ trashPath NOTIFY trashPathChanged)
@@ -279,6 +284,8 @@ public:
     QString trashDetail() const { return m_trashSelection ? m_trashSelection->detail : QString(); }
     uint libraryFixViewCount() const { return m_fixView; }
     uint libraryFixAllCount() const { return m_fixAll; }
+    bool fixingView() const;
+    bool fixingAll() const;
     bool canFixLibraryView() const { return ready() && !m_countsRequest && m_fixView > 0; }
     bool canFixLibraryAll() const { return ready() && !m_countsRequest && m_fixAll > 0; }
     void submitLibraryEdit(const QString &id, const QVariantMap &fields, const QString &label);
@@ -364,6 +371,13 @@ private:
     const IPut::Client::Item *previewRow() const;
     IPut::Client::RowActions describe(const IPut::Client::Item &row) const;
     bool canAddToPlaylist(const IPut::Client::Item &row) const;
+    // Names of this model's Fix buttons, see AppSession::watchIntent.
+    QString fixName(const QString &scope, const QString &item = {}) const;
+    QString allFix() const { return fixName(QStringLiteral("all")); }
+    QString viewFix() const { return fixName(QStringLiteral("view"), locationKey()); }
+    QString rowFix(const IPut::Client::Item &row) const {
+        return fixName(QStringLiteral("item"), row.id);
+    }
     void beginPlaylist(const QString &id, const QString &add = {});
     AppSession &m_session;
     IPut::Client::Browser m_browser;
