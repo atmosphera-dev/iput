@@ -1535,6 +1535,22 @@ private slots:
         QVERIFY2(expires, qPrintable(error));
         QVERIFY(stage.writeLastSync({}));
         QVERIFY(!stage.undoUnstage(*expires));
+
+        // Another file under the name of one of two songs: only the other song is back.
+        const auto second = u"Music/Second.mp3"_s;
+        QVERIFY(writeFile(song, "original"));
+        QVERIFY(writeFile(QDir(root).filePath(second), "second"));
+        const auto batch = QUuid::createUuid();
+        QVERIFY(stage.unstage(relative, &error, batch) && stage.unstage(second, &error, batch));
+        QVERIFY(writeFile(song, "new"));
+        QStringList restored;
+        QVERIFY(!stage.undoUnstage(batch, nullptr, &restored));
+        QCOMPARE(restored, QStringList{second});
+        QVERIFY(QFileInfo::exists(QDir(root).filePath(second)));
+        QVERIFY(QFile::remove(song));
+        restored.clear();
+        QVERIFY2(stage.undoUnstage(batch, &error, &restored), qPrintable(error));
+        QCOMPARE(restored, QStringList{relative});
     }
 
     void orderedPlaylistAndTrash() {

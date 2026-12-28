@@ -2157,7 +2157,7 @@ void LogicTest::cleanupRequestsAndGroups() {
     QCOMPARE(followMoves({a, playlist, b, c}, moves), (QStringList{u"a3"_s, playlist, u"c2"_s}));
     // An undo that brought back one of two files: only the other one is still gone.
     StagingMoves partly{{a, {}}, {b, {}}, {c, u"c2"_s}};
-    forgetRestored(partly, [&](const QString &id) { return id != b; });
+    forgetRestored(partly, {a, c});
     QCOMPARE(partly, (StagingMoves{{b, {}}, {c, u"c2"_s}}));
     const auto albums = itemView(tracks, {}, {}, u"albums"_s, {});
     QCOMPARE(albums.size(), 1);

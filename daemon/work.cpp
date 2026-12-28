@@ -3575,12 +3575,12 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
         if (!result.ok() && result.code != u"Cancelled"_s) {
             if (out.processedCount) {
                 QString rollback;
-                if (!m_staging->undoUnstage(batch, &rollback)) {
+                QStringList restored;
+                if (!m_staging->undoUnstage(batch, &rollback, &restored)) {
                     result.message += u"; file remains in Trash: "_s + deviceReasonText(rollback);
                     out.undo = batch.toString(QUuid::WithoutBraces);
                 }
-                forgetRestored(out.stagingMoves,
-                               [this](const QString &id) { return m_staging->containsItem(id); });
+                forgetRestored(out.stagingMoves, restored);
             }
         } else if (out.processedCount) {
             out.undo = batch.toString(QUuid::WithoutBraces);

@@ -2591,7 +2591,7 @@ static bool restoreUnstagedFile(const QString &root, const RemovedFile &file, QS
     return true;
 }
 
-bool StagingFolder::undoUnstage(const QUuid &token, QString *error) {
+bool StagingFolder::undoUnstage(const QUuid &token, QString *error, QStringList *restored) {
     if (!readDevice(error))
         return false;
     if (token.isNull())
@@ -2604,14 +2604,18 @@ bool StagingFolder::undoUnstage(const QUuid &token, QString *error) {
         return fail(error, db.error());
     if (rows->isEmpty())
         return fail(error, u"Undo token is unknown or expired"_s);
-    bool restored = true;
+    bool complete = true;
     for (const auto &file : *rows) {
-        if (!restoreUnstagedFile(m_root, file, error))
-            restored = false;
-        else if (!removeUndoFile(db, file))
+        if (!restoreUnstagedFile(m_root, file, error)) {
+            complete = false;
+            continue;
+        }
+        if (restored)
+            restored->append(file.relativePath);
+        if (!removeUndoFile(db, file))
             return fail(error, db.error());
     }
-    return restored;
+    return complete;
 }
 
 std::optional<SavedLibraryTrack>

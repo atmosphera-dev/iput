@@ -279,7 +279,8 @@ public:
                    StagingNameAllocator *batch = nullptr, const MediaProcess &process = {}) const;
     std::optional<QUuid> unstage(const QString &relativePath, QString *error = nullptr,
                                  const QUuid &batch = {});
-    bool undoUnstage(const QUuid &token, QString *error = nullptr);
+    // `restored` gets the files that are back, also when others could not be restored.
+    bool undoUnstage(const QUuid &token, QString *error = nullptr, QStringList *restored = nullptr);
     struct UnstageUndo {
         QMap<QString, QString> tokensByPath;
         QString latestToken, latestTitle;

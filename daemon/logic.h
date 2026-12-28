@@ -10,7 +10,6 @@
 #include <QSet>
 #include <QStringList>
 #include <QVariantMap>
-#include <functional>
 #include <optional>
 
 namespace iput::daemon {
@@ -180,8 +179,8 @@ std::optional<QStringList> cleanupSelection(const Rows &tracks, const Rows &play
 // empty for a file that left. A name that was freed can belong to another file afterwards.
 using StagingMoves = QMap<QString, QString>;
 void recordMove(StagingMoves &moves, const QString &from, const QString &to);
-// Takes back the removal of files that are there again, after an undo that may be incomplete.
-void forgetRestored(StagingMoves &moves, const std::function<bool(const QString &id)> &present);
+// Takes back the removal of files that an undo restored.
+void forgetRestored(StagingMoves &moves, const QStringList &restored);
 // The same files after the moves, without those that left.
 QStringList followMoves(const QStringList &ids, const StagingMoves &moves);
 bool validQuery(const QVariantMap &query, bool library = false);
