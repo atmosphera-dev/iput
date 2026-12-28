@@ -426,8 +426,13 @@ if(IPUT_BUILD_APP)
     target_link_libraries(tst_files_view PRIVATE iput-app-test-bridge iput-fake-fixture
         iput-dbus-contract iput-qml-warning-test Qt6::Test)
     add_dependencies(tst_files_view iput-app)
-    iput_add_isolated_test(NAME iput-files-view COMMAND $<TARGET_FILE:tst_files_view>)
-    set_tests_properties(iput-files-view PROPERTIES TIMEOUT 120
+    iput_add_split_test(NAME iput-files-view COMMAND $<TARGET_FILE:tst_files_view>
+        PART reload reloadKeepsTheFocusedControlOfAFile reloadFollowsTheRowOrReturnsToTheList
+        PART reload-covers reloadKeepsTheFocusedControlOfACoverRow
+            reloadWithoutTheControlStaysOnItsCoverRow reloadGivesFocusBackOnlyToACertainRow
+        PART play playButtonIsAlwaysThereForMedia playButtonStartsAndPausesThePreview
+            playButtonExplainsWhyAFileCannotBePlayed)
+    set_tests_properties(${iput-files-view_TESTS} PROPERTIES TIMEOUT 120
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
 
     add_executable(tst_choice_menus tst_choice_menus.cpp ../app/app-icon.cpp

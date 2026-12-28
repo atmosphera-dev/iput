@@ -306,7 +306,8 @@ private:
     std::optional<QString> refreshLinkedArtwork(const core::LibraryItem &item,
                                                 const QString &relative,
                                                 const core::StageOptions &options,
-                                                const std::atomic_bool &cancel, QString *error);
+                                                const std::atomic_bool &cancel, StagingMoves &moves,
+                                                QString *error);
     // Converts staged videos again whose recipe (framing, cropped picture) has changed.
     Result refreshStaleConversions(const DeviceRequest &request, const std::atomic_bool &cancel,
                                    const Report &report);

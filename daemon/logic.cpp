@@ -516,6 +516,11 @@ void recordMove(StagingMoves &moves, const QString &from, const QString &to) {
         moves.insert(from, to);
 }
 
+void forgetRestored(StagingMoves &moves, const QStringList &restored) {
+    moves.removeIf(
+        [&](const auto &move) { return move.value().isEmpty() && restored.contains(move.key()); });
+}
+
 QStringList followMoves(const QStringList &ids, const StagingMoves &moves) {
     QStringList result;
     for (const auto &id : ids) {
