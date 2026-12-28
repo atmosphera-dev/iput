@@ -238,18 +238,25 @@ void LibraryUpgradeTest::removedRootIssuesStayOutOfLibraryProblems() {
     }
     QVERIFY(Settings(paths.config + u"/settings.json"_s).save(settings).ok());
     auto bus = QDBusConnection::sessionBus();
-    // Model an old writer that left an orphan issue after startup reconciliation.
-    Service service(paths, bus, {.beginSnapshot = [&](QString *) {
-                        const SqliteStore db(paths.library());
-                        if (!db.exec("PRAGMA foreign_keys=OFF"))
-                            return false;
-                        auto stmt = db.prepare(
-                            "INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
-                            "generation) VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
-                        return stmt && SqliteStore::bind(stmt.get(), 1, old) &&
-                               SqliteStore::bind(stmt.get(), 2, staleIssue) &&
-                               sqlite3_step(stmt.get()) == SQLITE_DONE;
-                    }});
+    // Model an old writer that left an orphan issue after startup reconciliation. The automatic scan
+    // waits: it drops the issue of a file that doesn't exist.
+    QSemaphore allowScan;
+    Service service(
+        paths, bus,
+        {.beginSnapshot =
+             [&](QString *) {
+                 const SqliteStore db(paths.library());
+                 if (!db.exec("PRAGMA foreign_keys=OFF"))
+                     return false;
+                 auto stmt = db.prepare(
+                     "INSERT INTO scan_issues(folder,path,reason,uncertain,walk,unsupported,"
+                     "generation) VALUES(?, ?, 'Unsupported format', 0, 0, 1, 0)");
+                 return stmt && SqliteStore::bind(stmt.get(), 1, old) &&
+                        SqliteStore::bind(stmt.get(), 2, staleIssue) &&
+                        sqlite3_step(stmt.get()) == SQLITE_DONE;
+             },
+         .afterEnumeration = [&] { allowScan.acquire(); }});
+    const auto unblock = qScopeGuard([&] { allowScan.release(); });
     const auto unregister =
         qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(iput::dbus::Service)); });
     QVERIFY(service.start());
