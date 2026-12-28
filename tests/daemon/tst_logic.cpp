@@ -2155,6 +2155,10 @@ void LogicTest::cleanupRequestsAndGroups() {
     recordMove(moves, b, u"c2"_s);
     recordMove(moves, a, u"new"_s); // and a new file came and went under a freed name.
     QCOMPARE(followMoves({a, playlist, b, c}, moves), (QStringList{u"a3"_s, playlist, u"c2"_s}));
+    // An undo that brought back one of two files: only the other one is still gone.
+    StagingMoves partly{{a, {}}, {b, {}}, {c, u"c2"_s}};
+    forgetRestored(partly, [&](const QString &id) { return id != b; });
+    QCOMPARE(partly, (StagingMoves{{b, {}}, {c, u"c2"_s}}));
     const auto albums = itemView(tracks, {}, {}, u"albums"_s, {});
     QCOMPARE(albums.size(), 1);
     QVERIFY(albums.first().value(u"canCleanUp"_s).toBool());

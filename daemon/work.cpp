@@ -3261,7 +3261,8 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
         auto progress = stageProgress(title, done);
         report(progress);
         if (const auto existing = linked(item.id); mediaKindForStagingPath(existing)) {
-            const auto refreshed = refreshLinkedArtwork(item, existing, options, cancel, &error);
+            const auto refreshed =
+                refreshLinkedArtwork(item, existing, options, cancel, out.stagingMoves, &error);
             if (!refreshed) {
                 if (cancel.load())
                     return cancelled();
@@ -3269,7 +3270,6 @@ Result DeviceWork::stage(const DeviceRequest &request, WorkResult &out,
                 ++done;
                 continue;
             }
-            recordMove(out.stagingMoves, existing, *refreshed);
             staged.insert(item.id, *refreshed);
             ++out.processedCount;
             ++done;
@@ -3363,7 +3363,7 @@ std::optional<QString> DeviceWork::refreshLinkedArtwork(const LibraryItem &item,
                                                         const QString &relative,
                                                         const StageOptions &options,
                                                         const std::atomic_bool &cancel,
-                                                        QString *error) {
+                                                        StagingMoves &moves, QString *error) {
     const auto link = m_state.value.value(u"LibraryLinks"_s).toObject().value(item.id).toObject();
     const auto identity = sourceArtworkGeneration(item.path);
     if (link.value(u"artworkGeneration"_s).toString() == identity)
@@ -3397,6 +3397,7 @@ std::optional<QString> DeviceWork::refreshLinkedArtwork(const LibraryItem &item,
         relative, {.coverPath = path}, options.coverNormalizer, error, nullptr, process);
     if (!changed)
         return std::nullopt;
+    recordMove(moves, relative, changed->relativePath); // Also if the link can't be saved.
     const auto saved = rememberLibraryLink(m_state, root, item.id, changed->relativePath, false,
                                            link.value(u"recipe"_s).toString(), identity);
     if (!saved.ok()) {
@@ -3577,9 +3578,9 @@ Result DeviceWork::local(const DeviceRequest &request, WorkResult &out,
                 if (!m_staging->undoUnstage(batch, &rollback)) {
                     result.message += u"; file remains in Trash: "_s + deviceReasonText(rollback);
                     out.undo = batch.toString(QUuid::WithoutBraces);
-                } else {
-                    out.stagingMoves.clear();
                 }
+                forgetRestored(out.stagingMoves,
+                               [this](const QString &id) { return m_staging->containsItem(id); });
             }
         } else if (out.processedCount) {
             out.undo = batch.toString(QUuid::WithoutBraces);
