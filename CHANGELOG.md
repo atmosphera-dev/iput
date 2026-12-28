@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.21] - 2026-12-27
+
+- **Fix shows that it's working.** The clicked button is a spinner until its fix is done, also while it waits for an import, sync or backup. The status bar shows the progress of fixes, edits and saves to the Library (`e9bcc53`).
+- **The status bar has one text style and a fixed layout.** Titles in other scripts no longer change its height. "Do not unplug" has its own place during a backup too, where a long title could cut it off (`fec9a7c`).
+- With two iPods, work on one no longer hides that the other must stay connected (`0708296`).
+- Fix, Edit, Remove and Save to library no longer fail when an earlier Fix or Edit renamed the song while they waited (`37d04e8`, `01861cb`).
+- "My iPod is ready." no longer gets a count like "x2" (`e9bcc53`).
+- When a list reloads, the keyboard focus stays on the button it was on (`490d5cd`, `4f02ad6`).
+- `iput status` prints "Do not unplug" on its own line during a backup. `iput devices` no longer prints it (`fec9a7c`).
+
 ## [0.1.20] - 2026-12-26
 
 - **Play button in Library > Folders & Files.** Every song and video has one, always visible. It turns into Pause while the file plays (`2e5a071`).
