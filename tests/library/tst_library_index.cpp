@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "library/library_index.h"
+#include "library/sqlite_store.h"
 #include "media/conversion_cache.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -54,6 +56,347 @@ class LibraryIndexTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void addedDatePolicy() {
+        QCOMPARE(libraryAddedAt(100, 80, 200, 300, false), 100);
+        QCOMPARE(libraryAddedAt(0, 80, 200, 300, false), 200);
+        QCOMPARE(libraryAddedAt(0, {}, 0, 300, false), 0);
+        QCOMPARE(libraryAddedAt({}, 80, 200, 300, false), 80);
+        QCOMPARE(libraryAddedAt({}, 0, 200, 300, false), 200);
+        QCOMPARE(libraryAddedAt({}, {}, 200, 300, true), 200);
+        QCOMPARE(libraryAddedAt({}, {}, 200, 300, false), 300);
+    }
+
+    void addedDatesSurviveEveryWriterAndMoves() {
+        const QTemporaryDir dir;
+        const auto folder = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkdir(folder));
+        const auto path = folder + u"/Original.mp3"_s;
+        const auto oldDate = QDateTime::fromSecsSinceEpoch(1234567890);
+        QVERIFY(writeFile(path, "original"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(oldDate, QFileDevice::FileModificationTime));
+        file.close();
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QCOMPARE(index.items()->first().addedAt, oldDate.toSecsSinceEpoch());
+
+        QVERIFY(writeFile(path, "fixed"));
+        const auto fixed = index.indexFile(folder, path);
+        QVERIFY(fixed);
+        QCOMPARE(fixed->addedAt, oldDate.toSecsSinceEpoch());
+        QVERIFY(writeFile(path, "edited"));
+        const auto edited = index.reindexEditedFile(*fixed);
+        QVERIFY(edited);
+        QCOMPARE(edited->addedAt, fixed->addedAt);
+        QVERIFY(index.excludeItem(*edited));
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QVERIFY(index.items()->isEmpty());
+        {
+            const detail::SqliteStore db(dir.filePath(u"library.db"_s), true);
+            auto rows = db.prepare("SELECT count(*) FROM items");
+            QVERIFY(rows && sqlite3_step(rows.get()) == SQLITE_ROW);
+            QCOMPARE(sqlite3_column_int(rows.get(), 0), 0);
+        }
+        const auto restored = index.restoreItem(path);
+        QVERIFY(restored);
+        QCOMPARE(restored->addedAt, fixed->addedAt);
+        QVERIFY(writeFile(path, "another program"));
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QCOMPARE(index.items()->first().addedAt, fixed->addedAt);
+
+        const auto renamed = folder + u"/Renamed.mp3"_s;
+        QVERIFY(QFile::rename(path, renamed));
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto moved = index.items();
+        QVERIFY(moved && moved->size() == 1);
+        QCOMPARE(moved->first().path, renamed);
+        QCOMPARE(moved->first().addedAt, fixed->addedAt);
+
+        // A copy is a new addition, not a move of the still-present source.
+        const auto copy = folder + u"/Copy.mp3"_s;
+        QVERIFY(QFile::copy(renamed, copy));
+        const auto before = QDateTime::currentSecsSinceEpoch();
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto copied = index.items();
+        QVERIFY(copied && copied->size() == 2);
+        QCOMPARE(copied->first().path, copy);
+        QVERIFY(copied->first().addedAt >= before);
+        QVERIFY(copied->first().addedAt <= QDateTime::currentSecsSinceEpoch());
+        QCOMPARE(copied->last().addedAt, fixed->addedAt);
+    }
+
+    void newTargetedFileGetsTheCurrentDate() {
+        const QTemporaryDir dir;
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(dir.path(), FolderKind::Music));
+        const auto path = dir.filePath(u"New.mp3"_s);
+        QVERIFY(writeFile(path, "new"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(QDateTime::fromSecsSinceEpoch(1234567890),
+                                 QFileDevice::FileModificationTime));
+        file.close();
+        const auto before = QDateTime::currentSecsSinceEpoch();
+        const auto added = index.indexFile(dir.path(), path);
+        QVERIFY(added);
+        QVERIFY(added->addedAt >= before);
+        QVERIFY(added->addedAt <= QDateTime::currentSecsSinceEpoch());
+        QCOMPARE(index.items()->first().addedAt, added->addedAt);
+    }
+
+    void offlineRegistrationIsNotAFirstCompleteScan() {
+        const QTemporaryDir dir;
+        const auto folder = dir.filePath(u"offline"_s);
+        const LibraryIndex index(dir.filePath(u"library.db"_s), {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QVERIFY(QDir().mkdir(folder));
+        const auto path = folder + u"/Song.mp3"_s;
+        QVERIFY(writeFile(path, "song"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(QDateTime::fromSecsSinceEpoch(1234567890),
+                                 QFileDevice::FileModificationTime));
+        file.close();
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QCOMPARE(index.items()->first().addedAt, 1234567890);
+    }
+
+    void uncertainMissingSourceDoesNotGiveItsDateToACopy() {
+        const QTemporaryDir dir;
+        const auto folder = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkdir(folder));
+        const auto path = folder + u"/Original.mp3"_s;
+        const auto copy = folder + u"/Copy.mp3"_s;
+        QVERIFY(writeFile(path, "song"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(QDateTime::fromSecsSinceEpoch(1234567890),
+                                 QFileDevice::FileModificationTime));
+        file.close();
+        bool disappear = false;
+        bool removed = false;
+        const LibraryIndex index(dir.filePath(u"library.db"_s),
+                                 {.probe = fakeProbe, .tags = fakeTags, .afterEnumeration = [&] {
+                                      if (disappear)
+                                          removed = QFile::remove(path);
+                                  }});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QVERIFY(QFile::copy(path, copy));
+        disappear = true;
+        const auto before = QDateTime::currentSecsSinceEpoch();
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QVERIFY(removed);
+        const auto rows = index.items();
+        QVERIFY(rows && rows->size() == 2);
+        QCOMPARE(rows->first().path, copy);
+        QVERIFY(rows->first().addedAt >= before);
+        QCOMPARE(rows->last().path, path);
+        QCOMPARE(rows->last().addedAt, 1234567890);
+        QVERIFY(!rows->last().available);
+    }
+
+    void oldSchemaBackfillsReachableFilesOnce() {
+        const QTemporaryDir dir;
+        const auto path = dir.filePath(u"Song.mp3"_s);
+        const auto missing = dir.filePath(u"Missing.mp3"_s);
+        const auto dbPath = dir.filePath(u"library.db"_s);
+        QVERIFY(writeFile(path, "song"));
+        QFile song(path);
+        QVERIFY(song.open(QIODevice::ReadWrite));
+        QVERIFY(song.setFileTime(QDateTime::fromSecsSinceEpoch(1234567890),
+                                 QFileDevice::FileModificationTime));
+        song.close();
+        const auto modified = QFileInfo(path).lastModified().toSecsSinceEpoch();
+        {
+            using detail::SqliteStore;
+            const SqliteStore db(dbPath);
+            // The schema immediately before added dates, with both appended columns.
+            QVERIFY(db.exec(
+                "CREATE TABLE folders(path TEXT PRIMARY KEY, video_kind INTEGER NOT NULL, "
+                "available INTEGER NOT NULL, volume_root TEXT NOT NULL, "
+                "scan_policy_key TEXT NOT NULL DEFAULT '');"
+                "CREATE TABLE items(folder TEXT NOT NULL REFERENCES folders ON DELETE CASCADE, "
+                "path TEXT NOT NULL, id TEXT NOT NULL, hash BLOB NOT NULL, kind INTEGER NOT NULL, "
+                "tags BLOB NOT NULL, duration INTEGER NOT NULL, size INTEGER NOT NULL, "
+                "generation INTEGER NOT NULL DEFAULT 0, scan_available INTEGER NOT NULL DEFAULT 1, "
+                "PRIMARY KEY(folder,path));"
+                "CREATE TABLE scan_issues(folder TEXT NOT NULL, path TEXT NOT NULL, reason TEXT "
+                "NOT NULL, uncertain INTEGER NOT NULL, walk INTEGER NOT NULL, unsupported INTEGER "
+                "NOT NULL, generation INTEGER NOT NULL, kind TEXT NOT NULL);"
+                "CREATE TABLE library_tree_observations(folder TEXT PRIMARY KEY, stamp BLOB NOT "
+                "NULL);"));
+            auto row = db.prepare("INSERT INTO folders VALUES(?,1,1,'',?)");
+            QVERIFY(
+                row && SqliteStore::bind(row.get(), 1, dir.path()) &&
+                SqliteStore::bind(row.get(), 2, LibraryPolicy().scanPolicyKey(FolderKind::Music)));
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+            row = db.prepare("INSERT INTO library_tree_observations VALUES(?,X'AA')");
+            QVERIFY(row && SqliteStore::bind(row.get(), 1, dir.path()));
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+            for (const auto &song : {path, missing}) {
+                row = db.prepare("INSERT INTO items VALUES(?,?,?,X'AA',1,X'7B7D',1200,4,0,1)");
+                QVERIFY(row && SqliteStore::bind(row.get(), 1, dir.path()) &&
+                        SqliteStore::bind(row.get(), 2, song) &&
+                        SqliteStore::bind(row.get(), 3, song));
+                QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+            }
+        }
+        {
+            QFile database(dbPath);
+            QVERIFY(database.open(QIODevice::ReadOnly));
+            const auto before = database.readAll();
+            const LibraryIndex view(dbPath, {}, {}, true);
+            const auto old = view.items();
+            QVERIFY(old && old->size() == 2);
+            QCOMPARE(old->first().addedAt, 0);
+            QCOMPARE(old->last().addedAt, 0);
+            QVERIFY(database.seek(0));
+            QCOMPARE(database.readAll(), before);
+        }
+        const LibraryIndex index(dbPath, {fakeProbe, fakeTags});
+        QVERIFY(index.prepare());
+        const auto rows = index.items();
+        QVERIFY(rows && rows->size() == 2);
+        QCOMPARE(rows->first().path, missing);
+        QCOMPARE(rows->first().addedAt, 0);
+        QCOMPARE(rows->last().addedAt, modified);
+        QVERIFY(writeFile(path, "changed"));
+        QVERIFY(writeFile(missing, "returned"));
+        const auto returnedDate = QFileInfo(missing).lastModified().toSecsSinceEpoch();
+        QVERIFY(index.prepare());
+        QCOMPARE(index.items()->first().addedAt, returnedDate);
+        QCOMPARE(index.items()->last().addedAt, modified);
+        const auto fresh = dir.filePath(u"New.mp3"_s);
+        QVERIFY(writeFile(fresh, "new"));
+        QFile newFile(fresh);
+        QVERIFY(newFile.open(QIODevice::ReadWrite));
+        QVERIFY(newFile.setFileTime(QDateTime::fromSecsSinceEpoch(1234567890),
+                                    QFileDevice::FileModificationTime));
+        newFile.close();
+        const auto beforeScan = QDateTime::currentSecsSinceEpoch();
+        // Column order on this upgraded DB must support every subsequent upsert.
+        QVERIFY(index.scanFolder(dir.path(), FolderKind::Music));
+        QCOMPARE(index.items()->size(), 3);
+        QCOMPARE(index.items()->at(1).path, fresh);
+        QVERIFY(index.items()->at(1).addedAt >= beforeScan);
+        QCOMPARE(index.items()->last().addedAt, modified);
+    }
+
+    void unreadableAndOfflineSongsKeepTheirAddedDate() {
+        const QTemporaryDir dir;
+        const auto folder = dir.filePath(u"media"_s);
+        QVERIFY(QDir().mkdir(folder));
+        const auto path = folder + u"/Song.mp3"_s;
+        QVERIFY(writeFile(path, "song"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(QDateTime::fromSecsSinceEpoch(1234567890),
+                                 QFileDevice::FileModificationTime));
+        file.close();
+        bool unreadable = false;
+        const LibraryIndex index(
+            dir.filePath(u"library.db"_s),
+            {.probe =
+                 [&](const QString &file) { return unreadable ? ProbeResult{} : fakeProbe(file); },
+             .tags = fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto date = index.items()->first().addedAt;
+        QVERIFY(date > 0);
+        unreadable = true;
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        const auto retained = index.items();
+        QVERIFY(retained && retained->size() == 1 && !retained->first().available);
+        QCOMPARE(retained->first().addedAt, date);
+        QVERIFY(QDir().rename(folder, folder + u"-offline"_s));
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QCOMPARE(index.items()->first().addedAt, date);
+    }
+
+    void releasedWriterCanUseTheNewIndexAndUpgradeAgain() {
+        using detail::SqliteStore;
+        const QTemporaryDir dir;
+        const auto folder = dir.filePath(u"media"_s);
+        const auto removedFolder = dir.filePath(u"removed"_s);
+        const auto dbPath = dir.filePath(u"library.db"_s);
+        QVERIFY(QDir().mkdir(folder));
+        QVERIFY(QDir().mkdir(removedFolder));
+        const auto kept = folder + u"/Kept.mp3"_s;
+        const auto removed = folder + u"/Removed.mp3"_s;
+        const auto inserted = folder + u"/Inserted.mp3"_s;
+        QVERIFY(writeFile(kept, "kept"));
+        QVERIFY(writeFile(removed, "removed"));
+        QVERIFY(writeFile(removedFolder + u"/Song.mp3"_s, "other"));
+        const LibraryIndex index(dbPath, {fakeProbe, fakeTags});
+        QVERIFY(index.scanFolder(folder, FolderKind::Music));
+        QVERIFY(index.scanFolder(removedFolder, FolderKind::Music));
+        const auto keptDate = index.items()->first().addedAt;
+        QVERIFY(writeFile(inserted, "inserted"));
+        QFile file(inserted);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(QDateTime::fromSecsSinceEpoch(1234567890),
+                                 QFileDevice::FileModificationTime));
+        file.close();
+        QVERIFY(QFile::remove(removed));
+        {
+            const SqliteStore db(dbPath);
+            // Exact putItem SQL and binding order from v0.1.21.
+            auto row = db.prepare("INSERT INTO items VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1) "
+                                  "ON CONFLICT(folder,path) DO UPDATE SET id=excluded.id, "
+                                  "hash=excluded.hash, kind=excluded.kind, tags=excluded.tags, "
+                                  "duration=excluded.duration, size=excluded.size, "
+                                  "generation=excluded.generation, scan_available=1 "
+                                  "WHERE items.generation<=?");
+            QVERIFY(
+                row && SqliteStore::bind(row.get(), 1, folder) &&
+                SqliteStore::bind(row.get(), 2, inserted) &&
+                SqliteStore::bind(row.get(), 3, libraryItemId(sha256File(inserted), inserted)) &&
+                SqliteStore::bind(row.get(), 4, sha256File(inserted)) &&
+                SqliteStore::bind(row.get(), 5, qint64(LibraryKind::Music)) &&
+                SqliteStore::bind(row.get(), 6, QByteArray("{}")) &&
+                SqliteStore::bind(row.get(), 7, qint64(1200)) &&
+                SqliteStore::bind(row.get(), 8, qint64(8)) &&
+                SqliteStore::bind(row.get(), 9, qint64(0)) &&
+                SqliteStore::bind(row.get(), 10, qint64(0)));
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+            // Exercise the conflict/update branch as well as insertion.
+            QVERIFY(sqlite3_reset(row.get()) == SQLITE_OK);
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+            row = db.prepare("DELETE FROM items WHERE folder=? AND path=?");
+            QVERIFY(row && SqliteStore::bind(row.get(), 1, folder) &&
+                    SqliteStore::bind(row.get(), 2, removed));
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+            row = db.prepare("DELETE FROM folders WHERE path=?");
+            QVERIFY(row && SqliteStore::bind(row.get(), 1, removedFolder));
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_DONE);
+        }
+        const LibraryIndex upgraded(dbPath, {fakeProbe, fakeTags});
+        const auto rows = upgraded.items();
+        QVERIFY(rows && rows->size() == 2);
+        QCOMPARE(rows->first().path, inserted);
+        QCOMPARE(rows->first().addedAt, 1234567890);
+        QCOMPARE(rows->last().path, kept);
+        QCOMPARE(rows->last().addedAt, keptDate);
+        {
+            const SqliteStore db(dbPath, true);
+            auto row = db.prepare("SELECT count(*) FROM library_added WHERE folder=?");
+            QVERIFY(row && SqliteStore::bind(row.get(), 1, removedFolder));
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_ROW);
+            QCOMPARE(sqlite3_column_int(row.get(), 0), 0);
+            row = db.prepare("SELECT count(*) FROM library_added WHERE path=?");
+            QVERIFY(row && SqliteStore::bind(row.get(), 1, removed));
+            QCOMPARE(sqlite3_step(row.get()), SQLITE_ROW);
+            QCOMPARE(sqlite3_column_int(row.get(), 0), 1);
+        }
+        QVERIFY(upgraded.scanFolder(folder, FolderKind::Music));
+        QCOMPARE(upgraded.items()->size(), 2);
+        const SqliteStore db(dbPath, true);
+        auto row = db.prepare("SELECT count(*) FROM library_added WHERE path=?");
+        QVERIFY(row && SqliteStore::bind(row.get(), 1, removed));
+        QCOMPARE(sqlite3_step(row.get()), SQLITE_ROW);
+        QCOMPARE(sqlite3_column_int(row.get(), 0), 0);
+    }
+
     void flacUsesTheMusicFolderRules() {
         auto probe = fakeProbe(u"/Music/song.flac"_s);
         probe.container = Container::Other;
