@@ -90,7 +90,7 @@ Rectangle {
             Layout.fillWidth: true
             text: "Library"
             detail: rail.folderCount
-            symbol: "library"
+            symbol: "device-desktop"
             selected: rail.page === 1
             onClicked: rail.libraryPicked()
         }
