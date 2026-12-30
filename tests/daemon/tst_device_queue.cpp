@@ -9,6 +9,7 @@
 #include "service.h"
 #include "notice-center.h"
 #include "../media/ffmpeg_fixture.h"
+#include "../support/play-counts.h"
 
 #include <QDBusPendingCallWatcher>
 #include <QDBusReply>
@@ -33,6 +34,7 @@ namespace {
 QString libraryErrorMarker;
 GFileError libraryErrorCode = G_FILE_ERROR_NOENT;
 QStringList libraryDiagnostics;
+std::function<void()> beforeParse;
 void collectLibraryDiagnostic(QtMsgType, const QMessageLogContext &, const QString &message) {
     libraryDiagnostics.append(message);
 }
@@ -40,6 +42,8 @@ void collectLibraryDiagnostic(QtMsgType, const QMessageLogContext &, const QStri
 
 extern "C" Itdb_iTunesDB *__real_itdb_parse(const gchar *, GError **);
 extern "C" Itdb_iTunesDB *__wrap_itdb_parse(const gchar *mount, GError **error) {
+    if (beforeParse)
+        beforeParse();
     if (libraryErrorMarker.isEmpty())
         return __real_itdb_parse(mount, error);
     g_set_error_literal(error, G_FILE_ERROR, libraryErrorCode,
@@ -55,6 +59,8 @@ class DeviceQueueTest : public QObject {
 private slots:
     void initTestCase() { qDBusRegisterMetaType<Rows>(); }
     void cachedArtworkInvalidatesTheStagingView();
+    void rejectsPlayCountsChangedDuringRead_data();
+    void rejectsPlayCountsChangedDuringRead();
     void invalidatesCommittedPlaylistProjection();
     void repairSurvivesCancelledQueuedSave_data();
     void repairSurvivesCancelledQueuedSave();
@@ -116,6 +122,52 @@ private slots:
 private:
     static void makeReady(DeviceObject &device, JobObject &prepareJob);
 };
+
+void DeviceQueueTest::rejectsPlayCountsChangedDuringRead_data() {
+    QTest::addColumn<bool>("present");
+    QTest::newRow("created") << false;
+    QTest::newRow("replaced") << true;
+}
+
+void DeviceQueueTest::rejectsPlayCountsChangedDuringRead() {
+    QFETCH(bool, present);
+    const QTemporaryDir root;
+    const QDir mount(root.filePath(u"mount"_s));
+    QVERIFY(mount.mkpath(u"iPod_Control/iTunes"_s));
+    QVERIFY(mount.mkpath(u"iPod_Control/Music/F00"_s));
+    QFile fixture(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+    QVERIFY(fixture.open(QIODevice::ReadOnly));
+    const auto raw = fixture.readAll();
+    const auto identity = core::parseIdentity(raw);
+    QCOMPARE(core::writeIdentityFiles(mount.path(), raw, identity), QString{});
+    core::GpodDatabase database;
+    QCOMPARE(database.open(mount.path(), core::DatabaseMode::CreateNew, identity.guid), QString{});
+    QCOMPARE(database.write(), QString{});
+    database.close();
+    if (present)
+        QVERIFY(iput::test::writePlayCounts(mount.path(), {{1}}));
+    bool changed = false;
+    int parses = 0;
+    beforeParse = [&] {
+        // classifyDeviceDatabase parses first; mutate during the catalog's own read.
+        if (++parses == 2)
+            changed = iput::test::writePlayCounts(mount.path(), {{2}});
+    };
+    const auto cleanup = qScopeGuard([] { beforeParse = {}; });
+    const Paths paths{root.filePath(u"config"_s), root.filePath(u"data"_s),
+                      root.filePath(u"cache"_s), root.filePath(u"stage"_s)};
+    DeviceWork work(paths, identity.guid);
+    work.m_mount = mount.path();
+    work.m_staging = std::make_unique<core::StagingFolder>(paths.staging);
+    QVERIFY(work.m_staging->initialize({identity.guid, {}, {}}));
+    WorkResult out;
+    const std::atomic_bool cancel{false};
+    const auto result = work.planMountedDevice({Operation::Refresh}, out, cancel, false, {},
+                                               [](const Progress &) {});
+    QVERIFY(changed);
+    QVERIFY(!result.ok());
+    QCOMPARE(result.message, u"The iPod database changed while being read"_s);
+}
 
 void DeviceQueueTest::invalidatesCommittedPlaylistProjection() {
     QTemporaryDir root;
@@ -688,7 +740,7 @@ void DeviceQueueTest::remountKeepsDeviceCachesOnMockDevice() {
         core::OpenMediaGeneration(core::classicDatabasePath(mount.path()), true)
             .deviceIdentity(mount.path()); // Closed again: the unmount below needs that.
     QVERIFY(databaseIdentity);
-    core::DeviceCatalog catalog{databaseIdentity->key()};
+    core::DeviceCatalog catalog{core::deviceCatalogGeneration(mount.path())};
     core::DatabaseTrack row;
     row.mediaPath = track;
     row.dbid = 7;

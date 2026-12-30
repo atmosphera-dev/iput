@@ -3,6 +3,7 @@
 #include "connect-timing.h"
 #include "files/media_generation.h"
 #include "files/trash.h"
+#include "history/play_history.h"
 #include "io/one-pass-io.h"
 #include "media-work-gate.h"
 #include "progress-mailbox.h"
@@ -273,11 +274,21 @@ Result rememberLibraryLink(Settings &settings, const QString &root, const QStrin
     return settings.save(state);
 }
 
-Result migrateEditedLibraryLinks(Settings &settings, const LibraryIndex &index) {
+Result migrateEditedLibraryLinks(Settings &settings, const LibraryIndex &index, const Paths &paths,
+                                 WorkResult &out) {
+    const auto remaps = index.editedIds();
+    const PlayHistory history(QDir(paths.data).filePath(u"plays.db"_s));
+    if (!remaps.isEmpty() && QFileInfo::exists(history.path())) {
+        QString error;
+        bool changed = false;
+        if (!history.migrateLibraryIds(remaps, &error, &changed))
+            qWarning().noquote() << "Play history:" << error;
+        else
+            out.playsChanged |= changed;
+    }
     auto links = settings.value.value(u"LibraryLinks"_s).toObject();
     if (links.isEmpty())
         return {};
-    const auto remaps = index.editedIds();
     bool changed = false;
     for (auto it = remaps.cbegin(); it != remaps.cend(); ++it) {
         const auto old = links.take(it.key());
@@ -2147,10 +2158,11 @@ static QVariantMap trackFacts(const QList<DatabaseTrack> &tracks) {
 }
 
 static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, const QString &staging,
-                                                      QString &error, FirstSyncReadSample &read) {
+                                                      QString &error, FirstSyncReadSample &read,
+                                                      bool useCache = true) {
     if (classifyDeviceDatabase(mount) == DeviceDatabaseState::New)
         return DeviceCatalog{};
-    if (!staging.isEmpty()) {
+    if (useCache && !staging.isEmpty()) {
         StagingFolder state(staging);
         if (state.readDevice()) {
             if (auto hit = state.readDeviceCatalog(mount))
@@ -2158,6 +2170,8 @@ static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, cons
         }
     }
     const OpenMediaGeneration opened(classicDatabasePath(mount), true);
+    const OpenMediaGeneration counts(classicPlayCountsPath(mount), true);
+    const auto generation = deviceCatalogGeneration(mount);
     GpodDatabase db;
     QElapsedTimer timer;
     timer.start();
@@ -2165,16 +2179,72 @@ static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, cons
     if (!error.isEmpty())
         return std::nullopt;
     DeviceCatalog catalog{{}, db.tracks(), db.playlists()};
+    catalog.plays.emplace();
+    for (const auto &track : catalog.tracks)
+        catalog.plays->insert(track.dbid, track.plays);
     if (const auto device = opened.deviceIdentity(mount)) {
-        if (!opened.unchanged()) {
+        if (!opened.unchanged() || (counts.identity && !counts.unchanged()) ||
+            deviceCatalogGeneration(mount) != generation) {
             error = u"The iPod database changed while being read"_s;
             return std::nullopt;
         }
-        catalog.generation = device->key();
+        catalog.generation = generation;
         read.bytes += quint64(opened.identity->size);
         read.elapsed += std::chrono::nanoseconds(timer.nsecsElapsed());
     }
     return catalog;
+}
+
+static bool knownPlayDevice(const Paths &paths, const QString &guid) {
+    return PlayHistory(QDir(paths.data).filePath(u"plays.db"_s)).hasDevice(guid);
+}
+
+static bool saveDevicePlays(const Paths &paths, const QString &guid, const DeviceCatalog &catalog,
+                            const LastSyncRecord &previous, const QJsonObject &state,
+                            WorkResult &out) {
+    if (!catalog.plays)
+        return true; // An unchanged cached catalog is not a new observation.
+    QMap<quint64, QStringList> ids;
+    const auto links = reverseStagingLinks(state);
+    for (auto it = previous.cbegin(); it != previous.cend(); ++it)
+        ids[it->dbid].append(links.value(it.key()));
+    QString error;
+    bool changed = false;
+    const PlayHistory history(QDir(paths.data).filePath(u"plays.db"_s));
+    if (!history.observe(guid, catalog.tracks, ids, QDateTime::currentSecsSinceEpoch(), &error,
+                         &changed)) {
+        qWarning().noquote() << "Play history:" << error;
+        return false;
+    }
+    out.playsChanged |= changed;
+    return true;
+}
+
+void DeviceWork::observeMountedPlays(WorkResult &out) {
+    QString error;
+    FirstSyncReadSample read;
+    const auto catalog = loadDeviceCatalog(m_mount, {}, error, read, false);
+    if (!catalog) {
+        qWarning().noquote() << "Play history:" << error;
+        return;
+    }
+    const auto previous = m_staging ? m_staging->readLastSync(&error)
+                                    : std::optional<LastSyncRecord>(LastSyncRecord{});
+    if (previous)
+        saveDevicePlays(m_paths, m_guid, *catalog, *previous, m_state.value, out);
+    else
+        qWarning().noquote() << "Play history:" << error;
+}
+
+QString DeviceWork::restoreWithPlays(WorkResult &out, const std::function<QString()> &restore,
+                                     bool observeBefore) {
+    if (observeBefore)
+        observeMountedPlays(out);
+    const auto error = restore();
+    // Anchor the next difference to the restored device, not a matching old catalog cache.
+    if (error.isEmpty())
+        observeMountedPlays(out);
+    return error;
 }
 
 Result DeviceWork::readScsiIdentity(const DeviceRequest &request, QString &identityError) {
@@ -2329,15 +2399,15 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         setupCompleted && !mayAsk ? state.value(u"StagingPath"_s).toString() : QString();
     if (!initial.isEmpty() && !recovering && mayAsk &&
         *out.databaseState == DeviceDatabaseState::Ok)
-        catalog = loadDeviceCatalog(m_mount, catalogStaging, error, read);
+        catalog = loadDeviceCatalog(m_mount, catalogStaging, error, read,
+                                    knownPlayDevice(m_paths, m_guid));
     const bool asking = catalog && !catalog->tracks.isEmpty();
     if (!initial.isEmpty() && (recovering || (setupCompleted && !asking))) {
         const auto verified = verifyInitialBackup();
         if (!out.initialBackupChecked)
             return verified;
     }
-    if (const auto result = recoverPublication(request, out.publicationNotice, report);
-        !result.ok())
+    if (const auto result = recoverPublication(request, out, report); !result.ok())
         return result;
     if (const auto result = databaseStateResult(*out.databaseState); !result.ok()) {
         out.requiresRestore = !listBackups(m_paths.backups(m_guid)).isEmpty();
@@ -2353,7 +2423,8 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     report({.current = u"iTunesDB"_s, .phase = BackgroundPhase::ReadDevice});
     out.databaseReadable = false;
     if (!catalog)
-        catalog = loadDeviceCatalog(m_mount, catalogStaging, error, read);
+        catalog = loadDeviceCatalog(m_mount, catalogStaging, error, read,
+                                    knownPlayDevice(m_paths, m_guid));
     if (!catalog)
         return failed(error);
     out.databaseReadable = true;
@@ -2538,9 +2609,10 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
     if (report)
         report(Progress{.phase = BackgroundPhase::PreparePlan, .observedProperties = observed});
     out.databaseReadable = false;
-    if (!catalog)
+    const bool knownPlays = knownPlayDevice(m_paths, m_guid);
+    if (!catalog || (!catalog->plays && !knownPlays))
         catalog = loadDeviceCatalog(m_mount, m_state.value.value(u"StagingPath"_s).toString(),
-                                    error, read);
+                                    error, read, knownPlays);
     if (!catalog)
         return failed(error);
     out.databaseState = classifyDeviceDatabase(m_mount);
@@ -2556,6 +2628,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
     if (!previous)
         return failed(error);
     m_previous = *previous;
+    const bool playsSaved =
+        saveDevicePlays(m_paths, m_guid, *catalog, m_previous, m_state.value, out);
     QSet<quint64> recorded;
     for (const auto &entry : m_previous)
         recorded.insert(entry.dbid);
@@ -2916,7 +2990,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
     if (result.ok() && !cancel.load()) {
         updateFirstSyncEstimate(request, out, report);
         out.properties.insert(observed);
-        m_staging->saveDeviceCatalog(m_mount, *catalog);
+        if (playsSaved)
+            m_staging->saveDeviceCatalog(m_mount, *catalog);
     }
     return result;
 }
@@ -3912,7 +3987,7 @@ Result DeviceWork::cleanCreatedMedia(const DeviceRequest &request, const MountHa
     return {};
 }
 
-Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &notice,
+Result DeviceWork::recoverPublication(const DeviceRequest &request, WorkResult &out,
                                       const Report &report) {
     if (!trustedRestoreRequired(m_state.value))
         return {};
@@ -3940,14 +4015,27 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, QString &not
         if (report)
             report(backupJobProgress(p));
     };
-    const auto error =
-        restoreBackup(QDir(m_paths.backups(m_guid)).filePath(id), mount.path(), guard, guard, guard,
-                      request.disk.identitySource == IdentitySource::DeviceFiles,
-                      BackupScope::Database, nullptr, {}, reportBackup);
+    const auto backupPath = QDir(m_paths.backups(m_guid)).filePath(id);
+    const bool observeBefore = shouldObserveBeforeRollback(classicPlayCountsPath(m_mount),
+                                                           classicPlayCountsPath(backupPath));
+    Result cleaned;
+    const auto error = restoreWithPlays(
+        out,
+        [&] {
+            const auto restored =
+                restoreBackup(backupPath, mount.path(), guard, guard, guard,
+                              request.disk.identitySource == IdentitySource::DeviceFiles,
+                              BackupScope::Database, nullptr, {}, reportBackup);
+            if (!restored.isEmpty())
+                return restored;
+            cleaned = cleanCreatedMedia(request, mount, out.publicationNotice, report);
+            return cleaned.ok() ? QString{} : u"Restore cleanup failed"_s;
+        },
+        observeBefore);
+    if (!cleaned.ok())
+        return failure(cleaned.message);
     if (!error.isEmpty())
         return failure(error);
-    if (const auto cleaned = cleanCreatedMedia(request, mount, notice, report); !cleaned.ok())
-        return failure(cleaned.message);
     auto state = m_state.value;
     state.remove(u"PendingPublication"_s);
     const auto saved = m_state.saveDurable(state);
@@ -3958,8 +4046,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
                         const std::atomic_bool &cancel, const Report &report) {
     const auto reportBackup = [&report](const BackupProgress &p) { report(backupJobProgress(p)); };
     report({.phase = BackgroundPhase::PrepareSync});
-    if (const auto result = recoverPublication(request, out.publicationNotice, report);
-        !result.ok())
+    if (const auto result = recoverPublication(request, out, report); !result.ok())
         return result;
     if (const auto backedUp = requireSyncBackup(request, out, cancel, report); !backedUp.ok())
         return backedUp;
@@ -4264,8 +4351,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         rememberRate(u"WriteBytesPerSecond"_s,
                      measuredRate(writeBytes, std::chrono::nanoseconds(writeNs)));
     if (!result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
-        if (const auto rolledBack = recoverPublication(request, out.publicationNotice, report);
-            !rolledBack.ok())
+        if (const auto rolledBack = recoverPublication(request, out, report); !rolledBack.ok())
             return rolledBack;
     }
     if (!publishing)
@@ -4275,6 +4361,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
     const std::atomic_bool refreshCancel{false};
     report({.phase = BackgroundPhase::UpdateStaging});
     const auto refreshed = plan(request, fresh, refreshCancel, false, {}, report);
+    out.playsChanged |= fresh.playsChanged;
     out.databaseReadable = fresh.databaseReadable;
     if (fresh.problems.plan)
         out.problems.plan = std::move(fresh.problems.plan);
@@ -4462,27 +4549,33 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
         return checked.message;
     };
     std::optional<BackupState> snapshot;
-    const auto error = restoreBackup(
-        path, mount.path(), guard,
-        [&] {
-            checked = beginRestore(request, cancel, scope);
-            return checked.message;
-        },
-        [&] {
-            checked = cancel.load() ? cancelled() : checkMount(request);
-            return checked.message;
-        },
-        fromFiles, scope, &snapshot, {}, reportBackup);
+    const auto error = restoreWithPlays(out, [&] {
+        const auto restored = restoreBackup(
+            path, mount.path(), guard,
+            [&] {
+                checked = beginRestore(request, cancel, scope);
+                return checked.message;
+            },
+            [&] {
+                checked = cancel.load() ? cancelled() : checkMount(request);
+                return checked.message;
+            },
+            fromFiles, scope, &snapshot, {}, reportBackup);
+        if (!restored.isEmpty())
+            return restored;
+        if (!checked.ok())
+            return u"Restore guard failed"_s;
+        checked = checkMount(request);
+        if (checked.ok() && !mount.flush())
+            checked = failed(u"Cannot flush restored filesystem"_s);
+        if (checked.ok())
+            checked = checkMount(request);
+        return checked.ok() ? QString{} : u"Restore guard failed"_s;
+    });
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
         return deviceFailureResult(error, DeviceFailure::RestoreFailed, path);
-    if (const auto result = checkMount(request); !result.ok())
-        return result;
-    if (!mount.flush())
-        return failed(u"Cannot flush restored filesystem"_s);
-    if (const auto result = checkMount(request); !result.ok())
-        return result;
     auto state = m_state.value;
     auto marker = state.value(u"PendingRestore"_s).toObject();
     marker.insert(u"verified"_s, true);
@@ -4641,8 +4734,8 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.result = result;
         return out;
     }
-    if (const auto migration =
-            migrateEditedLibraryLinks(m_state, LibraryIndex(m_paths.library(), {}, {}, true));
+    if (const auto migration = migrateEditedLibraryLinks(
+            m_state, LibraryIndex(m_paths.library(), {}, {}, true), m_paths, out);
         !migration.ok()) {
         out.result = migration;
         return out;

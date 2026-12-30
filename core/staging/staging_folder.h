@@ -132,7 +132,11 @@ struct DeviceCatalog {
     QList<DatabaseTrack> tracks;
     QList<DatabasePlaylist> playlists;
     bool dirty = true;
+    // A cache hit has no fresh observation. Zero totals from libgpod are an observation.
+    std::optional<QMap<quint64, TrackPlays>> plays;
 };
+
+QString deviceCatalogGeneration(const QString &mount);
 
 using TypedFolderMounts = QMap<QString, bool>;
 

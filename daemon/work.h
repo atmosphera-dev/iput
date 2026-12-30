@@ -143,6 +143,7 @@ struct WorkResult {
     bool stagingInvalidated = false;
     bool libraryChanged = false;
     bool libraryLinksChanged = false;
+    bool playsChanged = false;
     bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;
@@ -323,6 +324,10 @@ private:
                              const std::atomic_bool &cancel, bool import, const QString &backup,
                              const Report &report, std::optional<core::DeviceCatalog> catalog = {},
                              FirstSyncReadSample read = {});
+    void observeMountedPlays(WorkResult &out);
+    // The callback includes the existing restore guards and filesystem flush.
+    QString restoreWithPlays(WorkResult &out, const std::function<QString()> &restore,
+                             bool observeBefore = true);
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
@@ -367,7 +372,7 @@ private:
     Result applyRestoreRecords(const std::optional<core::BackupState> &snapshot);
     Result resumeRestore(const DeviceRequest &request, WorkResult &out,
                          const std::atomic_bool &cancel, const Report &report);
-    Result recoverPublication(const DeviceRequest &request, QString &notice,
+    Result recoverPublication(const DeviceRequest &request, WorkResult &out,
                               const Report &report = {});
     Result cleanCreatedMedia(const DeviceRequest &request, const MountHandle &mount,
                              QString &notice, const Report &report = {});

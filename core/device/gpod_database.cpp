@@ -476,6 +476,16 @@ QString classicDatabasePath(const QString &mountPoint) {
     return plainFile(QFileInfo(path)) ? path : QString{};
 }
 
+QString classicPlayCountsPath(const QString &mount) {
+    const auto database = classicDatabasePath(mount);
+    if (database.isEmpty())
+        return {};
+    const auto directory = QFile::encodeName(QFileInfo(database).absolutePath());
+    const gchar *parts[] = {"Play Counts", nullptr};
+    const auto path = pathOf(itdb_resolve_path(directory.constData(), parts));
+    return path.isEmpty() ? QFileInfo(database).dir().filePath(u"Play Counts"_s) : path;
+}
+
 QString GpodDatabase::open(const QString &mountPoint, DatabaseMode mode,
                            const QString &expectedGuid) {
     close();
@@ -562,6 +572,9 @@ QList<DatabaseTrack> GpodDatabase::tracks() const {
         row.mediaPath = musicFile(track, m_state->music);
         row.filePresent = !row.mediaPath.isEmpty();
         row.hasArtwork = track->has_artwork == 1 || itdb_track_has_thumbnails(track);
+        row.plays = {track->playcount,           track->skipcount,
+                     qint64(track->time_played), qint64(track->last_skipped),
+                     qint64(track->time_added),  int(track->rating)};
         result.append(row);
     }
     return result;

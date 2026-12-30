@@ -557,7 +557,7 @@ private slots:
 
         const OpenMediaGeneration db(first.filePath(database), true);
         QVERIFY(db.deviceIdentity(first.path()));
-        DeviceCatalog catalog{db.deviceIdentity(first.path())->key()};
+        DeviceCatalog catalog{deviceCatalogGeneration(first.path())};
         DatabaseTrack row;
         row.mediaPath = first.filePath(track);
         row.dbid = 7;

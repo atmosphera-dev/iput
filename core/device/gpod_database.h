@@ -9,6 +9,8 @@ namespace iput::core {
 
 // Cache only the supported uncompressed Classic layout.
 QString classicDatabasePath(const QString &mount);
+// libgpod's case-insensitive spelling, or the expected path when absent.
+QString classicPlayCountsPath(const QString &mount);
 
 QString databaseBackupMediaError(const QString &backup, const QString &mount);
 
