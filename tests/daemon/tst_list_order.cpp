@@ -271,6 +271,16 @@ private slots:
         QVERIFY(shown.value(u"playsDetail"_s).toString().isEmpty());
     }
 
+    void earlierAddedYears() {
+        const auto now = QDateTime(QDate(2026, 12, 29), QTime(12, 0), Qt::LocalTime);
+        const auto old = QDateTime(QDate(2025, 9, 30), QTime(12, 0), Qt::LocalTime);
+        const auto row = track(u"Song"_s, 1, old.toSecsSinceEpoch(), old.toSecsSinceEpoch());
+        QCOMPARE(presentPlayRows({row}, u"added"_s, now).first().value(u"playsDetail"_s),
+                 QVariant(u"Added Sep 2025"_s));
+        QCOMPARE(presentPlayRows({row}, {}, now).first().value(u"playsDetail"_s),
+                 QVariant(u"Sep 30, 2025"_s));
+    }
+
     void playlistFileAndFolderTotals() {
         auto a = track(u"A"_s, 5, 100, 80);
         auto b = track(u"B"_s, 7, 200, 60);

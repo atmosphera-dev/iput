@@ -1153,8 +1153,12 @@ Rows withConvertingTrack(Rows tracks, const QVariantMap &item) {
     });
     if (row == tracks.end())
         tracks.append(item);
-    else
+    else {
+        const auto dbid = row->value(u"dbid"_s);
         *row = item;
+        if (dbid.isValid())
+            row->insert(u"dbid"_s, dbid);
+    }
     return tracks;
 }
 

@@ -11,6 +11,7 @@ FocusScope {
     required property bool highlighted
     property string addText
     property bool compact: false
+    property bool showPlays: true
     property bool previewPlaying: false
     readonly property bool reveal: entry.available && (hover.hovered || highlighted || activeFocus)
     signal picked()
@@ -149,6 +150,7 @@ FocusScope {
             }
         }
         PlaysLane {
+            visible: row.showPlays
             plays: row.entry.playsText
             detail: row.entry.playsDetail
             fontSize: Theme.smallSize

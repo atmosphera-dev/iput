@@ -10,6 +10,7 @@ FocusScope {
     required property browserActions actions
     required property bool highlighted
     property bool library: false
+    property bool showPlays: true
     property bool previewActive: false
     property bool previewPlaying: false
     property string addText
@@ -205,6 +206,7 @@ FocusScope {
             }
         }
         PlaysLane {
+            visible: row.showPlays
             plays: row.entry.playsText
             detail: row.entry.playsDetail
             fontSize: Theme.labelSize

@@ -30,9 +30,10 @@ QString playDay(qint64 seconds, const QDateTime &now, bool added) {
         return added ? u"Added today"_s : u"Today"_s;
     if (date == today.addDays(-1))
         return added ? u"Added yesterday"_s : u"Yesterday"_s;
-    const auto day =
-        QLocale(QLocale::English, QLocale::UnitedStates)
-            .toString(date, date.year() == today.year() ? u"MMM d"_s : u"MMM d, yyyy"_s);
+    const auto day = QLocale(QLocale::English, QLocale::UnitedStates)
+                         .toString(date, date.year() == today.year() ? u"MMM d"_s
+                                         : added                     ? u"MMM yyyy"_s
+                                                                     : u"MMM d, yyyy"_s);
     return added ? u"Added "_s + day : day;
 }
 } // namespace

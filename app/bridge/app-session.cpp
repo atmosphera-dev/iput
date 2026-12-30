@@ -742,7 +742,6 @@ void AppSession::refreshListSort(bool force) {
     if (!ready() || m_service.snapshot().root.value("SortOrders").toStringList().isEmpty() ||
         revision.isEmpty() || m_sortRevision == revision)
         return;
-    m_sortRevision = revision;
     m_sortRead = m_service.getSettings();
 }
 
@@ -754,6 +753,7 @@ void AppSession::completeListSort(quint64 id, const QVariant &value, const QStri
         return;
     const auto settings =
         QJsonDocument::fromJson(value.toMap().value("json").toString().toUtf8()).object();
+    m_sortRevision = value.toMap().value("revision").toString();
     const auto order = [&settings](const QString &key) {
         const auto value = settings.value(key).toString();
         return choiceIndex(ChoiceKind::SortOrder, value) >= 0 ? value : u"name"_s;

@@ -252,7 +252,7 @@ QtObject {
     readonly property int filesRow: 68
     readonly property int filesCompactRow: 60
     readonly property int filesTypeColumn: 54
-    readonly property int filesMetricColumn: 100
+    readonly property int filesMetricColumn: 112
     readonly property int filesRevealedActions: 5 * filesTarget + 4 * hairGap + smallGap // Show to Delete
     readonly property int filesActionsColumn: gap + filesTarget + hairGap + filesRevealedActions // Play first
     readonly property int filesAddColumn: 60

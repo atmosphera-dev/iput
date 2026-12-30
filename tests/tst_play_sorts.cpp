@@ -23,6 +23,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFont>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -34,6 +35,7 @@
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -507,6 +509,8 @@ private slots:
         QVERIFY(!iput::daemon::validAppSettings({{u"librarySort"_s, 42}}));
         const auto files = playedFilesFixture();
         QCOMPARE(files.value(QString{}).at(2).value(u"plays"_s).toUInt(), 34u);
+        QCOMPARE(seedFixturePlays(tracks, false, 12345).first().value(u"added"_s).toLongLong(),
+                 qint64(12345));
     }
 
     void matrix_data() {
@@ -714,6 +718,143 @@ private slots:
         QTRY_VERIFY(app.session.notices()->count() > 0);
         QTRY_COMPARE(app.model->sortChoiceIndex(), 1);
         QCOMPARE(app.model->browser().currentRequest().query.sort, u"added"_s);
+    }
+
+    void failedReadRetriesSameRevision() {
+        Service service;
+        QString revision;
+        service.daemon.GetSettings(revision);
+        QVERIFY(
+            !service.daemon.UpdateSettings(revision, R"({"librarySort":"most-played"})").isEmpty());
+        service.daemon.failSettingsRead = true;
+        App app;
+        QSignalSpy replies(&app.connection, &ServiceConnection::intentFinished);
+        app.show({1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        QTRY_VERIFY(std::any_of(replies.cbegin(), replies.cend(), [](const auto &reply) {
+            return reply.at(2).toString().endsWith(u".Failed");
+        }));
+        const auto calls = service.daemon.settingsReadCalls;
+        service.daemon.failSettingsRead = false;
+        emit app.connection.changed(); // A normal update, with no revision change.
+        QTRY_VERIFY(service.daemon.settingsReadCalls > calls);
+        QTRY_COMPARE(app.session.listSort(true), u"most-played"_s);
+        QTRY_COMPARE(app.model->sortChoiceIndex(), 3);
+    }
+
+    void playsCapability() {
+        Service service;
+        App app;
+        app.show({1280, 800});
+        QVERIFY(!QTest::currentTestFailed());
+        QVERIFY(app.model->property("showPlays").toBool());
+        QVERIFY(!named(app.window->contentItem(), u"playsLane"_s).isEmpty());
+        app.model->selectViewChoice(u"artists"_s);
+        QTRY_VERIFY(app.model->loaded() && app.model->hasRows());
+        app.model->act(BrowserModel::Open, 0, app.model->browser().rows().first().id);
+        QTRY_VERIFY(app.model->loaded() && app.model->inGroup());
+        QVERIFY(!app.model->canSort());
+        QVERIFY(app.model->property("showPlays").toBool());
+        QVERIFY(!named(app.window->contentItem(), u"playsLane"_s).isEmpty());
+        app.model->back();
+        QTRY_VERIFY(app.model->loaded() && !app.model->inGroup());
+        service.daemon.setSortOrders({});
+        QTRY_VERIFY(!app.model->property("showPlays").toBool());
+        QTRY_VERIFY(named(app.window->contentItem(), u"playsLane"_s).isEmpty());
+        service.daemon.setFilesFixture(playedFilesFixture());
+        app.model->selectViewChoice(u"files"_s);
+        QTRY_VERIFY(app.model->loaded() && app.model->hasRows());
+        QVERIFY(named(app.window->contentItem(), u"playsLane"_s).isEmpty());
+        service.daemon.setSortOrders(iput::daemon::sortOrders());
+        QTRY_VERIFY(app.model->property("showPlays").toBool());
+        QTRY_VERIFY(!named(app.window->contentItem(), u"playsLane"_s).isEmpty());
+    }
+
+    void longestColumnTexts_data() { matrix_data(); }
+    void longestColumnTexts() {
+        QFETCH(bool, dark);
+        QFETCH(QSize, size);
+        Service service;
+        App app;
+        app.show(size, dark);
+        QVERIFY(!QTest::currentTestFailed());
+        const auto font = named(app.window->contentItem(), u"playsText"_s)
+                              .first()
+                              ->property("font")
+                              .value<QFont>();
+        service.daemon.setFilesFixture(
+            {{QString{},
+              {filesDirectory(FilesDecade + u"/A"_s, 10000, 0, 0, 123000000, 10000, true)}}});
+        app.model->selectViewChoice(u"files"_s);
+        QTRY_VERIFY(app.model->loaded() && app.model->rowCount() == 1);
+        auto *metric = named(app.window->contentItem(), u"fileSystemMetric"_s).value(0);
+        QVERIFY(metric);
+        QTRY_COMPARE(metric->property("text").toString(), u"10000 need fixing"_s);
+        QVERIFY2(metric->property("contentWidth").toReal() <= metric->width(),
+                 qPrintable(metric->property("text").toString()));
+        const auto smallFont = metric->property("font").value<QFont>();
+        QCOMPARE(smallFont.pixelSize(), 14);
+        QVERIFY(QFontMetricsF(smallFont).horizontalAdvance(u"10000 need fixing"_s) <=
+                metric->width());
+        for (const auto &laneFont : {font, smallFont}) {
+            QQmlComponent component(&app.engine);
+            component.setData("import QtQuick\nimport IPut.App\n"
+                              "PlaysLane { width: 120; plays: \"9999999 plays\";"
+                              "detail: \"\"; fontSize: 12 }",
+                              QUrl());
+            std::unique_ptr<QObject> lane(component.create());
+            QVERIFY2(lane, qPrintable(component.errorString()));
+            qobject_cast<QQuickItem *>(lane.get())->setParentItem(app.window->contentItem());
+            lane->setProperty("fontSize", laneFont.pixelSize());
+            auto *plays = lane->findChild<QQuickItem *>(u"playsText"_s);
+            auto *detail = lane->findChild<QQuickItem *>(u"playsDetail"_s);
+            QVERIFY(plays && detail);
+            for (const auto &text :
+                 {u"Added yesterday"_s, u"Added Sep 2025"_s, u"Sep 30, 2025"_s}) {
+                lane->setProperty("detail", text);
+                QTRY_COMPARE(detail->property("text").toString(), text);
+                QTRY_VERIFY2(detail->property("contentWidth").toReal() <= detail->width(),
+                             qPrintable(text));
+            }
+            QTRY_VERIFY(plays->property("contentWidth").toReal() <= plays->width());
+        }
+    }
+
+    void reviewCaptures_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+    void reviewCaptures() {
+        QFETCH(bool, dark);
+        Service service;
+        const auto old =
+            QDateTime(QDate(2025, 9, 30), QTime(12, 0), Qt::LocalTime).toSecsSinceEpoch();
+        service.daemon.setPlayFixture(false, old);
+        App app;
+        app.show({1280, 800}, dark);
+        QVERIFY(!QTest::currentTestFailed());
+        app.pick(1, false);
+        QVERIFY(!QTest::currentTestFailed());
+        for (const auto &row : app.model->browser().rows())
+            QCOMPARE(row.playsDetail, u"Added Sep 2025"_s);
+        app.verifyLanes();
+        QVERIFY(!QTest::currentTestFailed());
+        const auto prefix = QString::fromLatin1(QTest::currentDataTag()) + u"-1280x800-"_s;
+        app.capture(prefix + u"review-added"_s);
+        auto fixtures = playedFilesFixture();
+        auto &rows = fixtures[QString{}];
+        rows[2].insert(u"needsFixCount"_s, 1000u);
+        service.daemon.setFilesFixture(fixtures);
+        app.model->selectViewChoice(u"files"_s);
+        QTRY_VERIFY(app.model->loaded() && app.model->rowCount() == 7);
+        const auto metrics = named(app.window->contentItem(), u"fileSystemMetric"_s);
+        QVERIFY(std::any_of(metrics.cbegin(), metrics.cend(), [](const auto *metric) {
+            return metric->property("text").toString() == u"1000 need fixing"_s;
+        }));
+        for (auto *metric : metrics)
+            QVERIFY(metric->property("contentWidth").toReal() <= metric->width());
+        app.capture(prefix + u"review-files"_s);
     }
 
     void persistenceAndOldService() {

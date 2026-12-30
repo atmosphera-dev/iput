@@ -188,6 +188,7 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(bool showLibraryBrowser READ showLibraryBrowser NOTIFY changed)
     Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
     Q_PROPERTY(bool canSort READ canSort NOTIFY changed)
+    Q_PROPERTY(bool showPlays READ showPlays NOTIFY changed)
     Q_PROPERTY(QVariantList sortChoices READ sortChoices NOTIFY changed)
     Q_PROPERTY(int sortChoiceIndex READ sortChoiceIndex NOTIFY changed)
     Q_PROPERTY(QString sortSummary READ sortSummary NOTIFY changed)
@@ -282,6 +283,7 @@ public:
     bool showLibraryBrowser() const { return m_browser.showLibraryBrowser(); }
     bool sortedByArtist() const { return m_browser.sortedByArtist(); }
     bool canSort() const { return m_browser.canSort(); }
+    bool showPlays() const { return !m_browser.sortChoices().isEmpty(); }
     QVariantList sortChoices() const;
     int sortChoiceIndex() const;
     QString sortSummary() const { return m_browser.sortSummary(); }

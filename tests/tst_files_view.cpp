@@ -749,11 +749,12 @@ private slots:
         QTRY_VERIFY(folderPath->width() > 0);
         if (folderPath->implicitWidth() <= folderPath->width())
             QVERIFY(!folderPath->property("truncated").toBool());
-        auto *plays = named(app.row(0), u"playsLane"_s);
-        QVERIFY(plays);
+        auto *trailing =
+            named(app.row(0), app.model->showPlays() ? u"playsLane"_s : u"fileSystemMetric"_s);
+        QVERIFY(trailing);
         const auto folderTrailing =
-            plays->mapToScene(QPointF()).x() -
-            QQmlProperty::read(plays, u"Layout.leftMargin"_s, qmlContext(plays)).toReal();
+            trailing->mapToScene(QPointF()).x() -
+            QQmlProperty::read(trailing, u"Layout.leftMargin"_s, qmlContext(trailing)).toReal();
         QTRY_VERIFY(qAbs(folderPath->mapToScene(QPointF()).x() + folderPath->width() -
                          folderTrailing) <= 1);
         click(*app.window, named(app.row(0), u"fileSystemShow"_s));
