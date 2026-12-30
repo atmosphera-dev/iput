@@ -171,7 +171,10 @@ private slots:
             QCOMPARE(rows.first().value(u"added"_s).toLongLong(), 80);
         }
         a.insert(u"state"_s, u"added"_s);
+        a.insert(u"dbid"_s, quint64(1));
+        a.insert(u"pendingAdded"_s, false);
         b.insert(u"state"_s, u"will-be-added"_s);
+        b.insert(u"pendingAdded"_s, true);
         const QVariantMap query{{u"sort"_s, u"added"_s}};
         QCOMPARE(titles(itemView({a, b}, {}, {}, u"songs"_s, query)),
                  QStringList({u"B"_s, u"A"_s}));
@@ -184,6 +187,52 @@ private slots:
             sortItemRows(mixed, u"files"_s, sort, true);
             QCOMPARE(mixed.first().value(u"kind"_s).toString(), u"directory"_s);
         }
+    }
+
+    void addedOrderUsesRecordedIdentity_data() {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<bool>("copyAfterJoin");
+        QTest::newRow("before-copy") << u"none"_s << false;
+        QTest::newRow("copying-before-join") << u"copying"_s << false;
+        QTest::newRow("converting-before-join") << u"converting"_s << false;
+        QTest::newRow("pending-state-with-record") << u"will-be-added"_s << false;
+        QTest::newRow("copying-after-join") << u"none"_s << true;
+    }
+
+    void addedOrderUsesRecordedIdentity() {
+        QFETCH(QString, state);
+        QFETCH(bool, copyAfterJoin);
+        const QTemporaryDir dir;
+        iput::core::PlayHistory history(dir.filePath(u"plays.db"_s));
+        iput::core::DatabaseTrack recent, existing;
+        recent.dbid = 1;
+        recent.tags = {.title = u"Recent"_s, .artists = {u"Artist"_s}};
+        recent.durationMs = 1000;
+        recent.plays.added = 200;
+        existing = recent;
+        existing.dbid = 2;
+        existing.tags.title = u"Existing"_s;
+        existing.plays.added = 100;
+        QVERIFY(history.observe(u"one"_s, {recent, existing}, {}, 300));
+        const auto snapshot = history.snapshot();
+        QVERIFY(snapshot);
+        auto recentRow = trackRow(u"recent"_s, recent.tags, 1, 1000);
+        recentRow.insert(u"dbid"_s, recent.dbid);
+        auto existingRow = trackRow(u"existing"_s, existing.tags, 1, 1000);
+        existingRow.insert(u"dbid"_s, existing.dbid);
+        existingRow.insert(u"state"_s, state);
+        auto newTags = recent.tags;
+        newTags.title = u"New"_s;
+        auto newRow = trackRow(u"new"_s, newTags, 1, 1000);
+        newRow.insert(u"state"_s, u"will-be-added"_s);
+        auto rows = withPlayStats({recentRow, existingRow, newRow}, *snapshot, u"one"_s);
+        if (copyAfterJoin)
+            rows = withSyncRows(std::move(rows), u"existing"_s, {});
+        rows = withSyncRows(std::move(rows), u"new"_s, {});
+        const auto sorted = itemView(rows, {}, {}, u"songs"_s, {{u"sort"_s, u"added"_s}});
+        QCOMPARE(titles(sorted), QStringList({u"New"_s, u"Recent"_s, u"Existing"_s}));
+        QVERIFY(!rows.at(1).value(u"pendingAdded"_s).toBool());
+        QVERIFY(rows.at(2).value(u"pendingAdded"_s).toBool());
     }
 
     void localDates() {

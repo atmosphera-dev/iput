@@ -171,7 +171,7 @@ DeviceObject *Service::addDevice(const QString &guid) {
     DeviceCallbacks callbacks;
     callbacks.activity = [this] { activity(); };
     callbacks.libraryChanged = [this] { refreshLibraryViews(); };
-    callbacks.playsChanged = [this, guid] { reloadPlays(guid); };
+    callbacks.playsChanged = [this] { reloadPlays(); };
     callbacks.playSnapshot = [this] { return m_playSnapshot; };
     callbacks.pendingCalls = [this](int delta) { pendingCalls(delta); };
     callbacks.beginSessionProbe = [this](auto *device) { beginSessionProbe(device); };
@@ -515,11 +515,7 @@ QString Service::UpdateSettings(const QString &expected, const QString &patch) {
     return m_settings.revision;
 }
 
-void Service::reloadPlays(const QString &guid) {
-    if (!guid.isEmpty())
-        m_pendingPlayDevices.insert(guid);
-    else
-        m_allPlayDevicesPending = true;
+void Service::reloadPlays() {
     const auto version = ++m_playReloadVersion;
     pendingCalls(1);
     m_playsWorker->submit(
@@ -545,11 +541,8 @@ void Service::applyPlaySnapshot(quint64 version, const std::optional<core::PlayS
         return;
     }
     m_playSnapshot = *snapshot;
-    auto devices = std::exchange(m_pendingPlayDevices, {});
-    if (std::exchange(m_allPlayDevicesPending, false))
-        for (auto it = m_devices.cbegin(); it != m_devices.cend(); ++it)
-            devices.insert(it.key());
     emit LibraryChanged();
+    const auto devices = m_devices.keys();
     for (const auto &guid : devices)
         if (auto *device = m_devices.value(guid))
             device->notifyPlaysChanged();
