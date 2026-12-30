@@ -11,6 +11,13 @@ namespace iput::core {
 
 enum class DatabaseMode { ReadOnly, ReadWrite, CreateNew };
 
+struct TrackPlays {
+    quint32 plays = 0, skips = 0;
+    qint64 lastPlayed = 0, lastSkipped = 0, added = 0;
+    int rating = 0;
+    bool operator==(const TrackPlays &) const = default;
+};
+
 struct DatabaseTrack : DeviceTrack {
     quint64 dbid = 0;
     TrackTags tags;
@@ -19,6 +26,7 @@ struct DatabaseTrack : DeviceTrack {
     qint64 sizeBytes = 0;
     bool hasArtwork = false;
     QString generation; // Current generation on the mounted device (planning only).
+    TrackPlays plays;   // libgpod totals, including the separate Play Counts file.
 };
 
 struct DatabasePlaylist {

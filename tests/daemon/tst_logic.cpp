@@ -9,9 +9,14 @@
 #include "daemon-launch.h"
 #include "backup/backup.h"
 #include "device/gpod_database.h"
+#include "device/verify_device.h"
 #include "staging/staging_path.h"
 #include "media/conversion_cache.h"
 #include "../media/ffmpeg_fixture.h"
+#include "../support/play-counts.h"
+#include "../support/play-history.h"
+#include "history/play_history.h"
+#include "library/sqlite_store.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -27,7 +32,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
+#include <fcntl.h>
 #include <sys/inotify.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -407,6 +414,17 @@ private slots:
     void rewriteCancelledDuringLastItem();
     void localMediaPreview();
     void offlineRemovalSummary();
+    void playCountsInvalidateCatalogAndFailedSaveRetries();
+    void playCountsContentInvalidatesCatalogWithRestoredTime();
+    void interruptedPublicationPreservesPlaysBeforeRollback();
+    void foldedCountsWithUnrenamedPlayCountsAreNotObservedTwice_data();
+    void foldedCountsWithUnrenamedPlayCountsAreNotObservedTwice();
+    void manualRestoresDoNotCountOldPlaysAgain();
+    void restoredCounterSurvivesLaterFailure_data();
+    void restoredCounterSurvivesLaterFailure();
+    void pendingRestoreObservationDecision();
+    void manualRestoreWithPendingFoldDoesNotObserveTwice();
+    void cachedCatalogAddsLibraryPlayKeys();
 
 private:
     // One connection: a new worker plans and, for Prepare, imports.
@@ -440,6 +458,433 @@ Result LogicTest::connectOnce(ImportFixture &ipod, WorkResult &out, const std::a
         work.planMountedDevice({ipod.operation}, out, cancel, true, backup,
                                [&](const Progress &p) { ipod.progress.append(p); });
     return planned.ok() && then ? then(work) : planned;
+}
+
+void LogicTest::playCountsInvalidateCatalogAndFailedSaveRetries() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QVERIFY(out.playsChanged);
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QVERIFY(!out.playsChanged);
+    const auto dbid = ipod.media.firstKey();
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    QVERIFY(history.hasDevice(ipod.guid));
+    QCOMPARE(iput::test::historyScalar(history.path(), "SELECT count(*) FROM history"), 0);
+    const StagingFolder stage(ipod.staging.path());
+    const auto cached = stage.readDeviceCatalog(ipod.mount.path());
+    QVERIFY(cached && !cached->plays);
+    const auto database = FileGeneration::read(classicDatabasePath(ipod.mount.path()));
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{3, 2, 1700000000, 1699999990, 60}}));
+    QCOMPARE(FileGeneration::read(classicDatabasePath(ipod.mount.path())), database);
+    QVERIFY(!stage.readDeviceCatalog(ipod.mount.path()));
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 3);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "skips"), 2);
+    QVERIFY(stage.readDeviceCatalog(ipod.mount.path()));
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 3);
+    {
+        const detail::SqliteStore db(history.path());
+        QVERIFY(db.exec("CREATE TRIGGER fail_save BEFORE INSERT ON device_tracks "
+                        "BEGIN SELECT RAISE(ABORT,'injected history failure'); END"));
+    }
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{5, 2, 1700001000, 1699999990, 60},
+                                                            {}})); // Different size, same iTunesDB.
+    // The history write fails, but planning and the actual libgpod sync still finish.
+    bool synced = false;
+    const auto syncResult = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
+        GpodDatabase db;
+        SyncOperations ops;
+        ops.guard = [] { return Result{}; };
+        ops.backup = [&] {
+            const auto error =
+                createSmallBackup(ipod.mount.path(), ipod.temp.filePath(u"backup"_s));
+            return error.isEmpty() ? Result{} : Result{u"Failed"_s, error};
+        };
+        ops.identity = [] { return Result{}; };
+        ops.commitPublication = [] { return Result{}; };
+        ops.progress = [](uint) {};
+        ops.removeFiles = [](const QSet<QString> &, qsizetype) { return Result{}; };
+        ops.verify = [&](qsizetype count) {
+            return verifyDevice(ipod.mount.path(), count).ok()
+                       ? Result{}
+                       : Result{u"Failed"_s, u"Invalid written database"_s};
+        };
+        ops.record = [&](const LastSyncRecord &record) {
+            StagingFolder records(ipod.staging.path());
+            return records.writeLastSync(record) ? Result{}
+                                                 : Result{u"Failed"_s, u"Cannot save last sync"_s};
+        };
+        const auto result = executeSync(db, ipod.mount.path(), ipod.guid, work.m_plan,
+                                        work.m_snapshot, work.m_previous, {}, ops);
+        synced = result.ok();
+        return result;
+    });
+    QVERIFY2(syncResult.ok(), qPrintable(syncResult.message));
+    QVERIFY(synced);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 3);
+    QVERIFY(!stage.readDeviceCatalog(ipod.mount.path())); // Failed save was not cached.
+    {
+        const detail::SqliteStore db(history.path());
+        QVERIFY(db.exec("DROP TRIGGER fail_save"));
+    }
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 5);
+    QVERIFY(stage.readDeviceCatalog(ipod.mount.path()));
+    // Losing the local history must bypass an otherwise valid cache.
+    QVERIFY(QFile::remove(history.path()));
+    QVERIFY(stage.readDeviceCatalog(ipod.mount.path()));
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 5);
+}
+
+void LogicTest::playCountsContentInvalidatesCatalogWithRestoredTime() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{2}}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const StagingFolder stage(ipod.staging.path());
+    const auto cached = stage.readDeviceCatalog(ipod.mount.path());
+    QVERIFY(cached && !cached->plays);
+    const auto counts = classicPlayCountsPath(ipod.mount.path());
+    const auto before = FileGeneration::read(counts);
+    const auto database = FileGeneration::read(classicDatabasePath(ipod.mount.path()));
+    QVERIFY(before && database);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{5}}));
+    const timespec times[]{{0, UTIME_OMIT}, {before->mtimeSeconds, before->mtimeNs}};
+    QCOMPARE(::utimensat(AT_FDCWD, QFile::encodeName(counts).constData(), times, 0), 0);
+    const auto after = FileGeneration::read(counts);
+    QVERIFY(after);
+    QCOMPARE(after->size, before->size);
+    QCOMPARE(after->mtimeSeconds, before->mtimeSeconds);
+    QCOMPARE(after->mtimeNs, before->mtimeNs);
+    QCOMPARE(MountedFileGeneration::find(ipod.mount.path(), counts),
+             MountedFileGeneration::of(ipod.mount.path(), counts, *before));
+    QCOMPARE(FileGeneration::read(classicDatabasePath(ipod.mount.path())), database);
+    QVERIFY(!stage.readDeviceCatalog(ipod.mount.path()));
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, ipod.media.firstKey()), 5);
+    QVERIFY(out.playsChanged);
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QVERIFY(!out.playsChanged);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, ipod.media.firstKey()), 5);
+}
+
+void LogicTest::interruptedPublicationPreservesPlaysBeforeRollback() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const auto dbid = ipod.media.firstKey();
+    const auto backup = u"20261229T230701500"_s;
+    const auto path = QDir(ipod.paths.backups(ipod.guid)).filePath(backup);
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), path), QString{});
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{5, 0, 1700000000, 0, 60}}));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    QVERIFY(work.m_state.load().ok());
+    work.m_staging = std::make_unique<StagingFolder>(ipod.staging.path(), ipod.readers());
+    out = {};
+    const bool observeBefore = shouldObserveBeforeRollback(classicPlayCountsPath(ipod.mount.path()),
+                                                           classicPlayCountsPath(path));
+    QVERIFY(observeBefore);
+    work.m_state.value.insert(u"PendingPublication"_s, QJsonObject{{u"snapshot"_s, backup}});
+    const auto restored = work.restoreWithPlays(
+        out,
+        [&] {
+            const auto error =
+                restoreBackup(path, ipod.mount.path(), {}, {}, {}, false, BackupScope::Database);
+            return error;
+        },
+        [&] {
+            return flushFilesystem(ipod.mount.path()) ? QString{}
+                                                      : u"Cannot flush restored test device"_s;
+        },
+        PlayObservationMode::Count);
+    QVERIFY2(restored.isEmpty(), qPrintable(restored));
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 5);
+    QVERIFY(out.playsChanged);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "counter_plays"), 0);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{2, 0, 1700001000, 0, 60}}));
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 7);
+    out = {};
+    const auto refused = work.restoreWithPlays(out, [] { return u"refused"_s; });
+    QCOMPARE(refused, u"refused"_s);
+    QVERIFY(!out.playsChanged);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 7);
+}
+
+void LogicTest::foldedCountsWithUnrenamedPlayCountsAreNotObservedTwice_data() {
+    QTest::addColumn<bool>("saved");
+    QTest::newRow("previously-saved") << true;
+    QTest::newRow("not-saved-before-interruption") << false;
+}
+
+void LogicTest::foldedCountsWithUnrenamedPlayCountsAreNotObservedTwice() {
+    QFETCH(bool, saved);
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    GpodDatabase database;
+    // Seed the old database with ten plays, then listen five more times.
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{10}}));
+    QCOMPARE(database.open(ipod.mount.path(), DatabaseMode::ReadWrite, ipod.guid), QString{});
+    QCOMPARE(database.write(), QString{});
+    database.close();
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const auto dbid = ipod.media.firstKey();
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 10);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{5, 0, 1700000000, 0, 60}}));
+    if (saved)
+        QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), saved ? 15 : 10);
+    const auto path = QDir(ipod.paths.backups(ipod.guid)).filePath(u"20261229T230701500"_s);
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), path), QString{});
+    QCOMPARE(database.open(ipod.mount.path(), DatabaseMode::ReadWrite, ipod.guid), QString{});
+    QCOMPARE(database.write(), QString{});
+    database.close();
+    // Recreate the interruption after iTunesDB publication but before Play Counts rename.
+    const auto counts = classicPlayCountsPath(ipod.mount.path());
+    QVERIFY(QFile::copy(classicPlayCountsPath(path), counts));
+    QCOMPARE(database.open(ipod.mount.path()), QString{});
+    QCOMPARE(database.tracks().first().plays.plays, 20u);
+    database.close();
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    QVERIFY(work.m_state.load().ok());
+    work.m_staging = std::make_unique<StagingFolder>(ipod.staging.path(), ipod.readers());
+    work.m_state.value.insert(u"PendingPublication"_s,
+                              QJsonObject{{u"snapshot"_s, QFileInfo(path).fileName()}});
+    out = {};
+    const bool observeBefore = shouldObserveBeforeRollback(classicPlayCountsPath(ipod.mount.path()),
+                                                           classicPlayCountsPath(path));
+    QVERIFY(!observeBefore);
+    const auto restored = work.restoreWithPlays(
+        out,
+        [&] {
+            const auto error =
+                restoreBackup(path, ipod.mount.path(), {}, {}, {}, false, BackupScope::Database);
+            return error;
+        },
+        [&] {
+            return flushFilesystem(ipod.mount.path()) ? QString{}
+                                                      : u"Cannot flush restored test device"_s;
+        },
+        PlayObservationMode::Count);
+    QVERIFY2(restored.isEmpty(), qPrintable(restored));
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 15);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "counter_plays"), 15);
+    QCOMPARE(iput::test::historyScalar(history.path(), "SELECT count(*) FROM history"), 2);
+    QCOMPARE(out.playsChanged, !saved);
+}
+
+void LogicTest::manualRestoresDoNotCountOldPlaysAgain() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const auto ten = ipod.temp.filePath(u"ten"_s), four = ipod.temp.filePath(u"four"_s);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{10, 2, 1700000000, 0, 60}}));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), ten), QString{});
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{4, 1, 1600000000, 0, 20}}));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), four), QString{});
+    // Put the ten-play state back before either user-requested Restore.
+    QCOMPARE(restoreBackup(ten, ipod.mount.path(), {}, {}, {}, false, BackupScope::Database),
+             QString{});
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    QVERIFY(work.m_state.load().ok());
+    work.m_staging = std::make_unique<StagingFolder>(ipod.staging.path(), ipod.readers());
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    const auto dbid = ipod.media.firstKey();
+    for (const auto &path : {four, ten}) {
+        QCOMPARE(work.restoreWithPlays(out,
+                                       [&] {
+                                           return restoreBackup(path, ipod.mount.path(), {}, {}, {},
+                                                                false, BackupScope::Database);
+                                       }),
+                 QString{});
+        QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 10);
+        QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "skips"), 2);
+        QCOMPARE(iput::test::historyScalar(history.path(), "SELECT count(*) FROM history"), 1);
+    }
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "counter_plays"), 10);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{13, 3, 1700001000, 0, 60}}));
+    // A later listening session has a later FAT timestamp, not this test's same 2 s tick.
+    QFile counts(classicPlayCountsPath(ipod.mount.path()));
+    QVERIFY(counts.open(QIODevice::ReadWrite));
+    QVERIFY(counts.setFileTime(QDateTime::currentDateTime().addSecs(10),
+                               QFileDevice::FileModificationTime));
+    counts.close();
+    QVERIFY(!StagingFolder(ipod.staging.path()).readDeviceCatalog(ipod.mount.path()));
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 13);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "skips"), 3);
+}
+
+void LogicTest::restoredCounterSurvivesLaterFailure_data() {
+    QTest::addColumn<bool>("rollback");
+    QTest::newRow("manual-restore-flush") << false;
+    QTest::newRow("rollback-cleanup") << true;
+}
+
+void LogicTest::restoredCounterSurvivesLaterFailure() {
+    QFETCH(bool, rollback);
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const auto backup = ipod.temp.filePath(u"ten"_s);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{10}}));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), backup), QString{});
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{15}}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    QVERIFY(work.m_state.load().ok());
+    work.m_staging = std::make_unique<StagingFolder>(ipod.staging.path(), ipod.readers());
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    const auto dbid = ipod.media.firstKey();
+    qint64 baselineAtFinish = -1;
+    const auto error = work.restoreWithPlays(
+        out,
+        [&] {
+            return restoreBackup(backup, ipod.mount.path(), {}, {}, {}, false,
+                                 BackupScope::Database);
+        },
+        [&] {
+            baselineAtFinish =
+                iput::test::playValue(history.path(), ipod.guid, dbid, "counter_plays");
+            return u"injected cleanup/flush failure"_s;
+        },
+        rollback ? PlayObservationMode::Count : PlayObservationMode::RestoreBaseline);
+    QCOMPARE(error, u"injected cleanup/flush failure"_s);
+    QCOMPARE(baselineAtFinish, 10);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "counter_plays"), 10);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 15);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{13}}));
+    QFile counts(classicPlayCountsPath(ipod.mount.path()));
+    QVERIFY(counts.open(QIODevice::ReadWrite));
+    QVERIFY(counts.setFileTime(QDateTime::currentDateTime().addSecs(10),
+                               QFileDevice::FileModificationTime));
+    counts.close();
+    QVERIFY(!StagingFolder(ipod.staging.path()).readDeviceCatalog(ipod.mount.path()));
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 18);
+}
+
+void LogicTest::pendingRestoreObservationDecision() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    QVERIFY(work.shouldObserveBeforeRestore());
+    for (const auto &id : {QString{}, u"../../invalid"_s, u"20261229T230701500-initial"_s}) {
+        work.m_state.value.insert(u"PendingPublication"_s, QJsonObject{{u"snapshot"_s, id}});
+        QVERIFY(!work.shouldObserveBeforeRestore());
+    }
+    const auto id = u"20261229T230701500"_s;
+    const auto path = QDir(ipod.paths.backups(ipod.guid)).filePath(id);
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{5}}));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), path), QString{});
+    work.m_state.value.insert(u"PendingPublication"_s, QJsonObject{{u"snapshot"_s, id}});
+    QVERIFY(!work.shouldObserveBeforeRestore());
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{6}}));
+    QVERIFY(work.shouldObserveBeforeRestore());
+    QVERIFY(QFile::remove(classicPlayCountsPath(ipod.mount.path())));
+    QVERIFY(work.shouldObserveBeforeRestore());
+}
+
+void LogicTest::manualRestoreWithPendingFoldDoesNotObserveTwice() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const auto selected = ipod.temp.filePath(u"selected"_s);
+    QCOMPARE(createSmallBackup(ipod.mount.path(), selected), QString{});
+    GpodDatabase database;
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{10}}));
+    QCOMPARE(database.open(ipod.mount.path(), DatabaseMode::ReadWrite, ipod.guid), QString{});
+    QCOMPARE(database.write(), QString{});
+    database.close();
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{5}}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const auto id = u"20261229T230701500"_s;
+    const auto publication = QDir(ipod.paths.backups(ipod.guid)).filePath(id);
+    QVERIFY(QDir().mkpath(QFileInfo(publication).absolutePath()));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), publication), QString{});
+    QCOMPARE(database.open(ipod.mount.path(), DatabaseMode::ReadWrite, ipod.guid), QString{});
+    QCOMPARE(database.write(), QString{});
+    database.close();
+    QVERIFY(
+        QFile::copy(classicPlayCountsPath(publication), classicPlayCountsPath(ipod.mount.path())));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    QVERIFY(work.m_state.load().ok());
+    work.m_state.value.insert(u"PendingPublication"_s, QJsonObject{{u"snapshot"_s, id}});
+    work.m_staging = std::make_unique<StagingFolder>(ipod.staging.path(), ipod.readers());
+    QCOMPARE(work.restoreWithPlays(out,
+                                   [&] {
+                                       return restoreBackup(selected, ipod.mount.path(), {}, {}, {},
+                                                            false, BackupScope::Database);
+                                   }),
+             QString{});
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    const auto dbid = ipod.media.firstKey();
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 15);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "counter_plays"), 0);
+    QCOMPARE(iput::test::historyScalar(history.path(), "SELECT count(*) FROM history"), 1);
+}
+
+void LogicTest::cachedCatalogAddsLibraryPlayKeys() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{3}}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const StagingFolder stage(ipod.staging.path());
+    const auto catalog = stage.readDeviceCatalog(ipod.mount.path());
+    QVERIFY(catalog && !catalog->plays);
+    const auto record = stage.readLastSync();
+    QVERIFY(record && record->size() == 1);
+    Settings state(ipod.paths.deviceState(ipod.guid));
+    QVERIFY(state.load().ok());
+    auto value = state.value;
+    value.insert(u"LibraryLinks"_s,
+                 QJsonObject{{u"saved-id"_s, QJsonObject{{u"path"_s, record->firstKey()}}}});
+    QVERIFY(state.save(value).ok());
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    QCOMPARE(iput::test::historyScalar(
+                 history.path(),
+                 "SELECT count(*) FROM song_keys WHERE kind='library' AND key='saved-id'"),
+             1);
+    QVERIFY(out.playsChanged);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, ipod.media.firstKey()), 3);
+    QCOMPARE(iput::test::historyScalar(history.path(), "SELECT count(*) FROM history"), 1);
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QVERIFY(!out.playsChanged);
 }
 
 // Every expected track is recorded once, under a file with its bytes, and nothing else is there.

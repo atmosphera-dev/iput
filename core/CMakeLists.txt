@@ -13,6 +13,7 @@ add_library(iput-core STATIC
     device/scsi_sysinfo.cpp
     files/rename.cpp
     files/trash.cpp
+    history/play_history.cpp
     io/bounded-read.cpp
     io/one-pass-io.cpp
     library/library_index.cpp
