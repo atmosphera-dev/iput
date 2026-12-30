@@ -2170,7 +2170,6 @@ static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, cons
         }
     }
     const OpenMediaGeneration opened(classicDatabasePath(mount), true);
-    const OpenMediaGeneration counts(classicPlayCountsPath(mount), true);
     const auto generation = deviceCatalogGeneration(mount);
     GpodDatabase db;
     QElapsedTimer timer;
@@ -2183,8 +2182,7 @@ static std::optional<DeviceCatalog> loadDeviceCatalog(const QString &mount, cons
     for (const auto &track : catalog.tracks)
         catalog.plays->insert(track.dbid, track.plays);
     if (const auto device = opened.deviceIdentity(mount)) {
-        if (!opened.unchanged() || (counts.identity && !counts.unchanged()) ||
-            deviceCatalogGeneration(mount) != generation) {
+        if (!opened.unchanged() || deviceCatalogGeneration(mount) != generation) {
             error = u"The iPod database changed while being read"_s;
             return std::nullopt;
         }

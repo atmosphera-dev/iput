@@ -32,7 +32,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
+#include <fcntl.h>
 #include <sys/inotify.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -413,6 +415,7 @@ private slots:
     void localMediaPreview();
     void offlineRemovalSummary();
     void playCountsInvalidateCatalogAndFailedSaveRetries();
+    void playCountsContentInvalidatesCatalogWithRestoredTime();
     void interruptedPublicationPreservesPlaysBeforeRollback();
     void foldedCountsWithUnrenamedPlayCountsAreNotObservedTwice_data();
     void foldedCountsWithUnrenamedPlayCountsAreNotObservedTwice();
@@ -537,6 +540,43 @@ void LogicTest::playCountsInvalidateCatalogAndFailedSaveRetries() {
     QVERIFY(stage.readDeviceCatalog(ipod.mount.path()));
     QVERIFY(connectOnce(ipod, out, cancel).ok());
     QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 5);
+}
+
+void LogicTest::playCountsContentInvalidatesCatalogWithRestoredTime() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{2}}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const StagingFolder stage(ipod.staging.path());
+    const auto cached = stage.readDeviceCatalog(ipod.mount.path());
+    QVERIFY(cached && !cached->plays);
+    const auto counts = classicPlayCountsPath(ipod.mount.path());
+    const auto before = FileGeneration::read(counts);
+    const auto database = FileGeneration::read(classicDatabasePath(ipod.mount.path()));
+    QVERIFY(before && database);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{5}}));
+    const timespec times[]{{0, UTIME_OMIT}, {before->mtimeSeconds, before->mtimeNs}};
+    QCOMPARE(::utimensat(AT_FDCWD, QFile::encodeName(counts).constData(), times, 0), 0);
+    const auto after = FileGeneration::read(counts);
+    QVERIFY(after);
+    QCOMPARE(after->size, before->size);
+    QCOMPARE(after->mtimeSeconds, before->mtimeSeconds);
+    QCOMPARE(after->mtimeNs, before->mtimeNs);
+    QCOMPARE(MountedFileGeneration::find(ipod.mount.path(), counts),
+             MountedFileGeneration::of(ipod.mount.path(), counts, *before));
+    QCOMPARE(FileGeneration::read(classicDatabasePath(ipod.mount.path())), database);
+    QVERIFY(!stage.readDeviceCatalog(ipod.mount.path()));
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, ipod.media.firstKey()), 5);
+    QVERIFY(out.playsChanged);
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QVERIFY(!out.playsChanged);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, ipod.media.firstKey()), 5);
 }
 
 void LogicTest::interruptedPublicationPreservesPlaysBeforeRollback() {

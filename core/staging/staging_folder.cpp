@@ -1485,16 +1485,26 @@ QString deviceCatalogGeneration(const QString &mount) {
     const QFileInfo counts(countsPath);
     QString plays = u"missing"_s;
     if (counts.exists() || counts.isSymLink()) {
-        plays = verifiedDeviceMediaGeneration(mount, countsPath);
-        if (plays.isEmpty())
+        if (counts.canonicalFilePath() != countsPath)
             return {};
+        const OpenMediaGeneration opened(countsPath, true);
+        if (!opened.identity)
+            return {};
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!streamRange(opened.descriptor(), 0, opened.identity->size,
+                         [&](QByteArrayView chunk) {
+                             hash.addData(chunk);
+                             return true;
+                         }) ||
+            !opened.unchanged())
+            return {};
+        plays = QString::fromLatin1(hash.result().toHex());
     }
     return u"catalog-v2:%1:plays:%2"_s.arg(database, plays);
 }
 
 std::optional<DeviceCatalog> StagingFolder::readDeviceCatalog(const QString &mount) const {
     const OpenMediaGeneration database(classicDatabasePath(mount), true);
-    const OpenMediaGeneration counts(classicPlayCountsPath(mount), true);
     const auto generation = deviceCatalogGeneration(mount);
     if (generation.isEmpty())
         return std::nullopt;
@@ -1538,8 +1548,7 @@ std::optional<DeviceCatalog> StagingFolder::readDeviceCatalog(const QString &mou
                               row.value(u"name"_s).toString(), std::move(ids),
                               row.value(u"master"_s).toBool(), row.value(u"special"_s).toBool()});
     }
-    return database.unchanged() && (!counts.identity || counts.unchanged()) &&
-                   deviceCatalogGeneration(mount) == generation
+    return database.unchanged() && deviceCatalogGeneration(mount) == generation
                ? std::optional(std::move(out))
                : std::nullopt;
 }
@@ -1548,7 +1557,6 @@ void StagingFolder::saveDeviceCatalog(const QString &mount, const DeviceCatalog 
     if (!catalog.dirty)
         return;
     const OpenMediaGeneration database(classicDatabasePath(mount), true);
-    const OpenMediaGeneration counts(classicPlayCountsPath(mount), true);
     const auto generation = deviceCatalogGeneration(mount);
     if (generation.isEmpty() || generation != catalog.generation)
         return;
@@ -1579,8 +1587,7 @@ void StagingFolder::saveDeviceCatalog(const QString &mount, const DeviceCatalog 
                                      {u"master"_s, list.master},
                                      {u"special"_s, list.special}});
     }
-    if (!database.unchanged() || (counts.identity && !counts.unchanged()) ||
-        deviceCatalogGeneration(mount) != generation)
+    if (!database.unchanged() || deviceCatalogGeneration(mount) != generation)
         return;
     MediaScanCache cache(m_root, u"itunes"_s);
     cache.remember(u"catalog"_s, generation,

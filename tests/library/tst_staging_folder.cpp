@@ -8,6 +8,7 @@
 #include "../media/ffmpeg_fixture.h"
 
 #include <QDir>
+#include <QCryptographicHash>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
@@ -518,6 +519,49 @@ private slots:
         QCOMPARE(*warm, *changed);
         QCOMPARE(inspections, 2);
         QCOMPARE(bytesRead, 4);
+    }
+
+    void catalogGenerationUsesPlayCountsContent() {
+        const QTemporaryDir dir;
+        const QDir mount(dir.filePath(u"mount"_s));
+        QVERIFY(mount.mkpath(u"iPod_Control/iTunes"_s));
+        QVERIFY(writeFile(mount.filePath(u"iPod_Control/iTunes/iTunesDB"_s), "database"));
+        const auto counts = mount.filePath(u"iPod_Control/iTunes/Play Counts"_s);
+        const auto missing = deviceCatalogGeneration(mount.path());
+        QVERIFY(!missing.isEmpty());
+        QVERIFY(missing.endsWith(u":plays:missing"_s));
+        QVERIFY(writeFile(counts, "first"));
+        const auto first = deviceCatalogGeneration(mount.path());
+        QVERIFY(first.endsWith(
+            u":plays:"_s + QString::fromLatin1(QCryptographicHash::hash(QByteArrayView("first"),
+                                                                        QCryptographicHash::Sha256)
+                                                   .toHex())));
+        const auto before = FileGeneration::read(counts);
+        QVERIFY(before);
+        QVERIFY(writeFile(counts, "other"));
+        const timespec times[]{{0, UTIME_OMIT}, {before->mtimeSeconds, before->mtimeNs}};
+        QCOMPARE(::utimensat(AT_FDCWD, QFile::encodeName(counts).constData(), times, 0), 0);
+        const auto changed = deviceCatalogGeneration(mount.path());
+        QVERIFY(!changed.isEmpty());
+        QVERIFY(changed != first);
+        QVERIFY(changed != missing);
+        QVERIFY(writeFile(counts, {}));
+        const auto empty = deviceCatalogGeneration(mount.path());
+        QVERIFY(empty.endsWith(
+            u":plays:"_s +
+            QString::fromLatin1(
+                QCryptographicHash::hash(QByteArrayView{}, QCryptographicHash::Sha256).toHex())));
+        QVERIFY(empty != missing);
+        QVERIFY(geteuid() != 0); // The assigned test lane runs as tester.
+        QVERIFY(QFile::setPermissions(counts, {}));
+        const auto restore = qScopeGuard(
+            [&] { QFile::setPermissions(counts, QFile::ReadOwner | QFile::WriteOwner); });
+        QVERIFY(deviceCatalogGeneration(mount.path()).isEmpty());
+        QVERIFY(QFile::setPermissions(counts, QFile::ReadOwner | QFile::WriteOwner));
+        QVERIFY(QFile::remove(counts));
+        QCOMPARE(deviceCatalogGeneration(mount.path()), missing);
+        QVERIFY(QFile::link(mount.filePath(u"iPod_Control/iTunes/iTunesDB"_s), counts));
+        QVERIFY(deviceCatalogGeneration(mount.path()).isEmpty());
     }
 
     // A FAT remount gives every iPod file a new inode and ctime, may change st_dev, the
