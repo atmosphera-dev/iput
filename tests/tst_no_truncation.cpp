@@ -253,11 +253,12 @@ qreal itemRowColumn(const QQuickItem *text, const QObject &t) {
     const auto lanes = column->parentItem()->childItems();
     const bool video = lanes.value(0) && lanes.value(0)->property("video").toBool();
     auto width = minimumLane(t) - 2 * themeValue(t, "rowPadding") -
-                 themeValue(t, video ? "thumbWidth" : "coverSize") - themeValue(t, "measureWidth");
+                 themeValue(t, video ? "thumbWidth" : "coverSize") - themeValue(t, "measureWidth") -
+                 themeValue(t, "playsWidth");
     if (row->property("library").toBool())
-        return width - 5 * themeValue(t, "rowGap") - themeValue(t, "libraryRowActionsWidth") -
+        return width - 6 * themeValue(t, "rowGap") - themeValue(t, "libraryRowActionsWidth") -
                themeValue(t, "libraryRowStatusWidth") - themeValue(t, "sizeMeasure");
-    width -= 3 * themeValue(t, "rowGap") + themeValue(t, "rowStatusWidth");
+    width -= 4 * themeValue(t, "rowGap") + themeValue(t, "rowStatusWidth");
     const auto *actions = lanes.value(lanes.indexOf(const_cast<QQuickItem *>(column)) + 1);
     if (actions && actions->isVisible())
         width -= themeValue(t, "rowGap") + actions->width();
@@ -613,6 +614,8 @@ private:
             u"Очень длинное имя концертной записи - 真夜中のドア Stay With Me (2021 Remaster).flac"_s,
             u"Машина времени и симфонический оркестр Мариинского театра"_s, 412, 9800000,
             u"song"_s));
+        fixture[iput::test::FilesDecade].append(
+            iput::test::filesLeaf(u"a.mp3"_s, u"Artist"_s, 120, 1200000, u"song"_s));
         app.daemon.setFilesFixture(fixture);
         items->selectFolder({});
         items->selectViewChoice(u"files"_s);
@@ -622,11 +625,14 @@ private:
         items->act(BrowserModel::Open, 2, iput::test::FilesRoot);
         QTRY_VERIFY(items->loaded() && items->rowCount() == 2);
         items->act(BrowserModel::Open, 0, iput::test::FilesDecade);
-        QTRY_VERIFY(items->loaded() && items->rowCount() == 8);
+        QTRY_VERIFY(items->loaded() && items->rowCount() == 9);
         sweepScreen(app, sweep, u"Library files > mixed"_s);
         const auto rows = itemsOfType(app.window->contentItem(), "FileSystemRow");
         QVERIFY(!rows.isEmpty());
-        checkFilesPathAllocation(app, sweep.minimum);
+        checkFilesPathAllocation(app, sweep.minimum, u"10 - Город золотой.flac"_s, false);
+        if (QTest::currentTestFailed())
+            return;
+        checkFilesPathAllocation(app, sweep.minimum, u"a.mp3"_s, true);
         if (QTest::currentTestFailed())
             return;
         rows.first()->forceActiveFocus(Qt::TabFocusReason);
@@ -644,11 +650,12 @@ private:
         QVERIFY(waitLoaded(items));
     }
 
-    void checkFilesPathAllocation(App &app, bool minimum) {
+    void checkFilesPathAllocation(App &app, bool minimum, const QString &fileName,
+                                  bool completeAtWide) {
         QQuickItem *file = nullptr;
         walk(app.window->contentItem(), [&](QQuickItem *item) {
             if (item->objectName() == u"fileSystemName"_s &&
-                item->property("text").toString() == u"10 - Город золотой.flac"_s) {
+                item->property("text").toString() == fileName) {
                 file = item;
                 while (file &&
                        !QByteArray(file->metaObject()->className()).startsWith("FileSystemRow"))
@@ -657,19 +664,19 @@ private:
         });
         QVERIFY(file);
         file->forceActiveFocus(Qt::TabFocusReason);
-        QQuickItem *path = nullptr, *metric = nullptr;
+        QQuickItem *path = nullptr, *plays = nullptr;
         walk(file, [&](QQuickItem *item) {
             if (item->objectName() == u"libraryRowPath"_s)
                 path = item;
-            if (item->objectName() == u"fileSystemMetric"_s)
-                metric = item;
+            if (item->objectName() == u"playsLane"_s)
+                plays = item;
         });
-        QTRY_VERIFY(path && metric && path->isVisible() && path->width() > 0);
-        QTest::qWait(150);
+        QTRY_VERIFY(path && plays && path->isVisible() && path->width() > 0);
+        QVERIFY(QQuickTest::qWaitForPolish(app.window.get()));
         // Text.boundingRect() is the painted glyphs, not the layout allocation.
         const auto right =
             path->mapRectToScene(QRectF(0, 0, path->width(), path->height())).right();
-        const auto trailing = metric->mapToScene(QPointF()).x();
+        const auto trailing = plays->mapToScene(QPointF()).x();
         // The complete relative string keeps all space from its left neighbor to the
         // first trailing lane, not an arbitrary pixel or character allowance.
         QVERIFY2(qAbs(right - trailing) <= 1,
@@ -680,12 +687,30 @@ private:
                          .arg(path->implicitWidth())
                          .arg(right)
                          .arg(trailing)));
-        if (!minimum) {
-            QVERIFY(path->implicitWidth() <= path->width());
+        const bool fits = path->implicitWidth() <= path->width();
+        // Keep both branches exercised at 1280 px, not just whichever one happens
+        // to match a single path's current font metrics.
+        if (!minimum)
+            QCOMPARE(fits, completeAtWide);
+        if (fits) {
             QVERIFY(!path->property("truncated").toBool());
-        } else if (path->property("truncated").toBool()) {
+        } else {
+            QVERIFY(path->property("truncated").toBool());
+            QVERIFY(middleElidedPathWithFullPath(path));
             QVERIFY(qAbs(path->width() - (trailing - path->mapToScene(QPointF()).x())) <= 1);
         }
+        const auto absolute = iput::test::FilesDecade + u'/' + fileName;
+        QCOMPARE(path->property("absolutePath").toString(), absolute);
+        QCOMPARE(QQmlProperty::read(path, u"Accessible.name"_s, qmlContext(path)).toString(),
+                 absolute);
+        bool tooltipFound = false;
+        for (auto *child : path->findChildren<QObject *>()) {
+            if (child->inherits("QQuickToolTip")) {
+                QCOMPARE(child->property("text").toString(), absolute);
+                tooltipFound = true;
+            }
+        }
+        QVERIFY(tooltipFound);
     }
 
     void sweepGroup(App &app, Sweep &sweep, BrowserModel *items, const QString &screen) {

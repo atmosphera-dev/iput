@@ -12,6 +12,7 @@
 #include "staging/staging_path.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDBusVirtualObject>
 #include <QFile>
 #include <QFileInfo>
@@ -180,6 +181,47 @@ CleanupProposal assessTrack(const QVariantMap &row, const ArtistAliases &aliases
 bool mounted(DeviceState state) {
     return state == DeviceState::Ready || state == DeviceState::Syncing ||
            state == DeviceState::Ejecting;
+}
+} // namespace
+
+Rows seedFixturePlays(Rows tracks, bool none) {
+    const auto today = QDate::currentDate();
+    const auto timestamp = [&today](int days) {
+        return today.addDays(-days).startOfDay().toSecsSinceEpoch();
+    };
+    const QMap<QString, uint> counts{{u"Shadow of the Moon"_s, 42}, {u"Renaissance Faire"_s, 27},
+                                     {u"Under a Violet Moon"_s, 1}, {u"Herzbeben"_s, 9},
+                                     {u"Трасса Е95"_s, 9},          {u"Небо славян"_s, 10},
+                                     {u"Город золотой"_s, 31},      {u"Я хочу быть с тобой"_s, 3}};
+    for (qsizetype i = 0; i < tracks.size(); ++i) {
+        auto &row = tracks[i];
+        uint plays = 0;
+        if (!none) {
+            const auto title = row.value(u"title"_s).toString();
+            for (auto count = counts.cbegin(); count != counts.cend(); ++count)
+                if (title.contains(count.key()))
+                    plays = count.value();
+        }
+        row.insert(u"plays"_s, plays);
+        row.insert(u"lastPlayed"_s, plays ? timestamp(int(i % 9)) : 0LL);
+        row.insert(u"added"_s, timestamp(int((tracks.size() - i) % 28)));
+    }
+    return tracks;
+}
+
+namespace {
+Rows fixtureFileView(Rows rows, const QString &view, const QVariantMap &query) {
+    // These fixtures already describe a directory level. Use the production
+    // order, then its members path for row finalization and paging.
+    const auto sort = query.value(u"sort"_s).toString();
+    sortItemRows(rows, view, sort, true);
+    QVariantMap page;
+    for (const auto &key : {u"offset"_s, u"limit"_s})
+        if (query.contains(key))
+            page.insert(key, query.value(key));
+    return presentPlayRows(presentRows(itemView(rows, {}, {}, u"members"_s, page, true),
+                                       RowSurface::Library),
+                           sort, QDateTime::currentDateTime());
 }
 } // namespace
 
@@ -580,6 +622,7 @@ QDBusObjectPath FakeDevice::SavePlaylist(const QString &id, const QString &revis
 }
 
 Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool browse) {
+    browseQueries.append(query);
     if (!validItemRequest(view, query, false, browse)) {
         sendError({u"InvalidArgument"_s, u"Unknown staging view or invalid query"_s});
         return {};
@@ -603,7 +646,11 @@ Rows FakeDevice::stagingView(const QString &view, const QVariantMap &query, bool
             row.insert(u"progress"_s, 0.4);
         }
     }
-    return presentStagingRows(itemView(tracks, stagingPlaylists(tracks), {}, view, query), view);
+    if (m_service->playFixture())
+        tracks = seedFixturePlays(std::move(tracks), m_service->noPlays());
+    return presentPlayRows(
+        presentStagingRows(itemView(tracks, stagingPlaylists(tracks), {}, view, query), view),
+        query.value(u"sort"_s).toString(), QDateTime::currentDateTime());
 }
 
 void FakeDevice::holdStagingReads(bool hold) {
@@ -1481,6 +1528,9 @@ QStringList FakeService::addLongTextContent() {
 }
 
 bool FakeService::start(const QString &state) {
+    setSortOrders(state == u"legacy"_s ? QStringList{} : sortOrders());
+    if (state == u"plays"_s || state == u"no-plays"_s)
+        setPlayFixture(state == u"no-plays"_s);
     const auto addDevice = [&](bool blue) -> FakeDevice * {
         auto *device = new FakeDevice(this, m_bus, blue, state);
         if (!device->exportObject())
@@ -1925,6 +1975,7 @@ Rows FakeService::ListLibrary(const QString &view, const QVariantMap &query) {
 }
 
 Rows FakeService::libraryView(const QString &view, const QVariantMap &query, bool browse) {
+    browseQueries.append(query);
     if (!validItemRequest(view, query, true, browse)) {
         sendError({u"InvalidArgument"_s, u"Unknown library view or invalid query"_s});
         return {};
@@ -1938,7 +1989,7 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
                 row.insert(u"folderKind"_s, u"all"_s);
             }
         }
-        return presentRows(rows, RowSurface::Library);
+        return fixtureFileView(std::move(rows), view, query);
     }
     const auto *device = m_byGuid.value(queryDeviceGuid(query.value(u"device"_s)));
     if (query.contains(u"device"_s) && !device) {
@@ -1960,6 +2011,8 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
         tracks.append(row);
         byPath.insert(item.path, row);
     }
+    if (m_playFixture)
+        tracks = seedFixturePlays(std::move(tracks), m_noPlays);
     auto lists = playlistRows(m_library.playlists, byPath, QDir(), true);
     if (device) {
         tracks = device->libraryRows(std::move(tracks));
@@ -1973,8 +2026,10 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
             folder.insert(u"unindexed"_s, true);
         }
     }
-    const auto rows = itemView(tracks, lists, folders, view, query, true);
-    return presentRows(rows, RowSurface::Library, m_settings.value(u"libraryFolders"_s).toArray());
+    return presentPlayRows(
+        presentRows(itemView(tracks, lists, folders, view, query, true), RowSurface::Library,
+                    m_settings.value(u"libraryFolders"_s).toArray()),
+        query.value(u"sort"_s).toString(), QDateTime::currentDateTime());
 }
 
 Rows FakeService::BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary) {

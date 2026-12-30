@@ -4,6 +4,7 @@
 #include "browser-model.h"
 
 #include <QQmlEngine>
+#include <QJsonDocument>
 #include <QTimer>
 #include <algorithm>
 #include <utility>
@@ -601,8 +602,14 @@ AppSession::AppSession(ServiceConnection &service, QDBusConnection portalBus)
             [this] { emit listsInvalidated({}); });
     connect(&service, &ServiceConnection::stagingChanged, this, &AppSession::listsInvalidated);
     connect(&service, &ServiceConnection::operationFinished, this, &AppSession::operationFinished);
-    connect(&m_rootSettings, &SettingsWriter::notice, this,
-            [this](const QString &message) { notify(u"App icon"_s, message); });
+    connect(&m_rootSettings, &SettingsWriter::notice, this, [this](const QString &message) {
+        refreshListSort(true);
+        notify(u"App settings"_s, message);
+    });
+    connect(&service, &ServiceConnection::intentFinished, this,
+            [this](quint64 id, const QVariant &value, const QString &error, const QString &) {
+                completeListSort(id, value, error);
+            });
     connect(this, &AppSession::startupInputsChanged, this, &AppSession::loadedChanged);
     connect(&m_notices, &NoticeModel::filesRequested, this,
             [this](quint64 id) { m_notices.openFiles(id, noticeFiles(id)); });
@@ -711,6 +718,51 @@ void AppSession::setAppIconStyle(const QString &style) {
         m_rootSettings.enqueue(patch);
 }
 
+QString AppSession::listSort(bool library) const {
+    return library ? m_librarySort : m_deviceSort;
+}
+
+void AppSession::setListSort(bool library, const QString &order) {
+    if (!appSettingsReady() || choiceIndex(ChoiceKind::SortOrder, order) < 0 ||
+        !m_service.snapshot().root.value("SortOrders").toStringList().contains(order))
+        return;
+    auto &current = library ? m_librarySort : m_deviceSort;
+    if (current == order)
+        return;
+    current = order;
+    m_sortRead = 0; // An earlier settings read must not undo this choice.
+    m_rootSettings.enqueue({{library ? u"librarySort"_s : u"deviceSort"_s, order}});
+    emit changed();
+}
+
+void AppSession::refreshListSort(bool force) {
+    if (force)
+        m_sortRevision.clear();
+    const auto revision = m_service.settingsRevision();
+    if (!ready() || m_service.snapshot().root.value("SortOrders").toStringList().isEmpty() ||
+        revision.isEmpty() || m_sortRevision == revision)
+        return;
+    m_sortRevision = revision;
+    m_sortRead = m_service.getSettings();
+}
+
+void AppSession::completeListSort(quint64 id, const QVariant &value, const QString &error) {
+    if (!m_sortRead || id != m_sortRead)
+        return;
+    m_sortRead = 0;
+    if (!error.isEmpty())
+        return;
+    const auto settings =
+        QJsonDocument::fromJson(value.toMap().value("json").toString().toUtf8()).object();
+    const auto order = [&settings](const QString &key) {
+        const auto value = settings.value(key).toString();
+        return choiceIndex(ChoiceKind::SortOrder, value) >= 0 ? value : u"name"_s;
+    };
+    m_librarySort = order(u"librarySort"_s);
+    m_deviceSort = order(u"deviceSort"_s);
+    emit changed();
+}
+
 void AppSession::notify(const QString &label, const QString &message) {
     m_notices.collect({{}, u"failed"_s, {}, message}, {label}, m_owner);
 }
@@ -797,6 +849,9 @@ void AppSession::update() {
     const bool switched = m_owner != m_service.owner();
     if (switched) {
         m_owner = m_service.owner();
+        m_sortRead = 0;
+        m_sortRevision.clear();
+        m_librarySort = m_deviceSort = u"name"_s;
         advanceGeneration();
     }
     m_devices.update(ready() ? m_service.snapshot() : Snapshot{}, switched);
@@ -819,6 +874,7 @@ void AppSession::update() {
         m_settingsRevision = revision;
         emit foldersInvalidated();
     }
+    refreshListSort();
     emit changed();
     emit loadedChanged();
 }

@@ -87,6 +87,7 @@ ColumnLayout {
     }
     BrowserListView {
         id: view
+        objectName: "browserList"
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.leftMargin: Theme.listInset
@@ -185,6 +186,7 @@ ColumnLayout {
         id: footer
         Layout.fillWidth: true
         summary: browser.items.summary
+        order: browser.items.sortSummary
         summaryRight: browser.summaryRight
         leadingContent: browser.items.audioPreviewActive ? audioPreview : null
         surface: leadingContent ? Theme.previewBand : Theme.page

@@ -330,8 +330,51 @@ void Browser::reload() {
     m_reload.start();
 }
 
+QList<Choice> Browser::sortChoices() const {
+    QList<Choice> result;
+    for (const auto &choice : choices(ChoiceKind::SortOrder))
+        if (m_sortOrders.contains(choice.key))
+            result.append(choice);
+    return result;
+}
+
+bool Browser::canSort() const {
+    return !sortChoices().isEmpty() && !inGroup() &&
+           (m_view == u"songs"_s || m_view == u"music-videos"_s || m_view == u"artists"_s ||
+            m_view == u"albums"_s || m_view == u"files"_s);
+}
+
+void Browser::setSortOrders(const QStringList &orders) {
+    if (m_sortOrders == orders)
+        return;
+    m_sortOrders = orders;
+    resetRead();
+}
+
+void Browser::setSort(const QString &order) {
+    if (choiceIndex(ChoiceKind::SortOrder, order) < 0 || m_sort == order)
+        return;
+    m_sort = order;
+    emit sortChanged();
+    resetRead();
+}
+
+QString Browser::sortSummary() const {
+    if (canSort()) {
+        if (m_sort == u"added"_s)
+            return u"Recently added first"_s;
+        if (m_sort == u"last-played"_s)
+            return u"Sorted by last played"_s;
+        if (m_sort == u"most-played"_s)
+            return u"Sorted by most played"_s;
+    }
+    return sortedByArtist() ? u"Sorted by artist"_s : QString();
+}
+
 BrowseRequest Browser::currentRequest() const {
     BrowseQuery query;
+    if (canSort() && m_sortOrders.contains(m_sort))
+        query.sort = m_sort;
     if (filesView()) {
         if (inGroup()) {
             query.groupKind = u"playlist"_s;
@@ -353,7 +396,8 @@ BrowseRequest Browser::currentRequest() const {
 QVariantMap Browser::libraryFixContext() const {
     if (!library() || m_view.isEmpty() || m_view == u"folders"_s)
         return {};
-    const auto request = currentRequest();
+    auto request = currentRequest();
+    request.query.sort.clear();
     auto context = browseArguments({BrowseTarget::Surface::Library, {}}, request.query);
     context.insert(u"view"_s, request.view);
     return context;
@@ -497,7 +541,8 @@ QString Browser::categoryCleanUpLabel() const {
 }
 
 bool Browser::sortedByArtist() const {
-    return m_view == u"albums"_s && !rows().isEmpty() && !inGroup();
+    return m_view == u"albums"_s && !rows().isEmpty() && !inGroup() &&
+           (!canSort() || m_sort == u"name"_s);
 }
 
 } // namespace IPut::Client

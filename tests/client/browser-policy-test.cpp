@@ -44,6 +44,54 @@ Item item(const QString &id, const QString &kind = u"song"_s, bool available = t
 class BrowserPolicyTest final : public QObject {
     Q_OBJECT
 private slots:
+    void sortingIsCapabilityGatedAndLeavesFixContextUntouched() {
+        BrowseFixture read;
+        auto &browser = read.browser;
+        browser.setContext(Surface::Library, 1, true, {});
+        browser.selectViewChoice(u"songs"_s);
+        QVERIFY(!browser.canSort());
+        browser.setSort(u"most-played"_s);
+        QVERIFY(browser.currentRequest().query.sort.isEmpty());
+        browser.setSortOrders({u"name"_s, u"added"_s, u"last-played"_s, u"most-played"_s});
+        QVERIFY(browser.canSort());
+        QCOMPARE(browser.currentRequest().query.sort, u"most-played"_s);
+        QCOMPARE(browser.sortSummary(), u"Sorted by most played"_s);
+        QVERIFY(!browser.libraryFixContext().contains(u"sort"_s));
+        QTRY_VERIFY(!read.calls.isEmpty());
+        const auto oldRequest = read.calls.size();
+        read.reply({item(u"one"_s)});
+        const auto context = browser.context();
+        browser.setSort(u"added"_s);
+        QVERIFY(browser.context() > context);
+        QTRY_VERIFY(read.calls.size() > oldRequest);
+        QVERIFY(browser.rows().isEmpty());
+        QCOMPARE(browser.sortSummary(), u"Recently added first"_s);
+        browser.setSort(u"last-played"_s);
+        QCOMPARE(browser.sortSummary(), u"Sorted by last played"_s);
+        browser.selectViewChoice(u"albums"_s);
+        QVERIFY(!browser.sortedByArtist());
+        browser.setSort(u"name"_s);
+        QTRY_COMPARE(read.calls.last().view, u"albums"_s);
+        QTRY_COMPARE(read.calls.last().query.sort, u"name"_s);
+        read.reply({item(u"album"_s, u"album"_s)});
+        QVERIFY(browser.sortedByArtist());
+        QCOMPARE(browser.sortSummary(), u"Sorted by artist"_s);
+        browser.openGroup(0, u"album"_s);
+        QVERIFY(!browser.canSort());
+        QVERIFY(browser.currentRequest().query.sort.isEmpty());
+        QVERIFY(browser.sortSummary().isEmpty());
+        browser.back();
+        browser.selectViewChoice(u"playlists"_s);
+        QVERIFY(!browser.canSort());
+        QVERIFY(browser.currentRequest().query.sort.isEmpty());
+        browser.selectViewChoice(u"files"_s);
+        QVERIFY(browser.canSort());
+        QVERIFY(!browser.libraryFixContext().contains(u"sort"_s));
+        browser.setSortOrders({});
+        QVERIFY(!browser.canSort());
+        QVERIFY(browser.currentRequest().query.sort.isEmpty());
+    }
+
     void filesAreTheDefaultUntilTheUserChoosesAView() {
         BrowseFixture read;
         auto &browser = read.browser;

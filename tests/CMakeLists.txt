@@ -418,6 +418,23 @@ if(IPUT_BUILD_APP)
     set_tests_properties(iput-library-folders PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1")
 
+    add_executable(tst_play_sorts tst_play_sorts.cpp ../app/app-icon.cpp
+        ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
+    qt_add_resources(tst_play_sorts play-sort-assets PREFIX /iput BASE "${app_dir}"
+        FILES ${IPUT_APP_ASSET_FILES})
+    qt_add_resources(tst_play_sorts play-sort-icons PREFIX /iput/icons BASE "${app_dir}/icons"
+        FILES ${IPUT_APP_ICON_FILES})
+    set_target_properties(tst_play_sorts PROPERTIES AUTOMOC ON)
+    target_include_directories(tst_play_sorts PRIVATE "${app_dir}/preview" "${PROJECT_BINARY_DIR}/app")
+    target_compile_definitions(tst_play_sorts PRIVATE IPUT_QML_BUILD="${PROJECT_BINARY_DIR}"
+        IPUT_PLAY_SORT_SERVICE="$<TARGET_FILE:iputd>")
+    target_link_libraries(tst_play_sorts PRIVATE iput-app-test-bridge iput-fake-fixture
+        iput-dbus-contract iput-qml-warning-test iput-test-daemon-launch Qt6::Test)
+    add_dependencies(tst_play_sorts iput-app iputd)
+    iput_add_isolated_test(NAME iput-play-sorts COMMAND $<TARGET_FILE:tst_play_sorts>)
+    set_tests_properties(iput-play-sorts PROPERTIES TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1;SDL_AUDIODRIVER=dummy")
+
     add_executable(tst_files_view tst_files_view.cpp ../app/app-icon.cpp
         ../app/preview/video-surface.cpp ../app/bridge/device-artwork.cpp)
     qt_add_resources(tst_files_view files-view-assets PREFIX /iput BASE "${app_dir}"

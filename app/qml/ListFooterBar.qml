@@ -8,6 +8,7 @@ Rectangle {
     id: footer
     property string summary: ""
     property string summaryRight: ""
+    property string order: ""
     property Component leadingContent: null
     property color surface: Theme.page
     property alias actions: actionRow.data
@@ -47,6 +48,7 @@ Rectangle {
                     font.pixelSize: Theme.labelSize
                 }
                 Summary { visible: text !== ""; text: footer.summary }
+                Summary { objectName: "sortSummary"; visible: text !== ""; text: footer.order }
                 Summary { visible: text !== ""; text: footer.summaryRight }
                 Item { Layout.fillWidth: true }
             }

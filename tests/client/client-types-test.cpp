@@ -13,6 +13,29 @@ class ClientTypesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void playFieldsAndSortArguments() {
+        const auto rows = decodeItems({QVariantMap{{"plays", 42u},
+                                                   {"lastPlayed", 1700000000LL},
+                                                   {"added", 1600000000LL},
+                                                   {"playsText", "42 plays"},
+                                                   {"playsDetail", "Yesterday"}}});
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().plays, 42u);
+        QCOMPARE(rows.first().lastPlayed, 1700000000LL);
+        QCOMPARE(rows.first().added, 1600000000LL);
+        QCOMPARE(rows.first().playsText, u"42 plays"_s);
+        QCOMPARE(rows.first().playsDetail, u"Yesterday"_s);
+        const BrowseTarget target;
+        QVERIFY(!browseArguments(target, {}).contains(u"sort"_s));
+        BrowseQuery query;
+        query.sort = u"most-played"_s;
+        QCOMPARE(browseArguments(target, query).value(u"sort"_s).toString(), query.sort);
+        const auto empty = decodeItems({QVariantMap{}}).first();
+        QCOMPARE(empty.plays, 0u);
+        QVERIFY(empty.playsText.isEmpty());
+        QVERIFY(empty.playsDetail.isEmpty());
+    }
+
     void firstImportPromptLifetime() {
         FirstImportPrompt prompt;
         QVariantMap device{{"State", "ready"},

@@ -17,7 +17,8 @@ enum class ChoiceKind {
     BackupPolicy,
     Framing,
     AudioFormat,
-    MediaView
+    MediaView,
+    SortOrder
 };
 const QList<Choice> &choices(ChoiceKind kind);
 QString choiceKey(ChoiceKind kind, qsizetype index);

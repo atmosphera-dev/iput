@@ -93,12 +93,20 @@ ColumnLayout {
                     }
                 }
             }
-            BreadcrumbBar {
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.contentInset
                 Layout.rightMargin: Theme.contentInset
                 Layout.bottomMargin: Theme.gap
-                items: libraryItems
+                spacing: Theme.gap
+                BreadcrumbBar {
+                    Layout.fillWidth: true
+                    items: libraryItems
+                }
+                SortButton {
+                    Layout.alignment: Qt.AlignTop
+                    items: libraryItems
+                }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
         }
@@ -120,7 +128,7 @@ ColumnLayout {
         Layout.fillHeight: true
         items: libraryItems
         preview: screen.preview
-        summaryRight: libraryItems.sortedByArtist ? "Sorted by artist" : ""
+        summaryRight: ""
         footerActions: [
             FixControl {
                 controlName: "libraryFixView"

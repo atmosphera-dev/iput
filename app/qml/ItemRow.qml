@@ -204,6 +204,11 @@ FocusScope {
                 onClicked: row.actionRequested(BrowserModel.Remove)
             }
         }
+        PlaysLane {
+            plays: row.entry.playsText
+            detail: row.entry.playsDetail
+            fontSize: Theme.labelSize
+        }
         PlainText {
             objectName: "rowDuration"
             Layout.preferredWidth: Theme.measureWidth

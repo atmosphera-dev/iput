@@ -16,6 +16,8 @@ class FakeService;
 
 // --battery: a charge from 0 to 100, "charging" without a charge, or "unknown".
 std::optional<iput::core::BatteryReading> parseBatteryOption(const QString &value);
+// Raw fixture data; aggregation, sorting and display text belong to the service.
+Rows seedFixturePlays(Rows tracks, bool none = false);
 
 class FakeDevice : public BusObject {
     Q_OBJECT
@@ -60,6 +62,7 @@ public:
     QString UpdateSettings(const QString &expected, const QString &patch);
     void Forget();
     Rows libraryRows(Rows rows) const;
+    QList<QVariantMap> browseQueries;
 
 signals:
     void StagingChanged();
@@ -160,6 +163,14 @@ public:
     QStringList addLongTextContent();
     // Deterministic files-view replies for GUI layout/action tests; no disk mutation.
     void setFilesFixture(QMap<QString, Rows> views) { m_filesFixture = std::move(views); }
+    void setPlayFixture(bool none = false) {
+        m_playFixture = true;
+        m_noPlays = none;
+    }
+    bool playFixture() const { return m_playFixture; }
+    bool noPlays() const { return m_noPlays; }
+    void setSortOrders(const QStringList &orders) { publish({{"SortOrders", orders}}); }
+    QList<QVariantMap> browseQueries;
     void setLibraryProblems(const Rows &rows) {
         publish({{"LibraryProblems", QVariant::fromValue(rows)}});
     }
@@ -239,6 +250,7 @@ private:
     std::optional<iput::daemon::LibraryTaskKey> m_runningLibraryTask;
     JobObject *m_runningScan = nullptr;
     bool m_holdSync = false;
+    bool m_playFixture = false, m_noPlays = false;
     int m_retentionMs;
     CliFixture m_cli;
     iput::core::BatteryReading m_battery{82, iput::core::BatteryState::Charging};

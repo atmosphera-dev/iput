@@ -52,6 +52,10 @@ ListView {
 
     Connections {
         target: list.browserModel
+        function onSortChanged() {
+            list.savedLocations = ({})
+            list.displayedLocation = ""
+        }
         function onModelAboutToBeReset() {
             list.focusedBeforeReset = list.activeFocus
             list.focusedControl = list.activeFocus ? list.controlWithFocus() : null

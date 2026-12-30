@@ -61,6 +61,12 @@ public:
     void selectContentType(const QString &type, const Browser *folders = nullptr);
     void selectViewChoice(const QString &view);
     void selectFolder(const QString &id, const Browser *folders = nullptr);
+    void setSortOrders(const QStringList &orders);
+    void setSort(const QString &order);
+    const QString &sort() const { return m_sort; }
+    QList<Choice> sortChoices() const;
+    bool canSort() const;
+    QString sortSummary() const;
     void invalidateLists(const QString &device);
     void invalidateFolders();
     void reload();
@@ -114,6 +120,7 @@ public:
     bool sortedByArtist() const;
 
 signals:
+    void sortChanged();
     void rowsAboutToChange();
     void rowsReplaced(bool contextChanged);
     void rowsCurrentChanged();
@@ -140,6 +147,8 @@ private:
     quint64 m_request = 0, m_requestContext = 0;
     bool m_sessionReady = false;
     QString m_defaultView, m_view;
+    QString m_sort = QStringLiteral("name");
+    QStringList m_sortOrders;
     QHash<QString, QString> m_chosenViews;
     QList<BrowseLocation> m_path;
     State m_state = State::Idle;
