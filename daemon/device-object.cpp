@@ -560,6 +560,9 @@ void DeviceObject::submit(DeviceRequest req, JobObject *job, Done done) {
             return worker->run(req, cancel, report);
         },
         [this, job, done = std::move(done)](WorkResult out) {
+            // Saved observations and key migrations survive failure, cancellation and detach.
+            if (out.playsChanged && m_callbacks.playsChanged)
+                m_callbacks.playsChanged();
             const auto cancel = std::exchange(m_workCancel, {});
             if (!job && cancel->load() && out.result.ok())
                 out.result = cancelled();
@@ -1280,13 +1283,22 @@ Rows DeviceObject::browseStaging(const QString &view, const QVariantMap &query, 
     return rows;
 }
 
+void DeviceObject::notifyPlaysChanged() {
+    emit StagingChanged();
+}
+
 Rows DeviceObject::stagingView(const QString &view, const QVariantMap &query) const {
     auto tracks = withConvertingTrack(m_tracks, m_converting);
     for (const auto &row : m_copyRows)
         tracks = withConvertingTrack(std::move(tracks), row);
-    return presentStagingRows(
-        itemView(withSyncRows(std::move(tracks), m_copying, m_added), m_playlists, {}, view, query),
-        view);
+    tracks = withPlayStats(
+        std::move(tracks),
+        m_callbacks.playSnapshot ? m_callbacks.playSnapshot() : core::PlaySnapshot{}, m_guid);
+    return presentPlayRows(
+        presentStagingRows(itemView(withSyncRows(std::move(tracks), m_copying, m_added),
+                                    m_playlists, {}, view, query),
+                           view),
+        query.value(u"sort"_s).toString(), QDateTime::currentDateTime());
 }
 
 Rows DeviceObject::libraryTargetRows() const {

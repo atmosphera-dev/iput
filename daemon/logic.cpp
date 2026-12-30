@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <algorithm>
+#include <limits>
 
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
@@ -583,7 +584,12 @@ bool validQuery(const QVariantMap &query, bool library) {
     const bool folder = query.contains(u"folder"_s), group = query.contains(u"groupKind"_s);
     if (group != query.contains(u"groupId"_s) || ((folder || group) && query.contains(u"parent"_s)))
         return false;
+    if (query.contains(u"sort"_s) && (group || !query.value(u"parent"_s).toString().isEmpty()))
+        return false;
     for (auto it = query.cbegin(); it != query.cend(); ++it) {
+        if (it.key() == u"sort"_s && it.value().metaType().id() == QMetaType::QString &&
+            sortOrders().contains(it.value().toString()))
+            continue;
         if (it.key() == u"parent"_s && it.value().metaType().id() == QMetaType::QString)
             continue;
         if ((it.key() == u"offset"_s || it.key() == u"limit"_s) &&
@@ -609,6 +615,9 @@ bool validItemRequest(const QString &view, const QVariantMap &query, bool librar
     const bool folder = query.contains(u"folder"_s), group = query.contains(u"groupKind"_s);
     const bool type = query.contains(u"contentType"_s);
     const bool files = view == u"files"_s;
+    if (query.contains(u"sort"_s) &&
+        (view == u"playlists"_s || view == u"folders"_s || view == u"members"_s))
+        return false;
     if (!validQuery(query, library) || ((folder || type) && (!browse || view == u"folders"_s)) ||
         (group && (!browse || view != u"members"_s)) || (query.contains(u"path"_s) && !files) ||
         (files && (folder || type || query.contains(u"parent"_s))))
@@ -617,6 +626,112 @@ bool validItemRequest(const QString &view, const QVariantMap &query, bool librar
         return browse &&
                (folder || group || type || !query.value(u"parent"_s).toString().isEmpty());
     return validView(view, library);
+}
+
+QStringList sortOrders() {
+    return {u"name"_s, u"added"_s, u"last-played"_s, u"most-played"_s};
+}
+
+Rows withPlayStats(Rows rows, const core::PlaySnapshot &snapshot, const QString &guid) {
+    for (auto &row : rows) {
+        core::PlayStats stats;
+        if (guid.isEmpty()) {
+            core::TrackTags tags;
+            tags.title = row.value(u"title"_s).toString();
+            tags.artists = {row.value(u"artist"_s).toString()};
+            tags.album = row.value(u"album"_s).toString();
+            tags.kind = row.value(u"kind"_s) == u"music-video"_s ? core::MediaKind::MusicVideo
+                                                                 : core::MediaKind::Music;
+            stats = snapshot.libraryPlays(row.value(u"id"_s).toString(), tags,
+                                          row.value(u"durationMs"_s).toLongLong());
+        } else {
+            auto ids = row.value(u"libraryIds"_s).toStringList();
+            const auto converting = row.value(u"libraryId"_s).toString();
+            if (!converting.isEmpty())
+                ids.append(converting);
+            stats = snapshot.devicePlays(guid, row.value(u"dbid"_s).toULongLong(), ids);
+            row.insert(u"added"_s, stats.added);
+            row.insert(u"pendingAdded"_s, !row.value(u"dbid"_s).toULongLong() ||
+                                              row.value(u"state"_s) == u"will-be-added"_s ||
+                                              row.value(u"state"_s) == u"converting"_s ||
+                                              row.value(u"state"_s) == u"copying"_s);
+        }
+        row.insert(u"plays"_s,
+                   uint(std::min<quint64>(stats.plays, std::numeric_limits<uint>::max())));
+        row.insert(u"lastPlayed"_s, stats.lastPlayed);
+        if (!row.contains(u"added"_s))
+            row.insert(u"added"_s, qint64(0));
+    }
+    return rows;
+}
+
+namespace {
+const QCollator &naturalCollator() {
+    static thread_local const auto collator = [] {
+        QCollator result(QLocale(QLocale::English));
+        result.setNumericMode(true);
+        result.setCaseSensitivity(Qt::CaseInsensitive);
+        return result;
+    }();
+    return collator;
+}
+
+struct ItemSortKey {
+    qsizetype index;
+    bool folder, pending;
+    qint64 value;
+    QString name;
+    QCollatorSortKey collated;
+};
+
+ItemSortKey itemSortKey(const QVariantMap &row, qsizetype index, bool files, bool pendingFirst,
+                        const QString &valueKey, const QCollator &collator) {
+    const bool folder = files && row.value(u"kind"_s) == u"directory"_s;
+    const auto nameKey =
+        files && !folder && row.contains(u"fileName"_s) ? u"fileName"_s : u"title"_s;
+    const auto name = row.value(nameKey).toString();
+    bool pending = false;
+    if (pendingFirst) {
+        const auto state = row.value(u"state"_s).toString();
+        pending = row.value(u"pendingAdded"_s).toBool() || state == u"will-be-added"_s ||
+                  state == u"converting"_s || state == u"copying"_s;
+    }
+    return {index,   folder,
+            pending, valueKey.isEmpty() ? 0 : row.value(valueKey).toLongLong(),
+            name,    collator.sortKey(name)};
+}
+
+bool itemSortKeyLess(const ItemSortKey &a, const ItemSortKey &b) {
+    if (a.folder != b.folder)
+        return a.folder;
+    if (a.pending != b.pending)
+        return a.pending;
+    if (a.value != b.value)
+        return a.value > b.value;
+    const auto order = a.collated.compare(b.collated);
+    return order != 0 ? order < 0 : a.name < b.name;
+}
+} // namespace
+
+void sortItemRows(Rows &rows, const QString &view, const QString &sort, bool library) {
+    if (sort.isEmpty() || (view == u"albums"_s && sort == u"name"_s))
+        return;
+    const auto valueKey = sort == u"name"_s          ? QString()
+                          : sort == u"added"_s       ? u"added"_s
+                          : sort == u"last-played"_s ? u"lastPlayed"_s
+                                                     : u"plays"_s;
+    const auto &collator = naturalCollator();
+    const bool files = view == u"files"_s, pendingFirst = sort == u"added"_s && !library;
+    QList<ItemSortKey> keys;
+    keys.reserve(rows.size());
+    for (qsizetype index = 0; index < rows.size(); ++index)
+        keys.append(itemSortKey(rows.at(index), index, files, pendingFirst, valueKey, collator));
+    std::stable_sort(keys.begin(), keys.end(), itemSortKeyLess);
+    Rows sorted;
+    sorted.reserve(rows.size());
+    for (const auto &key : keys)
+        sorted.append(rows.at(key.index));
+    rows = std::move(sorted);
 }
 
 Rows withLibraryTarget(Rows rows, const Rows &staged, const QString &deviceName) {
@@ -796,6 +911,15 @@ Rows typedMembers(const Rows &tracks, const Rows &playlists, const QString &kind
     return selected;
 }
 
+void mergeRowPlays(QVariantMap &total, const QVariantMap &row) {
+    const auto plays = total.value(u"plays"_s).toULongLong() + row.value(u"plays"_s).toULongLong();
+    total.insert(u"plays"_s, uint(std::min<quint64>(plays, std::numeric_limits<uint>::max())));
+    for (const auto &key : {u"lastPlayed"_s, u"added"_s})
+        total.insert(key, std::max(total.value(key).toLongLong(), row.value(key).toLongLong()));
+    if (row.value(u"pendingAdded"_s).toBool())
+        total.insert(u"pendingAdded"_s, true);
+}
+
 bool projectScopedPlaylist(QVariantMap &row, const Rows &tracks, const QStringList &ids) {
     const auto members = orderedMembers(tracks, ids);
     quint64 size = 0, duration = 0;
@@ -840,6 +964,7 @@ Rows groups(const Rows &tracks, bool artists, bool library) {
             entry.value(u"sizeBytes"_s).toULongLong() + row.value(u"sizeBytes"_s).toULongLong();
         entry[u"durationMs"_s] =
             entry.value(u"durationMs"_s).toULongLong() + row.value(u"durationMs"_s).toULongLong();
+        mergeRowPlays(entry, row);
         if (library) {
             const bool available = entry.value(u"available"_s, true).toBool() &&
                                    row.value(u"available"_s, true).toBool();
@@ -1040,6 +1165,9 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
                 row.insert(u"canFix"_s, canFix);
                 row.insert(u"fixIds"_s, fixes);
             }
+            for (const auto &member : view == u"playlists"_s ? orderedMembers(selected, members)
+                                                             : inFolder(selected, id))
+                mergeRowPlays(row, member);
             rows.append(row);
         }
     } else if (view == u"files"_s) {
@@ -1055,6 +1183,7 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
                 rows.append(row);
         }
     }
+    sortItemRows(rows, view, query.value(u"sort"_s).toString(), library);
     for (auto &row : rows) {
         const auto fixes = row.take(u"fixIds"_s).toStringList();
         if (library) {
@@ -1077,6 +1206,8 @@ Rows itemView(const Rows &tracks, const Rows &playlists, const Rows &folders, co
         row.remove(u"sourcePath"_s);
         row.remove(u"stageMembers"_s);
         row.remove(u"synced"_s);
+        row.remove(u"dbid"_s);
+        row.remove(u"pendingAdded"_s);
         row.remove(u"libraryId"_s);
         row.remove(u"libraryIds"_s);
         row.remove(u"stageEligible"_s);
@@ -1096,13 +1227,7 @@ bool directoryObservationCurrent(bool observed, bool newWatches, bool dirty, boo
 }
 
 bool naturalLess(const QString &a, const QString &b) {
-    static thread_local const auto collator = [] {
-        QCollator result(QLocale(QLocale::English));
-        result.setNumericMode(true);
-        result.setCaseSensitivity(Qt::CaseInsensitive);
-        return result;
-    }();
-    const auto order = collator.compare(a, b);
+    const auto order = naturalCollator().compare(a, b);
     return order != 0 ? order < 0 : a < b;
 }
 
@@ -1130,6 +1255,7 @@ struct DirectoryTotals {
     uint addable = 0;
     quint64 size = 0, duration = 0;
     bool available = false, converting = false;
+    QVariantMap plays;
 
     void add(const QVariantMap &row) {
         const auto kind = row.value(u"kind"_s).toString();
@@ -1146,6 +1272,7 @@ struct DirectoryTotals {
         }
         ++(kind == u"music-video"_s ? videos : songs);
         ++tracks;
+        mergeRowPlays(plays, row);
         duration += row.value(u"durationMs"_s).toULongLong();
         needsFix += row.value(u"needsFix"_s).toBool() ? 1 : 0;
         staged += state == u"on-device"_s || state == u"will-be-added"_s ? 1 : 0;
@@ -1194,7 +1321,20 @@ QVariantMap directoryRow(const QString &path, bool root, bool rootAvailable,
     // Folder actions name the folder; the daemon applies them to the files inside.
     if (available && (totals.addable > 0 || !covered))
         row.insert(u"stageIds"_s, QStringList{path});
+    row.insert(totals.plays);
     return row;
+}
+
+Rows playlistPlayRows(Rows playlists, const Rows &tracks) {
+    QHash<QString, const QVariantMap *> byId;
+    for (const auto &track : tracks)
+        byId.insert(track.value(u"id"_s).toString(), &track);
+    for (auto &playlist : playlists) {
+        for (const auto &id : playlist.value(u"itemIds"_s).toStringList())
+            if (const auto *member = byId.value(id))
+                mergeRowPlays(playlist, *member);
+    }
+    return playlists;
 }
 } // namespace
 
@@ -1209,7 +1349,7 @@ Rows directoryView(const Rows &tracks, const Rows &playlists, const Rows &folder
             coverage.insert(id, folder.value(u"covered"_s, true).toBool());
         }
     }
-    const auto files = tracks + playlists;
+    const auto files = tracks + playlistPlayRows(playlists, tracks);
     Rows rows;
     if (requestedPath.isEmpty()) {
         for (auto root = roots.cbegin(); root != roots.cend(); ++root) {

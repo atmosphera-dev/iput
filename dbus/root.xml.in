@@ -4,6 +4,7 @@
 <node>
   <interface name="@IPUT_SERVICE_NAME@">
     <property name="ApiVersion" type="u" access="read"/>
+    <property name="SortOrders" type="as" access="read"/>
     <property name="State" type="s" access="read"/>
     <property name="DiscoveryState" type="s" access="read"/>
     <property name="DiscoveryText" type="s" access="read"/>

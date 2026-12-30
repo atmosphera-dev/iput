@@ -38,6 +38,25 @@ QString playTagsKey(const TrackTags &tags);
 qint64 resolvePlaySong(qint64 deviceSong, const QStringList &libraryIds, const TrackTags &tags,
                        qint64 durationMs, const PlaySongIndex &keys);
 
+struct PlayStats {
+    quint64 plays = 0, skips = 0;
+    qint64 lastPlayed = 0, lastSkipped = 0, added = 0;
+};
+struct PlaySnapshotData;
+class PlaySnapshot {
+public:
+    PlaySnapshot();
+    PlayStats libraryPlays(const QString &libraryId, const TrackTags &tags,
+                           qint64 durationMs) const;
+    PlayStats devicePlays(const QString &guid, quint64 dbid,
+                          const QStringList &libraryIds = {}) const;
+
+private:
+    friend class PlayHistory;
+    explicit PlaySnapshot(std::shared_ptr<const PlaySnapshotData> data);
+    std::shared_ptr<const PlaySnapshotData> m_data;
+};
+
 // Construct and use in a worker. The path is Paths::data + "/plays.db".
 class PlayHistory {
 public:
@@ -52,6 +71,7 @@ public:
                         QString *error = nullptr, bool *changed = nullptr) const;
     bool migrateLibraryIds(const QMap<QString, QString> &editedIds, QString *error = nullptr,
                            bool *changed = nullptr) const;
+    std::optional<PlaySnapshot> snapshot(QString *error = nullptr) const;
 
 private:
     QString m_path;

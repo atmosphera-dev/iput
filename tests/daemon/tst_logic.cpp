@@ -316,6 +316,7 @@ private slots:
     void deviceSetup();
     void linkedSyncEjectSetting();
     void appSettings();
+    void stagingRowsCarryPlayIdentity();
     void changes();
     void recognition();
     void configuredRecognition();
@@ -2413,6 +2414,43 @@ void LogicTest::importedTracksAreInspectedOnce() {
     QCOMPARE(ipod.localHashes, 0);
 }
 
+void LogicTest::stagingRowsCarryPlayIdentity() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create(manyTracks(2, 1)));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    const auto result = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
+        for (const auto &row : out.tracks) {
+            const auto id = row.value(u"id"_s).toString();
+            if (row.value(u"dbid"_s).toULongLong() != work.m_previous.value(id).dbid)
+                return Result{u"Failed"_s, u"Connected row lost dbid"_s};
+        }
+        const auto path = work.m_previous.firstKey();
+        const auto dbid = work.m_previous.value(path).dbid;
+        work.m_snapshot.remove(path);
+        work.m_plan.removes = {dbid};
+        DeviceWork::StagingScan scan;
+        scan.playlists.emplace();
+        WorkResult removed;
+        removed.problems.plan.emplace();
+        const auto read = work.readStaging(removed, scan);
+        if (!read.ok())
+            return read;
+        const auto hasIdentity = [&](const Rows &rows) {
+            return std::any_of(rows.cbegin(), rows.cend(), [&](const auto &row) {
+                return row.value(u"id"_s) == path && row.value(u"dbid"_s).toULongLong() == dbid &&
+                       row.value(u"state"_s) == u"will-be-removed"_s;
+            });
+        };
+        if (!hasIdentity(removed.tracks) || !removed.offlineStaging ||
+            !hasIdentity(removed.offlineStaging->tracks))
+            return Result{u"Failed"_s, u"Removal/offline row lost dbid"_s};
+        return Result{};
+    });
+    QVERIFY2(result.ok(), qPrintable(result.message));
+    QVERIFY(!out.tracks.isEmpty());
+}
+
 void LogicTest::firstConnectionReadsEachTrackOnce_data() {
     QTest::addColumn<QString>("staged"); // What happens to one staged file before the backup.
     QTest::addColumn<int>("twin"); // Whose: a track of its own, or one of two with the same bytes.
@@ -3500,6 +3538,8 @@ void LogicTest::appSettings() {
         QVERIFY(validAppSettings(settings));
         auto expected = settings;
         expected.insert(aliases, QJsonObject{});
+        expected.insert(u"librarySort"_s, u"name"_s);
+        expected.insert(u"deviceSort"_s, u"name"_s);
         QCOMPARE(effectiveAppSettings(settings), expected);
     }
     QVERIFY(!validAppSettings({{icon, u"dark"_s}}));

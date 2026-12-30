@@ -567,6 +567,7 @@ QVariantMap libraryTrackRow(const LibraryItem &item, const QString &artwork,
     row.insert(u"canTrash"_s, item.available);
     setLibrarySource(row, item.sourceStatus, item.unverified);
     row.insert(u"folder"_s, item.folder);
+    row.insert(u"added"_s, item.addedAt);
     row.insert(u"path"_s, item.path);
     if (item.available && item.kind != LibraryKind::Movie)
         setPreviewMedia(row, item.path, {}, process);
@@ -3134,6 +3135,8 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         row.insert(u"canSave"_s, eligible);
         row.insert(u"stageEligible"_s, eligible);
         const bool inRecord = m_previous.contains(it.key());
+        if (inRecord)
+            row.insert(u"dbid"_s, m_previous.value(it.key()).dbid);
         const bool sameAsRecord =
             inRecord && m_previous.value(it.key()).fingerprint == it->fingerprint;
         const StagingTrackTarget offline{!inRecord, inRecord && !sameAsRecord, sameAsRecord};
@@ -3176,6 +3179,7 @@ Result DeviceWork::readStaging(WorkResult &out, const StagingScan &scan,
         auto row = trackRow(it.key(), track.tags, quint64(std::max<qint64>(0, track.sizeBytes)),
                             quint64(std::max<qint64>(0, track.durationMs)), artwork);
         row.insert(u"state"_s, protectedTrack ? u"added"_s : u"will-be-removed"_s);
+        row.insert(u"dbid"_s, it->dbid);
         if (protectedTrack)
             row.insert(u"synced"_s, true);
         else
