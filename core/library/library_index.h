@@ -42,7 +42,13 @@ struct LibraryItem {
     QString folder;
     bool unverified = false;
     SourceStatus sourceStatus = SourceStatus::Offline;
+    qint64 addedAt = 0;
 };
+
+// Unix seconds. A known path or a move keeps its date; legacy zero dates
+// use the file date once it becomes reachable.
+qint64 libraryAddedAt(std::optional<qint64> previous, std::optional<qint64> moved, qint64 fileDate,
+                      qint64 observedAt, bool firstScan);
 
 struct LibraryPlaylist {
     QString path;

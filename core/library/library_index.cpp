@@ -9,6 +9,7 @@
 #include "media/probe_cache.h"
 
 #include <QDir>
+#include <QDateTime>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -56,6 +57,10 @@ constexpr auto schema = R"sql(
         old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS library_tree_observations (
         folder TEXT PRIMARY KEY REFERENCES folders ON DELETE CASCADE, stamp BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS library_added (
+        folder TEXT NOT NULL REFERENCES folders ON DELETE CASCADE, path TEXT NOT NULL,
+        added INTEGER NOT NULL, PRIMARY KEY(folder, path));
+    CREATE INDEX IF NOT EXISTS library_added_path ON library_added(path);
     INSERT INTO index_clock SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM index_clock);
 )sql";
 
@@ -126,10 +131,66 @@ bool ensureColumn(const SqliteStore &db, const char *columns, const QString &nam
     return db.exec(alter);
 }
 
+qint64 reachableFileDate(const QString &path, bool rootOnline) {
+    if (sourceStatusFor(path, rootOnline) != SourceStatus::Available)
+        return 0;
+    const auto modified = QFileInfo(path).lastModified();
+    return modified.isValid() ? modified.toSecsSinceEpoch() : 0;
+}
+
+bool online(const QString &path, const QString &expectedRoot);
+
+bool putAddedDate(const SqliteStore &db, const QString &folder, const QString &path, qint64 date) {
+    auto row = db.prepare("INSERT INTO library_added(folder,path,added) VALUES(?,?,?) "
+                          "ON CONFLICT(folder,path) DO UPDATE SET added=excluded.added");
+    return row && SqliteStore::bind(row.get(), 1, folder) &&
+           SqliteStore::bind(row.get(), 2, path) && SqliteStore::bind(row.get(), 3, date) &&
+           sqlite3_step(row.get()) == SQLITE_DONE;
+}
+
+bool backfillAddedDates(const SqliteStore &db) {
+    auto folders =
+        db.prepare("SELECT path,volume_root FROM folders WHERE EXISTS "
+                   "(SELECT 1 FROM items LEFT JOIN library_added d ON d.folder=items.folder AND "
+                   "d.path=items.path WHERE items.folder=folders.path AND COALESCE(d.added,0)=0)");
+    if (!folders)
+        return false;
+    int rc;
+    QStringList connected;
+    while ((rc = sqlite3_step(folders.get())) == SQLITE_ROW) {
+        const auto folder = SqliteStore::text(folders.get(), 0);
+        if (online(folder, SqliteStore::text(folders.get(), 1)))
+            connected.append(folder);
+    }
+    if (rc != SQLITE_DONE)
+        return false;
+    for (const auto &folder : connected) {
+        auto rows = db.prepare(
+            "SELECT items.path FROM items LEFT JOIN library_added d ON d.folder=items.folder "
+            "AND d.path=items.path WHERE items.folder=? AND COALESCE(d.added,0)=0");
+        if (!rows || !SqliteStore::bind(rows.get(), 1, folder))
+            return false;
+        QList<QPair<QString, qint64>> dates;
+        while ((rc = sqlite3_step(rows.get())) == SQLITE_ROW) {
+            const auto path = SqliteStore::text(rows.get(), 0);
+            const auto date = libraryAddedAt(0, {}, reachableFileDate(path, true), 0, false);
+            if (date > 0)
+                dates.append({path, date});
+        }
+        if (rc != SQLITE_DONE)
+            return false;
+        for (const auto &[path, date] : dates)
+            if (!putAddedDate(db, folder, path, date))
+                return false;
+    }
+    return true;
+}
+
 bool initialize(const SqliteStore &db, QString *error) {
     if (error)
         error->clear();
     bool issueGenerationAdded = false;
+    bool addedScanMarker = false;
     return (db.isOpen() && db.exec("BEGIN IMMEDIATE") && db.exec(schema) &&
             ensureColumn(
                 db, "PRAGMA table_info(folders)", u"scan_policy_key"_s,
@@ -142,6 +203,13 @@ bool initialize(const SqliteStore &db, QString *error) {
             ensureColumn(
                 db, "PRAGMA table_info(items)", u"scan_available"_s,
                 "ALTER TABLE items ADD COLUMN scan_available INTEGER NOT NULL DEFAULT 1") &&
+            ensureColumn(db, "PRAGMA table_info(folders)", u"added_scan_complete"_s,
+                         "ALTER TABLE folders ADD COLUMN added_scan_complete INTEGER NOT NULL "
+                         "DEFAULT 0",
+                         &addedScanMarker) &&
+            (!addedScanMarker ||
+             db.exec("UPDATE folders SET added_scan_complete=EXISTS "
+                     "(SELECT 1 FROM library_tree_observations WHERE folder=folders.path)")) &&
             ensureColumn(
                 db, "PRAGMA table_info(playlists)", u"scan_available"_s,
                 "ALTER TABLE playlists ADD COLUMN scan_available INTEGER NOT NULL DEFAULT 1") &&
@@ -152,7 +220,7 @@ bool initialize(const SqliteStore &db, QString *error) {
                          "ALTER TABLE scan_issues ADD COLUMN kind TEXT NOT NULL DEFAULT ''") &&
             (!issueGenerationAdded ||
              db.exec("UPDATE scan_issues SET generation=(SELECT generation FROM index_clock)")) &&
-            db.exec("COMMIT")) ||
+            backfillAddedDates(db) && db.exec("COMMIT")) ||
            fail(error, db.error());
 }
 
@@ -326,7 +394,8 @@ ItemInspection inspectItem(const QString &path, FolderKind kind, const LibraryRe
 
 bool putItem(const SqliteStore &db, const QString &folder, const LibraryItem &item, qint64 stamp,
              qint64 replaceThrough) {
-    auto stmt = db.prepare("INSERT INTO items VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1) "
+    auto stmt = db.prepare("INSERT INTO items(folder,path,id,hash,kind,tags,duration,size,"
+                           "generation,scan_available) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1) "
                            "ON CONFLICT(folder,path) DO UPDATE SET id=excluded.id, "
                            "hash=excluded.hash, kind=excluded.kind, tags=excluded.tags, "
                            "duration=excluded.duration, size=excluded.size, "
@@ -342,7 +411,8 @@ bool putItem(const SqliteStore &db, const QString &folder, const LibraryItem &it
            SqliteStore::bind(stmt.get(), 8, item.sizeBytes) &&
            SqliteStore::bind(stmt.get(), 9, stamp) &&
            SqliteStore::bind(stmt.get(), 10, replaceThrough) &&
-           sqlite3_step(stmt.get()) == SQLITE_DONE;
+           sqlite3_step(stmt.get()) == SQLITE_DONE &&
+           putAddedDate(db, folder, item.path, item.addedAt);
 }
 
 bool putFolder(const SqliteStore &db, const LibraryFolder &folder, const QString &volume) {
@@ -398,7 +468,62 @@ bool online(const QString &path, const QString &expectedRoot) {
            (expectedRoot.isEmpty() || volume.rootPath() == expectedRoot);
 }
 
+using AddedDates = QHash<QString, qint64>;
+
+std::optional<AddedDates> readAddedDates(const SqliteStore &db) {
+    auto rows = db.prepare(
+        "SELECT path,COALESCE(MIN(NULLIF(added,0)),0) FROM "
+        "(SELECT path,added FROM library_added UNION ALL SELECT path,0 FROM items) GROUP BY path");
+    AddedDates dates;
+    int rc = SQLITE_ERROR;
+    while (rows && (rc = sqlite3_step(rows.get())) == SQLITE_ROW)
+        dates.insert(SqliteStore::text(rows.get(), 0), sqlite3_column_int64(rows.get(), 1));
+    return rc == SQLITE_DONE ? std::optional(std::move(dates)) : std::nullopt;
+}
+
+std::optional<AddedDates> readAddedDate(const SqliteStore &db, const QString &folder,
+                                        const QString &path) {
+    auto row = db.prepare("SELECT COALESCE(MIN(NULLIF(added,0)),0),count(*) FROM "
+                          "(SELECT added FROM library_added WHERE path=? UNION ALL "
+                          "SELECT 0 FROM items WHERE folder=? AND path=?)");
+    if (!row || !SqliteStore::bind(row.get(), 1, path) ||
+        !SqliteStore::bind(row.get(), 2, folder) || !SqliteStore::bind(row.get(), 3, path) ||
+        sqlite3_step(row.get()) != SQLITE_ROW)
+        return std::nullopt;
+    AddedDates dates;
+    if (sqlite3_column_int64(row.get(), 1) > 0)
+        dates.insert(path, sqlite3_column_int64(row.get(), 0));
+    return sqlite3_step(row.get()) == SQLITE_DONE ? std::optional(std::move(dates)) : std::nullopt;
+}
+
+std::optional<bool> firstAddedScan(const SqliteStore &db, const QString &folder) {
+    auto row = db.prepare("SELECT added_scan_complete FROM folders WHERE path=?");
+    if (!row || !SqliteStore::bind(row.get(), 1, folder))
+        return std::nullopt;
+    const auto rc = sqlite3_step(row.get());
+    if (rc == SQLITE_DONE)
+        return true;
+    return rc == SQLITE_ROW ? std::optional(sqlite3_column_int(row.get(), 0) == 0) : std::nullopt;
+}
+
+void assignAddedDate(LibraryItem &item, const AddedDates &previous,
+                     const QHash<QByteArray, qint64> &moved, qint64 observedAt, bool firstScan) {
+    const auto prior = previous.constFind(item.path);
+    const auto renamed = moved.constFind(item.contentHash);
+    item.addedAt = libraryAddedAt(prior == previous.cend() ? std::nullopt : std::optional(*prior),
+                                  renamed == moved.cend() ? std::nullopt : std::optional(*renamed),
+                                  reachableFileDate(item.path, true), observedAt, firstScan);
+}
+
 } // namespace
+
+qint64 libraryAddedAt(std::optional<qint64> previous, std::optional<qint64> moved, qint64 fileDate,
+                      qint64 observedAt, bool firstScan) {
+    const auto retained = previous ? previous : moved;
+    if (retained)
+        return *retained > 0 ? *retained : fileDate;
+    return firstScan ? fileDate : observedAt;
+}
 
 SourceStatus sourceStatusFor(const QString &path, bool rootOnline) {
     if (!rootOnline)
@@ -554,6 +679,48 @@ bool directoryConfirmedAbsent(const QString &directory, const QString &folder,
     return false;
 }
 
+std::optional<QHash<QByteArray, qint64>>
+removeMissingAddedDates(const SqliteStore &db, const QString &folder, qint64 start,
+                        const QSet<QString> &listed, const QSet<QString> &walkFailures) {
+    auto rows = db.prepare(
+        "SELECT d.path,items.hash,d.added,EXISTS "
+        "(SELECT 1 FROM scan_issues i WHERE i.folder=d.folder AND i.path=d.path AND i.uncertain) "
+        "FROM library_added d LEFT JOIN items ON items.folder=d.folder AND items.path=d.path "
+        "WHERE d.folder=? AND (items.generation IS NULL OR items.generation<=?)");
+    if (!rows || !SqliteStore::bind(rows.get(), 1, folder) ||
+        !SqliteStore::bind(rows.get(), 2, start))
+        return std::nullopt;
+    QHash<QByteArray, qint64> dates;
+    QStringList removed;
+    int rc;
+    while ((rc = sqlite3_step(rows.get())) == SQLITE_ROW) {
+        const auto path = SqliteStore::text(rows.get(), 0);
+        const auto parent = QFileInfo(path).absolutePath();
+        if ((!((listed.contains(parent) && sqlite3_column_int(rows.get(), 3) == 0) ||
+               directoryConfirmedAbsent(parent, folder, listed, walkFailures))) ||
+            sourceStatusFor(path, true) != SourceStatus::Missing)
+            continue;
+        removed.append(path);
+        const auto hash = SqliteStore::blob(rows.get(), 1);
+        if (hash.isEmpty())
+            continue;
+        const auto date = sqlite3_column_int64(rows.get(), 2);
+        const auto prior = dates.constFind(hash);
+        if (prior == dates.cend() || (*prior == 0 && date > 0) || (date > 0 && date < *prior))
+            dates.insert(hash, date);
+    }
+    if (rc != SQLITE_DONE)
+        return std::nullopt;
+    auto drop = db.prepare("DELETE FROM library_added WHERE folder=? AND path=?");
+    if (!drop || !SqliteStore::bind(drop.get(), 1, folder))
+        return std::nullopt;
+    for (const auto &path : removed)
+        if (sqlite3_reset(drop.get()) != SQLITE_OK || !SqliteStore::bind(drop.get(), 2, path) ||
+            sqlite3_step(drop.get()) != SQLITE_DONE)
+            return std::nullopt;
+    return dates;
+}
+
 bool reconcileScannedPaths(const SqliteStore &db, const QString &folder, qint64 start,
                            const QSet<QString> &listed, const QSet<QString> &walkFailures,
                            const LibraryPolicy &policy, const char *query, const char *drop,
@@ -693,6 +860,7 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
     if (path.isEmpty() || path.contains(u'\0') || folderKindKey(kind).isEmpty())
         return fail(error, u"Invalid library folder or kind"_s);
     const auto folder = absolute(path);
+    const auto observedAt = QDateTime::currentSecsSinceEpoch();
     const auto mutate = [&](const std::function<bool()> &action) {
         return write ? write(action) : action();
     };
@@ -874,7 +1042,9 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
             return fail(error, db.error());
         const auto stamp = generation(db, true);
         const auto hidden = readExclusions(db);
-        if (!stamp || !hidden ||
+        const auto previousDates = readAddedDates(db);
+        const auto firstScan = firstAddedScan(db, folder);
+        if (!stamp || !hidden || !previousDates || !firstScan ||
             !putFolder(db,
                        {.path = folder,
                         .kind = kind,
@@ -910,6 +1080,11 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
             !saveIssues(skipped, false, false, false) ||
             !saveIssues(unsupported, false, false, true))
             return fail(error, db.error());
+        const auto movedDates = removeMissingAddedDates(db, folder, *start, listed, walkFailures);
+        if (!movedDates)
+            return fail(error, db.error());
+        for (auto &item : indexed)
+            assignAddedDate(item, *previousDates, *movedDates, observedAt, *firstScan);
         if (!reconcileScannedPaths(db, folder, *start, listed, walkFailures, policy,
                                    "SELECT path,EXISTS (SELECT 1 FROM scan_issues i WHERE "
                                    "i.folder=items.folder AND i.uncertain AND i.path=items.path) "
@@ -942,7 +1117,10 @@ bool LibraryIndex::scanFolder(const QString &path, FolderKind kind, QString *err
         auto observed = db.prepare("INSERT OR REPLACE INTO library_tree_observations VALUES(?,?)");
         if (!observed || !SqliteStore::bind(observed.get(), 1, folder) ||
             !SqliteStore::bind(observed.get(), 2, observation.stamp(walks)) ||
-            sqlite3_step(observed.get()) != SQLITE_DONE || !db.exec("COMMIT"))
+            sqlite3_step(observed.get()) != SQLITE_DONE ||
+            (walks.skipped.isEmpty() && listed.contains(folder) &&
+             !deleteRows(db, "UPDATE folders SET added_scan_complete=1 WHERE path=?", folder)) ||
+            !db.exec("COMMIT"))
             return fail(error, db.error());
         return true;
     };
@@ -1018,12 +1196,16 @@ std::optional<LibraryItem> LibraryIndex::indexFile(const QString &folder, const 
         return std::nullopt;
     }
     const auto hidden = readExclusions(db);
+    const auto previousDates = readAddedDate(db, root, file);
+    const auto firstScan = firstAddedScan(db, root);
     const auto canonical = libraryCanonicalPath(file);
-    if (!hidden || (restore && !hidden->contains({canonical, item->contentHash})) ||
+    if (!hidden || !previousDates || !firstScan ||
+        (restore && !hidden->contains({canonical, item->contentHash})) ||
         (!restore && !m_policy.admits(file, root, kind, item->kind, item->contentHash, *hidden))) {
         fail(error, u"The file does not match the requested library admission"_s);
         return std::nullopt;
     }
+    assignAddedDate(*item, *previousDates, {}, QDateTime::currentSecsSinceEpoch(), *firstScan);
     const auto stamp = generation(db, true);
     if (!stamp ||
         (restore && !writeExclusion(db, "DELETE FROM library_exclusions WHERE path=? AND hash=?",
@@ -1138,6 +1320,7 @@ std::optional<LibraryItem> LibraryIndex::reindexEditedFile(const LibraryItem &pr
     }
     QList<LibraryItem> updated;
     QStringList priorIds;
+    const auto observedAt = QDateTime::currentSecsSinceEpoch();
     const auto canonical = libraryCanonicalPath(previous.path);
     {
         auto rows = db.prepare("SELECT folders.path, folders.video_kind, folders.volume_root, "
@@ -1172,6 +1355,12 @@ std::optional<LibraryItem> LibraryIndex::reindexEditedFile(const LibraryItem &pr
                 return std::nullopt;
             }
             inspection.item->folder = folder;
+            const auto previousDates = readAddedDate(db, folder, spelling);
+            if (!previousDates) {
+                fail(error, db.error());
+                return std::nullopt;
+            }
+            assignAddedDate(*inspection.item, *previousDates, {}, observedAt, false);
             updated.append(std::move(*inspection.item));
             priorIds.append(SqliteStore::text(rows.get(), 4));
         }
@@ -1280,12 +1469,23 @@ std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
         fail(error, db.error());
         return std::nullopt;
     }
-    auto stmt = db.prepare(
-        "SELECT id, path, hash, kind, tags, duration, size, folder, "
-        "NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i WHERE i.folder=items.folder AND "
-        "i.uncertain AND items.generation<=i.generation AND (i.path=items.path OR (i.walk AND "
-        "substr(items.path,1,length(i.path)+1)=i.path||'/'))) "
-        "FROM items ORDER BY path, folder");
+    const auto hasAdded = hasColumn(db, "PRAGMA table_info(library_added)", u"added");
+    if (!hasAdded) {
+        fail(error, db.error());
+        return std::nullopt;
+    }
+    const auto sql =
+        QByteArray(
+            "SELECT id, path, hash, kind, tags, duration, size, folder, "
+            "NOT scan_available OR EXISTS (SELECT 1 FROM scan_issues i WHERE i.folder=items.folder "
+            "AND "
+            "i.uncertain AND items.generation<=i.generation AND (i.path=items.path OR (i.walk AND "
+            "substr(items.path,1,length(i.path)+1)=i.path||'/'))), ") +
+        (*hasAdded ? "(SELECT added FROM library_added WHERE library_added.folder=items.folder "
+                     "AND library_added.path=items.path) "
+                   : "0 ") +
+        "FROM items ORDER BY path, folder";
+    auto stmt = db.prepare(sql.constData());
     QList<LibraryItem> result;
     QHash<QString, qsizetype> positions;
     int rc = SQLITE_ERROR;
@@ -1314,6 +1514,7 @@ std::optional<QList<LibraryItem>> readItems(const SqliteStore &db,
         item.tags = decodeTags(SqliteStore::blob(stmt.get(), 4), item.kind);
         item.durationMs = sqlite3_column_int64(stmt.get(), 5);
         item.sizeBytes = sqlite3_column_int64(stmt.get(), 6);
+        item.addedAt = sqlite3_column_int64(stmt.get(), 9);
         if (position < 0) {
             positions.insert(item.id, result.size());
             result.append(std::move(item));
