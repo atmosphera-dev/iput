@@ -1692,7 +1692,19 @@ QString FakeService::GetSettings(QString &revision) {
         return {};
     }
     revision = QString::number(m_revision);
-    return json(effectiveAppSettings(m_settings));
+    const auto value = json(effectiveAppSettings(m_settings));
+    if (m_holdSettingsReads && calledFromDBus())
+        m_settingsReads.append({deferReply(), value, revision});
+    return value;
+}
+
+bool FakeService::releaseSettingsRead(bool fail) {
+    if (m_settingsReads.isEmpty())
+        return false;
+    const auto read = m_settingsReads.takeFirst();
+    sendReply(read.call, fail ? Result{u"Failed"_s, u"Settings read failed"_s} : Result{},
+              {read.json, read.revision});
+    return true;
 }
 
 QVariantMap FakeService::GetMemoryReport() {

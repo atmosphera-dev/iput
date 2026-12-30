@@ -253,9 +253,10 @@ private:
     std::unique_ptr<ChooserBridge> m_chooser;
     QHash<quint64, Intent> m_intents;
     QString m_owner, m_settingsRevision;
-    QString m_sortRevision;
+    QString m_sortRevision, m_sortReadRevision;
     QString m_librarySort = QStringLiteral("name"), m_deviceSort = QStringLiteral("name");
     quint64 m_sortRead = 0;
+    bool m_sortReadObsolete = false;
     int m_generation = 0;
     bool m_foldersLoaded = false, m_selectedPageLoaded = false, m_nullPageVisible = false;
     bool m_devicePageVisible = false;

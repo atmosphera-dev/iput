@@ -79,6 +79,14 @@ void click(QQuickWindow &window, QQuickItem *item) {
                       QGuiApplication::styleHints()->mouseDoubleClickInterval() + 1);
 }
 
+void finishBusTurn(ServiceConnection &connection) {
+    QSignalSpy replies(&connection, &ServiceConnection::intentFinished);
+    const auto barrier = connection.getMemoryReport();
+    QTRY_VERIFY(std::any_of(replies.cbegin(), replies.cend(), [barrier](const auto &reply) {
+        return reply.first().toULongLong() == barrier;
+    }));
+}
+
 QMap<QString, Rows> playedFilesFixture() {
     auto views = filesViewFixture();
     Rows tracks;
@@ -740,6 +748,110 @@ private slots:
         QTRY_VERIFY(service.daemon.settingsReadCalls > calls);
         QTRY_COMPARE(app.session.listSort(true), u"most-played"_s);
         QTRY_COMPARE(app.model->sortChoiceIndex(), 3);
+    }
+
+    void pendingSortRead() {
+        Service service;
+        QString revision;
+        service.daemon.GetSettings(revision);
+        QVERIFY(
+            !service.daemon.UpdateSettings(revision, R"({"librarySort":"most-played"})").isEmpty());
+        service.daemon.holdSettingsReads(true);
+        const auto before = service.daemon.settingsReadCalls;
+        ServiceConnection connection;
+        AppSession session(connection);
+        connection.start();
+        QTRY_COMPARE(service.daemon.heldSettingsReads(), 1);
+        for (int i = 0; i < 10; ++i)
+            emit connection.changed();
+        finishBusTurn(connection);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(service.daemon.settingsReadCalls, before + 1);
+        QCOMPARE(service.daemon.heldSettingsReads(), 1);
+        QVERIFY(service.daemon.releaseSettingsRead());
+        QTRY_COMPARE(session.listSort(true), u"most-played"_s);
+        finishBusTurn(connection);
+        QCOMPARE(service.daemon.settingsReadCalls, before + 1);
+        QCOMPARE(service.daemon.heldSettingsReads(), 0);
+    }
+
+    void changedRevisionDuringSortRead() {
+        Service service;
+        service.daemon.holdSettingsReads(true);
+        const auto before = service.daemon.settingsReadCalls;
+        ServiceConnection connection;
+        AppSession session(connection);
+        connection.start();
+        QTRY_COMPARE(service.daemon.heldSettingsReads(), 1);
+        const auto revision = connection.settingsRevision();
+        QVERIFY(!service.daemon.UpdateSettings(revision, R"({"librarySort":"added"})").isEmpty());
+        QTRY_VERIFY(connection.settingsRevision() != revision);
+        finishBusTurn(connection);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(service.daemon.settingsReadCalls, before + 1);
+        QVERIFY(service.daemon.releaseSettingsRead());
+        QTRY_COMPARE(service.daemon.settingsReadCalls, before + 2);
+        QTRY_COMPARE(service.daemon.heldSettingsReads(), 1);
+        QVERIFY(service.daemon.releaseSettingsRead());
+        QTRY_COMPARE(session.listSort(true), u"added"_s);
+        finishBusTurn(connection);
+        QCOMPARE(service.daemon.settingsReadCalls, before + 2);
+        QCOMPARE(service.daemon.heldSettingsReads(), 0);
+    }
+
+    void pendingSortReadFailure() {
+        Service service;
+        QString revision;
+        service.daemon.GetSettings(revision);
+        QVERIFY(
+            !service.daemon.UpdateSettings(revision, R"({"librarySort":"most-played"})").isEmpty());
+        service.daemon.holdSettingsReads(true);
+        const auto before = service.daemon.settingsReadCalls;
+        ServiceConnection connection;
+        AppSession session(connection);
+        connection.start();
+        QTRY_COMPARE(service.daemon.heldSettingsReads(), 1);
+        QVERIFY(service.daemon.releaseSettingsRead(true));
+        finishBusTurn(connection);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(service.daemon.settingsReadCalls, before + 1);
+        QCOMPARE(service.daemon.heldSettingsReads(), 0);
+        emit connection.changed();
+        QTRY_COMPARE(service.daemon.heldSettingsReads(), 1);
+        QCOMPARE(service.daemon.settingsReadCalls, before + 2);
+        QVERIFY(service.daemon.releaseSettingsRead());
+        QTRY_COMPARE(session.listSort(true), u"most-played"_s);
+    }
+
+    void manualSortVoidsPendingAnswer() {
+        Service service;
+        QString revision;
+        service.daemon.GetSettings(revision);
+        QVERIFY(!service.daemon.UpdateSettings(revision, R"({"librarySort":"added"})").isEmpty());
+        service.daemon.holdSettingsReads(true);
+        ServiceConnection connection;
+        AppSession session(connection);
+        connection.start();
+        QTRY_COMPARE(service.daemon.heldSettingsReads(), 1);
+        const auto revisionBeforeChoice = connection.settingsRevision();
+        const auto readsBeforeChoice = service.daemon.settingsReadCalls;
+        session.setListSort(true, u"most-played"_s);
+        for (int i = 0; i < 10; ++i)
+            emit connection.changed();
+        finishBusTurn(connection);
+        QVERIFY(!QTest::currentTestFailed());
+        QTRY_VERIFY(connection.settingsRevision() != revisionBeforeChoice);
+        QCOMPARE(service.daemon.heldSettingsReads(), 1);
+        QCOMPARE(service.daemon.settingsReadCalls, readsBeforeChoice);
+        QVERIFY(service.daemon.releaseSettingsRead()); // Obsolete saved order.
+        QTRY_COMPARE(service.daemon.settingsReadCalls, readsBeforeChoice + 1);
+        QTRY_COMPARE(service.daemon.heldSettingsReads(), 1);
+        QCOMPARE(session.listSort(true), u"most-played"_s);
+        // The settings writer patches directly; this is the saved new revision.
+        QVERIFY(service.daemon.releaseSettingsRead());
+        finishBusTurn(connection);
+        QCOMPARE(session.listSort(true), u"most-played"_s);
+        QCOMPARE(service.daemon.heldSettingsReads(), 0);
     }
 
     void playsCapability() {

@@ -730,7 +730,7 @@ void AppSession::setListSort(bool library, const QString &order) {
     if (current == order)
         return;
     current = order;
-    m_sortRead = 0; // An earlier settings read must not undo this choice.
+    m_sortReadObsolete = true; // Keep the request pending, but never undo this choice.
     m_rootSettings.enqueue({{library ? u"librarySort"_s : u"deviceSort"_s, order}});
     emit changed();
 }
@@ -740,8 +740,10 @@ void AppSession::refreshListSort(bool force) {
         m_sortRevision.clear();
     const auto revision = m_service.settingsRevision();
     if (!ready() || m_service.snapshot().root.value("SortOrders").toStringList().isEmpty() ||
-        revision.isEmpty() || m_sortRevision == revision)
+        revision.isEmpty() || m_sortRevision == revision || m_sortRead)
         return;
+    m_sortReadRevision = revision;
+    m_sortReadObsolete = false;
     m_sortRead = m_service.getSettings();
 }
 
@@ -749,18 +751,24 @@ void AppSession::completeListSort(quint64 id, const QVariant &value, const QStri
     if (!m_sortRead || id != m_sortRead)
         return;
     m_sortRead = 0;
+    const auto revision = std::exchange(m_sortReadRevision, {});
+    const auto obsolete = std::exchange(m_sortReadObsolete, false);
     if (!error.isEmpty())
         return;
-    const auto settings =
-        QJsonDocument::fromJson(value.toMap().value("json").toString().toUtf8()).object();
-    m_sortRevision = value.toMap().value("revision").toString();
-    const auto order = [&settings](const QString &key) {
-        const auto value = settings.value(key).toString();
-        return choiceIndex(ChoiceKind::SortOrder, value) >= 0 ? value : u"name"_s;
-    };
-    m_librarySort = order(u"librarySort"_s);
-    m_deviceSort = order(u"deviceSort"_s);
-    emit changed();
+    if (!obsolete) {
+        const auto settings =
+            QJsonDocument::fromJson(value.toMap().value("json").toString().toUtf8()).object();
+        m_sortRevision = value.toMap().value("revision").toString();
+        const auto order = [&settings](const QString &key) {
+            const auto value = settings.value(key).toString();
+            return choiceIndex(ChoiceKind::SortOrder, value) >= 0 ? value : u"name"_s;
+        };
+        m_librarySort = order(u"librarySort"_s);
+        m_deviceSort = order(u"deviceSort"_s);
+        emit changed();
+    }
+    if (m_service.settingsRevision() != revision)
+        refreshListSort();
 }
 
 void AppSession::notify(const QString &label, const QString &message) {
@@ -850,6 +858,8 @@ void AppSession::update() {
     if (switched) {
         m_owner = m_service.owner();
         m_sortRead = 0;
+        m_sortReadRevision.clear();
+        m_sortReadObsolete = false;
         m_sortRevision.clear();
         m_librarySort = m_deviceSort = u"name"_s;
         advanceGeneration();

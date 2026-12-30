@@ -174,6 +174,9 @@ public:
     QList<QVariantMap> browseQueries;
     bool failSettingsRead = false;
     int settingsReadCalls = 0;
+    void holdSettingsReads(bool hold) { m_holdSettingsReads = hold; }
+    qsizetype heldSettingsReads() const { return m_settingsReads.size(); }
+    bool releaseSettingsRead(bool fail = false);
     void setLibraryProblems(const Rows &rows) {
         publish({{"LibraryProblems", QVariant::fromValue(rows)}});
     }
@@ -255,6 +258,12 @@ private:
     bool m_holdSync = false;
     bool m_playFixture = false, m_noPlays = false;
     qint64 m_playAddedAt = 0;
+    struct SettingsRead {
+        QDBusMessage call;
+        QString json, revision;
+    };
+    bool m_holdSettingsReads = false;
+    QList<SettingsRead> m_settingsReads;
     int m_retentionMs;
     CliFixture m_cli;
     iput::core::BatteryReading m_battery{82, iput::core::BatteryState::Charging};
