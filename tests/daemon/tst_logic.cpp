@@ -4868,6 +4868,17 @@ void LogicTest::stagingDictionaryAndProgress() {
     QCOMPARE(withConvertingTrack({}, progress.converting).size(), 1);
     QCOMPARE(withConvertingTrack({row}, progress.converting), Rows{progress.converting});
     QCOMPARE(withConvertingTrack({row}, {}), Rows{row});
+    auto recorded = row;
+    recorded.insert(u"dbid"_s, qulonglong(42));
+    const auto converting = withConvertingTrack({recorded}, progress.converting);
+    QCOMPARE(converting.first().value(u"dbid"_s).toULongLong(), qulonglong(42));
+    QCOMPARE(converting.first().value(u"state"_s).toString(), u"converting"_s);
+    auto pending = progress.converting;
+    pending.insert(u"dbid"_s, qulonglong(99));
+    QCOMPARE(withConvertingTrack({recorded}, pending).first().value(u"dbid"_s).toULongLong(),
+             qulonglong(42));
+    QCOMPARE(withConvertingTrack({}, pending).first().value(u"dbid"_s).toULongLong(),
+             qulonglong(99));
     QCOMPARE(itemView(withConvertingTrack({}, progress.converting), {}, {}, u"music-videos"_s, {})
                  .first(),
              progress.converting);

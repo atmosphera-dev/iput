@@ -131,6 +131,7 @@ ColumnLayout {
                 entry: listRow.rowInfo
                 actions: listRow.rowActions
                 library: browser.items.library
+                showPlays: browser.items.showPlays
                 addText: browser.items.device?.addText ?? ""
                 highlighted: view.currentIndex === listRow.index && view.activeFocus
                 previewActive: listRow.previewActive
@@ -154,6 +155,7 @@ ColumnLayout {
                 actions: listRow.rowActions
                 addText: browser.items.device?.addText ?? ""
                 compact: browser.height < Theme.minimumHeight
+                showPlays: browser.items.showPlays
                 previewPlaying: listRow.previewPlaying
                 highlighted: view.currentIndex === listRow.index && view.activeFocus
                 onFocusEntered: view.currentIndex = listRow.index

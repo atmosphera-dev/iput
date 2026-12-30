@@ -184,7 +184,7 @@ bool mounted(DeviceState state) {
 }
 } // namespace
 
-Rows seedFixturePlays(Rows tracks, bool none) {
+Rows seedFixturePlays(Rows tracks, bool none, qint64 addedAt) {
     const auto today = QDate::currentDate();
     const auto timestamp = [&today](int days) {
         return today.addDays(-days).startOfDay().toSecsSinceEpoch();
@@ -204,7 +204,7 @@ Rows seedFixturePlays(Rows tracks, bool none) {
         }
         row.insert(u"plays"_s, plays);
         row.insert(u"lastPlayed"_s, plays ? timestamp(int(i % 9)) : 0LL);
-        row.insert(u"added"_s, timestamp(int((tracks.size() - i) % 28)));
+        row.insert(u"added"_s, addedAt ? addedAt : timestamp(int((tracks.size() - i) % 28)));
     }
     return tracks;
 }
@@ -1686,8 +1686,25 @@ QString FakeService::saveTrack(const QVariantMap &row, const QString &folder) {
 }
 
 QString FakeService::GetSettings(QString &revision) {
+    ++settingsReadCalls;
+    if (failSettingsRead) {
+        sendError({u"Failed"_s, u"Settings read failed"_s});
+        return {};
+    }
     revision = QString::number(m_revision);
-    return json(effectiveAppSettings(m_settings));
+    const auto value = json(effectiveAppSettings(m_settings));
+    if (m_holdSettingsReads && calledFromDBus())
+        m_settingsReads.append({deferReply(), value, revision});
+    return value;
+}
+
+bool FakeService::releaseSettingsRead(bool fail) {
+    if (m_settingsReads.isEmpty())
+        return false;
+    const auto read = m_settingsReads.takeFirst();
+    sendReply(read.call, fail ? Result{u"Failed"_s, u"Settings read failed"_s} : Result{},
+              {read.json, read.revision});
+    return true;
 }
 
 QVariantMap FakeService::GetMemoryReport() {
@@ -2012,7 +2029,7 @@ Rows FakeService::libraryView(const QString &view, const QVariantMap &query, boo
         byPath.insert(item.path, row);
     }
     if (m_playFixture)
-        tracks = seedFixturePlays(std::move(tracks), m_noPlays);
+        tracks = seedFixturePlays(std::move(tracks), m_noPlays, m_playAddedAt);
     auto lists = playlistRows(m_library.playlists, byPath, QDir(), true);
     if (device) {
         tracks = device->libraryRows(std::move(tracks));

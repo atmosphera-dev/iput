@@ -376,7 +376,8 @@ take the newest last-played and added dates of their songs.
 `playsText` is `1 play`, `42 plays`, or empty for none. `playsDetail` is the
 last-played day, or the added day prefixed with `Added` for `sort=added`.
 English local dates are `Today`, `Yesterday`, `Dec 20`, or `Dec 20, 2025`
-outside the current year; added relative dates are `Added today` and
+outside the current year; added dates outside the current year use month and
+year, such as `Added Sep 2025`. Added relative dates are `Added today` and
 `Added yesterday`. Future dates count as today. Dates are formatted when read.
 An immutable in-memory history snapshot is loaded in a worker on startup and
 after saved observations (including failed or cancelled jobs). A failed reload
