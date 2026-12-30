@@ -85,7 +85,7 @@ add_iput_core_test(new_ipod)
 add_iput_core_test(play_history)
 target_link_libraries(tst_play_history PRIVATE PkgConfig::SQLITE3)
 add_iput_core_test(play_counts)
-target_link_libraries(tst_play_counts PRIVATE PkgConfig::GPOD)
+target_link_libraries(tst_play_counts PRIVATE PkgConfig::GPOD PkgConfig::SQLITE3)
 
 add_executable(tst_accent_colors colors/tst_accent_colors.cpp)
 set_target_properties(tst_accent_colors PROPERTIES AUTOMOC ON)

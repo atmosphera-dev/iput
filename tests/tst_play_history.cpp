@@ -94,6 +94,119 @@ private slots:
         QVERIFY(!countPlays(std::nullopt, unplayed).record);
     }
 
+    void restoreBaselines() {
+        const TrackPlays initial{10, 3, 100, 90, 50, 80};
+        PlayCounters previous{initial, 10, 3, 200};
+        auto lower = initial;
+        lower.plays = 4;
+        lower.skips = 1;
+        lower.rating = 20;
+        const auto down = countPlays(previous, lower, PlayObservationMode::RestoreBaseline);
+        QCOMPARE(down.plays, 10u);
+        QCOMPARE(down.skips, 3u);
+        QVERIFY(!down.record && !down.isStart);
+        previous.counter = lower;
+        const auto up = countPlays(previous, initial, PlayObservationMode::RestoreBaseline);
+        QCOMPARE(up.plays, 10u);
+        QCOMPARE(up.skips, 3u);
+        QCOMPARE(up.newPlays, 0u);
+        QCOMPARE(up.newSkips, 0u);
+        QVERIFY(!up.record && !up.isStart);
+        const auto unknown =
+            countPlays(std::nullopt, initial, PlayObservationMode::RestoreBaseline);
+        QCOMPARE(unknown.plays, 10u);
+        QVERIFY(unknown.record && unknown.isStart);
+        previous.counter = initial;
+        auto listened = initial;
+        listened.plays += 3;
+        QCOMPARE(countPlays(previous, listened).plays, 13u);
+
+        const QTemporaryDir dir;
+        const PlayHistory history(dir.filePath(u"plays.db"_s));
+        auto track = song(1, 10, 3);
+        QVERIFY(history.observe(u"ipod"_s, {track}, {}, 100));
+        track.plays = lower;
+        bool changed = false;
+        QVERIFY(history.observe(u"ipod"_s, {track}, {}, 200, nullptr, &changed,
+                                PlayObservationMode::RestoreBaseline));
+        QVERIFY(changed); // Dates and rating still change on a baseline observation.
+        track.plays = initial;
+        QVERIFY(history.observe(u"ipod"_s, {track}, {}, 300, nullptr, &changed,
+                                PlayObservationMode::RestoreBaseline));
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 1), 10);
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 1, "counter_plays"), 10);
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 1, "rating"), 80);
+        QCOMPARE(historyScalar(history.path(), "SELECT count(*) FROM history"), 1);
+        track.plays.rating = 40; // A rating-only baseline update is visible but not an event.
+        QVERIFY(history.observe(u"ipod"_s, {track}, {}, 350, nullptr, &changed,
+                                PlayObservationMode::RestoreBaseline));
+        QVERIFY(changed);
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 1, "rating"), 40);
+        QCOMPARE(historyScalar(history.path(), "SELECT count(*) FROM history"), 1);
+        track.plays = listened;
+        QVERIFY(history.observe(u"ipod"_s, {track}, {}, 400));
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 1), 13);
+        track.dbid = 2;
+        QVERIFY(history.observe(u"ipod"_s, {track}, {}, 500, nullptr, &changed,
+                                PlayObservationMode::RestoreBaseline));
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 2), 13);
+        QCOMPARE(historyScalar(history.path(), "SELECT count(*) FROM history"), 3);
+    }
+
+    void cachedLibraryKeysDoNotObserveCounters() {
+        const QTemporaryDir dir;
+        const PlayHistory history(dir.filePath(u"plays.db"_s));
+        QVERIFY(history.observe(u"ipod"_s, {song(1, 10)}, {}, 100));
+        bool changed = false;
+        const QMap<quint64, QStringList> links{{1, {u"saved"_s}}, {2, {u"unknown"_s}}};
+        QVERIFY(history.linkLibraryIds(u"ipod"_s, links, nullptr, &changed));
+        QVERIFY(changed);
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 1), 10);
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 1, "counter_plays"), 10);
+        QCOMPARE(playValue(history.path(), u"ipod"_s, 1, "seen_at"), 100);
+        QCOMPARE(historyScalar(history.path(), "SELECT count(*) FROM history"), 1);
+        QCOMPARE(
+            historyScalar(history.path(), "SELECT count(*) FROM song_keys WHERE kind='library'"),
+            1);
+        {
+            const detail::SqliteStore locked(history.path());
+            QVERIFY(locked.exec("BEGIN IMMEDIATE"));
+            QVERIFY(history.linkLibraryIds(u"ipod"_s, links, nullptr, &changed));
+            QVERIFY(!changed); // No write transaction for a cached no-op.
+        }
+        QVERIFY(history.migrateLibraryIds({{u"saved"_s, u"renamed"_s}}));
+        auto other = song(2, 2);
+        other.tags = {}; // The persistent Library alias is the only identity.
+        QVERIFY(history.observe(u"another"_s, {other}, {{2, {u"renamed"_s}}}, 200));
+        QCOMPARE(historyScalar(history.path(), "SELECT count(*) FROM songs"), 1);
+        QCOMPARE(historyScalar(history.path(), "SELECT sum(plays) FROM device_tracks"), 12);
+        auto separate = song(3, 4);
+        separate.tags = {};
+        QVERIFY(history.observe(u"separate"_s, {separate}, {}, 300));
+        QVERIFY(history.linkLibraryIds(u"separate"_s, {{3, {u"saved"_s}}}, nullptr, &changed));
+        QVERIFY(!changed); // Existing aliases never change owners.
+        QCOMPARE(historyScalar(
+                     history.path(),
+                     "SELECT sum(plays) FROM device_tracks WHERE song=(SELECT song FROM song_keys "
+                     "WHERE kind='library' AND key='saved')"),
+                 12);
+        {
+            const detail::SqliteStore db(history.path());
+            QVERIFY(db.exec("CREATE TRIGGER fail_key BEFORE INSERT ON song_keys "
+                            "BEGIN SELECT RAISE(ABORT,'injected key failure'); END"));
+        }
+        QString error;
+        QVERIFY(!history.linkLibraryIds(u"ipod"_s, {{1, {u"failed"_s}}}, &error, &changed));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!changed);
+        QCOMPARE(historyScalar(history.path(), "SELECT count(*) FROM song_keys WHERE key='failed'"),
+                 0);
+        const PlayHistory missing(dir.filePath(u"missing.db"_s));
+        QVERIFY(missing.linkLibraryIds(u"ipod"_s, links, nullptr, &changed));
+        QVERIFY(!changed);
+        QVERIFY(!QFile::exists(missing.path()));
+    }
+
     void keysAndIdentity() {
         auto track = song(1);
         const auto key = playTagsKey(track.tags);

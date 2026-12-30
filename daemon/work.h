@@ -10,6 +10,7 @@
 #include "device/device_identity.h"
 #include "device/scsi_sysinfo.h"
 #include "files/stored_copy.h"
+#include "history/play_history.h"
 #include "device/new_ipod.h"
 #include "staging/staging_folder.h"
 #include "sync.h"
@@ -324,10 +325,14 @@ private:
                              const std::atomic_bool &cancel, bool import, const QString &backup,
                              const Report &report, std::optional<core::DeviceCatalog> catalog = {},
                              FirstSyncReadSample read = {});
-    void observeMountedPlays(WorkResult &out);
-    // The callback includes the existing restore guards and filesystem flush.
-    QString restoreWithPlays(WorkResult &out, const std::function<QString()> &restore,
-                             bool observeBefore = true);
+    void observeMountedPlays(WorkResult &out,
+                             core::PlayObservationMode mode = core::PlayObservationMode::Count);
+    bool shouldObserveBeforeRestore() const;
+    // Observe after the database write, before fallible cleanup, guards and flush.
+    QString
+    restoreWithPlays(WorkResult &out, const std::function<QString()> &restore,
+                     const std::function<QString()> &finish = {},
+                     core::PlayObservationMode mode = core::PlayObservationMode::RestoreBaseline);
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,

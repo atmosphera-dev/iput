@@ -146,8 +146,9 @@ std::optional<qint64> newSong(const SqliteStore &db) {
 }
 
 bool saveObservation(const SqliteStore &db, const QString &guid, const DatabaseTrack &track,
-                     qint64 song, const std::optional<PlayCounters> &previous, qint64 seenAt) {
-    const auto counted = countPlays(previous, track.plays);
+                     qint64 song, const std::optional<PlayCounters> &previous, qint64 seenAt,
+                     PlayObservationMode mode) {
+    const auto counted = countPlays(previous, track.plays, mode);
     const auto &p = track.plays;
     auto stmt = db.prepare("INSERT OR REPLACE INTO device_tracks VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
     if (!stmt || !SqliteStore::bind(stmt.get(), 1, guid) ||
@@ -182,6 +183,36 @@ bool saveObservation(const SqliteStore &db, const QString &guid, const DatabaseT
            sqlite3_step(event.get()) == SQLITE_DONE;
 }
 
+bool saveMissingKeys(const QString &path, const QList<PlaySongKey> &missing, QString *error,
+                     bool *changed) {
+    if (missing.isEmpty())
+        return true;
+    auto db = openHistory(path, true, error);
+    if (!db)
+        return false;
+    auto rollback = qScopeGuard([&] { db->exec("ROLLBACK"); });
+    if (!startObservation(*db))
+        return fail(error, db->error());
+    // Another device worker may have added a key since the read-only check.
+    auto keys = readKeys(*db);
+    if (!keys)
+        return fail(error, db->error());
+    bool added = false;
+    for (const auto &key : missing) {
+        if (rememberPlayKey(*keys, key)) {
+            if (!addKey(*db, key))
+                return fail(error, db->error());
+            added = true;
+        }
+    }
+    if (!db->exec("COMMIT"))
+        return fail(error, db->error());
+    rollback.dismiss();
+    if (changed)
+        *changed = added;
+    return true;
+}
+
 } // namespace
 
 bool shouldObserveBeforeRollback(const QString &devicePlayCounts, const QString &backupPlayCounts) {
@@ -198,7 +229,10 @@ bool shouldObserveBeforeRollback(const QString &devicePlayCounts, const QString 
     return !same || !current.unchanged() || !saved.unchanged();
 }
 
-CountedPlays countPlays(const std::optional<PlayCounters> &previous, const TrackPlays &observed) {
+CountedPlays countPlays(const std::optional<PlayCounters> &previous, const TrackPlays &observed,
+                        PlayObservationMode mode) {
+    if (previous && mode == PlayObservationMode::RestoreBaseline)
+        return {previous->plays, previous->skips};
     const auto plays = previous ? previous->counter.plays : 0;
     const auto skips = previous ? previous->counter.skips : 0;
     const auto newPlays = observed.plays > plays ? observed.plays - plays : 0;
@@ -279,7 +313,7 @@ bool PlayHistory::hasDevice(const QString &guid) const {
 
 bool PlayHistory::observe(const QString &guid, const QList<DatabaseTrack> &tracks,
                           const QMap<quint64, QStringList> &libraryIds, qint64 seenAt,
-                          QString *error, bool *changed) const {
+                          QString *error, bool *changed, PlayObservationMode mode) const {
     if (changed)
         *changed = false;
     auto db = openHistory(m_path, true, error);
@@ -323,14 +357,15 @@ bool PlayHistory::observe(const QString &guid, const QList<DatabaseTrack> &track
             }
         }
         const auto counted = countPlays(
-            old == previous->cend() ? std::nullopt : std::optional(old->totals), track.plays);
+            old == previous->cend() ? std::nullopt : std::optional(old->totals), track.plays, mode);
         visibleChange |= old == previous->cend() || counted.record ||
                          old->totals.counter.lastPlayed != track.plays.lastPlayed ||
                          old->totals.counter.lastSkipped != track.plays.lastSkipped ||
+                         old->totals.counter.rating != track.plays.rating ||
                          old->totals.counter.added != track.plays.added;
         if (!saveObservation(*db, guid, track, song,
                              old == previous->cend() ? std::nullopt : std::optional(old->totals),
-                             seenAt))
+                             seenAt, mode))
             return fail(error, db->error());
     }
     if (!db->exec("COMMIT"))
@@ -339,6 +374,36 @@ bool PlayHistory::observe(const QString &guid, const QList<DatabaseTrack> &track
     if (changed)
         *changed = visibleChange;
     return true;
+}
+
+bool PlayHistory::linkLibraryIds(const QString &guid, const QMap<quint64, QStringList> &libraryIds,
+                                 QString *error, bool *changed) const {
+    if (changed)
+        *changed = false;
+    if (error)
+        error->clear();
+    if (libraryIds.isEmpty() || !QFileInfo::exists(m_path))
+        return true;
+    auto db = openHistory(m_path, false, error);
+    if (!db)
+        return false;
+    auto keys = readKeys(*db);
+    const auto tracks = readTracks(*db, guid);
+    if (!keys || !tracks)
+        return fail(error, db->error());
+    QList<PlaySongKey> missing;
+    for (auto it = libraryIds.cbegin(); it != libraryIds.cend(); ++it) {
+        const auto track = tracks->constFind(it.key());
+        if (track == tracks->cend())
+            continue;
+        for (const auto &id : it.value()) {
+            const PlaySongKey key{u"library"_s, id, 0, track->song};
+            if (!id.isEmpty() && rememberPlayKey(*keys, key))
+                missing.append(key);
+        }
+    }
+    db.reset();
+    return saveMissingKeys(m_path, missing, error, changed);
 }
 
 bool PlayHistory::migrateLibraryIds(const QMap<QString, QString> &editedIds, QString *error,
@@ -365,32 +430,8 @@ bool PlayHistory::migrateLibraryIds(const QMap<QString, QString> &editedIds, QSt
                 missing.append({u"library"_s, it.value(), 0, old->value(0)});
         }
     }
-    if (missing.isEmpty())
-        return true;
-    db = openHistory(m_path, true, error);
-    if (!db)
-        return false;
-    auto rollback = qScopeGuard([&] { db->exec("ROLLBACK"); });
-    if (!startObservation(*db))
-        return fail(error, db->error());
-    // Another device worker may have added a key since the read-only check.
-    keys = readKeys(*db);
-    if (!keys)
-        return fail(error, db->error());
-    bool added = false;
-    for (const auto &key : missing) {
-        if (rememberPlayKey(*keys, key)) {
-            if (!addKey(*db, key))
-                return fail(error, db->error());
-            added = true;
-        }
-    }
-    if (!db->exec("COMMIT"))
-        return fail(error, db->error());
-    rollback.dismiss();
-    if (changed)
-        *changed = added;
-    return true;
+    db.reset();
+    return saveMissingKeys(m_path, missing, error, changed);
 }
 
 } // namespace iput::core

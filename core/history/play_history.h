@@ -21,7 +21,9 @@ struct CountedPlays {
     quint32 newPlays = 0, newSkips = 0;
     bool record = false, isStart = false;
 };
-CountedPlays countPlays(const std::optional<PlayCounters> &previous, const TrackPlays &observed);
+enum class PlayObservationMode { Count, RestoreBaseline };
+CountedPlays countPlays(const std::optional<PlayCounters> &previous, const TrackPlays &observed,
+                        PlayObservationMode mode = PlayObservationMode::Count);
 // Only for interrupted sync rollback: unchanged counts may already be folded into iTunesDB.
 bool shouldObserveBeforeRollback(const QString &devicePlayCounts, const QString &backupPlayCounts);
 
@@ -44,7 +46,10 @@ public:
     bool hasDevice(const QString &guid) const;
     bool observe(const QString &guid, const QList<DatabaseTrack> &tracks,
                  const QMap<quint64, QStringList> &libraryIds, qint64 seenAt,
-                 QString *error = nullptr, bool *changed = nullptr) const;
+                 QString *error = nullptr, bool *changed = nullptr,
+                 PlayObservationMode mode = PlayObservationMode::Count) const;
+    bool linkLibraryIds(const QString &guid, const QMap<quint64, QStringList> &libraryIds,
+                        QString *error = nullptr, bool *changed = nullptr) const;
     bool migrateLibraryIds(const QMap<QString, QString> &editedIds, QString *error = nullptr,
                            bool *changed = nullptr) const;
 

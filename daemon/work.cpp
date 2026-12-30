@@ -2201,9 +2201,8 @@ static bool knownPlayDevice(const Paths &paths, const QString &guid) {
 
 static bool saveDevicePlays(const Paths &paths, const QString &guid, const DeviceCatalog &catalog,
                             const LastSyncRecord &previous, const QJsonObject &state,
-                            WorkResult &out) {
-    if (!catalog.plays)
-        return true; // An unchanged cached catalog is not a new observation.
+                            WorkResult &out,
+                            PlayObservationMode mode = PlayObservationMode::Count) {
     QMap<quint64, QStringList> ids;
     const auto links = reverseStagingLinks(state);
     for (auto it = previous.cbegin(); it != previous.cend(); ++it)
@@ -2211,8 +2210,12 @@ static bool saveDevicePlays(const Paths &paths, const QString &guid, const Devic
     QString error;
     bool changed = false;
     const PlayHistory history(QDir(paths.data).filePath(u"plays.db"_s));
-    if (!history.observe(guid, catalog.tracks, ids, QDateTime::currentSecsSinceEpoch(), &error,
-                         &changed)) {
+    // Cached counters are absent, but a newly saved Library link still needs its alias.
+    const bool saved =
+        catalog.plays ? history.observe(guid, catalog.tracks, ids,
+                                        QDateTime::currentSecsSinceEpoch(), &error, &changed, mode)
+                      : history.linkLibraryIds(guid, ids, &error, &changed);
+    if (!saved) {
         qWarning().noquote() << "Play history:" << error;
         return false;
     }
@@ -2220,7 +2223,7 @@ static bool saveDevicePlays(const Paths &paths, const QString &guid, const Devic
     return true;
 }
 
-void DeviceWork::observeMountedPlays(WorkResult &out) {
+void DeviceWork::observeMountedPlays(WorkResult &out, PlayObservationMode mode) {
     QString error;
     FirstSyncReadSample read;
     const auto catalog = loadDeviceCatalog(m_mount, {}, error, read, false);
@@ -2231,20 +2234,34 @@ void DeviceWork::observeMountedPlays(WorkResult &out) {
     const auto previous = m_staging ? m_staging->readLastSync(&error)
                                     : std::optional<LastSyncRecord>(LastSyncRecord{});
     if (previous)
-        saveDevicePlays(m_paths, m_guid, *catalog, *previous, m_state.value, out);
+        saveDevicePlays(m_paths, m_guid, *catalog, *previous, m_state.value, out, mode);
     else
         qWarning().noquote() << "Play history:" << error;
 }
 
+bool DeviceWork::shouldObserveBeforeRestore() const {
+    if (!m_state.value.contains(u"PendingPublication"_s))
+        return true;
+    const auto id =
+        m_state.value.value(u"PendingPublication"_s).toObject().value(u"snapshot"_s).toString();
+    if (!validBackupId(id) || id.endsWith(u"-initial"_s))
+        return false;
+    return shouldObserveBeforeRollback(
+        classicPlayCountsPath(m_mount),
+        classicPlayCountsPath(QDir(m_paths.backups(m_guid)).filePath(id)));
+}
+
 QString DeviceWork::restoreWithPlays(WorkResult &out, const std::function<QString()> &restore,
-                                     bool observeBefore) {
-    if (observeBefore)
+                                     const std::function<QString()> &finish,
+                                     PlayObservationMode mode) {
+    if (shouldObserveBeforeRestore())
         observeMountedPlays(out);
     const auto error = restore();
+    if (!error.isEmpty())
+        return error;
     // Anchor the next difference to the restored device, not a matching old catalog cache.
-    if (error.isEmpty())
-        observeMountedPlays(out);
-    return error;
+    observeMountedPlays(out, mode);
+    return finish ? finish() : QString{};
 }
 
 Result DeviceWork::readScsiIdentity(const DeviceRequest &request, QString &identityError) {
@@ -4016,22 +4033,19 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, WorkResult &
             report(backupJobProgress(p));
     };
     const auto backupPath = QDir(m_paths.backups(m_guid)).filePath(id);
-    const bool observeBefore = shouldObserveBeforeRollback(classicPlayCountsPath(m_mount),
-                                                           classicPlayCountsPath(backupPath));
     Result cleaned;
     const auto error = restoreWithPlays(
         out,
         [&] {
-            const auto restored =
-                restoreBackup(backupPath, mount.path(), guard, guard, guard,
-                              request.disk.identitySource == IdentitySource::DeviceFiles,
-                              BackupScope::Database, nullptr, {}, reportBackup);
-            if (!restored.isEmpty())
-                return restored;
+            return restoreBackup(backupPath, mount.path(), guard, guard, guard,
+                                 request.disk.identitySource == IdentitySource::DeviceFiles,
+                                 BackupScope::Database, nullptr, {}, reportBackup);
+        },
+        [&] {
             cleaned = cleanCreatedMedia(request, mount, out.publicationNotice, report);
             return cleaned.ok() ? QString{} : u"Restore cleanup failed"_s;
         },
-        observeBefore);
+        PlayObservationMode::Count);
     if (!cleaned.ok())
         return failure(cleaned.message);
     if (!error.isEmpty())
@@ -4549,29 +4563,31 @@ Result DeviceWork::restore(const DeviceRequest &request, WorkResult &out,
         return checked.message;
     };
     std::optional<BackupState> snapshot;
-    const auto error = restoreWithPlays(out, [&] {
-        const auto restored = restoreBackup(
-            path, mount.path(), guard,
-            [&] {
-                checked = beginRestore(request, cancel, scope);
-                return checked.message;
-            },
-            [&] {
-                checked = cancel.load() ? cancelled() : checkMount(request);
-                return checked.message;
-            },
-            fromFiles, scope, &snapshot, {}, reportBackup);
-        if (!restored.isEmpty())
-            return restored;
-        if (!checked.ok())
-            return u"Restore guard failed"_s;
-        checked = checkMount(request);
-        if (checked.ok() && !mount.flush())
-            checked = failed(u"Cannot flush restored filesystem"_s);
-        if (checked.ok())
+    const auto error = restoreWithPlays(
+        out,
+        [&] {
+            return restoreBackup(
+                path, mount.path(), guard,
+                [&] {
+                    checked = beginRestore(request, cancel, scope);
+                    return checked.message;
+                },
+                [&] {
+                    checked = cancel.load() ? cancelled() : checkMount(request);
+                    return checked.message;
+                },
+                fromFiles, scope, &snapshot, {}, reportBackup);
+        },
+        [&] {
+            if (!checked.ok())
+                return u"Restore guard failed"_s;
             checked = checkMount(request);
-        return checked.ok() ? QString{} : u"Restore guard failed"_s;
-    });
+            if (checked.ok() && !mount.flush())
+                checked = failed(u"Cannot flush restored filesystem"_s);
+            if (checked.ok())
+                checked = checkMount(request);
+            return checked.ok() ? QString{} : u"Restore guard failed"_s;
+        });
     if (!checked.ok())
         return checked;
     if (!error.isEmpty())
