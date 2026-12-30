@@ -2238,6 +2238,9 @@ void DeviceWork::observeMountedPlays(WorkResult &out, PlayObservationMode mode) 
 }
 
 bool DeviceWork::shouldObserveBeforeRestore() const {
+    const auto restore = m_state.value.value(u"PendingRestore"_s);
+    if (!restore.isUndefined() && !restore.toObject().value(u"verified"_s).toBool())
+        return false;
     if (!m_state.value.contains(u"PendingPublication"_s))
         return true;
     const auto id =

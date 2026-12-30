@@ -420,6 +420,8 @@ private slots:
     void foldedCountsWithUnrenamedPlayCountsAreNotObservedTwice_data();
     void foldedCountsWithUnrenamedPlayCountsAreNotObservedTwice();
     void manualRestoresDoNotCountOldPlaysAgain();
+    void interruptedRestoreRetryDoesNotCountBackupPlays_data();
+    void interruptedRestoreRetryDoesNotCountBackupPlays();
     void restoredCounterSurvivesLaterFailure_data();
     void restoredCounterSurvivesLaterFailure();
     void pendingRestoreObservationDecision();
@@ -739,6 +741,78 @@ void LogicTest::manualRestoresDoNotCountOldPlaysAgain() {
     QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "skips"), 3);
 }
 
+void LogicTest::interruptedRestoreRetryDoesNotCountBackupPlays_data() {
+    QTest::addColumn<bool>("listenedBetweenTries");
+    QTest::newRow("backup-counters-only") << false;
+    QTest::newRow("listening-between-tries-is-not-counted") << true;
+}
+
+void LogicTest::interruptedRestoreRetryDoesNotCountBackupPlays() {
+    QFETCH(bool, listenedBetweenTries);
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const auto old = ipod.temp.filePath(u"four"_s), ten = ipod.temp.filePath(u"ten"_s);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{4}}));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), old), QString{});
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{10}}));
+    QCOMPARE(createSmallBackup(ipod.mount.path(), ten), QString{});
+    QCOMPARE(restoreBackup(old, ipod.mount.path(), {}, {}, {}, false, BackupScope::Database),
+             QString{});
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const PlayHistory history(QDir(ipod.paths.data).filePath(u"plays.db"_s));
+    const auto dbid = ipod.media.firstKey();
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 4);
+    DeviceWork first(ipod.paths, ipod.guid);
+    first.m_mount = ipod.mount.path();
+    QVERIFY(first.m_state.load().ok());
+    first.m_staging = std::make_unique<StagingFolder>(ipod.staging.path(), ipod.readers());
+    const auto stopped = first.restoreWithPlays(out, [&] {
+        auto state = first.m_state.value;
+        state.insert(u"PendingRestore"_s, QJsonObject{{u"backup"_s, u"20261229T230701500"_s},
+                                                      {u"scope"_s, u"database"_s}});
+        const auto saved = first.m_state.saveDurable(state);
+        if (!saved.ok())
+            return saved.message;
+        const auto error =
+            restoreBackup(ten, ipod.mount.path(), {}, {}, {}, false, BackupScope::Database);
+        return error.isEmpty() ? u"interrupted after database copy"_s : error;
+    });
+    QCOMPARE(stopped, u"interrupted after database copy"_s);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 4);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "counter_plays"), 4);
+    GpodDatabase database;
+    QCOMPARE(database.open(ipod.mount.path()), QString{});
+    QCOMPARE(database.tracks().first().plays.plays, 10u);
+    database.close();
+    if (listenedBetweenTries)
+        QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{12}}));
+    DeviceWork retry(ipod.paths, ipod.guid);
+    retry.m_mount = ipod.mount.path();
+    QVERIFY(retry.m_state.load().ok());
+    QVERIFY(retry.m_state.value.contains(u"PendingRestore"_s));
+    retry.m_staging = std::make_unique<StagingFolder>(ipod.staging.path(), ipod.readers());
+    out = {};
+    QCOMPARE(retry.restoreWithPlays(out,
+                                    [&] {
+                                        return restoreBackup(ten, ipod.mount.path(), {}, {}, {},
+                                                             false, BackupScope::Database);
+                                    }),
+             QString{});
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 4);
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid, "counter_plays"), 10);
+    QCOMPARE(iput::test::historyScalar(history.path(), "SELECT count(*) FROM history"), 1);
+    QVERIFY(!out.playsChanged);
+    auto state = retry.m_state.value;
+    state.remove(u"PendingRestore"_s);
+    QVERIFY(retry.m_state.saveDurable(state).ok());
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{11}}));
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(history.path(), ipod.guid, dbid), 5);
+    QCOMPARE(iput::test::historyScalar(history.path(), "SELECT count(*) FROM history"), 2);
+}
+
 void LogicTest::restoredCounterSurvivesLaterFailure_data() {
     QTest::addColumn<bool>("rollback");
     QTest::newRow("manual-restore-flush") << false;
@@ -796,6 +870,13 @@ void LogicTest::pendingRestoreObservationDecision() {
     DeviceWork work(ipod.paths, ipod.guid);
     work.m_mount = ipod.mount.path();
     QVERIFY(work.shouldObserveBeforeRestore());
+    work.m_state.value.insert(u"PendingRestore"_s, QJsonObject{});
+    QVERIFY(!work.shouldObserveBeforeRestore());
+    work.m_state.value.insert(u"PendingRestore"_s, QJsonObject{{u"verified"_s, false}});
+    QVERIFY(!work.shouldObserveBeforeRestore());
+    work.m_state.value.insert(u"PendingRestore"_s, QJsonObject{{u"verified"_s, true}});
+    QVERIFY(work.shouldObserveBeforeRestore());
+    work.m_state.value.remove(u"PendingRestore"_s);
     for (const auto &id : {QString{}, u"../../invalid"_s, u"20261229T230701500-initial"_s}) {
         work.m_state.value.insert(u"PendingPublication"_s, QJsonObject{{u"snapshot"_s, id}});
         QVERIFY(!work.shouldObserveBeforeRestore());
@@ -811,6 +892,8 @@ void LogicTest::pendingRestoreObservationDecision() {
     QVERIFY(work.shouldObserveBeforeRestore());
     QVERIFY(QFile::remove(classicPlayCountsPath(ipod.mount.path())));
     QVERIFY(work.shouldObserveBeforeRestore());
+    work.m_state.value.insert(u"PendingRestore"_s, QJsonObject{{u"verified"_s, false}});
+    QVERIFY(!work.shouldObserveBeforeRestore()); // Takes precedence over publication handling.
 }
 
 void LogicTest::manualRestoreWithPendingFoldDoesNotObserveTwice() {
