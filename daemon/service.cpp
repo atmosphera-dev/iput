@@ -81,7 +81,8 @@ Service::Service(Paths paths, const QDBusConnection &bus, core::LibraryReaders r
       m_settings(m_paths.config + u"/settings.json"_s, SettingsFile::AppSettings),
       m_mediaGate(std::make_shared<MediaWorkGate>(QThread::idealThreadCount())),
       m_library(std::make_unique<Worker>(
-          m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); })) {
+          m_mediaGate, [this](bool pending, bool changed) { artworkReady(pending, changed); })),
+      m_playsWorker(std::make_unique<Worker>()) {
     m_exitDaemon = &QCoreApplication::quit;
     connect(&m_libraryPathWatcher, &QFileSystemWatcher::directoryChanged, this,
             &Service::libraryPathChanged);
@@ -116,6 +117,7 @@ Service::~Service() {
         job->cancel->store(true);
     qDeleteAll(m_devices);
     m_libraryScanner.reset();
+    m_playsWorker.reset();
     m_library.reset();
 }
 
@@ -131,7 +133,9 @@ bool Service::start() {
     }
     m_settings.load();
     m_appOpen = m_bus.interface()->isServiceRegistered(dbus::App).value();
-    publish({{u"ApiVersion"_s, 1u}, {u"LibraryProblems"_s, QVariant::fromValue(Rows{})}});
+    publish({{u"ApiVersion"_s, 1u},
+             {u"LibraryProblems"_s, QVariant::fromValue(Rows{})},
+             {u"SortOrders"_s, sortOrders()}});
     updateDiscovery(false);
     const QDir dir(m_paths.config + u"/devices"_s);
     for (const auto &file : dir.entryInfoList({u"*.json"_s}, QDir::Files | QDir::NoSymLinks)) {
@@ -156,6 +160,7 @@ bool Service::start() {
         return false;
     }
     QTimer::singleShot(0, this, [this] {
+        reloadPlays();
         refreshLibraryViews();
         decideIdle();
     });
@@ -166,6 +171,8 @@ DeviceObject *Service::addDevice(const QString &guid) {
     DeviceCallbacks callbacks;
     callbacks.activity = [this] { activity(); };
     callbacks.libraryChanged = [this] { refreshLibraryViews(); };
+    callbacks.playsChanged = [this, guid] { reloadPlays(guid); };
+    callbacks.playSnapshot = [this] { return m_playSnapshot; };
     callbacks.pendingCalls = [this](int delta) { pendingCalls(delta); };
     callbacks.beginSessionProbe = [this](auto *device) { beginSessionProbe(device); };
     callbacks.releaseSessionProbe = [this](auto *device) { return releaseSessionProbe(device); };
@@ -508,7 +515,49 @@ QString Service::UpdateSettings(const QString &expected, const QString &patch) {
     return m_settings.revision;
 }
 
+void Service::reloadPlays(const QString &guid) {
+    if (!guid.isEmpty())
+        m_pendingPlayDevices.insert(guid);
+    else
+        m_allPlayDevicesPending = true;
+    const auto version = ++m_playReloadVersion;
+    pendingCalls(1);
+    m_playsWorker->submit(
+        this,
+        [path = m_paths.data + u"/plays.db"_s](const auto &, const auto &) {
+            WorkResult out;
+            out.playSnapshot = core::PlayHistory(path).snapshot(&out.result.message);
+            return out;
+        },
+        [this, version](WorkResult out) {
+            applyPlaySnapshot(version, out.playSnapshot, out.result.message);
+            pendingCalls(-1);
+        },
+        std::make_shared<std::atomic_bool>(false));
+}
+
+void Service::applyPlaySnapshot(quint64 version, const std::optional<core::PlaySnapshot> &snapshot,
+                                const QString &error) {
+    if (version != m_playReloadVersion)
+        return;
+    if (!snapshot) {
+        qWarning().noquote() << "Play history:" << error;
+        return;
+    }
+    m_playSnapshot = *snapshot;
+    auto devices = std::exchange(m_pendingPlayDevices, {});
+    if (std::exchange(m_allPlayDevicesPending, false))
+        for (auto it = m_devices.cbegin(); it != m_devices.cend(); ++it)
+            devices.insert(it.key());
+    emit LibraryChanged();
+    for (const auto &guid : devices)
+        if (auto *device = m_devices.value(guid))
+            device->notifyPlaysChanged();
+}
+
 void Service::applyLibrary(WorkResult &out) {
+    if (out.playsChanged)
+        reloadPlays();
     if (const auto problems = out.properties.find(u"LibraryProblems"_s);
         problems != out.properties.end())
         *problems = QVariant::fromValue(withProblemJobs(problems->value<Rows>(), m_problemJobs));
@@ -1160,7 +1209,7 @@ Rows Service::browseLibrary(const QString &view, const QVariantMap &query, QStri
 
 Rows Service::libraryView(const QString &view, const QVariantMap &query,
                           const DeviceObject *device) const {
-    auto tracks = m_tracks;
+    auto tracks = withPlayStats(m_tracks, m_playSnapshot);
     auto playlists = m_playlists;
     if (device && view != u"folders"_s) {
         const auto targets = device->libraryTargetRows();
@@ -1173,8 +1222,10 @@ Rows Service::libraryView(const QString &view, const QVariantMap &query,
         for (auto &folder : folders)
             if (!m_verifiedDirectoryRoots.contains(folder.value(u"id"_s).toString()))
                 folder.insert(u"covered"_s, false);
-    return presentRows(itemView(tracks, playlists, folders, view, query, true), RowSurface::Library,
-                       m_settings.value.value(u"libraryFolders"_s).toArray());
+    return presentPlayRows(presentRows(itemView(tracks, playlists, folders, view, query, true),
+                                       RowSurface::Library,
+                                       m_settings.value.value(u"libraryFolders"_s).toArray()),
+                           query.value(u"sort"_s).toString(), QDateTime::currentDateTime());
 }
 
 Rows Service::BrowseLibrary(const QString &view, const QVariantMap &query, QString &summary) {

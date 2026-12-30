@@ -32,6 +32,58 @@ bool writeCountsBytes(const QString &path, const QByteArray &bytes) {
 class PlayHistoryTest : public QObject {
     Q_OBJECT
 private slots:
+    void immutableSnapshot() {
+        const QTemporaryDir dir;
+        PlayHistory history(dir.filePath(u"plays.db"_s));
+        const auto empty = history.snapshot();
+        QVERIFY(empty);
+        QVERIFY(!QFile::exists(history.path()));
+        auto first = song(1, 5, 2);
+        QVERIFY(history.observe(u"one"_s, {first}, {{1, {u"id"_s}}}, 200));
+        auto old = history.snapshot();
+        QVERIFY(old);
+        auto other = song(2, 7, 3);
+        other.plays.lastPlayed += 50;
+        other.plays.added += 10;
+        QVERIFY(history.observe(u"two"_s, {other}, {{2, {u"id"_s}}}, 300));
+        auto readded = song(3, 4, 1);
+        QVERIFY(history.observe(u"one"_s, {readded}, {{3, {u"id"_s}}}, 400));
+        auto current = history.snapshot();
+        QVERIFY(current);
+        QCOMPARE(old->libraryPlays(u"id"_s, {}, 0).plays, 5u);
+        QCOMPARE(current->libraryPlays(u"id"_s, {}, 0).plays, 16u);
+        QCOMPARE(current->libraryPlays({}, first.tags, first.durationMs).plays, 16u);
+        QCOMPARE(current->devicePlays(u"one"_s, 1).plays, 9u);
+        QCOMPARE(current->devicePlays(u"one"_s, 3).plays, 9u);
+        QCOMPARE(current->devicePlays(u"two"_s, 0, {u"id"_s}).plays, 7u);
+        QCOMPARE(current->devicePlays(u"two"_s, 2).added, other.plays.added);
+        QCOMPARE(current->libraryPlays(u"id"_s, {}, 0).skips, 6u);
+        QCOMPARE(current->libraryPlays(u"id"_s, {}, 0).lastPlayed, other.plays.lastPlayed);
+        QVERIFY(QFile::remove(history.path()));
+        QCOMPARE(current->devicePlays(u"one"_s, 1).plays, 9u); // No SQLite during lookup.
+        QCOMPARE(current->libraryPlays(u"id"_s, {}, 0).plays, 16u);
+        QCOMPARE(PlaySnapshot().libraryPlays({}, {}, 0).plays, 0u);
+    }
+    void snapshotRefusesInvalidStore() {
+        const QTemporaryDir dir;
+        const auto path = dir.filePath(u"plays.db"_s);
+        {
+            detail::SqliteStore db(path);
+            QVERIFY(db.exec("PRAGMA user_version=2"));
+        }
+        QString error;
+        QVERIFY(!PlayHistory(path).snapshot(&error));
+        QVERIFY(!error.isEmpty());
+        {
+            detail::SqliteStore db(path);
+            auto version = db.prepare("PRAGMA user_version");
+            QCOMPARE(sqlite3_step(version.get()), SQLITE_ROW);
+            QCOMPARE(sqlite3_column_int(version.get(), 0), 2);
+            QVERIFY(db.exec("PRAGMA user_version=1")); // Tables missing: not an empty success.
+        }
+        QVERIFY(!PlayHistory(path).snapshot(&error));
+        QVERIFY(!error.isEmpty());
+    }
     void rollbackObservationDecision() {
         const QTemporaryDir dir;
         const auto current = dir.filePath(u"current"_s), backup = dir.filePath(u"backup"_s);

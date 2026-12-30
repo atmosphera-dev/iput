@@ -21,7 +21,22 @@ namespace iput::core {
 using namespace Qt::StringLiterals;
 using detail::SqliteStore;
 
+struct PlaySnapshotData {
+    PlaySongIndex keys;
+    QHash<QString, QHash<quint64, qint64>> tracks;
+    QHash<QString, QHash<qint64, PlayStats>> devices;
+    QHash<qint64, PlayStats> songs;
+};
+
 namespace {
+void addStats(PlayStats &total, const PlayStats &stats) {
+    total.plays += stats.plays;
+    total.skips += stats.skips;
+    total.lastPlayed = std::max(total.lastPlayed, stats.lastPlayed);
+    total.lastSkipped = std::max(total.lastSkipped, stats.lastSkipped);
+    total.added = std::max(total.added, stats.added);
+}
+
 struct StoredPlays {
     QString guid;
     quint64 dbid = 0;
@@ -68,7 +83,8 @@ int historyVersion(const SqliteStore &db) {
                : -1;
 }
 
-std::unique_ptr<SqliteStore> openHistory(const QString &path, bool write, QString *error) {
+std::unique_ptr<SqliteStore> openHistory(const QString &path, bool write, QString *error,
+                                         bool diagnose = true) {
     if (error)
         error->clear();
     if (write && !createHistoryFile(path, error))
@@ -76,7 +92,7 @@ std::unique_ptr<SqliteStore> openHistory(const QString &path, bool write, QStrin
     auto db = std::make_unique<SqliteStore>(path, !write);
     const int version = historyVersion(*db);
     if (!db->isOpen() || version < 0) {
-        fail(error, db->error());
+        fail(error, diagnose ? db->error() : u"Cannot open play history"_s);
         return {};
     }
     if (version > 1 || (!write && version != 1)) {
@@ -300,6 +316,72 @@ qint64 resolvePlaySong(qint64 deviceSong, const QStringList &libraryIds, const T
 }
 
 PlayHistory::PlayHistory(QString path) : m_path(std::move(path)) {}
+
+PlaySnapshot::PlaySnapshot() = default;
+PlaySnapshot::PlaySnapshot(std::shared_ptr<const PlaySnapshotData> data)
+    : m_data(std::move(data)) {}
+
+PlayStats PlaySnapshot::libraryPlays(const QString &libraryId, const TrackTags &tags,
+                                     qint64 durationMs) const {
+    if (!m_data)
+        return {};
+    const auto song = resolvePlaySong(0, {libraryId}, tags, durationMs, m_data->keys);
+    return m_data->songs.value(song);
+}
+
+PlayStats PlaySnapshot::devicePlays(const QString &guid, quint64 dbid,
+                                    const QStringList &libraryIds) const {
+    if (!m_data)
+        return {};
+    const auto tracks = m_data->tracks.constFind(guid);
+    const auto exact = tracks == m_data->tracks.cend() ? 0 : tracks->value(dbid);
+    const auto song = resolvePlaySong(exact, libraryIds, {}, 0, m_data->keys);
+    const auto device = m_data->devices.constFind(guid);
+    return device == m_data->devices.cend() ? PlayStats{} : device->value(song);
+}
+
+std::optional<PlaySnapshot> PlayHistory::snapshot(QString *error) const {
+    if (error)
+        error->clear();
+    if (!QFileInfo::exists(m_path))
+        return PlaySnapshot{};
+    const auto db = openHistory(m_path, false, error, false);
+    if (!db)
+        return std::nullopt;
+    auto rollback = qScopeGuard([&] { db->exec("ROLLBACK"); });
+    if (!db->exec("BEGIN")) {
+        fail(error, u"Cannot start play history snapshot"_s);
+        return std::nullopt;
+    }
+    auto keys = readKeys(*db);
+    auto query = db->prepare("SELECT guid,dbid,song,plays,skips,last_played,last_skipped,added "
+                             "FROM device_tracks");
+    if (!keys || !query) {
+        fail(error, u"Cannot read play history snapshot"_s);
+        return std::nullopt;
+    }
+    auto data = std::make_shared<PlaySnapshotData>();
+    data->keys = std::move(*keys);
+    int rc;
+    while ((rc = sqlite3_step(query.get())) == SQLITE_ROW) {
+        const auto guid = SqliteStore::text(query.get(), 0);
+        const auto dbid = SqliteStore::text(query.get(), 1).toULongLong();
+        const auto song = sqlite3_column_int64(query.get(), 2);
+        const PlayStats stats{
+            quint64(sqlite3_column_int64(query.get(), 3)),
+            quint64(sqlite3_column_int64(query.get(), 4)), sqlite3_column_int64(query.get(), 5),
+            sqlite3_column_int64(query.get(), 6), sqlite3_column_int64(query.get(), 7)};
+        data->tracks[guid].insert(dbid, song);
+        addStats(data->devices[guid][song], stats);
+        addStats(data->songs[song], stats);
+    }
+    if (rc != SQLITE_DONE || !db->exec("COMMIT")) {
+        fail(error, u"Cannot finish play history snapshot"_s);
+        return std::nullopt;
+    }
+    rollback.dismiss();
+    return PlaySnapshot(std::move(data));
+}
 
 bool PlayHistory::hasDevice(const QString &guid) const {
     if (!QFileInfo::exists(m_path))

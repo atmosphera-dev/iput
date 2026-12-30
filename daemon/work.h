@@ -145,6 +145,7 @@ struct WorkResult {
     bool libraryChanged = false;
     bool libraryLinksChanged = false;
     bool playsChanged = false;
+    std::optional<core::PlaySnapshot> playSnapshot;
     bool hasPlan() const { return problems.plan.has_value(); }
     bool initialBackupChecked = false;
     bool firstConnect = false;

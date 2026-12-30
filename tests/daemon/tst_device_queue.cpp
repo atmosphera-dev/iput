@@ -22,6 +22,7 @@
 #include <QMutex>
 #include <QPointer>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QTemporaryDir>
@@ -58,6 +59,10 @@ class DeviceQueueTest : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase() { qDBusRegisterMetaType<Rows>(); }
+    void sortOrdersPublished();
+    void startupPlaysNotifyDevicesAddedWhileLoading();
+    void playSnapshotReloadsAndListsNeverReload();
+    void playSnapshotPublicationKeepsNewestAndLastGood();
     void cachedArtworkInvalidatesTheStagingView();
     void rejectsPlayCountsChangedDuringRead_data();
     void rejectsPlayCountsChangedDuringRead();
@@ -122,6 +127,165 @@ private slots:
 private:
     static void makeReady(DeviceObject &device, JobObject &prepareJob);
 };
+
+void DeviceQueueTest::sortOrdersPublished() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    auto bus = QDBusConnection::sessionBus();
+    Service service(paths, bus);
+    QVERIFY(service.start());
+    const auto unregister =
+        qScopeGuard([&] { bus.unregisterService(QString::fromLatin1(dbus::Service)); });
+    QCOMPARE(service.property("SortOrders").toStringList(), sortOrders());
+}
+
+void DeviceQueueTest::startupPlaysNotifyDevicesAddedWhileLoading() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    Service service(paths, QDBusConnection::sessionBus());
+    service.reloadPlays();
+    auto *device = service.addDevice(u"000A27000000F00D"_s);
+    QVERIFY(device);
+    QSignalSpy staging(device, &DeviceObject::StagingChanged);
+    QTRY_COMPARE(service.m_pendingCalls, 0);
+    QCOMPARE(staging.size(), 1);
+}
+
+void DeviceQueueTest::playSnapshotReloadsAndListsNeverReload() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    Service service(paths, QDBusConnection::sessionBus());
+    auto *device = service.addDevice(u"000A27000000F00D"_s);
+    QVERIFY(device);
+    core::DatabaseTrack song;
+    song.dbid = 123;
+    song.tags = {.title = u"Song"_s, .artists = {u"Artist"_s}, .album = u"Album"_s};
+    song.durationMs = 1000;
+    song.plays = {5, 0, 200, 0, 100};
+    Worker writer;
+    QVERIFY(writer.invoke([&] {
+        return core::PlayHistory(paths.data + u"/plays.db"_s)
+            .observe(device->m_guid, {song}, {{123, {u"id"_s}}}, 300);
+    }));
+    auto row = trackRow(u"id"_s, song.tags, 1, 1000);
+    row.insert(u"added"_s, qint64(80));
+    service.m_tracks = {row};
+    service.m_libraryVersion = 1;
+    row.insert(u"dbid"_s, song.dbid);
+    device->m_tracks = {row};
+    device->m_stagingVersion = 1;
+    QSignalSpy library(&service, &Service::LibraryChanged);
+    QSignalSpy staging(device, &DeviceObject::StagingChanged);
+    service.reloadPlays(device->m_guid);
+    QCOMPARE(service.ListLibrary(u"songs"_s, {}).first().value(u"plays"_s).toUInt(), 0u);
+    QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).first().value(u"plays"_s).toUInt(), 5u);
+    QCOMPARE(library.size(), 1);
+    QCOMPARE(staging.size(), 1);
+    QString summary;
+    auto fromLibrary = service.BrowseLibrary(u"songs"_s, {}, summary).first();
+    QCOMPARE(fromLibrary.value(u"plays"_s).toUInt(), 5u);
+    QCOMPARE(fromLibrary.value(u"added"_s).toLongLong(), 80);
+    auto fromDevice = device->BrowseStaging(u"songs"_s, {}, summary).first();
+    QCOMPARE(fromDevice.value(u"plays"_s).toUInt(), 5u);
+    QCOMPARE(fromDevice.value(u"added"_s).toLongLong(), 100);
+    QVERIFY(!fromDevice.contains(u"dbid"_s));
+    const auto version = service.m_playReloadVersion;
+    for (int i = 0; i != 3; ++i) {
+        service.ListLibrary(u"songs"_s, {});
+        device->ListStaging(u"songs"_s, {});
+    }
+    QCOMPARE(service.m_playReloadVersion, version);
+    QCOMPARE(library.size(), 1);
+    QCOMPARE(staging.size(), 1);
+
+    // A second unchanged connection has no playsChanged flag and no invalidation.
+    bool changed = true;
+    QVERIFY(writer.invoke([&] {
+        return core::PlayHistory(paths.data + u"/plays.db"_s)
+            .observe(device->m_guid, {song}, {{123, {u"id"_s}}}, 400, nullptr, &changed);
+    }));
+    QVERIFY(!changed);
+    auto *unchanged = service.addJob(u"prepare"_s, device->path());
+    bool unchangedFinished = false;
+    device->m_callbacks.runWork = [](const auto &, const auto &, const auto &) {
+        return WorkResult{};
+    };
+    device->submit(
+        {Operation::Prepare}, unchanged, [device, unchanged, &unchangedFinished](WorkResult out) {
+            device->jobFinished(Operation::Prepare, std::move(out), unchanged, false, false);
+            unchangedFinished = true;
+        });
+    QTRY_VERIFY(unchangedFinished);
+    QCOMPARE(service.m_playReloadVersion, version);
+    QCOMPARE(library.size(), 1);
+    QCOMPARE(staging.size(), 1);
+    // The observation is committed before failure/cancellation and must still reach consumers.
+    for (const auto &code : {u"Failed"_s, u"Cancelled"_s}) {
+        ++song.plays.plays;
+        QVERIFY(writer.invoke([&] {
+            return core::PlayHistory(paths.data + u"/plays.db"_s)
+                .observe(device->m_guid, {song}, {{123, {u"id"_s}}}, 500);
+        }));
+        auto *job = service.addJob(u"prepare"_s, device->path());
+        WorkResult out;
+        out.playsChanged = true;
+        out.result = {code, code};
+        const auto before = library.size();
+        device->m_callbacks.runWork = [out](const auto &, const auto &, const auto &) {
+            return out;
+        };
+        device->submit({Operation::Prepare}, job, [device, job](WorkResult completed) {
+            device->jobFinished(Operation::Prepare, std::move(completed), job, false, false);
+        });
+        QCOMPARE(library.size(), before); // Never invalidate before the worker publishes.
+        QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).first().value(u"plays"_s).toUInt(),
+                     song.plays.plays);
+        QCOMPARE(library.size(), before + 1);
+        QCOMPARE(staging.size(), library.size());
+        QCOMPARE(device->ListStaging(u"songs"_s, {}).first().value(u"plays"_s).toUInt(),
+                 song.plays.plays);
+        QCOMPARE(service.ListLibrary(u"songs"_s, {}).first().value(u"plays"_s).toUInt(),
+                 song.plays.plays);
+    }
+    // Failed loading is not an empty successful replacement.
+    QFile corrupt(paths.data + u"/plays.db"_s);
+    QVERIFY(corrupt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(corrupt.write("not a database"), qint64(14));
+    corrupt.close();
+    const auto notifications = library.size();
+    QTest::failOnWarning(QRegularExpression(u"^DeviceRecordsUnreadable"_s));
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"^Play history:"_s));
+    service.reloadPlays(device->m_guid);
+    QTRY_COMPARE(service.m_pendingCalls, 0);
+    QCOMPARE(library.size(), notifications);
+    QCOMPARE(staging.size(), notifications);
+    QCOMPARE(service.ListLibrary(u"songs"_s, {}).first().value(u"plays"_s).toUInt(), 7u);
+}
+
+void DeviceQueueTest::playSnapshotPublicationKeepsNewestAndLastGood() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    Service service(paths, QDBusConnection::sessionBus());
+    auto *device = service.addDevice(u"000A27000000F00D"_s);
+    QVERIFY(device);
+    QSignalSpy library(&service, &Service::LibraryChanged);
+    QSignalSpy staging(device, &DeviceObject::StagingChanged);
+    service.m_playReloadVersion = 2;
+    service.m_pendingPlayDevices.insert(device->m_guid);
+    service.applyPlaySnapshot(1, core::PlaySnapshot{}, {});
+    QCOMPARE(library.size(), 0);
+    service.applyPlaySnapshot(2, core::PlaySnapshot{}, {});
+    QCOMPARE(library.size(), 1);
+    QCOMPARE(staging.size(), 1);
+    service.m_playReloadVersion = 3;
+    QTest::ignoreMessage(QtWarningMsg, "Play history: unreadable");
+    service.applyPlaySnapshot(3, std::nullopt, u"unreadable"_s);
+    QCOMPARE(library.size(), 1);
+    QCOMPARE(staging.size(), 1);
+    // A stale completion after the newer one is also ignored.
+    service.applyPlaySnapshot(2, core::PlaySnapshot{}, {});
+    QCOMPARE(library.size(), 1);
+}
 
 void DeviceQueueTest::rejectsPlayCountsChangedDuringRead_data() {
     QTest::addColumn<bool>("present");

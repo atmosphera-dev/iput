@@ -436,6 +436,8 @@ QJsonObject effectiveAppSettings(const QJsonObject &object) {
     auto effective = object;
     effective.insert(u"appIconStyle"_s, appIconStyle(object));
     effective.insert(u"artistAliases"_s, object.value(u"artistAliases"_s).toObject());
+    for (const auto &key : {u"librarySort"_s, u"deviceSort"_s})
+        effective.insert(key, object.value(key).toString(u"name"_s));
     return effective;
 }
 
@@ -483,6 +485,11 @@ std::optional<core::FolderKind> configuredFolderKind(const QJsonObject &folder) 
 }
 
 bool validAppSettings(const QJsonObject &object) {
+    for (const auto &key : {u"librarySort"_s, u"deviceSort"_s}) {
+        const auto value = object.value(key);
+        if (!value.isUndefined() && (!value.isString() || !sortOrders().contains(value.toString())))
+            return false;
+    }
     const auto aliases = object.value(u"artistAliases"_s);
     if (!aliases.isUndefined()) {
         if (!aliases.isObject())

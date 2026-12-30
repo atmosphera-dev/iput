@@ -11,6 +11,8 @@ class DeviceObject;
 
 struct DeviceCallbacks {
     std::function<void()> activity, libraryChanged;
+    std::function<void()> playsChanged;
+    std::function<core::PlaySnapshot()> playSnapshot;
     std::function<void(int)> pendingCalls;
     std::function<void(DeviceObject *)> beginSessionProbe;
     std::function<bool(DeviceObject *)> releaseSessionProbe;
@@ -45,6 +47,7 @@ public:
     void loadStaging();
     void scheduleStagingRefresh();
     void setDiscoveryAvailable(bool available);
+    void notifyPlaysChanged();
 
     Rows ListStaging(const QString &view, const QVariantMap &query);
     Rows BrowseStaging(const QString &view, const QVariantMap &query, QString &summary);

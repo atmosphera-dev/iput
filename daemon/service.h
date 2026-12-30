@@ -55,6 +55,9 @@ private:
     JobObject *addJob(const QString &kind, const QDBusObjectPath &device);
     void finishJob(JobObject *job, const Result &result);
     void applyLibrary(WorkResult &out);
+    void reloadPlays(const QString &guid = {});
+    void applyPlaySnapshot(quint64 version, const std::optional<core::PlaySnapshot> &snapshot,
+                           const QString &error);
     bool reconcileConfiguredFolders();
     QMap<QString, QString> stagingLocations() const;
     struct LibraryTask {
@@ -121,8 +124,12 @@ private:
     QMap<QString, quint64> m_forgotten;
     Rows m_tracks, m_playlists, m_folders;
     quint64 m_libraryVersion = 0;
+    core::PlaySnapshot m_playSnapshot;
+    quint64 m_playReloadVersion = 0;
+    QSet<QString> m_pendingPlayDevices;
+    bool m_allPlayDevicesPending = false;
     std::shared_ptr<MediaWorkGate> m_mediaGate;
-    std::unique_ptr<Worker> m_library, m_libraryScanner;
+    std::unique_ptr<Worker> m_library, m_libraryScanner, m_playsWorker;
     QStringList m_startupScans;
     QList<LibraryTask> m_libraryQueue;
     std::optional<LibraryTaskKey> m_runningLibraryTask;

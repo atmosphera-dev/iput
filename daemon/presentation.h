@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QVariantMap>
 #include <QJsonArray>
+#include <QDateTime>
 
 namespace iput::core {
 enum class InfoIssue;
@@ -17,6 +18,7 @@ struct BatteryReading;
 } // namespace iput::core
 
 namespace iput::daemon {
+Rows presentPlayRows(Rows rows, const QString &sort, const QDateTime &now);
 QString deviceReason(core::DeviceFailure failure);
 QString deviceReasonText(const QString &text);
 Result deviceFailureResult(const QString &error, core::DeviceFailure fallback,

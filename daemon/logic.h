@@ -3,6 +3,7 @@
 
 #include "model/sync_types.h"
 #include "device/plug_action.h"
+#include "history/play_history.h"
 
 #include <QJsonValue>
 #include <QJsonObject>
@@ -184,6 +185,9 @@ void forgetRestored(StagingMoves &moves, const QStringList &restored);
 // The same files after the moves, without those that left.
 QStringList followMoves(const QStringList &ids, const StagingMoves &moves);
 bool validQuery(const QVariantMap &query, bool library = false);
+QStringList sortOrders();
+Rows withPlayStats(Rows rows, const core::PlaySnapshot &snapshot, const QString &guid = {});
+void sortItemRows(Rows &rows, const QString &view, const QString &sort, bool library);
 bool validItemRequest(const QString &view, const QVariantMap &query, bool library, bool browse);
 QString queryDeviceGuid(const QVariant &device);
 Rows withLibraryTarget(Rows rows, const Rows &staged, const QString &deviceName);

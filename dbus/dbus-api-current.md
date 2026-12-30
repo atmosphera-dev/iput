@@ -17,6 +17,7 @@ Properties, Introspectable and Peer interfaces are not iPut extensions.
 | Member | Name | In/type | Out | Meaning |
 |---|---|---|---|---|
 | Property | `ApiVersion` | `u` | - | 1 |
+| Property | `SortOrders` | `as` | - | Orders accepted by the `sort` query key; missing on older services |
 | Property | `State` | `s` | - | `idle`, `busy` (at least one nonterminal job) |
 | Property | `DiscoveryState` | `s` | - | `ok`, `udisks-unavailable` |
 | Property | `DiscoveryText` | `s` | - | Daemon display text; empty when discovery is available |
@@ -77,6 +78,9 @@ the daemon's settings.
 `artistAliases` is a JSON object mapping raw artist names to canonical names,
 matched case-insensitively after removing transport characters. The default
 is an empty object. Successful edits can remember a new alias in this object.
+
+App settings `librarySort` and `deviceSort` remember `name` (default), `added`,
+`last-played` or `most-played`. Other values are rejected.
 
 Library folder settings use `path` and `kind`. `music` indexes MP3, supported
 AAC-LC M4A audio and FLAC, `music-videos` indexes music videos, and `all` indexes both.
@@ -319,6 +323,20 @@ a selector and returns media rows without a media-kind filter unless
 unchanged when `contentType` is absent, including playlist order
 and duplicate occurrences.
 
+`sort` (`s`) is accepted by ListLibrary, BrowseLibrary, ListStaging and
+BrowseStaging in `songs`, `music-videos`, `artists`, `albums`, and Library
+`files`. Values are `name`, `added`, `last-played`, `most-played`, also exposed
+as `SortOrders`. It is rejected in Playlists, the `folders` view and opened
+groups (`members`, typed group selectors or a nonempty `parent`). Without
+`sort`, every view keeps its previous order, including the CLI.
+
+`name` uses natural, case-insensitive title order, except Albums retain their
+artist order and files use their displayed file names (folders use their titles).
+Other orders put highest counts or newest dates first, with ties and missing
+values by the same displayed name; missing values come last. Only staging's
+`added` order puts songs not on the iPod yet first. Folders always precede
+files. Sorting happens before `offset` and `limit`.
+
 Browse accepts these additional selectors, with no change to the D-Bus signature:
 
 | Selector | Where | Meaning |
@@ -348,6 +366,21 @@ All rows have `id` (`s`) and `kind` (`s`). Library track IDs are derived from
 absolute path and content hash; library playlist and folder IDs are absolute
 paths. Staging track and playlist IDs are relative paths. Artist IDs are names;
 album IDs encode album artist and album as a compact JSON array.
+
+Every list row includes `plays` (`u`), `lastPlayed` and `added` (`x`, Unix
+seconds, 0 for unknown), `playsText` and `playsDetail` (`s`). Library plays
+sum all iPods; staging plays and added dates are for that iPod. Library added
+dates are when the file joined the Library. Groups and folders sum plays and
+take the newest last-played and added dates of their songs.
+`playsText` is `1 play`, `42 plays`, or empty for none. `playsDetail` is the
+last-played day, or the added day prefixed with `Added` for `sort=added`.
+English local dates are `Today`, `Yesterday`, `Dec 20`, or `Dec 20, 2025`
+outside the current year; added relative dates are `Added today` and
+`Added yesterday`. Future dates count as today. Dates are formatted when read.
+An immutable in-memory history snapshot is loaded in a worker on startup and
+after saved observations (including failed or cancelled jobs). A failed reload
+keeps the last snapshot. Successful reloads invalidate Library and affected
+staging views; reading a list never reloads play history.
 
 | View | `kind` | Additional source keys (type) |
 |---|---|---|

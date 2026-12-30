@@ -20,6 +20,40 @@
 namespace iput::daemon {
 using namespace Qt::StringLiterals;
 
+namespace {
+QString playDay(qint64 seconds, const QDateTime &now, bool added) {
+    if (seconds <= 0)
+        return {};
+    const auto today = now.toLocalTime().date();
+    const auto date = QDateTime::fromSecsSinceEpoch(seconds).toLocalTime().date();
+    if (date >= today)
+        return added ? u"Added today"_s : u"Today"_s;
+    if (date == today.addDays(-1))
+        return added ? u"Added yesterday"_s : u"Yesterday"_s;
+    const auto day =
+        QLocale(QLocale::English, QLocale::UnitedStates)
+            .toString(date, date.year() == today.year() ? u"MMM d"_s : u"MMM d, yyyy"_s);
+    return added ? u"Added "_s + day : day;
+}
+} // namespace
+
+Rows presentPlayRows(Rows rows, const QString &sort, const QDateTime &now) {
+    for (auto &row : rows) {
+        const auto plays = row.value(u"plays"_s).toUInt();
+        row.insert(u"plays"_s, plays);
+        row.insert(u"lastPlayed"_s, row.value(u"lastPlayed"_s, qint64(0)).toLongLong());
+        row.insert(u"added"_s, row.value(u"added"_s, qint64(0)).toLongLong());
+        row.insert(u"playsText"_s, plays == 1 ? u"1 play"_s
+                                   : plays    ? u"%1 plays"_s.arg(plays)
+                                              : QString());
+        const bool added = sort == u"added"_s;
+        row.insert(
+            u"playsDetail"_s,
+            playDay(row.value(added ? u"added"_s : u"lastPlayed"_s).toLongLong(), now, added));
+    }
+    return rows;
+}
+
 QString deviceReason(core::DeviceFailure failure) {
     using enum core::DeviceFailure;
     switch (failure) {
