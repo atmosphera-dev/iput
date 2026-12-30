@@ -651,10 +651,7 @@ Rows withPlayStats(Rows rows, const core::PlaySnapshot &snapshot, const QString 
                 ids.append(converting);
             stats = snapshot.devicePlays(guid, row.value(u"dbid"_s).toULongLong(), ids);
             row.insert(u"added"_s, stats.added);
-            row.insert(u"pendingAdded"_s, !row.value(u"dbid"_s).toULongLong() ||
-                                              row.value(u"state"_s) == u"will-be-added"_s ||
-                                              row.value(u"state"_s) == u"converting"_s ||
-                                              row.value(u"state"_s) == u"copying"_s);
+            row.insert(u"pendingAdded"_s, !row.value(u"dbid"_s).toULongLong());
         }
         row.insert(u"plays"_s,
                    uint(std::min<quint64>(stats.plays, std::numeric_limits<uint>::max())));
@@ -690,12 +687,7 @@ ItemSortKey itemSortKey(const QVariantMap &row, qsizetype index, bool files, boo
     const auto nameKey =
         files && !folder && row.contains(u"fileName"_s) ? u"fileName"_s : u"title"_s;
     const auto name = row.value(nameKey).toString();
-    bool pending = false;
-    if (pendingFirst) {
-        const auto state = row.value(u"state"_s).toString();
-        pending = row.value(u"pendingAdded"_s).toBool() || state == u"will-be-added"_s ||
-                  state == u"converting"_s || state == u"copying"_s;
-    }
+    const bool pending = pendingFirst && row.value(u"pendingAdded"_s).toBool();
     return {index,   folder,
             pending, valueKey.isEmpty() ? 0 : row.value(valueKey).toLongLong(),
             name,    collator.sortKey(name)};

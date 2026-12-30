@@ -334,8 +334,9 @@ groups (`members`, typed group selectors or a nonempty `parent`). Without
 artist order and files use their displayed file names (folders use their titles).
 Other orders put highest counts or newest dates first, with ties and missing
 values by the same displayed name; missing values come last. Only staging's
-`added` order puts songs not on the iPod yet first. Folders always precede
-files. Sorting happens before `offset` and `limit`.
+`added` order puts songs without a recorded iPod identity first. Updating,
+copying or converting a recorded song does not move it ahead of new songs.
+Folders always precede files. Sorting happens before `offset` and `limit`.
 
 Browse accepts these additional selectors, with no change to the D-Bus signature:
 
@@ -379,8 +380,9 @@ outside the current year; added relative dates are `Added today` and
 `Added yesterday`. Future dates count as today. Dates are formatted when read.
 An immutable in-memory history snapshot is loaded in a worker on startup and
 after saved observations (including failed or cancelled jobs). A failed reload
-keeps the last snapshot. Successful reloads invalidate Library and affected
-staging views; reading a list never reloads play history.
+keeps the last snapshot. Successful reloads invalidate Library and every iPod's
+staging views because Library keys are shared; reading a list never reloads
+play history.
 
 | View | `kind` | Additional source keys (type) |
 |---|---|---|

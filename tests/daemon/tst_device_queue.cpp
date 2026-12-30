@@ -63,6 +63,7 @@ private slots:
     void startupPlaysNotifyDevicesAddedWhileLoading();
     void playSnapshotReloadsAndListsNeverReload();
     void playSnapshotPublicationKeepsNewestAndLastGood();
+    void savedLibraryKeyReachesOtherIpodList();
     void cachedArtworkInvalidatesTheStagingView();
     void rejectsPlayCountsChangedDuringRead_data();
     void rejectsPlayCountsChangedDuringRead();
@@ -176,7 +177,7 @@ void DeviceQueueTest::playSnapshotReloadsAndListsNeverReload() {
     device->m_stagingVersion = 1;
     QSignalSpy library(&service, &Service::LibraryChanged);
     QSignalSpy staging(device, &DeviceObject::StagingChanged);
-    service.reloadPlays(device->m_guid);
+    service.reloadPlays();
     QCOMPARE(service.ListLibrary(u"songs"_s, {}).first().value(u"plays"_s).toUInt(), 0u);
     QTRY_COMPARE(service.ListLibrary(u"songs"_s, {}).first().value(u"plays"_s).toUInt(), 5u);
     QCOMPARE(library.size(), 1);
@@ -255,7 +256,7 @@ void DeviceQueueTest::playSnapshotReloadsAndListsNeverReload() {
     const auto notifications = library.size();
     QTest::failOnWarning(QRegularExpression(u"^DeviceRecordsUnreadable"_s));
     QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"^Play history:"_s));
-    service.reloadPlays(device->m_guid);
+    service.reloadPlays();
     QTRY_COMPARE(service.m_pendingCalls, 0);
     QCOMPARE(library.size(), notifications);
     QCOMPARE(staging.size(), notifications);
@@ -271,7 +272,6 @@ void DeviceQueueTest::playSnapshotPublicationKeepsNewestAndLastGood() {
     QSignalSpy library(&service, &Service::LibraryChanged);
     QSignalSpy staging(device, &DeviceObject::StagingChanged);
     service.m_playReloadVersion = 2;
-    service.m_pendingPlayDevices.insert(device->m_guid);
     service.applyPlaySnapshot(1, core::PlaySnapshot{}, {});
     QCOMPARE(library.size(), 0);
     service.applyPlaySnapshot(2, core::PlaySnapshot{}, {});
@@ -285,6 +285,65 @@ void DeviceQueueTest::playSnapshotPublicationKeepsNewestAndLastGood() {
     // A stale completion after the newer one is also ignored.
     service.applyPlaySnapshot(2, core::PlaySnapshot{}, {});
     QCOMPARE(library.size(), 1);
+}
+
+void DeviceQueueTest::savedLibraryKeyReachesOtherIpodList() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.path(), dir.path()};
+    Service service(paths, QDBusConnection::sessionBus());
+    auto *first = service.addDevice(u"000A27000000F00D"_s);
+    auto *second = service.addDevice(u"000A27000000BEEF"_s);
+    QVERIFY(first);
+    QVERIFY(second);
+    core::DatabaseTrack song;
+    song.dbid = 123;
+    song.tags = {.title = u"Song"_s, .artists = {u"Artist"_s}, .album = u"Album"_s};
+    song.durationMs = 1000;
+    song.plays = {5, 0, 200, 0, 100};
+    auto otherCopy = song;
+    otherCopy.dbid = 456;
+    otherCopy.plays.plays = 7;
+    Worker writer;
+    QVERIFY(writer.invoke([&] {
+        const core::PlayHistory history(paths.data + u"/plays.db"_s);
+        return history.observe(first->m_guid, {song}, {}, 300) &&
+               history.observe(second->m_guid, {otherCopy}, {}, 300);
+    }));
+    auto row = trackRow(u"new-copy"_s, song.tags, 1, 1000);
+    const auto libraryId = u"linked-library-id"_s;
+    row.insert(u"libraryIds"_s, QStringList{libraryId});
+    second->m_tracks = {row};
+    second->m_stagingVersion = 1;
+    service.reloadPlays();
+    QTRY_COMPARE(service.m_pendingCalls, 0);
+    QCOMPARE(second->ListStaging(u"songs"_s, {}).first().value(u"plays"_s).toUInt(), 0u);
+
+    uint shown = 0;
+    connect(second, &DeviceObject::StagingChanged, this, [&] {
+        shown = second->ListStaging(u"songs"_s, {}).first().value(u"plays"_s).toUInt();
+    });
+    QSignalSpy firstChanged(first, &DeviceObject::StagingChanged);
+    QSignalSpy secondChanged(second, &DeviceObject::StagingChanged);
+    const auto before = service.m_playReloadVersion;
+    bool changed = false;
+    QVERIFY(writer.invoke([&] {
+        return core::PlayHistory(paths.data + u"/plays.db"_s)
+            .linkLibraryIds(first->m_guid, {{song.dbid, {libraryId}}}, nullptr, &changed);
+    }));
+    QVERIFY(changed);
+    WorkResult saved;
+    saved.playsChanged = changed;
+    first->m_callbacks.runWork = [saved](const auto &, const auto &, const auto &) {
+        return saved;
+    };
+    bool completed = false;
+    first->submit({Operation::Refresh}, nullptr, [&](WorkResult) { completed = true; });
+    QTRY_VERIFY(completed);
+    QTRY_COMPARE(service.m_pendingCalls, 0);
+    QCOMPARE(shown, 7u); // The other consumer rereads only when its signal arrives.
+    QCOMPARE(firstChanged.size(), 1);
+    QCOMPARE(secondChanged.size(), 1);
+    QCOMPARE(service.m_playReloadVersion, before + 1);
 }
 
 void DeviceQueueTest::rejectsPlayCountsChangedDuringRead_data() {
