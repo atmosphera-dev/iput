@@ -171,6 +171,7 @@ QtObject {
     readonly property int measureWidth: 78 // Shared duration/count column
     readonly property int sizeMeasure: 72 // Library byte sizes
     readonly property int rowStatusWidth: 240 // Shared status and inline Undo column
+    readonly property int playsWidth: 120
     readonly property int libraryRowActionsWidth: 4 * buttonHeight + 3 * hairGap
     readonly property int libraryRowStatusWidth: 64
     readonly property int libraryRowPathMinimum: 96
@@ -251,8 +252,7 @@ QtObject {
     readonly property int filesRow: 68
     readonly property int filesCompactRow: 60
     readonly property int filesTypeColumn: 54
-    readonly property int filesFolderMetric: 136
-    readonly property int filesFileMetric: 92
+    readonly property int filesMetricColumn: 100
     readonly property int filesRevealedActions: 5 * filesTarget + 4 * hairGap + smallGap // Show to Delete
     readonly property int filesActionsColumn: gap + filesTarget + hairGap + filesRevealedActions // Play first
     readonly property int filesAddColumn: 60
@@ -262,7 +262,6 @@ QtObject {
     readonly property int filesFolderGlyph: 28
     readonly property int filesFileGlyph: 23
     readonly property int filesTrashWidth: 566
-    readonly property int filesInlinePathWidth: 1100
 
     // Floating results, shared with Undo (astra-notices).
     readonly property color noticeSurface: dark ? "#303642" : rail

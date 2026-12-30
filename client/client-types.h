@@ -44,6 +44,9 @@ struct Item {
     QString fileName;
     bool root = false;
     uint musicCount = 0, videoCount = 0, playlistCount = 0, needsFixCount = 0;
+    uint plays = 0;
+    qint64 lastPlayed = 0, added = 0;
+    QString playsText, playsDetail;
 
     bool operator==(const Item &) const = default;
 };
@@ -64,6 +67,7 @@ struct BrowseQuery {
     std::optional<uint> offset, limit;
     QString folder, groupKind, groupId, contentType;
     QString path; // Folders & Files: the folder to list; empty lists the library folders.
+    QString sort;
     bool operator==(const BrowseQuery &) const = default;
 };
 

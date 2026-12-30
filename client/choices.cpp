@@ -33,6 +33,10 @@ const QList<Choice> &choices(ChoiceKind kind) {
                                      {u"songs"_s, u"Songs"_s, u"music"_s},
                                      {u"music-videos"_s, u"Music Videos"_s, u"movie"_s},
                                      {u"files"_s, u"Folders & Files"_s, u"folders"_s}};
+    static const QList<Choice> orders{{u"name"_s, u"Name"_s, u"sort-ascending-letters"_s},
+                                      {u"added"_s, u"Recently added"_s, u"calendar-plus"_s},
+                                      {u"last-played"_s, u"Last played"_s, u"history"_s},
+                                      {u"most-played"_s, u"Most played"_s, u"chart-bar"_s}};
     switch (kind) {
     case ChoiceKind::Folder:
         return folders;
@@ -50,6 +54,8 @@ const QList<Choice> &choices(ChoiceKind kind) {
         return audioFormats;
     case ChoiceKind::MediaView:
         return views;
+    case ChoiceKind::SortOrder:
+        return orders;
     }
     Q_UNREACHABLE();
 }

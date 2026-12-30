@@ -219,6 +219,8 @@ public:
     void addFolder(const QString &path, const QString &kind);
     void removeFolder(const QString &path);
     void changeFolderKind(const QString &path, const QString &kind);
+    QString listSort(bool library) const;
+    void setListSort(bool library, const QString &order);
     // `fix` names the Fix button that asked for it: that button is busy until the intent finishes.
     void watchIntent(quint64 id, const QString &label, const QString &target = {},
                      const QString &fix = {});
@@ -238,6 +240,8 @@ private:
     void operationFinished(quint64 id, const IPut::Client::OperationOutcome &outcome,
                            const QString &owner);
     void advanceGeneration();
+    void refreshListSort(bool force = false);
+    void completeListSort(quint64 id, const QVariant &value, const QString &error);
     struct Intent {
         QString label, target, fix;
     };
@@ -249,6 +253,9 @@ private:
     std::unique_ptr<ChooserBridge> m_chooser;
     QHash<quint64, Intent> m_intents;
     QString m_owner, m_settingsRevision;
+    QString m_sortRevision;
+    QString m_librarySort = QStringLiteral("name"), m_deviceSort = QStringLiteral("name");
+    quint64 m_sortRead = 0;
     int m_generation = 0;
     bool m_foldersLoaded = false, m_selectedPageLoaded = false, m_nullPageVisible = false;
     bool m_devicePageVisible = false;

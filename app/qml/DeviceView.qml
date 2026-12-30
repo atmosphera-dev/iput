@@ -379,14 +379,17 @@ ColumnLayout {
         heading: "On this iPod"
         selected: stagingItems.view
         onPicked: key => stagingItems.selectTab(key)
-        actions: ActionButton {
-            objectName: "newPlaylist"
-            text: "New playlist"
-            glyph: Theme.assets + "i-plus.svg"
-            visible: stagingItems.view === "playlists"
-            enabled: stagingItems.canNewPlaylist
-            onClicked: stagingItems.newPlaylist()
-        }
+        actions: [
+            SortButton { items: stagingItems },
+            ActionButton {
+                objectName: "newPlaylist"
+                text: "New playlist"
+                glyph: Theme.assets + "i-plus.svg"
+                visible: stagingItems.view === "playlists"
+                enabled: stagingItems.canNewPlaylist
+                onClicked: stagingItems.newPlaylist()
+            }
+        ]
     }
     ItemList {
         id: stagingList

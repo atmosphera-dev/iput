@@ -85,15 +85,23 @@ FocusScope {
         ColumnLayout {
             id: identity
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.topMargin: Theme.smallGap
             Layout.bottomMargin: Theme.smallGap
             spacing: Theme.hairGap
-            RowLayout {
+            GridLayout {
+                id: nameAndPath
                 Layout.fillWidth: true
-                spacing: Theme.largeGap
+                Layout.minimumWidth: 0
+                columns: identity.width >= Math.ceil(fileNameText.implicitWidth)
+                    + Theme.libraryRowPathMinimum + columnSpacing ? 2 : 1
+                columnSpacing: Theme.largeGap
+                rowSpacing: Theme.hairGap
                 Text {
+                    id: fileNameText
                     objectName: "fileSystemName"
                     Layout.fillWidth: true
+                    Layout.minimumWidth: nameAndPath.columns === 2 ? Math.ceil(implicitWidth) : 0
                     text: row.entry.fileSystemName
                     textFormat: Text.PlainText
                     wrapMode: Text.WrapAnywhere
@@ -106,38 +114,48 @@ FocusScope {
                     objectName: "fileSystemFolderPath"
                     visible: row.entry.directory && (row.entry.root || row.reveal)
                     Layout.fillWidth: true
+                    Layout.minimumWidth: Math.min(Theme.libraryRowPathMinimum, identity.width)
                     text: row.entry.libraryPath
                     absolutePath: row.entry.path
                 }
             }
             GridLayout {
                 Layout.fillWidth: true
-                columns: row.width < Theme.filesInlinePathWidth ? 1 : 2
+                Layout.minimumWidth: 0
+                columns: identity.width < Math.ceil(fileSubtitle.implicitWidth)
+                    + Math.ceil(filePath.implicitWidth) + columnSpacing ? 1 : 2
                 columnSpacing: Theme.largeGap
                 rowSpacing: Theme.hairGap
                 Text {
+                    id: fileSubtitle
                     objectName: "fileSystemSubtitle"
                     Layout.fillWidth: true
                     text: row.entry.fileSystemSubtitle
                     textFormat: Text.PlainText
-                    wrapMode: Text.WrapAnywhere
+                    wrapMode: Text.Wrap
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallSize
                 }
                 LibraryPath {
+                    id: filePath
                     objectName: "libraryRowPath"
                     visible: !row.entry.directory && row.reveal
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Theme.libraryRowPathMinimum
+                    Layout.minimumWidth: Math.min(Theme.libraryRowPathMinimum, identity.width)
                     text: row.entry.libraryPath
                     absolutePath: row.entry.path
                 }
             }
         }
+        PlaysLane {
+            plays: row.entry.playsText
+            detail: row.entry.playsDetail
+            fontSize: Theme.smallSize
+        }
         Text {
             objectName: "fileSystemMetric"
-            Layout.preferredWidth: row.entry.directory ? Theme.filesFolderMetric : Theme.filesFileMetric
+            Layout.preferredWidth: Theme.filesMetricColumn
             Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
             text: row.entry.fileSystemMetric

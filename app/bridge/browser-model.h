@@ -30,6 +30,8 @@ class BrowserRow {
     IPUT_ROW_ROLE(QString, countText)
     IPUT_ROW_ROLE(QString, durationText)
     IPUT_ROW_ROLE(QString, sizeText)
+    IPUT_ROW_ROLE(QString, playsText)
+    IPUT_ROW_ROLE(QString, playsDetail)
     Q_PROPERTY(QString marker READ marker CONSTANT)
     Q_PROPERTY(QString markerIcon READ markerIcon CONSTANT)
     QString marker() const { return m_marker.text; }
@@ -185,6 +187,10 @@ class BrowserModel : public QAbstractListModel {
     Q_PROPERTY(bool empty READ empty NOTIFY changed)
     Q_PROPERTY(bool showLibraryBrowser READ showLibraryBrowser NOTIFY changed)
     Q_PROPERTY(bool sortedByArtist READ sortedByArtist NOTIFY changed)
+    Q_PROPERTY(bool canSort READ canSort NOTIFY changed)
+    Q_PROPERTY(QVariantList sortChoices READ sortChoices NOTIFY changed)
+    Q_PROPERTY(int sortChoiceIndex READ sortChoiceIndex NOTIFY changed)
+    Q_PROPERTY(QString sortSummary READ sortSummary NOTIFY changed)
     Q_PROPERTY(QString categoryCleanUpLabel READ categoryCleanUpLabel NOTIFY changed)
     Q_PROPERTY(bool fixingView READ fixingView NOTIFY changed)
     Q_PROPERTY(bool fixingAll READ fixingAll NOTIFY changed)
@@ -275,6 +281,11 @@ public:
     bool empty() const { return m_browser.isEmpty(); }
     bool showLibraryBrowser() const { return m_browser.showLibraryBrowser(); }
     bool sortedByArtist() const { return m_browser.sortedByArtist(); }
+    bool canSort() const { return m_browser.canSort(); }
+    QVariantList sortChoices() const;
+    int sortChoiceIndex() const;
+    QString sortSummary() const { return m_browser.sortSummary(); }
+    Q_INVOKABLE void pickSortChoice(int index);
     QString categoryCleanUpLabel() const { return m_browser.categoryCleanUpLabel(); }
     QString undoMessage() const;
     bool undoPaused() const { return m_undoPaused; }
@@ -338,6 +349,7 @@ public:
     Q_INVOKABLE void changeVideoKind(const QString &path, const QString &kind);
 
 signals:
+    void sortChanged();
     void changed();
     void rowsReplaced(bool contextChanged, int keepRow);
     void undoMessageChanged();

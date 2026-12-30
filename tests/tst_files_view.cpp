@@ -91,6 +91,9 @@ struct App {
     }
     void show(QSize size, const QMap<QString, Rows> &fixture = filesViewFixture()) {
         QVERIFY(daemon.start(u"idle"_s));
+        // These deliberately ordered fixtures exercise reload/focus on older services.
+        // tst_play_sorts covers the enabled sort contract and its rendered order.
+        daemon.setSortOrders({});
         daemon.setFilesFixture(fixture);
         QVERIFY(bus.registerService(iput::dbus::Service));
         QQmlComponent component(&engine, u"IPut.App"_s, u"Main"_s);
@@ -746,8 +749,11 @@ private slots:
         QTRY_VERIFY(folderPath->width() > 0);
         if (folderPath->implicitWidth() <= folderPath->width())
             QVERIFY(!folderPath->property("truncated").toBool());
+        auto *plays = named(app.row(0), u"playsLane"_s);
+        QVERIFY(plays);
         const auto folderTrailing =
-            named(app.row(0), u"fileSystemMetric"_s)->mapToScene(QPointF()).x();
+            plays->mapToScene(QPointF()).x() -
+            QQmlProperty::read(plays, u"Layout.leftMargin"_s, qmlContext(plays)).toReal();
         QTRY_VERIFY(qAbs(folderPath->mapToScene(QPointF()).x() + folderPath->width() -
                          folderTrailing) <= 1);
         click(*app.window, named(app.row(0), u"fileSystemShow"_s));

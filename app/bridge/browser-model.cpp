@@ -143,6 +143,7 @@ BrowserModel::BrowserModel(QObject *parent)
     connect(&m_session.connection(), &ServiceConnection::operationFinished, &m_playlist,
             &PlaylistDraft::completeSave);
     connect(&m_session, &AppSession::changed, this, &BrowserModel::syncDevice);
+    connect(&m_browser, &Browser::sortChanged, this, &BrowserModel::sortChanged);
     connect(&m_session, &AppSession::generationChanged, this, &BrowserModel::syncDevice);
     connect(&m_session, &AppSession::fixesChanged, this, [this] {
         updateActions();
@@ -319,6 +320,9 @@ void BrowserModel::pickTargetChoice(int index) {
 }
 
 void BrowserModel::syncDevice() {
+    m_browser.setSortOrders(
+        m_session.connection().snapshot().root.value("SortOrders").toStringList());
+    m_browser.setSort(m_session.listSort(m_library));
     auto *device = m_defaultDevice.data();
     if (m_library && !m_pickedTarget.isEmpty()) {
         device = m_session.deviceAt(libraryTarget(m_pickedTarget, m_session.devices()->paths(),
@@ -641,6 +645,28 @@ QVariantList BrowserModel::viewChoices() const {
         result.append(
             QVariantMap{{u"id"_s, view.key}, {u"label"_s, view.label}, {u"icon"_s, view.detail}});
     return result;
+}
+
+QVariantList BrowserModel::sortChoices() const {
+    QVariantList result;
+    for (const auto &choice : m_browser.sortChoices())
+        result.append(QVariantMap{
+            {u"id"_s, choice.key}, {u"label"_s, choice.label}, {u"icon"_s, choice.detail}});
+    return result;
+}
+
+int BrowserModel::sortChoiceIndex() const {
+    const auto choices = m_browser.sortChoices();
+    for (qsizetype i = 0; i < choices.size(); ++i)
+        if (choices.at(i).key == m_browser.sort())
+            return int(i);
+    return -1;
+}
+
+void BrowserModel::pickSortChoice(int index) {
+    const auto choices = m_browser.sortChoices();
+    if (canSort() && index >= 0 && index < choices.size())
+        m_session.setListSort(library(), choices.at(index).key);
 }
 
 QVariantList BrowserModel::folderChoices() const {

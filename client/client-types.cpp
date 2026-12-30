@@ -128,6 +128,11 @@ QList<Item> decodeItems(const QVariantList &rows) {
             .videoCount = row.value("videoCount").toUInt(),
             .playlistCount = row.value("playlistCount").toUInt(),
             .needsFixCount = row.value("needsFixCount").toUInt(),
+            .plays = row.value("plays").toUInt(),
+            .lastPlayed = row.value("lastPlayed").toLongLong(),
+            .added = row.value("added").toLongLong(),
+            .playsText = row.value("playsText").toString(),
+            .playsDetail = row.value("playsDetail").toString(),
         });
     }
     return items;
@@ -191,6 +196,8 @@ QVariantMap browseArguments(const BrowseTarget &target, const BrowseQuery &query
         arguments.insert("contentType", query.contentType);
     if (!query.path.isEmpty())
         arguments.insert("path", query.path);
+    if (!query.sort.isEmpty())
+        arguments.insert("sort", query.sort);
     return arguments;
 }
 
