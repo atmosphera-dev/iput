@@ -532,6 +532,23 @@ void click(QQuickWindow &window, QQuickItem *target) {
 bool waitLoaded(BrowserModel *model) {
     return QTest::qWaitFor([model] { return model->loaded(); }, 5000);
 }
+
+QRectF textPosition(QQuickItem *field, int position) {
+    QRectF rectangle;
+    if (!QMetaObject::invokeMethod(field, "positionToRectangle", Q_RETURN_ARG(QRectF, rectangle),
+                                   Q_ARG(int, position)))
+        return {};
+    // TextInput returns layout coordinates here, before its content padding.
+    return rectangle.translated(field->property("leftPadding").toReal(),
+                                field->property("topPadding").toReal());
+}
+
+bool textPositionVisible(QQuickItem *field, int position) {
+    const auto rectangle = textPosition(field, position);
+    return rectangle.isValid() &&
+           rectangle.left() >= field->property("leftPadding").toReal() - 0.5 &&
+           rectangle.right() <= field->width() - field->property("rightPadding").toReal() + 1;
+}
 } // namespace
 
 class NoTruncationTest : public iput::test::QmlWarningTest {
@@ -1015,6 +1032,81 @@ private:
 
 private slots:
     void ignoreUrl(const QUrl &) {}
+
+    void longNameShowsBeginning() {
+        App app(u"idle"_s);
+        QVERIFY(app.start(u"idle"_s));
+        app.forceColorScheme(false);
+        QVERIFY(!QTest::currentTestFailed());
+        app.load();
+        QVERIFY(!QTest::currentTestFailed());
+        auto &window = *app.window;
+        window.resize(1280, 800);
+        window.setProperty("page", 2);
+        auto *panel = window.findChild<SettingsPanel *>();
+        auto *device = app.session.selectedDevice(BlueGuid);
+        QVERIFY(panel && device);
+        panel->selectDevice(device);
+        QTRY_VERIFY(device->settingsReady());
+        auto *field = window.findChild<QQuickItem *>(u"settingsNameField"_s);
+        QVERIFY(field);
+        QVERIFY(QQuickTest::qWaitForPolish(&window));
+        QVERIFY(!field->hasActiveFocus());
+        QTRY_COMPARE(field->property("text").toString(), BlueName);
+        QVERIFY(field->property("contentWidth").toReal() > field->width());
+        QTRY_VERIFY(textPositionVisible(field, 0));
+
+        FakeDevice *fake = nullptr;
+        for (auto *candidate : app.daemon.findChildren<FakeDevice *>())
+            if (candidate->property("Guid") == BlueGuid)
+                fake = candidate;
+        QVERIFY(fake);
+        const auto changedName = BlueName + u" - a long name from the service"_s;
+        QString revision;
+        fake->GetSettings(revision);
+        QVERIFY(!fake->UpdateSettings(revision, u"{\"name\":\"%1\"}"_s.arg(changedName)).isEmpty());
+        QTRY_COMPARE(field->property("text").toString(), changedName);
+        QVERIFY(!field->hasActiveFocus());
+        QTRY_VERIFY(textPositionVisible(field, 0));
+
+        field->forceActiveFocus();
+        QTest::keyClick(&window, Qt::Key_End);
+        QTest::keyClick(&window, Qt::Key_X);
+        const auto editedName = changedName + u"x"_s;
+        QTRY_COMPARE(field->property("text").toString(), editedName);
+        QCOMPARE(field->property("cursorPosition").toInt(), editedName.size());
+        QTRY_VERIFY(textPositionVisible(field, editedName.size()));
+        QVERIFY(textPosition(field, 0).left() < 0);
+        QTest::keyClick(&window, Qt::Key_Left, Qt::ShiftModifier);
+        QCOMPARE(field->property("selectedText").toString(), u"x"_s);
+        QCOMPARE(field->property("cursorPosition").toInt(), editedName.size() - 1);
+        QVERIFY(textPositionVisible(field, editedName.size()));
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_VERIFY(!field->hasActiveFocus());
+        QTRY_VERIFY(textPositionVisible(field, 0));
+        QTRY_COMPARE(device->name(), editedName);
+        QTRY_VERIFY(!device->hasPendingSettings());
+
+        field->forceActiveFocus();
+        QTest::keyClick(&window, Qt::Key_End);
+        QTest::keyClick(&window, Qt::Key_Y);
+        QTRY_COMPARE(field->property("text").toString(), editedName + u"y"_s);
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QTRY_COMPARE(field->property("text").toString(), editedName);
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_VERIFY(!field->hasActiveFocus());
+        QTRY_VERIFY(textPositionVisible(field, 0));
+        QCOMPARE(device->name(), editedName);
+
+        const auto directory = qEnvironmentVariable("IPUT_NAME_CAPTURE_DIR");
+        if (!directory.isEmpty()) {
+            QVERIFY(QQuickTest::qWaitForPolish(&window));
+            QVERIFY(QDir().mkpath(directory));
+            const auto image = window.grabWindow();
+            QCOMPARE(image.size(), QSize(1280, 800));
+            QVERIFY(image.save(QDir(directory).filePath(u"long-name-1280x800-light.png"_s)));
+        }
+    }
 
     void ipodNameSettings_data() {
         QTest::addColumn<QSize>("size");
