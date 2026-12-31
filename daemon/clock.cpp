@@ -16,11 +16,10 @@ QDateTime clockDate(const QJsonValue &value) {
 }
 
 QString clockDateText(const QDateTime &date, const QDateTime &now) {
-    const auto local = date.toLocalTime();
     return QLocale(QLocale::English)
-        .toString(local, local.date().year() == now.toLocalTime().date().year()
-                             ? u"MMM d, HH:mm"_s
-                             : u"MMM d, yyyy, HH:mm"_s);
+        .toString(date, date.date().year() == now.toLocalTime().date().year()
+                            ? u"MMM d, HH:mm"_s
+                            : u"MMM d, yyyy, HH:mm"_s);
 }
 
 QString clockStateName(IpodClockState state) {
@@ -98,7 +97,7 @@ QVariantMap clockProperties(const IpodClockReading &reading, const QDateTime &no
         break;
     }
     if (reading.state == IpodClockState::Set && reading.setAt.isValid())
-        seen = clockDateText(reading.setAt, now);
+        seen = clockDateText(reading.setAt.toLocalTime(), now);
     else if (reading.state != IpodClockState::Unknown && reading.newest.isValid())
         seen = u"Last seen:\n"_s + clockDateText(reading.newest, now);
     return {{u"ClockState"_s, state}, {u"ClockText"_s, text}, {u"ClockSeenText"_s, seen}};

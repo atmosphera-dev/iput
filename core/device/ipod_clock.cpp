@@ -66,12 +66,16 @@ QDateTime newestClockEvidence(const IpodClockEvidence &evidence) {
     return newest;
 }
 
+qint64 wallClockSeconds(const QDateTime &date) {
+    return QDateTime(date.date(), date.time(), QTimeZone::UTC).toSecsSinceEpoch();
+}
+
 QList<qint64> clockEvidenceDates(const IpodClockEvidence &evidence) {
     QList<qint64> dates;
     for (const auto *source : {&evidence.plays, &evidence.other}) {
         for (const auto &date : *source) {
             if (date.isValid())
-                dates.append(date.toSecsSinceEpoch());
+                dates.append(wallClockSeconds(date));
         }
     }
     std::sort(dates.begin(), dates.end());
@@ -85,7 +89,7 @@ IpodClockEvidence newClockEvidence(const IpodClockEvidence &evidence,
     for (auto *dates : {&fresh.plays, &fresh.other}) {
         dates->removeIf([&memory](const QDateTime &date) {
             return date.isValid() && std::binary_search(memory.dates.cbegin(), memory.dates.cend(),
-                                                        date.toSecsSinceEpoch());
+                                                        wallClockSeconds(date));
         });
     }
     return fresh;
@@ -241,10 +245,10 @@ std::optional<QList<QDateTime>> parseClockPlayCounts(QByteArrayView bytes, const
     QList<QDateTime> dates;
     for (quint32 i = 0; i < count; ++i) {
         const auto *row = bytes.data() + header + qsizetype(i) * entry;
-        if (qFromLittleEndian<quint32>(row) == 0 && qFromLittleEndian<quint32>(row + 20) == 0)
-            continue;
-        for (const auto offset : {4, 24}) {
-            const auto raw = qFromLittleEndian<quint32>(row + offset);
+        for (const auto offset : {0, 20}) {
+            if (qFromLittleEndian<quint32>(row + offset) == 0)
+                continue;
+            const auto raw = qFromLittleEndian<quint32>(row + offset + 4);
             if (raw != 0) {
                 const auto date = wallClockTime(qint64(raw) - ipodEpochOffset, zone);
                 if (date.isValid())

@@ -145,6 +145,60 @@ private slots:
         for (const auto *scenario : {"future-set", "old-set", "updated-counts", "future-restore"})
             QTest::newRow(scenario) << QString::fromLatin1(scenario);
     }
+
+    void unchangedWallDatesSurviveZoneChangeAndRestart_data() {
+        QTest::addColumn<QTimeZone>("before");
+        QTest::addColumn<QTimeZone>("after");
+        QTest::newRow("utc-to-east")
+            << QTimeZone(QTimeZone::UTC) << QTimeZone::fromSecondsAheadOfUtc(3600);
+        QTest::newRow("utc-to-los-angeles")
+            << QTimeZone(QTimeZone::UTC) << QTimeZone("America/Los_Angeles");
+        QTest::newRow("utc-to-tokyo") << QTimeZone(QTimeZone::UTC) << QTimeZone("Asia/Tokyo");
+        QTest::newRow("summer-time")
+            << QTimeZone::fromSecondsAheadOfUtc(-28800) << QTimeZone::fromSecondsAheadOfUtc(-25200);
+    }
+
+    void unchangedWallDatesSurviveZoneChangeAndRestart() {
+        QFETCH(QTimeZone, before);
+        QFETCH(QTimeZone, after);
+        QTemporaryDir dir;
+        const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s),
+                          dir.filePath(u"cache"_s), dir.filePath(u"staging"_s)};
+        const auto program = dir.filePath(u"fake-pkexec"_s);
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("#!/bin/sh\nexit 0\n");
+        file.close();
+        QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto now = QDateTime::currentDateTime();
+        const auto wall = QDateTime(QDate(2000, 1, 30), QTime(2, 7), QTimeZone::UTC);
+        const auto initial = fatClockTime(wall.toSecsSinceEpoch(), {0, before});
+        const IpodClockEvidence evidence{now.addDays(-1), {initial}, {}};
+        const auto read = observeIpodClock(evidence, now);
+        QCOMPARE(read.reading.state, IpodClockState::Different);
+        const auto saved = clockMemory(clockMemoryJson(read));
+        QVariantMap expected;
+        {
+            DeviceWork work(paths, u"1234567890ABCDEF"_s, {}, {}, {}, program);
+            QVERIFY(work.m_state.load().ok());
+            work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+            work.m_identity.guid = work.m_identity.fireWireGuid = u"1234567890ABCDEF"_s;
+            work.m_clockRead = [evidence](const QString &) { return evidence; };
+            WorkResult out;
+            std::atomic_bool cancel{false};
+            QVERIFY(work.setClock({Operation::SetClock}, out, cancel).ok());
+            expected = out.properties;
+            QCOMPARE(expected.value(u"ClockState"_s).toString(), u"set"_s);
+        }
+        const IpodClockEvidence reconnected{
+            evidence.database, {fatClockTime(wall.toSecsSinceEpoch(), {0, after})}, {}};
+        refreshAfterRestart(paths, reconnected, expected);
+        // Disappearing evidence preserves the written wall time, even after JSON round-trip.
+        const auto retained = observeIpodClock({now, {}, {}}, now, saved);
+        QCOMPARE(clockProperties(retained.reading, now).value(u"ClockSeenText"_s).toString(),
+                 u"Last seen:\nJan 30, 2000, 02:07"_s);
+    }
+
     void onlyNewDatesCountAfterRestart() {
         QFETCH(QString, scenario);
         QTemporaryDir dir;

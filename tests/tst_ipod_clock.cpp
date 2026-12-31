@@ -167,6 +167,25 @@ private slots:
         QCOMPARE(parsed->size(), 1);
     }
 
+    void retainedDatesNeedTheirOwnNewCount_data() {
+        QTest::addColumn<bool>("skip");
+        QTest::newRow("new-skip-retained-play") << true;
+        QTest::newRow("new-play-retained-skip") << false;
+    }
+
+    void retainedDatesNeedTheirOwnNewCount() {
+        QFETCH(bool, skip);
+        const auto now = instant("2026-12-31T12:00:00Z");
+        const auto today = quint32(now.toSecsSinceEpoch());
+        const auto future = quint32(instant("2030-01-01T12:00:00Z").toSecsSinceEpoch());
+        const auto bytes = countsBytes(
+            {{skip ? 0u : 1u, skip ? 1u : 0u, skip ? future : today, skip ? today : future, 0}});
+        const auto dates = parseClockPlayCounts(bytes, QTimeZone::UTC);
+        QVERIFY(dates);
+        QCOMPARE(*dates, QList<QDateTime>{now});
+        QCOMPARE(judgeIpodClock({now.addDays(-1), *dates, {}}, now).state, IpodClockState::Matches);
+    }
+
     void judgement_data() {
         QTest::addColumn<int>("dbOffset");
         QTest::addColumn<int>("seenOffset");
@@ -259,6 +278,44 @@ private slots:
         changed.plays.clear();
         memory = observeIpodClock(changed, now, memory);
         QCOMPARE(memory.reading.newest, now.addSecs(1));
+    }
+
+    void rememberedDatesAreWallClockSeconds_data() {
+        QTest::addColumn<QTimeZone>("before");
+        QTest::addColumn<QTimeZone>("after");
+        QTest::newRow("utc-to-east")
+            << QTimeZone(QTimeZone::UTC) << QTimeZone::fromSecondsAheadOfUtc(3600);
+        QTest::newRow("utc-to-los-angeles")
+            << QTimeZone(QTimeZone::UTC) << QTimeZone("America/Los_Angeles");
+        QTest::newRow("utc-to-tokyo") << QTimeZone(QTimeZone::UTC) << QTimeZone("Asia/Tokyo");
+        QTest::newRow("summer-time")
+            << QTimeZone::fromSecondsAheadOfUtc(-28800) << QTimeZone::fromSecondsAheadOfUtc(-25200);
+    }
+
+    void rememberedDatesAreWallClockSeconds() {
+        QFETCH(QTimeZone, before);
+        QFETCH(QTimeZone, after);
+        const auto now = instant("2026-12-31T12:00:00Z");
+        const auto old = instant("2000-01-30T02:07:00Z").toSecsSinceEpoch();
+        const auto older = old - 2 * 86400;
+        QTemporaryDir dir;
+        QVERIFY(timedFile(dir.path(), u"iPod_Control/iTunes/iTunesDB"_s, "invented",
+                          now.addDays(-1).toSecsSinceEpoch()));
+        QVERIFY(timedFile(dir.path(), u"iPod_Control/iTunes/Play Counts"_s,
+                          countsBytes({{1, 0, quint32(old), 0, 0}}), old));
+        QVERIFY(timedFile(dir.path(), u"iPod_Control/Device/Preferences"_s, "invented", older));
+        const auto initial = readIpodClockEvidence(dir.path(), IpodClockFileTimes{0, before});
+        const auto set = rememberIpodClockSet(initial, now);
+        QCOMPARE(set.dates, (QList<qint64>{older, old}));
+        const auto restore = rememberIpodClockRestore(initial);
+        QCOMPARE(restore.dates, set.dates);
+        const auto reconnected = readIpodClockEvidence(dir.path(), IpodClockFileTimes{0, after});
+        const auto observed = observeIpodClock(reconnected, now, set);
+        QCOMPARE(observed.reading.state, IpodClockState::Set);
+        QCOMPARE(observed.reading.setAt, now);
+        QCOMPARE(observed.dates, set.dates);
+        QCOMPARE(observeIpodClock(reconnected, now, restore).reading.state,
+                 IpodClockState::Unknown);
     }
 
     void observedReadingsSurviveUnknown() {

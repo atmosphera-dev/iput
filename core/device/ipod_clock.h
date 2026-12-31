@@ -20,15 +20,15 @@ struct IpodClockEvidence {
 
 struct IpodClockReading {
     IpodClockState state = IpodClockState::Unknown;
-    QDateTime newest;
-    QDateTime setAt;
+    QDateTime newest; // The iPod's written wall time; never convert it to another zone.
+    QDateTime setAt;  // Computer instant, displayed in the computer's current zone.
 };
 
 struct IpodClockMemory {
     enum class Origin { None, Set, Restore };
     Origin origin = Origin::None;
     // Evidence remembered by a click or restore, not the last reading.
-    QList<qint64> dates; // Unique sorted evidence seconds, retained until the next click/restore.
+    QList<qint64> dates; // Unique sorted wall-time seconds (as UTC), until the next click/restore.
     // Retained when a subsequent observation is unknown.
     IpodClockReading reading;
 };
