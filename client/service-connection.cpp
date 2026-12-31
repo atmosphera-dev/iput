@@ -954,6 +954,11 @@ quint64 ServiceConnection::renameIpod(const QString &device, const QString &name
         device, [name](auto &p) { return p.RenameIpod(name); }, QStringLiteral("rename-ipod"));
 }
 
+quint64 ServiceConnection::setClock(const QString &device) {
+    return invoke<IPutDEVICEProxy>(
+        device, [](auto &p) { return p.SetClock(); }, QStringLiteral("set-clock"));
+}
+
 quint64 ServiceConnection::sync(const QString &device) {
     return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Sync(); }, "sync");
 }

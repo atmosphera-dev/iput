@@ -65,6 +65,9 @@ private:
     QSet<QString> m_seenSettingsProblems;
     QMap<QString, QString> m_deviceNoticeStates;
     QMap<QString, quint64> m_deviceNoticeIds;
+    QList<quint64> observeClockStates(const QMap<QString, QVariantMap> &devices);
+    QSet<QString> m_clockNoticed;
+    QMap<QString, quint64> m_clockNoticeIds;
 };
 
 } // namespace IPut::Client

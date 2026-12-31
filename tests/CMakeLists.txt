@@ -85,6 +85,7 @@ add_iput_core_test(new_ipod)
 add_iput_core_test(play_history)
 target_link_libraries(tst_play_history PRIVATE PkgConfig::SQLITE3)
 add_iput_core_test(play_counts)
+add_iput_core_test(ipod_clock)
 target_link_libraries(tst_play_counts PRIVATE PkgConfig::GPOD PkgConfig::SQLITE3)
 
 foreach(unit IN ITEMS ipod_clock_command ipod_clock_helper)

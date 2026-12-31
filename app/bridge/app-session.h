@@ -77,6 +77,7 @@ signals:
     void filesChanged();
     void filesRequested(quint64 id);
     void deviceRequested(quint64 id);
+    void clockRequested(quint64 id);
     void announced(const QString &text);
 
 private:
@@ -213,6 +214,7 @@ public:
     // Library and iPod Problems rows behind a notice's "show files" action.
     Q_INVOKABLE QVariantList noticeFiles(quint64 noticeId) const;
     Q_INVOKABLE void showNoticeDevice(quint64 noticeId);
+    void setNoticeClock(quint64 noticeId);
     Q_INVOKABLE void reconnect();
     Q_INVOKABLE void setAppIconStyle(const QString &style);
     void notify(const QString &label, const QString &message);

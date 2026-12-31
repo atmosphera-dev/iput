@@ -1219,6 +1219,146 @@ private slots:
         QTRY_VERIFY(!comparison->isVisible()); // An old service has no name reading.
     }
 
+    void ipodClockSettings_data() { ipodNameSettings_data(); }
+
+    void ipodClockSettings() {
+        QFETCH(QSize, size);
+        QFETCH(bool, dark);
+        App app(u"idle"_s);
+        QVERIFY(app.start(u"idle"_s));
+        app.forceColorScheme(dark);
+        FakeDevice *fake = nullptr;
+        for (auto *candidate : app.daemon.findChildren<FakeDevice *>())
+            if (candidate->property("Guid") == BlueGuid)
+                fake = candidate;
+        QVERIFY(fake);
+        QString revision;
+        fake->GetSettings(revision);
+        QVERIFY(!fake->UpdateSettings(revision, uR"({"name":"Blue iPod"})"_s).isEmpty());
+        fake->setIpodName(u"Alex's iPod"_s);
+        fake->setClockReading(u"different"_s, u"Last seen: Jan 30, 2000, 02:07"_s);
+        app.load();
+        app.session.notices()->setSchedule([](int, std::function<void()>) {});
+        auto &window = *app.window;
+        window.resize(size);
+        window.setProperty("page", 2);
+        auto *panel = window.findChild<SettingsPanel *>();
+        auto *device = app.session.selectedDevice(BlueGuid);
+        QVERIFY(panel && device);
+        panel->selectDevice(device);
+        QTRY_VERIFY(device->settingsReady());
+        auto *button = window.findChild<QQuickItem *>(u"setClockButton"_s);
+        auto *record = window.findChild<QQuickItem *>(u"clockSeenText"_s);
+        auto *status = window.findChild<QQuickItem *>(u"clockStatusText"_s);
+        QVERIFY(button && record && status);
+        QTRY_VERIFY(button->isVisible());
+        QCOMPARE(status->property("text").toString(), u"Different from this computer's time"_s);
+        QCOMPARE(record->property("text").toString(), u"Last seen: Jan 30, 2000, 02:07"_s);
+        QCOMPARE(record->property("font").value<QFont>().pixelSize(), 14);
+        auto *notices = app.session.notices();
+        QTRY_COMPARE(notices->count(), 1);
+        QCOMPARE(notices->current().value("icon").toString(), u"clock"_s);
+        QCOMPARE(notices->current().value("actionText").toString(),
+                 u"Set to this computer's time"_s);
+        notices->dismiss(notices->current().value("noticeId").toULongLong());
+        const auto capture = [&](const QString &frame) {
+            const auto directory = qEnvironmentVariable("IPUT_CLOCK_CAPTURE_DIR");
+            if (directory.isEmpty())
+                return;
+            QVERIFY(QQuickTest::qWaitForPolish(&window));
+            QVERIFY(QDir().mkpath(directory));
+            QTest::qWait(250);
+            const auto name = u"%1-%2x%3-%4.png"_s.arg(frame)
+                                  .arg(size.width())
+                                  .arg(size.height())
+                                  .arg(dark ? u"dark"_s : u"light"_s);
+            QVERIFY(window.grabWindow().save(QDir(directory).filePath(name)));
+        };
+        QTest::mouseMove(&window, QPoint(5, 5));
+        capture(u"frame-1-different"_s);
+        QTest::mouseMove(&window, button->mapToScene(button->boundingRect().center()).toPoint());
+        auto *timer = button->findChild<QObject *>(u"toolTipStillness"_s);
+        auto *tip = button->findChild<QObject *>(u"appToolTip"_s);
+        QVERIFY(timer && tip);
+        QVERIFY(QMetaObject::invokeMethod(timer, "triggered"));
+        QTRY_VERIFY(tip->property("visible").toBool());
+        QVERIFY(tip->property("x").toReal() >= button->width());
+        capture(u"frame-1-clock-tooltip"_s);
+        QTest::mouseMove(&window, QPoint(5, 5));
+        const auto center = button->mapRectToScene(button->boundingRect()).center().x();
+        int palettes = 0;
+        walk(window.contentItem(), [&](QQuickItem *item) {
+            if (item->objectName() == u"settingsPaletteButton"_s) {
+                ++palettes;
+                QVERIFY(qAbs(item->mapRectToScene(item->boundingRect()).center().x() - center) <
+                        0.5);
+            }
+        });
+        QCOMPARE(palettes, 2);
+        QVERIFY(QRectF(QPointF(), window.size())
+                    .contains(button->mapRectToScene(button->boundingRect())));
+        QVERIFY(!status->property("truncated").toBool());
+        fake->holdClock(true);
+        click(window, button);
+        QTRY_COMPARE(fake->clockRequests, 1);
+        QTRY_VERIFY(device->settingClock());
+        QVERIFY(button->property("busy").toBool());
+        click(window, button);
+        QCOMPARE(fake->clockRequests, 1);
+        fake->holdClock(false);
+        QTRY_COMPARE(device->clockState(), u"set"_s);
+        QTRY_VERIFY(!device->settingClock());
+        QCOMPARE(status->property("text").toString(), u"Set to this computer's time"_s);
+        QVERIFY(!record->property("text").toString().startsWith(u"Last seen:"_s));
+        QCOMPARE(notices->count(), 1); // The ordinary job feedback remains independent.
+        QCOMPARE(notices->current().value("text").toString(), u"Set iPod clock finished."_s);
+        QVERIFY(notices->current().value("action").toString().isEmpty());
+        notices->dismiss(notices->current().value("noticeId").toULongLong());
+        capture(u"frame-2-set"_s);
+        fake->setClockReading(u"matches"_s, u"Last seen: Dec 31, 03:14"_s);
+        QTRY_COMPARE(status->property("text").toString(), u"Matches this computer's time"_s);
+        capture(u"frame-3-matches"_s);
+        fake->setClockReading(u"unknown"_s, {});
+        QTRY_COMPARE(device->clockState(), u"unknown"_s);
+        QVERIFY(!record->isVisible());
+        QCOMPARE(status->property("text").toString(), u"Set it to this computer's time?"_s);
+        QCOMPARE(button->mapRectToScene(button->boundingRect()).center().x(), center);
+        capture(u"frame-4a-unknown"_s);
+        fake->setClockReading(u"different"_s, u"Last seen: Jan 30, 2000, 02:07"_s);
+        QTRY_COMPARE(device->clockState(), u"different"_s);
+        QCOMPARE(notices->count(), 0); // No second clock offer during this connection.
+        fake->clockFailure = u"The iPod refused the clock command."_s;
+        click(window, button);
+        QTRY_COMPARE(fake->clockRequests, 2);
+        QTRY_VERIFY(!device->settingClock());
+        QTRY_VERIFY(notices->current().value("text").toString().contains(u"refused"_s));
+        QCOMPARE(device->clockState(), u"different"_s);
+        capture(u"clock-failure"_s);
+        notices->dismiss(notices->current().value("noticeId").toULongLong());
+        fake->setNoticeState(u"disconnected"_s, {});
+        fake->setClockReading(u"different"_s, u"Last seen: Jan 30, 2000, 02:07"_s);
+        QTRY_VERIFY(!button->isEnabled());
+        QTRY_COMPARE(status->property("text").toString(), u"iPod not connected"_s);
+        QCOMPARE(record->property("text").toString(), u"Last seen: Jan 30, 2000, 02:07"_s);
+        capture(u"frame-4b-disconnected"_s);
+        fake->setNoticeState(u"ready"_s, {});
+        fake->setClockReading(u"different"_s, u"Last seen: Jan 30, 2000, 02:07"_s);
+        QTRY_COMPARE(notices->count(), 1);
+        window.setProperty("page", 0);
+        capture(u"frame-5-notice"_s);
+        fake->clockFailure.clear();
+        const auto id = notices->current().value("noticeId").toULongLong();
+        notices->requestAction(id);
+        QTRY_COMPARE(fake->clockRequests, 3);
+        QTRY_VERIFY(!device->settingClock());
+        QTRY_COMPARE(device->clockState(), u"set"_s);
+        QVERIFY(notices->current().value("action").toString() != u"set-clock"_s);
+        window.setProperty("page", 2);
+        fake->setClockReading({}, {});
+        QTRY_VERIFY(!device->hasClock());
+        QVERIFY(!button->isVisible()); // An older service has no comparison row.
+    }
+
     void newIpodInfoToast() {
         App app(u"idle"_s);
         QVERIFY(app.start(u"idle"_s));

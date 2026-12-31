@@ -280,6 +280,54 @@ ColumnLayout {
                                 onClicked: settings.renameIpod()
                             }
                         }
+                        Text {
+                            visible: screen.device?.hasClock ?? false
+                            Layout.preferredWidth: Theme.settingsLabelWidth
+                            Layout.alignment: Qt.AlignVCenter
+                            text: "Date & time"
+                            color: Theme.ink
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodySize
+                            font.bold: true
+                        }
+                        Text {
+                            objectName: "clockSeenText"
+                            visible: (screen.device?.hasClock ?? false) && (screen.device?.clockSeenText ?? "") !== ""
+                            Layout.preferredWidth: Theme.settingsRecordWidth
+                            Layout.alignment: Qt.AlignVCenter
+                            text: screen.device?.clockSeenText ?? ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallSize
+                        }
+                        Text {
+                            objectName: "clockStatusText"
+                            visible: screen.device?.hasClock ?? false
+                            Layout.columnSpan: (screen.device?.clockSeenText ?? "") === "" ? 2 : 1
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: Theme.zero
+                            Layout.alignment: Qt.AlignVCenter
+                            text: !(screen.device?.connected ?? false) ? "iPod not connected" : screen.device?.clockText ?? ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: Theme.ink
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodySize
+                        }
+                        ActionButton {
+                            objectName: "setClockButton"
+                            visible: screen.device?.hasClock ?? false
+                            Layout.preferredWidth: Theme.buttonHeight
+                            Layout.alignment: Qt.AlignVCenter
+                            text: "Set to this computer's time"
+                            glyph: Theme.assets + "i-clock-check.svg"
+                            tooltipRight: true
+                            enabled: (screen.device?.canSetClock ?? false) || busy
+                            busy: screen.device?.settingClock ?? false
+                            onClicked: screen.device?.setClock()
+                        }
                     }
                     Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
                 }

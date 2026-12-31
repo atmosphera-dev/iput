@@ -1940,10 +1940,12 @@ WorkResult reconcileLibraryFolderRemoval(const Paths &paths, const QString &fold
 }
 
 DeviceWork::DeviceWork(Paths paths, QString guid, LibraryReaders readers,
-                       IndexSavedFile indexSavedFile, Settings::Flush stateFlush)
+                       IndexSavedFile indexSavedFile, Settings::Flush stateFlush,
+                       QString clockProgram)
     : m_paths(std::move(paths)), m_libraryReaders(std::move(readers)),
       m_indexSavedFile(std::move(indexSavedFile)), m_guid(std::move(guid)),
-      m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState, std::move(stateFlush)) {}
+      m_state(m_paths.deviceState(m_guid), SettingsFile::DeviceState, std::move(stateFlush)),
+      m_clockProgram(std::move(clockProgram)) {}
 
 Result DeviceWork::checkMount(const DeviceRequest &request, bool checkSeat) const {
     if (m_mountCheck)
@@ -2269,6 +2271,10 @@ QString DeviceWork::restoreWithPlays(WorkResult &out, const std::function<QStrin
         return error;
     // Anchor the next difference to the restored device, not a matching old catalog cache.
     observeMountedPlays(out, mode);
+    const auto evidence = m_clockRead(m_mount);
+    if (const auto saved = rememberClock(evidence, rememberIpodClockRestore(evidence), out);
+        !saved.ok())
+        return saved.message;
     return finish ? finish() : QString{};
 }
 
@@ -2454,6 +2460,7 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
         return failed(error);
     if (const auto saved = rememberIpodName(catalog->playlists, out); !saved.ok())
         return saved;
+    refreshClock(out);
     out.databaseReadable = true;
     if (report)
         report(Progress{.phase = BackgroundPhase::ReadDevice,
@@ -4083,6 +4090,51 @@ Result DeviceWork::rememberIpodName(const QList<DatabasePlaylist> &playlists, Wo
     return m_state.save(state);
 }
 
+Result DeviceWork::rememberClock(const IpodClockEvidence &evidence, const IpodClockMemory &memory,
+                                 WorkResult &out) {
+    auto state = m_state.value;
+    const auto now = QDateTime::currentDateTime();
+    const auto values = clockProperties(judgeIpodClock(evidence, now, memory), now);
+    state.insert(u"IpodClockMemory"_s, clockMemoryJson(memory));
+    for (auto it = values.cbegin(); it != values.cend(); ++it)
+        state.insert(it.key(), QJsonValue::fromVariant(it.value()));
+    if (const auto saved = m_state.saveDurable(state); !saved.ok())
+        return saved;
+    out.properties.insert(values);
+    return {};
+}
+
+void DeviceWork::refreshClock(WorkResult &out) {
+    const auto now = QDateTime::currentDateTime();
+    const auto values = clockProperties(
+        judgeIpodClock(m_clockRead(m_mount), now,
+                       clockMemory(m_state.value.value(u"IpodClockMemory"_s).toObject())),
+        now);
+    auto state = m_state.value;
+    for (auto it = values.cbegin(); it != values.cend(); ++it)
+        state.insert(it.key(), QJsonValue::fromVariant(it.value()));
+    // A read never blocks preparation because saving its last-known display failed.
+    if (const auto saved = m_state.save(state); !saved.ok())
+        qWarning().noquote() << saved.message;
+    out.properties.insert(values);
+}
+
+Result DeviceWork::setClock(const DeviceRequest &request, WorkResult &out,
+                            const std::atomic_bool &cancel) {
+    if (cancel.load())
+        return cancelled();
+    if (const auto guarded = checkMount(request, true); !guarded.ok())
+        return guarded;
+    if (!m_identity.hasFireWireGuid())
+        return {u"DeviceIdentityMissing"_s, u"Missing or mismatched FireWire GUID"_s};
+    const auto clickedAt = QDateTime::currentDateTime();
+    const auto result = runClockHelper(m_clockProgram, request.disk.node, m_identity.fireWireGuid);
+    if (!result.ok())
+        return result;
+    const auto evidence = m_clockRead(m_mount);
+    return rememberClock(evidence, rememberIpodClockSet(evidence, clickedAt), out);
+}
+
 Result DeviceWork::backupPublication(const DeviceRequest &request, const MountHandle &mount,
                                      const std::atomic_bool &cancel, const Report &report,
                                      QString &id) {
@@ -4884,7 +4936,7 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
     if (cancel.load())
         out.result = cancelled();
     else if (stateRecovered(m_state.value) &&
-             (op == Operation::Sync || op == Operation::RenameIpod ||
+             (op == Operation::Sync || op == Operation::RenameIpod || op == Operation::SetClock ||
               (op == Operation::Restore && !recoveryCheckFailed())))
         out.result = failed(u"Prepare must check the iPod after its records were recovered"_s);
     else if (op == Operation::Prepare) {
@@ -4923,6 +4975,8 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.result = sync(request, out, cancel, report);
     else if (op == Operation::RenameIpod)
         out.result = renameIpod(request, out, cancel, report);
+    else if (op == Operation::SetClock)
+        out.result = setClock(request, out, cancel);
     else if (op == Operation::GetPlaylist) {
         out.result = ensureStaging(request);
         if (out.result.ok()) {
@@ -4940,9 +4994,15 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         }
     } else if (op != Operation::Backups)
         out.result = local(request, out, cancel, report);
-    for (const auto &key :
-         {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s, u"IpodName"_s})
-        out.properties.insert(key, m_state.value.value(key).toString());
+    if ((op == Operation::Sync || op == Operation::RenameIpod ||
+         (op == Operation::Restore && !out.properties.contains(u"ClockState"_s))) &&
+        checkMount(request).ok())
+        refreshClock(out);
+    for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s,
+                            u"IpodName"_s, u"ClockState"_s, u"ClockText"_s, u"ClockSeenText"_s}) {
+        if (!out.properties.contains(key))
+            out.properties.insert(key, m_state.value.value(key).toString());
+    }
     for (const auto &key : {u"CapacityBytes"_s, u"FreeBytes"_s, u"MusicBytes"_s, u"VideoBytes"_s})
         out.properties.insert(key, m_state.value.value(key).toString().toULongLong());
     out.properties.insert(u"LastSync"_s,

@@ -13,6 +13,7 @@ qt_add_dbus_adaptor(adaptors "${PROJECT_SOURCE_DIR}/dbus/object-manager.xml"
 add_library(iput-daemon STATIC
     ${adaptors}
     bus-object.cpp bus-object.h
+    clock.cpp clock.h
     connect-timing.cpp connect-timing.h
     device-object.cpp device-object.h
     first-sync.cpp first-sync.h
@@ -33,6 +34,8 @@ set_target_properties(iput-daemon PROPERTIES AUTOMOC ON)
 target_include_directories(iput-daemon PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
     PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(iput-daemon PUBLIC iput-core iput-dbus-contract Qt6::Core Qt6::DBus PRIVATE iput-colors)
+target_compile_definitions(iput-daemon PRIVATE
+    IPUT_CLOCK_HELPER="${CMAKE_INSTALL_FULL_LIBEXECDIR}/iput/iput-set-ipod-clock")
 
 add_executable(iputd main.cpp)
 target_link_libraries(iputd PRIVATE iput-daemon)

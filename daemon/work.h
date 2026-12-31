@@ -2,6 +2,7 @@
 #pragma once
 
 #include "settings.h"
+#include "clock.h"
 #include "staging-watcher.h"
 #include "first-sync.h"
 #include "backup/backup.h"
@@ -21,6 +22,7 @@
 #include <QDateTime>
 
 class LogicTest;
+class ClockTest;
 
 namespace iput::daemon {
 
@@ -195,6 +197,7 @@ enum class Operation {
     Save,
     Sync,
     RenameIpod,
+    SetClock,
     Eject,
     Backup,
     Restore,
@@ -289,12 +292,14 @@ enum class BackupMedia { ImportedCopies, DeviceOnly };
 class DeviceWork {
 public:
     DeviceWork(Paths paths, QString guid, core::LibraryReaders readers = {},
-               IndexSavedFile indexSavedFile = {}, Settings::Flush stateFlush = {});
+               IndexSavedFile indexSavedFile = {}, Settings::Flush stateFlush = {},
+               QString clockProgram = QStringLiteral("pkexec"));
     WorkResult run(const DeviceRequest &request, const std::atomic_bool &cancel,
                    const Report &report);
 
 private:
     friend class ::LogicTest;
+    friend class ::ClockTest;
     friend class DeviceQueueTest;
     Result readScsiIdentity(const DeviceRequest &request, QString &identityError);
     Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
@@ -340,6 +345,10 @@ private:
     Result renameIpod(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                       const Report &report);
     Result rememberIpodName(const QList<core::DatabasePlaylist> &playlists, WorkResult &out);
+    Result setClock(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel);
+    Result rememberClock(const core::IpodClockEvidence &evidence,
+                         const core::IpodClockMemory &memory, WorkResult &out);
+    void refreshClock(WorkResult &out);
     Result backupPublication(const DeviceRequest &request, const MountHandle &mount,
                              const std::atomic_bool &cancel, const Report &report, QString &id);
     Result preparePublicationIdentity(const DeviceRequest &request, const MountHandle &mount,
@@ -430,6 +439,10 @@ private:
     std::function<core::SysInfoReadResult(const QString &)> m_readSysInfoExtended =
         core::readSysInfoExtended;
     QString m_mount;
+    QString m_clockProgram;
+    std::function<core::IpodClockEvidence(const QString &)> m_clockRead = [](const QString &mount) {
+        return core::readIpodClockEvidence(mount);
+    };
     quint64 m_mountId = 0;
     std::weak_ptr<std::atomic_bool> m_failedRecoveryAttachment;
     QString m_verifiedInitial;

@@ -89,7 +89,8 @@ GridLayout {
             objectName: row.undo ? "noticeUndo" : "noticeShowFiles"
             visible: row.undo || (row.entry.action ?? "") !== ""
             text: row.undo ? "Undo deletion" : (row.entry.actionText ?? "Show files")
-            glyph: Theme.assets + (row.undo ? "i-notice-arrow-back-up.svg" : "i-list-search.svg")
+            glyph: Theme.assets + (row.undo ? "i-notice-arrow-back-up.svg"
+                : row.entry.action === "set-clock" ? "i-clock-check.svg" : "i-list-search.svg")
             enabled: row.actionEnabled
             implicitHeight: Theme.noticeTarget
             icon.width: row.undo ? Theme.noticeActionIcon : Theme.noticeInspectIcon

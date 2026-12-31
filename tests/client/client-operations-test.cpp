@@ -665,6 +665,44 @@ private slots:
         }
     }
 
+    void clockNoticeIsOncePerConnectionAndKeepsJobNotices() {
+        NoticeCenter notices;
+        QMap<QString, QVariantMap> devices{
+            {u"/ipod"_s, {{"State", "ready"}, {"Name", "Blue iPod"}, {"ClockState", "unknown"}}}};
+        QVERIFY(notices.observeDeviceStates(devices).isEmpty());
+        devices.first().insert(u"ClockState"_s, u"different"_s);
+        QCOMPARE(notices.observeDeviceStates(devices).size(), 1);
+        QCOMPARE(notices.notices().first().action, u"set-clock"_s);
+        QCOMPARE(notices.notices().first().severity, Notice::Info);
+        QVERIFY(notices.notices().first().persistent);
+        const auto clock = notices.notices().first().id;
+        notices.collect({u"/job/clock"_s, u"failed"_s, u"ClockFailed"_s, u"Clock failed"_s},
+                        {u"Set iPod clock"_s, u"/ipod"_s, u"set-clock"_s}, u":1.2"_s);
+        QCOMPARE(notices.notices().size(), 2);
+        notices.dismiss(clock);
+        QVERIFY(notices.observeDeviceStates(devices).isEmpty());
+        devices.first().insert(u"ClockState"_s, u"matches"_s);
+        notices.observeDeviceStates(devices);
+        devices.first().insert(u"ClockState"_s, u"different"_s);
+        QVERIFY(notices.observeDeviceStates(devices).isEmpty());
+        QCOMPARE(notices.notices().size(), 1);
+        devices.first().insert(u"State"_s, u"disconnected"_s);
+        notices.observeDeviceStates(devices);
+        devices.first().insert(u"State"_s, u"ready"_s);
+        QCOMPARE(notices.observeDeviceStates(devices).size(), 1);
+        devices.first().insert(u"ClockState"_s, u"set"_s);
+        notices.observeDeviceStates(devices);
+        QCOMPARE(notices.notices().size(), 1); // The job failure is not a clock-state notice.
+        devices.first().insert(u"State"_s, u"disconnected"_s);
+        notices.observeDeviceStates(devices);
+        devices.first().insert(u"State"_s, u"ready"_s);
+        devices.first().insert(u"ClockState"_s, u"different"_s);
+        notices.observeDeviceStates(devices);
+        QCOMPARE(notices.notices().size(), 2);
+        notices.observeDeviceStates({});
+        QCOMPARE(notices.notices().size(), 1);
+    }
+
     void showFilesListsOnlyThatJobsRows() {
         NoticeCenter notices;
         const auto first = QString::fromLatin1(contract::Jobs) + u"7"_s;
