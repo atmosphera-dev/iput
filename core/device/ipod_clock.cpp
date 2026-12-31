@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QtEndian>
+#include <algorithm>
 #include <fcntl.h>
 #include <limits>
 #include <sys/stat.h>
@@ -63,6 +64,31 @@ QDateTime newestClockEvidence(const IpodClockEvidence &evidence) {
         }
     }
     return newest;
+}
+
+QList<qint64> clockEvidenceDates(const IpodClockEvidence &evidence) {
+    QList<qint64> dates;
+    for (const auto *source : {&evidence.plays, &evidence.other}) {
+        for (const auto &date : *source) {
+            if (date.isValid())
+                dates.append(date.toSecsSinceEpoch());
+        }
+    }
+    std::sort(dates.begin(), dates.end());
+    dates.erase(std::unique(dates.begin(), dates.end()), dates.end());
+    return dates;
+}
+
+IpodClockEvidence newClockEvidence(const IpodClockEvidence &evidence,
+                                   const IpodClockMemory &memory) {
+    auto fresh = evidence;
+    for (auto *dates : {&fresh.plays, &fresh.other}) {
+        dates->removeIf([&memory](const QDateTime &date) {
+            return date.isValid() && std::binary_search(memory.dates.cbegin(), memory.dates.cend(),
+                                                        date.toSecsSinceEpoch());
+        });
+    }
+    return fresh;
 }
 
 IpodClockState clockEvidenceState(const IpodClockEvidence &evidence, const QDateTime &now,
@@ -267,14 +293,9 @@ IpodClockEvidence readIpodClockEvidence(const QString &mountPoint,
 
 IpodClockReading judgeIpodClock(const IpodClockEvidence &evidence, const QDateTime &now,
                                 const IpodClockMemory &memory) {
-    const auto newest = newestClockEvidence(evidence);
-    IpodClockReading reading{clockEvidenceState(evidence, now, newest), newest, {}};
-    const bool remembered = memory.newest == newest;
-    if (memory.origin == IpodClockMemory::Origin::Restore && remembered)
-        return {};
-    if (memory.origin == IpodClockMemory::Origin::Set && memory.reading.setAt.isValid() &&
-        remembered)
-        return memory.reading;
+    const auto fresh = newClockEvidence(evidence, memory);
+    const auto newest = newestClockEvidence(fresh);
+    IpodClockReading reading{clockEvidenceState(fresh, now, newest), newest, {}};
     if (reading.state != IpodClockState::Unknown)
         return reading;
     if (memory.reading.state != IpodClockState::Unknown)
@@ -286,13 +307,11 @@ IpodClockMemory observeIpodClock(const IpodClockEvidence &evidence, const QDateT
                                  const IpodClockMemory &memory) {
     auto updated = memory;
     updated.reading = judgeIpodClock(evidence, now, memory);
-    const auto newest = newestClockEvidence(evidence);
-    const auto state = clockEvidenceState(evidence, now, newest);
-    // A new decisive observation retires the click/restore barrier permanently.
-    if (state != IpodClockState::Unknown && memory.newest != newest) {
+    const auto fresh = newClockEvidence(evidence, memory);
+    const auto state = clockEvidenceState(fresh, now, newestClockEvidence(fresh));
+    // The last reading no longer comes from the click/restore, but its dates stay excluded.
+    if (state != IpodClockState::Unknown)
         updated.origin = IpodClockMemory::Origin::None;
-        updated.newest = {};
-    }
     return updated;
 }
 
@@ -301,11 +320,13 @@ IpodClockMemory rememberIpodClockSet(const IpodClockEvidence &evidence,
     const auto newest = newestClockEvidence(evidence);
     if (!clickedAt.isValid())
         return {};
-    return {IpodClockMemory::Origin::Set, newest, {IpodClockState::Set, newest, clickedAt}};
+    return {IpodClockMemory::Origin::Set,
+            clockEvidenceDates(evidence),
+            {IpodClockState::Set, newest, clickedAt}};
 }
 
 IpodClockMemory rememberIpodClockRestore(const IpodClockEvidence &evidence) {
-    return {IpodClockMemory::Origin::Restore, newestClockEvidence(evidence), {}};
+    return {IpodClockMemory::Origin::Restore, clockEvidenceDates(evidence), {}};
 }
 
 } // namespace iput::core

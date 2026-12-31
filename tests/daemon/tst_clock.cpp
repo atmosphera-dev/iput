@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QTemporaryDir>
 #include <QScopeGuard>
 #include <QtTest>
@@ -32,15 +33,19 @@ private slots:
     void memoryRoundTrip() {
         const auto now = QDateTime::currentDateTime();
         const IpodClockMemory memory{IpodClockMemory::Origin::Set,
-                                     now.addDays(-2),
+                                     {now.addDays(-2).toSecsSinceEpoch(), now.toSecsSinceEpoch()},
                                      {IpodClockState::Set, now.addDays(-2), now}};
         const auto decoded = clockMemory(clockMemoryJson(memory));
         QCOMPARE(decoded.origin, memory.origin);
-        QCOMPARE(decoded.newest, memory.newest);
+        QCOMPARE(decoded.dates, memory.dates);
         QCOMPARE(decoded.reading.setAt, memory.reading.setAt);
         QCOMPARE(clockMemory({}).origin, IpodClockMemory::Origin::None);
         const IpodClockMemory restore{IpodClockMemory::Origin::Restore, {}, {}};
         QCOMPARE(clockMemory(clockMemoryJson(restore)).origin, restore.origin);
+    }
+    void memoryDatesAreCanonical() {
+        const auto memory = clockMemory({{u"dates"_s, QJsonArray{4, 2, 4, u"bad"_s}}});
+        QCOMPARE(memory.dates, (QList<qint64>{2, 4}));
     }
     void readingRoundTrip_data() {
         QTest::addColumn<IpodClockState>("state");
@@ -134,6 +139,66 @@ private slots:
         const auto result = runClockHelper(u"/no-such-iput-pkexec"_s, {}, {});
         QVERIFY(!result.ok());
         QVERIFY(result.message.contains(u"pkexec"_s));
+    }
+    void onlyNewDatesCountAfterRestart_data() {
+        QTest::addColumn<QString>("scenario");
+        for (const auto *scenario : {"future-set", "old-set", "updated-counts", "future-restore"})
+            QTest::newRow(scenario) << QString::fromLatin1(scenario);
+    }
+    void onlyNewDatesCountAfterRestart() {
+        QFETCH(QString, scenario);
+        QTemporaryDir dir;
+        const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s),
+                          dir.filePath(u"cache"_s), dir.filePath(u"staging"_s)};
+        const auto program = dir.filePath(u"fake-pkexec"_s);
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("#!/bin/sh\nexit 0\n");
+        file.close();
+        QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto now = QDateTime::currentDateTime();
+        const QDateTime future(QDate(2030, 6, 1), QTime(12, 0));
+        const QDateTime old(QDate(2000, 1, 1), QTime(12, 0));
+        const bool futureClock = scenario.startsWith(u"future");
+        IpodClockEvidence evidence{now.addDays(-1),
+                                   {futureClock ? future.addDays(1) : old.addDays(1)},
+                                   {futureClock ? future : old}};
+        QVariantMap initial;
+        {
+            DeviceWork work(paths, u"1234567890ABCDEF"_s, {}, {}, {}, program);
+            QVERIFY(work.m_state.load().ok());
+            work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+            work.m_identity.guid = work.m_identity.fireWireGuid = u"1234567890ABCDEF"_s;
+            work.m_clockRead = [&evidence](const QString &) { return evidence; };
+            WorkResult out;
+            if (scenario == u"future-restore"_s) {
+                QVERIFY(work.restoreWithPlays(out, [] { return QString{}; }).isEmpty());
+            } else {
+                std::atomic_bool cancel{false};
+                QVERIFY(work.setClock({Operation::SetClock}, out, cancel).ok());
+            }
+            initial = out.properties;
+            QCOMPARE(initial.value(u"ClockState"_s).toString(),
+                     scenario == u"future-restore"_s ? u"unknown"_s : u"set"_s);
+        }
+        refreshAfterRestart(paths, evidence, initial);
+        if (scenario != u"updated-counts"_s) {
+            evidence.database = now;
+            evidence.plays.clear();
+            refreshAfterRestart(paths, evidence, initial);
+        }
+        const auto newDate = scenario == u"old-set"_s ? old.addDays(2) : now.addSecs(-60);
+        // A changed old Play Counts file can retain its old mtime alongside new entry dates.
+        evidence.plays.append(newDate);
+        const auto state =
+            scenario == u"old-set"_s ? IpodClockState::Different : IpodClockState::Matches;
+        const auto expected = clockProperties({state, newDate, {}}, now);
+        refreshAfterRestart(paths, evidence, expected);
+        refreshAfterRestart(paths, evidence, expected);
+        evidence.plays.clear();
+        refreshAfterRestart(paths, evidence, expected);
+        evidence.plays = {newDate.addSecs(1)};
+        refreshAfterRestart(paths, evidence, clockProperties({state, newDate.addSecs(1), {}}, now));
     }
     void readingSurvivesSyncAndRestart_data() {
         QTest::addColumn<QString>("scenario");

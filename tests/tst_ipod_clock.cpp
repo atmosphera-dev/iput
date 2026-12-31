@@ -243,6 +243,24 @@ private slots:
         QTest::newRow("set") << IpodClockState::Set;
     }
 
+    void remembersEveryUniqueEvidenceSecond() {
+        const auto now = instant("2026-12-31T12:00:00Z");
+        const auto old = now.addDays(-10);
+        const IpodClockEvidence evidence{now, {now, old, {}, now.addMSecs(123)}, {old, now}};
+        const auto set = rememberIpodClockSet(evidence, now);
+        QCOMPARE(set.dates, (QList<qint64>{old.toSecsSinceEpoch(), now.toSecsSinceEpoch()}));
+        QCOMPARE(rememberIpodClockRestore(evidence).dates, set.dates);
+        auto changed = evidence;
+        changed.plays = {now.addSecs(1)};
+        auto memory = observeIpodClock(changed, now, set);
+        QCOMPARE(memory.reading.state, IpodClockState::Matches);
+        QCOMPARE(memory.reading.newest, now.addSecs(1));
+        QCOMPARE(memory.dates, set.dates);
+        changed.plays.clear();
+        memory = observeIpodClock(changed, now, memory);
+        QCOMPARE(memory.reading.newest, now.addSecs(1));
+    }
+
     void observedReadingsSurviveUnknown() {
         QFETCH(IpodClockState, initial);
         const auto now = instant("2026-12-31T12:00:00Z");

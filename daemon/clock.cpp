@@ -3,6 +3,8 @@
 
 #include <QLocale>
 #include <QProcess>
+#include <QJsonArray>
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 using namespace iput::core;
@@ -50,22 +52,32 @@ IpodClockState clockState(const QJsonValue &value) {
 IpodClockMemory clockMemory(const QJsonObject &object) {
     const auto origin = object.value(u"origin"_s).toString();
     const auto reading = object.value(u"reading"_s).toObject();
+    QList<qint64> dates;
+    for (const auto &value : object.value(u"dates"_s).toArray()) {
+        if (value.isDouble())
+            dates.append(value.toInteger());
+    }
+    std::sort(dates.begin(), dates.end());
+    dates.erase(std::unique(dates.begin(), dates.end()), dates.end());
     return {origin == u"set"_s       ? IpodClockMemory::Origin::Set
             : origin == u"restore"_s ? IpodClockMemory::Origin::Restore
                                      : IpodClockMemory::Origin::None,
-            clockDate(object.value(u"newest"_s)),
+            dates,
             {clockState(reading.value(u"state"_s)), clockDate(reading.value(u"newest"_s)),
              clockDate(reading.value(u"setAt"_s))}};
 }
 
 QJsonObject clockMemoryJson(const IpodClockMemory &memory) {
+    QJsonArray dates;
+    for (const auto date : memory.dates)
+        dates.append(date);
     const QJsonObject reading{{u"state"_s, clockStateName(memory.reading.state)},
                               {u"newest"_s, memory.reading.newest.toString(Qt::ISODateWithMs)},
                               {u"setAt"_s, memory.reading.setAt.toString(Qt::ISODateWithMs)}};
     return {{u"origin"_s, memory.origin == IpodClockMemory::Origin::Set       ? u"set"_s
                           : memory.origin == IpodClockMemory::Origin::Restore ? u"restore"_s
                                                                               : u"none"_s},
-            {u"newest"_s, memory.newest.toString(Qt::ISODateWithMs)},
+            {u"dates"_s, dates},
             {u"reading"_s, reading}};
 }
 
