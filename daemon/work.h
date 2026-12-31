@@ -336,6 +336,15 @@ private:
                      core::PlayObservationMode mode = core::PlayObservationMode::RestoreBaseline);
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
+    Result backupPublication(const DeviceRequest &request, const MountHandle &mount,
+                             const std::atomic_bool &cancel, const Report &report, QString &id);
+    Result preparePublicationIdentity(const DeviceRequest &request, const MountHandle &mount,
+                                      const std::atomic_bool &cancel, const Report &report);
+    Result commitPublication(const DeviceRequest &request, const MountHandle &mount,
+                             bool finish = true);
+    Result finishPublication();
+    Result verifyPublication(const DeviceRequest &request, const MountHandle &mount,
+                             qsizetype count);
     Result backup(const DeviceRequest &request, const std::atomic_bool &cancel, bool initial,
                   QString *dest = nullptr, const core::ReportBackup &report = {},
                   BackupMedia media = BackupMedia::ImportedCopies);

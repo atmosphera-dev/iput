@@ -2262,6 +2262,8 @@ QString DeviceWork::restoreWithPlays(WorkResult &out, const std::function<QStrin
                                      PlayObservationMode mode) {
     if (shouldObserveBeforeRestore())
         observeMountedPlays(out);
+    if (m_staging)
+        m_staging->forgetDeviceCatalog();
     const auto error = restore();
     if (!error.isEmpty())
         return error;
@@ -4065,9 +4067,92 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, WorkResult &
     return saved.ok() ? Result{} : failure(saved.message);
 }
 
+Result DeviceWork::backupPublication(const DeviceRequest &request, const MountHandle &mount,
+                                     const std::atomic_bool &cancel, const Report &report,
+                                     QString &id) {
+    const auto root = m_paths.backups(m_guid);
+    if (!QDir().mkpath(root))
+        return failed(u"Cannot create pre-sync backup directory"_s);
+    id = QDateTime::currentDateTimeUtc().toString(u"yyyyMMdd'T'hhmmsszzz"_s);
+    BackupState snapshot;
+    if (const auto captured = captureBackupState(snapshot); !captured.ok())
+        return captured;
+    Result checked;
+    const auto error = createSmallBackup(
+        mount.path(), QDir(root).filePath(id),
+        [&] {
+            checked = cancel.load() ? cancelled() : checkMount(request);
+            return checked.message;
+        },
+        snapshot,
+        [&report](const BackupProgress &p) {
+            if (report)
+                report(backupJobProgress(p));
+        });
+    if (!checked.ok())
+        return checked;
+    if (!error.isEmpty())
+        return deviceFailureResult(error, DeviceFailure::BackupFailed, QDir(root).filePath(id));
+    if (const auto saved = m_state.saveDurable(beginPublicationJournal(m_state.value, id));
+        !saved.ok())
+        return saved;
+    if (m_staging)
+        m_staging->forgetDeviceCatalog();
+    return {};
+}
+
+Result DeviceWork::preparePublicationIdentity(const DeviceRequest &request,
+                                              const MountHandle &mount,
+                                              const std::atomic_bool &cancel,
+                                              const Report &report) {
+    // Preparation and the small backup can take time; recheck at the write gate.
+    const auto safety = checkSyncBackup(request, cancel, report);
+    if (!safety.ok())
+        return safety;
+    if (const auto result = cancel.load() ? cancelled() : checkMount(request, true); !result.ok())
+        return result;
+    if (report)
+        report({.phase = BackgroundPhase::PrepareSync});
+    const auto error = request.disk.identitySource == IdentitySource::DeviceFiles
+                           ? prepareDeviceFileIdentity(mount.path(), m_guid)
+                           : writeIdentityFiles(mount.path(), m_raw, m_identity);
+    return error.isEmpty()
+               ? Result{}
+               : deviceFailureResult(error, DeviceFailure::IdentityUnavailable, m_mount);
+}
+
+Result DeviceWork::finishPublication() {
+    auto state = m_state.value;
+    state.remove(u"PendingPublication"_s);
+    return m_state.saveDurable(state);
+}
+
+Result DeviceWork::commitPublication(const DeviceRequest &request, const MountHandle &mount,
+                                     bool finish) {
+    if (const auto result = checkMount(request, true); !result.ok())
+        return result;
+    if (!mount.flush())
+        return failed(u"Cannot flush published iPod database"_s);
+    return finish ? finishPublication() : Result{};
+}
+
+Result DeviceWork::verifyPublication(const DeviceRequest &request, const MountHandle &mount,
+                                     qsizetype count) {
+    if (const auto result = checkMount(request); !result.ok())
+        return result;
+    const auto verified = verifyDevice(mount.path(), count);
+    if (verified.ok())
+        return {};
+    QStringList details;
+    for (const auto &issue : verified.issues)
+        details.append(u"check %1, track %2, %3 %4"_s.arg(int(issue.kind))
+                           .arg(issue.dbid)
+                           .arg(issue.path, issue.detail));
+    return {u"VerifyFailed"_s, details.join(u"; "_s)};
+}
+
 Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
                         const std::atomic_bool &cancel, const Report &report) {
-    const auto reportBackup = [&report](const BackupProgress &p) { report(backupJobProgress(p)); };
     report({.phase = BackgroundPhase::PrepareSync});
     if (const auto result = recoverPublication(request, out, report); !result.ok())
         return result;
@@ -4164,28 +4249,10 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         return true;
     };
     ops.backup = [&]() -> Result {
-        const auto root = m_paths.backups(m_guid);
-        if (!QDir().mkpath(root))
-            return failed(u"Cannot create pre-sync backup directory"_s);
-        const auto id = QDateTime::currentDateTimeUtc().toString(u"yyyyMMdd'T'hhmmsszzz"_s);
-        BackupState snapshot;
-        if (const auto captured = captureBackupState(snapshot); !captured.ok())
-            return captured;
-        Result checked;
-        const auto error = createSmallBackup(
-            mount.path(), QDir(root).filePath(id),
-            [&] {
-                checked = cancel.load() ? cancelled() : checkMount(request);
-                return checked.message;
-            },
-            snapshot, reportBackup);
-        if (!checked.ok())
-            return checked;
-        if (!error.isEmpty())
-            return deviceFailureResult(error, DeviceFailure::BackupFailed, QDir(root).filePath(id));
-        if (const auto saved = m_state.saveDurable(beginPublicationJournal(m_state.value, id));
-            !saved.ok())
-            return saved;
+        QString id;
+        if (const auto backedUp = backupPublication(request, mount, cancel, report, id);
+            !backedUp.ok())
+            return backedUp;
         const auto update = [&, bound](CopyJournalUpdate mode, const QString &path,
                                        const QString &partial = {}, const QByteArray &hash = {}) {
             if (const auto guarded = ops.mountGuard(); !guarded.ok())
@@ -4212,25 +4279,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
              }});
         return {};
     };
-    ops.identity = [&] {
-        // Preparation and the small backup can take time; recheck at the write gate.
-        const auto safety = checkSyncBackup(request, cancel, report);
-        if (!safety.ok())
-            return safety;
-        if (const auto result = ops.guard(); !result.ok())
-            return result;
-        report({.phase = BackgroundPhase::PrepareSync});
-        if (request.disk.identitySource == IdentitySource::DeviceFiles) {
-            const auto error = prepareDeviceFileIdentity(bound, m_guid);
-            return error.isEmpty()
-                       ? Result{}
-                       : deviceFailureResult(error, DeviceFailure::IdentityUnavailable, m_mount);
-        }
-        const auto error = writeIdentityFiles(bound, m_raw, m_identity);
-        return error.isEmpty()
-                   ? Result{}
-                   : deviceFailureResult(error, DeviceFailure::IdentityUnavailable, m_mount);
-    };
+    ops.identity = [&] { return preparePublicationIdentity(request, mount, cancel, report); };
     ops.journalRetired = [&](const QString &path) -> Result {
         if (path.isEmpty())
             return Result{};
@@ -4246,15 +4295,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         state.insert(u"Retired"_s, candidates);
         return m_state.saveDurable(state);
     };
-    ops.commitPublication = [&]() -> Result {
-        if (const auto result = ops.mountGuard(); !result.ok())
-            return result;
-        if (!mount.flush())
-            return failed(u"Cannot flush published iPod database"_s);
-        auto state = m_state.value;
-        state.remove(u"PendingPublication"_s);
-        return m_state.saveDurable(state);
-    };
+    ops.commitPublication = [&]() -> Result { return commitPublication(request, mount); };
     ops.removeFiles = [&](const QSet<QString> &referenced, qsizetype) {
         if (const auto result = ops.mountGuard(); !result.ok())
             return result;
@@ -4289,20 +4330,7 @@ Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
         }
         return Result{};
     };
-    ops.verify = [&](qsizetype count) {
-        if (const auto result = checkMount(request); !result.ok())
-            return result;
-        const auto verified = verifyDevice(bound, count);
-        if (verified.ok())
-            return Result{};
-        QStringList details;
-        for (const auto &issue : verified.issues) {
-            details.append(u"check %1, track %2, %3 %4"_s.arg(int(issue.kind))
-                               .arg(issue.dbid)
-                               .arg(issue.path, issue.detail));
-        }
-        return Result{u"VerifyFailed"_s, details.join(u"; "_s)};
-    };
+    ops.verify = [&](qsizetype count) { return verifyPublication(request, mount, count); };
     ops.record = [&](const LastSyncRecord &record) {
         if (const auto result = checkMount(request); !result.ok())
             return result;
