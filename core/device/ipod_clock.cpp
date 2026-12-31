@@ -58,7 +58,8 @@ std::optional<QString> mountInfoPath(QByteArrayView value) {
 QDateTime newestClockEvidence(const IpodClockEvidence &evidence) {
     QDateTime newest;
     for (const auto *dates : {&evidence.plays, &evidence.other}) {
-        for (const auto &date : *dates) {
+        for (const auto &observation : *dates) {
+            const auto &date = observation.wallTime;
             if (date.isValid() && (!newest.isValid() || date > newest))
                 newest = date;
         }
@@ -73,7 +74,8 @@ qint64 wallClockSeconds(const QDateTime &date) {
 QList<qint64> clockEvidenceDates(const IpodClockEvidence &evidence) {
     QList<qint64> dates;
     for (const auto *source : {&evidence.plays, &evidence.other}) {
-        for (const auto &date : *source) {
+        for (const auto &observation : *source) {
+            const auto &date = observation.wallTime;
             if (date.isValid())
                 dates.append(wallClockSeconds(date));
         }
@@ -83,14 +85,34 @@ QList<qint64> clockEvidenceDates(const IpodClockEvidence &evidence) {
     return dates;
 }
 
+QList<qint64> clockEvidenceFileDates(const IpodClockEvidence &evidence) {
+    QList<qint64> dates;
+    for (const auto *source : {&evidence.plays, &evidence.other}) {
+        for (const auto &observation : *source) {
+            if (observation.wallTime.isValid() && observation.fileSeconds)
+                dates.append(*observation.fileSeconds);
+        }
+    }
+    std::sort(dates.begin(), dates.end());
+    dates.erase(std::unique(dates.begin(), dates.end()), dates.end());
+    return dates;
+}
+
+bool rememberedClockDate(const IpodClockDate &date, const IpodClockMemory &memory) {
+    if (!date.wallTime.isValid())
+        return false;
+    return std::binary_search(memory.dates.cbegin(), memory.dates.cend(),
+                              wallClockSeconds(date.wallTime)) ||
+           (date.fileSeconds && std::binary_search(memory.fileDates.cbegin(),
+                                                   memory.fileDates.cend(), *date.fileSeconds));
+}
+
 IpodClockEvidence newClockEvidence(const IpodClockEvidence &evidence,
                                    const IpodClockMemory &memory) {
     auto fresh = evidence;
     for (auto *dates : {&fresh.plays, &fresh.other}) {
-        dates->removeIf([&memory](const QDateTime &date) {
-            return date.isValid() && std::binary_search(memory.dates.cbegin(), memory.dates.cend(),
-                                                        wallClockSeconds(date));
-        });
+        dates->removeIf(
+            [&memory](const IpodClockDate &date) { return rememberedClockDate(date, memory); });
     }
     return fresh;
 }
@@ -105,7 +127,7 @@ IpodClockState clockEvidenceState(const IpodClockEvidence &evidence, const QDate
     if (newest >= evidence.database.addSecs(-clockTolerance))
         return IpodClockState::Matches;
     for (const auto &date : evidence.plays) {
-        if (date.isValid())
+        if (date.wallTime.isValid())
             return IpodClockState::Different;
     }
     return IpodClockState::Unknown;
@@ -124,7 +146,7 @@ public:
 };
 
 struct ClockFile {
-    QDateTime modified;
+    IpodClockDate modified;
     QByteArray bytes;
 };
 
@@ -141,7 +163,7 @@ ClockFile clockFileAt(int directory, const char *name, const IpodClockFileTimes 
     const auto modified = source == ClockTimeSource::Computer
                               ? QDateTime::fromSecsSinceEpoch(info.st_mtim.tv_sec, times.zone)
                               : fatClockTime(info.st_mtim.tv_sec, times);
-    ClockFile result{modified, {}};
+    ClockFile result{{modified, info.st_mtim.tv_sec}, {}};
     if (!contents || info.st_size < 0 || info.st_size > InputBudget::deviceState)
         return result;
     QFile file;
@@ -157,6 +179,7 @@ ClockFile clockFileAt(int directory, const char *name, const IpodClockFileTimes 
 std::optional<IpodClockFileTimes> mountedClockFileTimes(const QString &mountPoint) {
     struct timezone kernelZone{};
     // glibc's gettimeofday wrapper returns zeroes for the obsolete timezone argument.
+    // After a zone change, cached FAT mtimes can leave Last seen off by that change until reconnect.
     if (::syscall(SYS_gettimeofday, nullptr, &kernelZone) != 0)
         return std::nullopt;
     const auto info = readBounded(u"/proc/self/mountinfo"_s, InputBudget::deviceState);
@@ -280,16 +303,18 @@ IpodClockEvidence readIpodClockEvidence(const QString &mountPoint,
         ::openat(control.value, "Device", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
     IpodClockEvidence evidence;
     evidence.database =
-        clockFileAt(tunes.value, "iTunesDB", *context, ClockTimeSource::Computer).modified;
+        clockFileAt(tunes.value, "iTunesDB", *context, ClockTimeSource::Computer).modified.wallTime;
     const auto counts =
         clockFileAt(tunes.value, "Play Counts", *context, ClockTimeSource::Ipod, true);
-    if (counts.modified.isValid())
+    if (counts.modified.wallTime.isValid())
         evidence.plays.append(counts.modified);
-    if (const auto dates = parseClockPlayCounts(counts.bytes, context->zone))
-        evidence.plays.append(*dates);
+    if (const auto dates = parseClockPlayCounts(counts.bytes, context->zone)) {
+        for (const auto &date : *dates)
+            evidence.plays.append(date);
+    }
     for (const auto *name : {"Preferences", "clock", "alarms"}) {
         const auto time = clockFileAt(device.value, name, *context, ClockTimeSource::Ipod).modified;
-        if (time.isValid())
+        if (time.wallTime.isValid())
             evidence.other.append(time);
     }
     return evidence;
@@ -326,11 +351,15 @@ IpodClockMemory rememberIpodClockSet(const IpodClockEvidence &evidence,
         return {};
     return {IpodClockMemory::Origin::Set,
             clockEvidenceDates(evidence),
-            {IpodClockState::Set, newest, clickedAt}};
+            {IpodClockState::Set, newest, clickedAt},
+            clockEvidenceFileDates(evidence)};
 }
 
 IpodClockMemory rememberIpodClockRestore(const IpodClockEvidence &evidence) {
-    return {IpodClockMemory::Origin::Restore, clockEvidenceDates(evidence), {}};
+    return {IpodClockMemory::Origin::Restore,
+            clockEvidenceDates(evidence),
+            {},
+            clockEvidenceFileDates(evidence)};
 }
 
 } // namespace iput::core

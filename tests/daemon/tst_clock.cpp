@@ -29,6 +29,17 @@ class ClockTest : public QObject {
         QCOMPARE(out.properties, expected);
     }
 
+    bool writeClockFile(const QString &root, const QString &name, qint64 seconds) {
+        const auto path = QDir(root).filePath(u"iPod_Control/"_s + name);
+        if (!QDir().mkpath(QFileInfo(path).path()))
+            return false;
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write("invented") != 8 || !file.flush())
+            return false;
+        return file.setFileTime(QDateTime::fromSecsSinceEpoch(seconds, QTimeZone::UTC),
+                                QFileDevice::FileModificationTime);
+    }
+
 private slots:
     void memoryRoundTrip() {
         const auto now = QDateTime::currentDateTime();
@@ -46,6 +57,11 @@ private slots:
     void memoryDatesAreCanonical() {
         const auto memory = clockMemory({{u"dates"_s, QJsonArray{4, 2, 4, u"bad"_s}}});
         QCOMPARE(memory.dates, (QList<qint64>{2, 4}));
+    }
+    void rawFileDatesRoundTripAsCanonicalSeconds() {
+        const auto encoded =
+            clockMemoryJson(clockMemory({{u"fileDates"_s, QJsonArray{4, -2, 4, u"bad"_s}}}));
+        QCOMPARE(encoded.value(u"fileDates"_s).toArray(), (QJsonArray{-2, 4}));
     }
     void readingRoundTrip_data() {
         QTest::addColumn<IpodClockState>("state");
@@ -254,6 +270,74 @@ private slots:
         evidence.plays = {newDate.addSecs(1)};
         refreshAfterRestart(paths, evidence, clockProperties({state, newDate.addSecs(1), {}}, now));
     }
+
+    void cachedFileTimesSurviveZoneChangeAndRestart_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("restore");
+        QTest::addColumn<bool>("reread");
+        for (const auto *name :
+             {"iTunes/Play Counts", "Device/Preferences", "Device/clock", "Device/alarms"}) {
+            for (const bool restore : {false, true}) {
+                for (const bool reread : {false, true}) {
+                    const auto row = QByteArray(name) + (restore ? "-restore" : "-set") +
+                                     (reread ? "-reread" : "-cached");
+                    QTest::newRow(row.constData())
+                        << QString::fromLatin1(name) << restore << reread;
+                }
+            }
+        }
+    }
+
+    void cachedFileTimesSurviveZoneChangeAndRestart() {
+        QFETCH(QString, name);
+        QFETCH(bool, restore);
+        QFETCH(bool, reread);
+        QTemporaryDir dir;
+        const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s),
+                          dir.filePath(u"cache"_s), dir.filePath(u"staging"_s)};
+        const auto program = dir.filePath(u"fake-pkexec"_s);
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("#!/bin/sh\nexit 0\n");
+        file.close();
+        QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto now = QDateTime::currentDateTime();
+        const auto raw =
+            QDateTime(QDate(2030, 1, 2), QTime(0, 48), QTimeZone::UTC).toSecsSinceEpoch();
+        QVERIFY(
+            writeClockFile(dir.path(), u"iTunes/iTunesDB"_s, now.addDays(-1).toSecsSinceEpoch()));
+        QVERIFY(writeClockFile(dir.path(), name, raw));
+        QVariantMap expected;
+        {
+            DeviceWork work(paths, u"1234567890ABCDEF"_s, {}, {}, {}, program);
+            QVERIFY(work.m_state.load().ok());
+            work.m_mount = dir.path();
+            work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+            work.m_identity.guid = work.m_identity.fireWireGuid = u"1234567890ABCDEF"_s;
+            work.m_clockRead = [](const QString &mount) {
+                return readIpodClockEvidence(mount, IpodClockFileTimes{0, QTimeZone::UTC});
+            };
+            WorkResult out;
+            if (restore) {
+                QVERIFY(work.restoreWithPlays(out, [] { return QString{}; }).isEmpty());
+            } else {
+                std::atomic_bool cancel{false};
+                QVERIFY(work.setClock({Operation::SetClock}, out, cancel).ok());
+            }
+            expected = out.properties;
+            QCOMPARE(expected.value(u"ClockState"_s).toString(), restore ? u"unknown"_s : u"set"_s);
+        }
+        const IpodClockFileTimes changed{-28800, QTimeZone("America/Los_Angeles")};
+        refreshAfterRestart(paths, readIpodClockEvidence(dir.path(), changed), expected);
+        const auto nextRaw = raw + (reread ? 28800 : 0);
+        QVERIFY(writeClockFile(dir.path(), name, nextRaw));
+        refreshAfterRestart(paths, readIpodClockEvidence(dir.path(), changed), expected);
+        QVERIFY(writeClockFile(dir.path(), name, nextRaw + 60));
+        const auto written = fatClockTime(nextRaw + 60, changed);
+        refreshAfterRestart(paths, readIpodClockEvidence(dir.path(), changed),
+                            clockProperties({IpodClockState::Different, written, {}}, now));
+    }
+
     void readingSurvivesSyncAndRestart_data() {
         QTest::addColumn<QString>("scenario");
         for (const auto *scenario : {"matches", "different", "set", "set-contradicted", "restore"})

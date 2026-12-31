@@ -12,10 +12,19 @@ namespace iput::core {
 
 enum class IpodClockState { Unknown, Matches, Different, Set };
 
+struct IpodClockDate {
+    QDateTime wallTime;
+    std::optional<qint64> fileSeconds; // stat's raw seconds, absent for Play Counts entry dates.
+
+    IpodClockDate() = default;
+    IpodClockDate(const QDateTime &wallTime, std::optional<qint64> fileSeconds = std::nullopt)
+        : wallTime(wallTime), fileSeconds(fileSeconds) {}
+};
+
 struct IpodClockEvidence {
-    QDateTime database;     // Computer-written st_mtime, not an iPod-clock observation.
-    QList<QDateTime> plays; // Play Counts mtime plus dates from entries with new counts.
-    QList<QDateTime> other; // Preferences, clock and alarms mtimes.
+    QDateTime database;         // Computer-written st_mtime, not an iPod-clock observation.
+    QList<IpodClockDate> plays; // Play Counts mtime plus dates from entries with new counts.
+    QList<IpodClockDate> other; // Preferences, clock and alarms mtimes.
 };
 
 struct IpodClockReading {
@@ -31,6 +40,7 @@ struct IpodClockMemory {
     QList<qint64> dates; // Unique sorted wall-time seconds (as UTC), until the next click/restore.
     // Retained when a subsequent observation is unknown.
     IpodClockReading reading;
+    QList<qint64> fileDates; // Unique sorted raw stat seconds, retained alongside wall-time dates.
 };
 
 struct IpodClockFileTimes {

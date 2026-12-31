@@ -46,37 +46,47 @@ IpodClockState clockState(const QJsonValue &value) {
         return IpodClockState::Set;
     return IpodClockState::Unknown;
 }
-} // namespace
 
-IpodClockMemory clockMemory(const QJsonObject &object) {
-    const auto origin = object.value(u"origin"_s).toString();
-    const auto reading = object.value(u"reading"_s).toObject();
+QList<qint64> clockMemoryDates(const QJsonValue &input) {
     QList<qint64> dates;
-    for (const auto &value : object.value(u"dates"_s).toArray()) {
+    for (const auto &value : input.toArray()) {
         if (value.isDouble())
             dates.append(value.toInteger());
     }
     std::sort(dates.begin(), dates.end());
     dates.erase(std::unique(dates.begin(), dates.end()), dates.end());
+    return dates;
+}
+
+QJsonArray clockMemoryDatesJson(const QList<qint64> &input) {
+    QJsonArray dates;
+    for (const auto date : input)
+        dates.append(date);
+    return dates;
+}
+} // namespace
+
+IpodClockMemory clockMemory(const QJsonObject &object) {
+    const auto origin = object.value(u"origin"_s).toString();
+    const auto reading = object.value(u"reading"_s).toObject();
     return {origin == u"set"_s       ? IpodClockMemory::Origin::Set
             : origin == u"restore"_s ? IpodClockMemory::Origin::Restore
                                      : IpodClockMemory::Origin::None,
-            dates,
+            clockMemoryDates(object.value(u"dates"_s)),
             {clockState(reading.value(u"state"_s)), clockDate(reading.value(u"newest"_s)),
-             clockDate(reading.value(u"setAt"_s))}};
+             clockDate(reading.value(u"setAt"_s))},
+            clockMemoryDates(object.value(u"fileDates"_s))};
 }
 
 QJsonObject clockMemoryJson(const IpodClockMemory &memory) {
-    QJsonArray dates;
-    for (const auto date : memory.dates)
-        dates.append(date);
     const QJsonObject reading{{u"state"_s, clockStateName(memory.reading.state)},
                               {u"newest"_s, memory.reading.newest.toString(Qt::ISODateWithMs)},
                               {u"setAt"_s, memory.reading.setAt.toString(Qt::ISODateWithMs)}};
     return {{u"origin"_s, memory.origin == IpodClockMemory::Origin::Set       ? u"set"_s
                           : memory.origin == IpodClockMemory::Origin::Restore ? u"restore"_s
                                                                               : u"none"_s},
-            {u"dates"_s, dates},
+            {u"dates"_s, clockMemoryDatesJson(memory.dates)},
+            {u"fileDates"_s, clockMemoryDatesJson(memory.fileDates)},
             {u"reading"_s, reading}};
 }
 

@@ -183,7 +183,10 @@ private slots:
         const auto dates = parseClockPlayCounts(bytes, QTimeZone::UTC);
         QVERIFY(dates);
         QCOMPARE(*dates, QList<QDateTime>{now});
-        QCOMPARE(judgeIpodClock({now.addDays(-1), *dates, {}}, now).state, IpodClockState::Matches);
+        IpodClockEvidence evidence{now.addDays(-1), {}, {}};
+        for (const auto &date : *dates)
+            evidence.plays.append(date);
+        QCOMPARE(judgeIpodClock(evidence, now).state, IpodClockState::Matches);
     }
 
     void judgement_data() {
@@ -242,7 +245,7 @@ private slots:
         QCOMPARE(judgeIpodClock(evidence, now, set).setAt, now);
         const auto restored = rememberIpodClockRestore(evidence);
         QCOMPARE(judgeIpodClock(evidence, now, restored).state, IpodClockState::Unknown);
-        evidence.plays[0] = evidence.plays[0].addSecs(1);
+        evidence.plays[0] = evidence.plays[0].wallTime.addSecs(1);
         QCOMPARE(judgeIpodClock(evidence, now, set).state, IpodClockState::Different);
         QCOMPARE(judgeIpodClock(evidence, now, restored).state, IpodClockState::Different);
         QVERIFY(!judgeIpodClock(evidence, now, set).setAt.isValid());
@@ -328,7 +331,7 @@ private slots:
                                                      : observeIpodClock(evidence, now);
         const auto saved = memory.reading;
         QCOMPARE(saved.state, initial);
-        QCOMPARE(saved.newest, evidence.plays[0]);
+        QCOMPARE(saved.newest, evidence.plays[0].wallTime);
         QCOMPARE(saved.setAt, initial == IpodClockState::Set ? now : QDateTime{});
         evidence.plays.clear();
         evidence.database = now;
@@ -353,6 +356,71 @@ private slots:
         const auto clicked = rememberIpodClockSet(evidence, now.addSecs(60));
         QCOMPARE(clicked.reading.state, IpodClockState::Set);
         QCOMPARE(clicked.reading.setAt, now.addSecs(60));
+    }
+
+    void rememberedFileTimesSurviveKernelZoneChange_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<bool>("restore");
+        QTest::addColumn<bool>("reread");
+        for (const auto *name :
+             {"iTunes/Play Counts", "Device/Preferences", "Device/clock", "Device/alarms"}) {
+            for (const bool restore : {false, true}) {
+                for (const bool reread : {false, true}) {
+                    const auto row = QByteArray(name) + (restore ? "-restore" : "-set") +
+                                     (reread ? "-reread" : "-cached");
+                    QTest::newRow(row.constData())
+                        << QString::fromLatin1(name) << restore << reread;
+                }
+            }
+        }
+    }
+
+    void rememberedFileTimesSurviveKernelZoneChange() {
+        QFETCH(QString, name);
+        QFETCH(bool, restore);
+        QFETCH(bool, reread);
+        QTemporaryDir dir;
+        const auto now = instant("2026-12-31T12:00:00Z");
+        const auto raw = instant("2030-01-02T00:48:00Z").toSecsSinceEpoch();
+        const auto file = u"iPod_Control/"_s + name;
+        QVERIFY(timedFile(dir.path(), u"iPod_Control/iTunes/iTunesDB"_s, "invented",
+                          now.addDays(-1).toSecsSinceEpoch()));
+        QVERIFY(timedFile(dir.path(), file, "invented", raw));
+        const auto before =
+            readIpodClockEvidence(dir.path(), IpodClockFileTimes{0, QTimeZone::UTC});
+        const auto memory =
+            restore ? rememberIpodClockRestore(before) : rememberIpodClockSet(before, now);
+        QCOMPARE(memory.fileDates, QList<qint64>{raw});
+        const IpodClockFileTimes changed{-28800, QTimeZone("America/Los_Angeles")};
+        // Cached inodes retain stat's old seconds; reconnecting applies the new kernel zone.
+        const auto nextRaw = raw + (reread ? 28800 : 0);
+        QVERIFY(timedFile(dir.path(), file, "invented", nextRaw));
+        const auto after = readIpodClockEvidence(dir.path(), changed);
+        const auto observed = observeIpodClock(after, now, memory);
+        QCOMPARE(observed.reading.state, restore ? IpodClockState::Unknown : IpodClockState::Set);
+        QCOMPARE(observed.fileDates, memory.fileDates);
+        QVERIFY(timedFile(dir.path(), file, "new evidence", nextRaw + 60));
+        const auto fresh = readIpodClockEvidence(dir.path(), changed);
+        QCOMPARE(observeIpodClock(fresh, now, observed).reading.state, IpodClockState::Different);
+    }
+
+    void entryDatesCannotMatchRawFileSeconds() {
+        QTemporaryDir dir;
+        const auto now = instant("2026-12-31T12:00:00Z");
+        const auto wall = instant("2030-01-02T00:48:00Z").toSecsSinceEpoch();
+        const auto raw = wall + 28800;
+        const IpodClockFileTimes context{-28800, QTimeZone("America/Los_Angeles")};
+        const auto file = u"iPod_Control/iTunes/Play Counts"_s;
+        QVERIFY(timedFile(dir.path(), u"iPod_Control/iTunes/iTunesDB"_s, "invented",
+                          now.addDays(-1).toSecsSinceEpoch()));
+        QVERIFY(timedFile(dir.path(), file, countsBytes({}), raw));
+        const auto memory = rememberIpodClockSet(readIpodClockEvidence(dir.path(), context), now);
+        QVERIFY(timedFile(dir.path(), file, countsBytes({{1, 0, quint32(raw), 0, 0}}), raw));
+        const auto reading =
+            judgeIpodClock(readIpodClockEvidence(dir.path(), context), now, memory);
+        QCOMPARE(reading.state, IpodClockState::Different);
+        QCOMPARE(reading.newest.date(), QDate(2030, 1, 2));
+        QCOMPARE(reading.newest.time(), QTime(8, 48));
     }
 
     void restoreClearsTheSavedReading() {
@@ -474,9 +542,9 @@ private slots:
         const auto evidence = readIpodClockEvidence(temp.path(), context);
         QCOMPARE(evidence.database.toSecsSinceEpoch(), stamp);
         QCOMPARE(evidence.other.size(), 1);
-        QCOMPARE(evidence.other.first(), fatClockTime(stamp, context));
+        QCOMPARE(evidence.other.first().wallTime, fatClockTime(stamp, context));
         QCOMPARE(evidence.plays.size(), 1);
-        QCOMPARE(evidence.plays.first(), fatClockTime(stamp, context));
+        QCOMPARE(evidence.plays.first().wallTime, fatClockTime(stamp, context));
     }
 
     void readerMtimeCountsWithoutDeltasAndIgnoresMalformedDates() {

@@ -529,8 +529,9 @@ void LogicTest::setupPublishesClock() {
     const auto now = QDateTime::currentDateTime();
     const IpodClockEvidence evidence{
         now,
-        state == u"unknown"_s ? QList<QDateTime>{}
-                              : QList<QDateTime>{state == u"different"_s ? now.addYears(-26) : now},
+        state == u"unknown"_s
+            ? QList<IpodClockDate>{}
+            : QList<IpodClockDate>{state == u"different"_s ? now.addYears(-26) : now},
         {}};
     work.m_clockRead = [evidence](const QString &) { return evidence; };
     Settings preferences(paths.deviceSettings(guid));
