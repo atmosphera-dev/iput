@@ -4997,6 +4997,7 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
     } else if (op != Operation::Backups)
         out.result = local(request, out, cancel, report);
     if ((op == Operation::Sync || op == Operation::RenameIpod ||
+         (op == Operation::FinishSetup && out.result.ok()) ||
          (op == Operation::Restore && !out.properties.contains(u"ClockState"_s))) &&
         checkMount(request).ok())
         refreshClock(out);

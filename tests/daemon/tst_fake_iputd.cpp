@@ -656,6 +656,53 @@ private slots:
         QTRY_VERIFY(!service.GetManagedObjects().contains(queued));
     }
 
+    void staleClockCompletionCannotFinishRename() {
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        device->holdClock(true);
+        const auto clock = device->SetClock();
+        QVERIFY(clock != noObject());
+        device->holdClock(false);
+        QCOMPARE(jobProperties(service, clock).value("State").toString(), u"done"_s);
+        device->holdRename(true);
+        const auto rename = device->RenameIpod(u"New name"_s);
+        QVERIFY(rename != noObject());
+        QCoreApplication::processEvents();
+        QCOMPARE(jobProperties(service, rename).value("State").toString(), u"running"_s);
+        device->holdRename(false);
+        QCOMPARE(jobProperties(service, rename).value("State").toString(), u"done"_s);
+        QCOMPARE(device->property("IpodName").toString(), u"New name"_s);
+    }
+
+    void clockCompletionResumesQueuedStage_data() {
+        QTest::addColumn<QString>("failure");
+        QTest::newRow("success") << QString{};
+        QTest::newRow("failure") << u"Clock refused"_s;
+    }
+
+    void clockCompletionResumesQueuedStage() {
+        QFETCH(QString, failure);
+        FakeService service(QDBusConnection::sessionBus());
+        QVERIFY(service.start(u"idle"_s));
+        auto *device = blueDevice(service);
+        QVERIFY(device);
+        device->clockFailure = failure;
+        device->holdClock(true);
+        const auto clock = device->SetClock();
+        QVERIFY(clock != noObject());
+        QCoreApplication::processEvents(); // Consume its initial deferred callback while held.
+        const auto before = device->property("PendingAdds").toUInt();
+        const auto stage = device->Stage({service.library().items.at(2).id});
+        QCOMPARE(jobProperties(service, stage).value("State").toString(), u"queued"_s);
+        device->holdClock(false);
+        QCOMPARE(jobProperties(service, clock).value("State").toString(),
+                 failure.isEmpty() ? u"done"_s : u"failed"_s);
+        QCOMPARE(jobProperties(service, stage).value("State").toString(), u"done"_s);
+        QCOMPARE(device->property("PendingAdds").toUInt(), before + 1);
+    }
+
     void ejectIsRejectedWithoutInterruptingQueuedStaging() {
         FakeService service(QDBusConnection::sessionBus());
         QVERIFY(service.start(u"syncing"_s));

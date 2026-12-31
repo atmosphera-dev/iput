@@ -19,6 +19,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QTimer>
 #include <algorithm>
 #include <utility>
@@ -722,8 +723,8 @@ QDBusObjectPath FakeDevice::SetClock() {
     m_active->start();
     updateDisplay();
     const auto result = m_active->path();
-    QTimer::singleShot(0, this, [this] {
-        if (!m_holdClock)
+    QTimer::singleShot(0, this, [this, job = QPointer<JobObject>(m_active)] {
+        if (job && m_active == job && !m_holdClock)
             finishClock();
     });
     return result;
@@ -741,6 +742,7 @@ void FakeDevice::finishClock() {
     flushProperties();
     m_service->finishJob(job, clockFailure.isEmpty() ? Result{}
                                                      : Result{u"ClockFailed"_s, clockFailure});
+    drainQueue();
 }
 
 void FakeDevice::holdRename(bool hold) {

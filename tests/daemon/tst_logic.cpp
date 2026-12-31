@@ -398,6 +398,8 @@ private slots:
     void setupBlocksSyncOnly();
     void setupImportDecision();
     void setupFinishReason();
+    void setupPublishesClock_data();
+    void setupPublishesClock();
     void setupWaitFollowsSetting();
     void prepareRecoveryModes();
     void managedObjects();
@@ -497,6 +499,57 @@ Result LogicTest::connectOnce(ImportFixture &ipod, WorkResult &out, const std::a
         work.planMountedDevice({ipod.operation}, out, cancel, true, backup,
                                [&](const Progress &p) { ipod.progress.append(p); });
     return planned.ok() && then ? then(work) : planned;
+}
+
+void LogicTest::setupPublishesClock_data() {
+    QTest::addColumn<QString>("state");
+    QTest::newRow("unknown") << u"unknown"_s;
+    QTest::newRow("matches") << u"matches"_s;
+    QTest::newRow("different") << u"different"_s;
+    QTest::newRow("failed") << QString{};
+}
+
+void LogicTest::setupPublishesClock() {
+    QFETCH(QString, state);
+    QTemporaryDir profile, mount;
+    const Paths paths{profile.filePath(u"config"_s), profile.filePath(u"data"_s),
+                      profile.filePath(u"cache"_s), profile.filePath(u"stage"_s)};
+    const auto guid = u"000A27000000F00D"_s;
+    QFile fixture(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+    QVERIFY(fixture.open(QIODevice::ReadOnly));
+    const auto raw = fixture.readAll();
+    QVERIFY(QDir(mount.path()).mkpath(u"iPod_Control/Device"_s));
+    QCOMPARE(writeIdentityFiles(mount.path(), raw, parseIdentity(raw, guid)), QString{});
+    const SyntheticMountRoot root(mount.path());
+    DeviceWork work(paths, guid);
+    work.m_mount = mount.path();
+    work.m_mountId = mountId(mount.path());
+    QVERIFY(work.m_mountId);
+    work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+    const auto now = QDateTime::currentDateTime();
+    const IpodClockEvidence evidence{
+        now,
+        state == u"unknown"_s ? QList<QDateTime>{}
+                              : QList<QDateTime>{state == u"different"_s ? now.addYears(-26) : now},
+        {}};
+    work.m_clockRead = [evidence](const QString &) { return evidence; };
+    Settings preferences(paths.deviceSettings(guid));
+    QVERIFY(preferences.load().ok());
+    DeviceRequest request{Operation::FinishSetup};
+    request.disk.identitySource = IdentitySource::DeviceFiles;
+    request.settings = {{u"name"_s, u"New iPod"_s}, {u"setupCompleted"_s, true}};
+    request.argument = state.isEmpty() ? u"wrong revision"_s : preferences.revision;
+    const std::atomic_bool cancel{false};
+    const auto out = work.run(request, cancel, {});
+    QCOMPARE(out.result.ok(), !state.isEmpty());
+    QVERIFY2(state.isEmpty() || out.result.ok(), qPrintable(out.result.message));
+    QCOMPARE(out.properties.value(u"ClockState"_s).toString(), state);
+    if (!state.isEmpty()) {
+        QVERIFY(!out.properties.value(u"ClockText"_s).toString().isEmpty());
+        Settings saved(paths.deviceState(guid), SettingsFile::DeviceState);
+        QVERIFY(saved.load().ok());
+        QCOMPARE(saved.value.value(u"ClockState"_s).toString(), state);
+    }
 }
 
 void LogicTest::publicationInvalidatesSameGenerationCatalog_data() {
