@@ -215,7 +215,7 @@ QList<quint64> NoticeCenter::observeClockStates(const QMap<QString, QVariantMap>
         m_clockNoticed.insert(it.key());
         Notice notice{++m_nextId, QStringLiteral("iPod clock"),
                       it.value().value("Name").toString() +
-                          QStringLiteral(" has a different date and time."),
+                          QStringLiteral(" has a different date and time"),
                       it.key()};
         notice.action = QStringLiteral("set-clock");
         notice.severity = Notice::Info;

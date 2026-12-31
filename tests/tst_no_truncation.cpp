@@ -1236,7 +1236,7 @@ private slots:
         fake->GetSettings(revision);
         QVERIFY(!fake->UpdateSettings(revision, uR"({"name":"Blue iPod"})"_s).isEmpty());
         fake->setIpodName(u"Alex's iPod"_s);
-        fake->setClockReading(u"different"_s, u"Last seen: Jan 30, 2000, 02:07"_s);
+        fake->setClockReading(u"different"_s, u"Last seen:\nJan 30, 2000, 02:07"_s);
         app.load();
         app.session.notices()->setSchedule([](int, std::function<void()>) {});
         auto &window = *app.window;
@@ -1253,7 +1253,9 @@ private slots:
         QVERIFY(button && record && status);
         QTRY_VERIFY(button->isVisible());
         QCOMPARE(status->property("text").toString(), u"Different from this computer's time"_s);
-        QCOMPARE(record->property("text").toString(), u"Last seen: Jan 30, 2000, 02:07"_s);
+        QCOMPARE(record->property("text").toString(), u"Last seen:\nJan 30, 2000, 02:07"_s);
+        QVERIFY(QQuickTest::qWaitForPolish(&window));
+        QCOMPARE(record->property("lineCount").toInt(), 2);
         QCOMPARE(record->property("font").value<QFont>().pixelSize(), 14);
         auto *notices = app.session.notices();
         QTRY_COMPARE(notices->count(), 1);
@@ -1315,7 +1317,7 @@ private slots:
         QVERIFY(notices->current().value("action").toString().isEmpty());
         notices->dismiss(notices->current().value("noticeId").toULongLong());
         capture(u"frame-2-set"_s);
-        fake->setClockReading(u"matches"_s, u"Last seen: Dec 31, 03:14"_s);
+        fake->setClockReading(u"matches"_s, u"Last seen:\nDec 31, 03:14"_s);
         QTRY_COMPARE(status->property("text").toString(), u"Matches this computer's time"_s);
         capture(u"frame-3-matches"_s);
         fake->setClockReading(u"unknown"_s, {});
@@ -1324,7 +1326,7 @@ private slots:
         QCOMPARE(status->property("text").toString(), u"Set it to this computer's time?"_s);
         QCOMPARE(button->mapRectToScene(button->boundingRect()).center().x(), center);
         capture(u"frame-4a-unknown"_s);
-        fake->setClockReading(u"different"_s, u"Last seen: Jan 30, 2000, 02:07"_s);
+        fake->setClockReading(u"different"_s, u"Last seen:\nJan 30, 2000, 02:07"_s);
         QTRY_COMPARE(device->clockState(), u"different"_s);
         QCOMPARE(notices->count(), 0); // No second clock offer during this connection.
         fake->clockFailure = u"The iPod refused the clock command."_s;
@@ -1336,13 +1338,18 @@ private slots:
         capture(u"clock-failure"_s);
         notices->dismiss(notices->current().value("noticeId").toULongLong());
         fake->setNoticeState(u"disconnected"_s, {});
-        fake->setClockReading(u"different"_s, u"Last seen: Jan 30, 2000, 02:07"_s);
+        fake->setIpodName(u"Alex's iPod"_s, false);
+        fake->setClockReading(u"different"_s, u"Last seen:\nJan 30, 2000, 02:07"_s);
         QTRY_VERIFY(!button->isEnabled());
+        auto *rename = window.findChild<QQuickItem *>(u"renameIpodButton"_s);
+        QVERIFY(rename);
+        QTRY_VERIFY(!rename->isEnabled());
         QTRY_COMPARE(status->property("text").toString(), u"iPod not connected"_s);
-        QCOMPARE(record->property("text").toString(), u"Last seen: Jan 30, 2000, 02:07"_s);
+        QCOMPARE(record->property("text").toString(), u"Last seen:\nJan 30, 2000, 02:07"_s);
         capture(u"frame-4b-disconnected"_s);
         fake->setNoticeState(u"ready"_s, {});
-        fake->setClockReading(u"different"_s, u"Last seen: Jan 30, 2000, 02:07"_s);
+        fake->setIpodName(u"Alex's iPod"_s, true);
+        fake->setClockReading(u"different"_s, u"Last seen:\nJan 30, 2000, 02:07"_s);
         QTRY_COMPARE(notices->count(), 1);
         window.setProperty("page", 0);
         capture(u"frame-5-notice"_s);

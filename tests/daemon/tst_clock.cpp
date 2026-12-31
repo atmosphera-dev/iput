@@ -56,7 +56,7 @@ private slots:
         } else if (state == IpodClockState::Unknown) {
             QVERIFY(stamp.isEmpty());
         } else {
-            QCOMPARE(stamp, u"Last seen: Jan 30, 2000, 02:07"_s);
+            QCOMPARE(stamp, u"Last seen:\nJan 30, 2000, 02:07"_s);
         }
     }
     void helperResults_data() {
@@ -90,11 +90,12 @@ private slots:
         QFile recorded(args);
         QVERIFY(recorded.open(QIODevice::ReadOnly));
         const auto lines = recorded.readAll().split('\n');
-        QCOMPARE(lines.size(), 4);
-        QVERIFY(lines[0].endsWith("/iput/iput-set-ipod-clock"));
-        QVERIFY(lines[0].startsWith('/'));
-        QCOMPARE(lines[1], "/dev/test-only");
-        QCOMPARE(lines[2], "1234567890ABCDEF");
+        QCOMPARE(lines.size(), 5);
+        QCOMPARE(lines[0], "--disable-internal-agent");
+        QVERIFY(lines[1].endsWith("/iput/iput-set-ipod-clock"));
+        QVERIFY(lines[1].startsWith('/'));
+        QCOMPARE(lines[2], "/dev/test-only");
+        QCOMPARE(lines[3], "1234567890ABCDEF");
     }
     void missingHelper() {
         const auto result = runClockHelper(u"/no-such-iput-pkexec"_s, {}, {});
@@ -217,6 +218,46 @@ private slots:
         WorkResult out;
         const auto memory = rememberIpodClockSet({}, QDateTime::currentDateTime());
         QVERIFY(!work.rememberClock({}, memory, out).ok());
+        QVERIFY(!out.properties.contains(u"ClockState"_s));
+    }
+    void restoreFinishesCleanupWhenClockMemoryCannotBeSaved_data() {
+        QTest::addColumn<bool>("rollback");
+        QTest::newRow("restore") << false;
+        QTest::newRow("rollback") << true;
+    }
+    void restoreFinishesCleanupWhenClockMemoryCannotBeSaved() {
+        QFETCH(bool, rollback);
+        QTemporaryDir dir;
+        const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s),
+                          dir.filePath(u"cache"_s), dir.filePath(u"staging"_s)};
+        DeviceWork work(paths, u"1234567890ABCDEF"_s, {}, {},
+                        [](const QString &) { return Result{u"Failed"_s, u"flush failed"_s}; });
+        QVERIFY(work.m_state.load().ok());
+        const auto now = QDateTime::currentDateTime();
+        work.m_clockRead = [now](const QString &) {
+            return IpodClockEvidence{now.addDays(-1), {}, {now.addYears(-26)}};
+        };
+        QFile createdMedia(dir.filePath(u"unpublished-track"_s));
+        QVERIFY(createdMedia.open(QIODevice::WriteOnly));
+        createdMedia.close();
+        bool restored = false, cleaned = false;
+        WorkResult out;
+        QTest::ignoreMessage(QtWarningMsg, "iPod clock: flush failed");
+        const auto result = work.restoreWithPlays(
+            out,
+            [&] {
+                restored = true;
+                return QString{};
+            },
+            [&] {
+                cleaned = restored && createdMedia.remove();
+                return cleaned ? QString{} : u"cleanup failed"_s;
+            },
+            rollback ? PlayObservationMode::Count : PlayObservationMode::RestoreBaseline);
+        QVERIFY2(result.isEmpty(), qPrintable(result));
+        QVERIFY(restored);
+        QVERIFY(cleaned);
+        QVERIFY(!QFileInfo::exists(createdMedia.fileName()));
         QVERIFY(!out.properties.contains(u"ClockState"_s));
     }
 };

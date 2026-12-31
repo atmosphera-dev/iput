@@ -2274,7 +2274,7 @@ QString DeviceWork::restoreWithPlays(WorkResult &out, const std::function<QStrin
     const auto evidence = m_clockRead(m_mount);
     if (const auto saved = rememberClock(evidence, rememberIpodClockRestore(evidence), out);
         !saved.ok())
-        return saved.message;
+        qWarning().noquote() << "iPod clock:" << saved.message;
     return finish ? finish() : QString{};
 }
 

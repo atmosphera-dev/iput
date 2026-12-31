@@ -59,14 +59,15 @@ QVariantMap clockProperties(const IpodClockReading &reading, const QDateTime &no
     if (reading.state == IpodClockState::Set && reading.setAt.isValid())
         seen = clockDateText(reading.setAt, now);
     else if (reading.state != IpodClockState::Unknown && reading.newest.isValid())
-        seen = u"Last seen: "_s + clockDateText(reading.newest, now);
+        seen = u"Last seen:\n"_s + clockDateText(reading.newest, now);
     return {{u"ClockState"_s, state}, {u"ClockText"_s, text}, {u"ClockSeenText"_s, seen}};
 }
 
 Result runClockHelper(const QString &program, const QString &node, const QString &guid) {
     QProcess process;
     process.setProgram(program);
-    process.setArguments({QString::fromUtf8(IPUT_CLOCK_HELPER), node, guid});
+    process.setArguments(
+        {u"--disable-internal-agent"_s, QString::fromUtf8(IPUT_CLOCK_HELPER), node, guid});
     process.start();
     if (!process.waitForStarted(5000))
         return {u"ClockFailed"_s,

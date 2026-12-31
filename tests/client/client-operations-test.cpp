@@ -674,6 +674,7 @@ private slots:
         QCOMPARE(notices.observeDeviceStates(devices).size(), 1);
         QCOMPARE(notices.notices().first().action, u"set-clock"_s);
         QCOMPARE(notices.notices().first().severity, Notice::Info);
+        QCOMPARE(notices.notices().first().message, u"Blue iPod has a different date and time"_s);
         QVERIFY(notices.notices().first().persistent);
         const auto clock = notices.notices().first().id;
         notices.collect({u"/job/clock"_s, u"failed"_s, u"ClockFailed"_s, u"Clock failed"_s},

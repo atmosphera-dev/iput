@@ -118,7 +118,7 @@ can turn a placeholder into an available artwork patch through LibraryChanged.
 | Property | `CanRenameIpod` | `b` | - | Same readiness as Sync, but false while any device work runs |
 | Property | `ClockState` | `s` | - | `unknown`, `matches`, `different`, or `set`; last known when disconnected. Missing on older services. |
 | Property | `ClockText` | `s` | - | Comparison with this computer's time, or an offer to set an unknown clock |
-| Property | `ClockSeenText` | `s` | - | Last evidence date/time, or the last successful click time; empty for unknown |
+| Property | `ClockSeenText` | `s` | - | `Last seen:` then a newline and the evidence date/time, or the last successful click time alone; empty for unknown |
 | Property | `CanSetClock` | `b` | - | Same readiness as rename, false while any work runs |
 | Method | `SetClock` | `-` | `o` | Explicit set-clock job through the installed, identity-checking root helper and polkit. No automatic clock changes. Refused rather than queued. |
 | Method | `RenameIpod` | `s` | `o` | Trimmed, nonblank name without NUL -> rename-ipod job. Explicitly changes only the master playlist name, never the staging plan or LastSync. Uses the sync backup policy and publication rollback. Missing on older services. |
