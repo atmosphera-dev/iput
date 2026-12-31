@@ -46,6 +46,12 @@ public:
     void UndoUnstage(const QString &token);
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
+    QDBusObjectPath RenameIpod(const QString &name);
+    void setIpodName(const QString &name, bool connected = true);
+    void holdRename(bool hold);
+    QList<QString> renameRequests;
+    QString renameFailure;
+    QString settingsWriteFailure;
     QDBusObjectPath SyncAndEject();
     QDBusObjectPath ChooseFirstSync(const QString &choice);
     void SetBackupPolicy(const QString &policy);
@@ -89,6 +95,7 @@ private:
     QDBusObjectPath startSync(bool ejectAfter);
     void syncTick(JobObject *job, const QStringList &paths, uint done, bool ejectAfter);
     void finishSync(JobObject *job, const Result &result, bool ejectAfter);
+    void finishRename();
     void backupPreviewTick(quint64 bytes);
     QDBusObjectPath startBackup();
     bool offerFirstSyncChoice();
@@ -128,6 +135,8 @@ private:
     bool m_mountedIdentity = false;
     bool m_holdFirstImport = false;
     bool m_holdStagingReads = false;
+    bool m_holdRename = false;
+    QString m_renameName;
     QList<HeldRead> m_heldReads;
     QString m_backupPolicy = QStringLiteral("connect");
     bool m_manualBackup = false, m_syncAfterBackup = false, m_backupAfterSync = false;

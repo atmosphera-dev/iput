@@ -4,6 +4,7 @@
 #include "media/probe.h"
 #include "planner/planner.h"
 #include "staging/staging_folder.h"
+#include "library/sqlite_store.h"
 #include "staging/staging_path.h"
 #include "../media/ffmpeg_fixture.h"
 
@@ -519,6 +520,40 @@ private slots:
         QCOMPARE(*warm, *changed);
         QCOMPARE(inspections, 2);
         QCOMPARE(bytesRead, 4);
+    }
+
+    void forgetsOnlyTheDeviceCatalog() {
+        const QTemporaryDir dir;
+        const QDir mount(dir.filePath(u"mount"_s));
+        QVERIFY(mount.mkpath(u"iPod_Control/iTunes"_s));
+        QVERIFY(writeFile(mount.filePath(u"iPod_Control/iTunes/iTunesDB"_s), "database"));
+        const StagingFolder stage(dir.filePath(u"stage"_s));
+        QVERIFY(stage.initialize(device));
+        DeviceCatalog catalog{deviceCatalogGeneration(mount.path())};
+        stage.saveDeviceCatalog(mount.path(), catalog);
+        QVERIFY(stage.readDeviceCatalog(mount.path()));
+        const detail::SqliteStore db(dir.filePath(u"stage/.iput/state.db"_s));
+        QVERIFY(db.exec("INSERT INTO media_scan_v1 VALUES"
+                        "('device','song','generation',X'01',NULL),"
+                        "('probe','song','generation',X'02',NULL),"
+                        "('thumbnail','song','generation',X'03',NULL)"));
+        stage.forgetDeviceCatalog();
+        QVERIFY(!stage.readDeviceCatalog(mount.path()));
+        const auto rows = db.prepare("SELECT count(*) FROM media_scan_v1");
+        QVERIFY(rows);
+        QCOMPARE(sqlite3_step(rows.get()), SQLITE_ROW);
+        QCOMPARE(sqlite3_column_int(rows.get(), 0), 3);
+        sqlite3_reset(rows.get());
+        stage.forgetDeviceCatalog(); // Idempotent, including before the first catalog.
+        stage.saveDeviceCatalog(mount.path(), catalog);
+        QVERIFY(stage.readDeviceCatalog(mount.path()));
+        QVERIFY(db.exec("CREATE TRIGGER fail_forget BEFORE DELETE ON media_scan_v1 "
+                        "BEGIN SELECT RAISE(ABORT,'injected cache failure'); END"));
+        stage.forgetDeviceCatalog(); // A cache failure is logged, never a device-write failure.
+        QVERIFY(stage.readDeviceCatalog(mount.path()));
+        const StagingFolder absent(dir.filePath(u"absent"_s));
+        absent.forgetDeviceCatalog();
+        QVERIFY(!QFileInfo::exists(dir.filePath(u"absent"_s)));
     }
 
     void catalogGenerationUsesPlayCountsContent() {

@@ -20,6 +20,9 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(bool, ready)
     IPUT_DEVICE_ROLE(QString, guid)
     IPUT_DEVICE_ROLE(QString, name)
+    IPUT_DEVICE_ROLE(QString, ipodName)
+    IPUT_DEVICE_ROLE(bool, canRenameIpod)
+    IPUT_DEVICE_ROLE(bool, renamingIpod)
     IPUT_DEVICE_ROLE(QString, suggestedName)
     IPUT_DEVICE_ROLE(QString, modelName)
     IPUT_DEVICE_ROLE(QString, connectionState)
@@ -133,6 +136,7 @@ public:
     }
     IPUT_DEVICE_STRING(guid, "Guid")
     IPUT_DEVICE_STRING(name, "Name")
+    IPUT_DEVICE_STRING(ipodName, "IpodName")
     IPUT_DEVICE_STRING(modelName, "ModelName")
     IPUT_DEVICE_STRING(statusText, "StatusText")
     IPUT_DEVICE_STRING(shortStatus, "ShortStatusText")
@@ -172,6 +176,8 @@ public:
     int needsInfoCount() const { return m_device.value("NeedsInfoCount").toInt(); }
     bool needsSetup() const { return m_device.value("NeedsSetup").toBool(); }
     bool canSync() const { return m_device.value("CanSync").toBool(); }
+    bool canRenameIpod() const { return ready() && m_device.value("CanRenameIpod").toBool(); }
+    bool renamingIpod() const;
     bool canSyncAndEject() const { return IPut::Client::canSyncAndEject(m_device); }
     bool syncing() const { return IPut::Client::deviceSyncing(m_device, m_job); }
     bool canStopSync() const { return m_device.value("CanStopSync").toBool(); }
@@ -191,6 +197,7 @@ public:
     bool lightAccentText() const { return m_device.value("LightAccentText").toBool(); }
 
     Q_INVOKABLE void sync();
+    void renameIpod(const QString &name);
     Q_INVOKABLE void syncAndEject();
     Q_INVOKABLE void stopSync();
     Q_INVOKABLE void eject();
@@ -223,6 +230,7 @@ signals:
     void changed();
 
 private:
+    void submitRenameIpod();
     QString string(const QString &key, const QString &fallback = {}) const;
     AppSession &m_session;
     const QString m_path;
@@ -234,4 +242,6 @@ private:
     bool m_current = true;
     bool m_firstSyncRequested = false;
     IPut::Client::FirstImportPrompt m_firstImportPrompt;
+    std::optional<QString> m_pendingRename;
+    quint64 m_renameIntent = 0;
 };

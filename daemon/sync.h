@@ -77,5 +77,8 @@ Result executeSync(core::DeviceDatabase &db, const QString &mount, const QString
                    const core::SyncPlan &plan, const core::StagingSnapshot &staging,
                    const core::LastSyncRecord &previous, const Inputs &inputs,
                    const SyncOperations &ops);
+// Uses only the publication callbacks; never copies, edits or records staged content.
+Result executeRenameIpod(core::DeviceDatabase &db, const QString &mount, const QString &guid,
+                         const QString &name, const SyncOperations &ops);
 
 } // namespace iput::daemon

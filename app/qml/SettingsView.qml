@@ -202,25 +202,93 @@ ColumnLayout {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.bodySize
                 }
-                FormRow {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    label: "Name"
-                    controls: AppTextField {
-                        id: nameField
-                        Layout.preferredWidth: Theme.nameWidth
-                        enabled: screen.device?.settingsReady ?? false
-                        text: settings.nameText
-                        Accessible.name: "Name"
-                        onTextEdited: settings.editName(text)
-                        onEditingFinished: settings.commitName()
-                        Keys.onEscapePressed: settings.discardName()
+                    spacing: Theme.zero
+                    GridLayout {
+                        id: comparisons
+                        Layout.alignment: Qt.AlignLeft
+                        Layout.fillWidth: false
+                        Layout.topMargin: Theme.buttonPadding
+                        Layout.bottomMargin: Theme.buttonPadding
+                        Layout.preferredWidth: Theme.settingsLabelWidth + Theme.rowGap + Math.ceil(deviceColors.implicitWidth)
+                        Layout.maximumWidth: Layout.preferredWidth
+                        columns: 4
+                        columnSpacing: Theme.rowGap
+                        rowSpacing: Theme.largeGap
+                        Text {
+                            Layout.preferredWidth: Theme.settingsLabelWidth
+                            Layout.alignment: Qt.AlignVCenter
+                            text: "Name"
+                            color: Theme.ink
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.bodySize
+                            font.bold: true
+                        }
+                        AppTextField {
+                            id: nameField
+                            objectName: "settingsNameField"
+                            Layout.preferredWidth: Theme.settingsRecordWidth
+                            enabled: screen.device?.settingsReady ?? false
+                            text: settings.nameText
+                            Accessible.name: "Name"
+                            onTextEdited: settings.editName(text)
+                            onEditingFinished: settings.commitName()
+                            Keys.onEscapePressed: settings.discardName()
+                        }
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: Theme.zero
+                            implicitHeight: nameComparison.implicitHeight
+                            ColumnLayout {
+                                id: nameComparison
+                                objectName: "ipodNameComparison"
+                                width: parent.width
+                                visible: settings.nameDiffers
+                                spacing: Theme.hairGap
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Different on the iPod"
+                                    color: Theme.ink
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.bodySize
+                                    wrapMode: Text.Wrap
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    objectName: "ipodNameValue"
+                                    text: screen.device?.ipodName ?? ""
+                                    textFormat: Text.PlainText
+                                    color: Theme.muted
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.smallSize
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                        Item {
+                            Layout.preferredWidth: Theme.buttonHeight
+                            implicitHeight: Theme.buttonHeight
+                            ActionButton {
+                                objectName: "renameIpodButton"
+                                visible: settings.nameDiffers
+                                text: settings.renameText
+                                glyph: Theme.assets + "i-pencil.svg"
+                                tooltipRight: true
+                                enabled: (screen.device?.canRenameIpod ?? false) || busy
+                                busy: screen.device?.renamingIpod ?? false
+                                onClicked: settings.renameIpod()
+                            }
+                        }
                     }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: Theme.ruleWidth; color: Theme.rule }
                 }
                 FormRow {
                     Layout.fillWidth: true
                     label: screen.device?.appearanceLabels.body ?? ""
                     verticalPadding: Theme.gap
                     controls: ColorPicker {
+                        id: deviceColors
                         device: screen.device
                         part: "body"; title: screen.device?.appearanceLabels.body ?? ""; defaultName: "iPut Sky"
                         defaultColor: Theme.defaultBody; value: screen.bodyColor

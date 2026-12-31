@@ -33,6 +33,7 @@ public:
     PlaylistChange setPlaylist(quint64 id, const QString &name,
                                const QList<quint64> &trackIds) override;
     QString removePlaylist(quint64 id) override;
+    QString setDeviceName(const QString &name) override;
     QString write() override;
     void close() override;
 

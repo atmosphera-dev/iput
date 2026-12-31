@@ -949,6 +949,11 @@ quint64 ServiceConnection::saveToLibrary(const QString &device, const QStringLis
         device, [&](auto &proxy) { return proxy.SaveToLibrary(ids, folder); }, "save-to-library");
 }
 
+quint64 ServiceConnection::renameIpod(const QString &device, const QString &name) {
+    return invoke<IPutDEVICEProxy>(
+        device, [name](auto &p) { return p.RenameIpod(name); }, QStringLiteral("rename-ipod"));
+}
+
 quint64 ServiceConnection::sync(const QString &device) {
     return invoke<IPutDEVICEProxy>(device, [](auto &proxy) { return proxy.Sync(); }, "sync");
 }

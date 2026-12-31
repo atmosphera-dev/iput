@@ -32,6 +32,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
+#include <cstdlib>
 #include <fcntl.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
@@ -42,6 +43,33 @@ using namespace iput::daemon;
 using namespace iput::core;
 
 namespace {
+QByteArray syntheticMountRoot;
+}
+
+extern "C" int __real_statx(int, const char *, int, unsigned, struct statx *);
+extern "C" int __wrap_statx(int directory, const char *path, int flags, unsigned mask,
+                            struct statx *info) {
+    const auto result = __real_statx(directory, path, flags, mask, info);
+    if (result == 0 && !syntheticMountRoot.isEmpty()) {
+        // Only this test's directory acts as a mount root. Keep the kernel's real mount ID,
+        // including when MountHandle addresses it through its open descriptor.
+        char *canonical = ::realpath(path, nullptr);
+        if (canonical && syntheticMountRoot == canonical)
+            info->stx_attributes |= STATX_ATTR_MOUNT_ROOT;
+        std::free(canonical);
+    }
+    return result;
+}
+
+namespace {
+class SyntheticMountRoot {
+public:
+    explicit SyntheticMountRoot(const QString &path) {
+        syntheticMountRoot = QFile::encodeName(QFileInfo(path).canonicalFilePath());
+    }
+    ~SyntheticMountRoot() { syntheticMountRoot.clear(); }
+};
+
 QDBusMessage waitForOwnLibrary(const QDBusConnection &server) {
     const auto name = u"logic-library-client"_s;
     const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
@@ -428,6 +456,14 @@ private slots:
     void pendingRestoreObservationDecision();
     void manualRestoreWithPendingFoldDoesNotObserveTwice();
     void cachedCatalogAddsLibraryPlayKeys();
+    void publicationInvalidatesSameGenerationCatalog_data();
+    void publicationInvalidatesSameGenerationCatalog();
+    void renamePreservesPendingChangesAndPlays();
+    void renameReconnectsWithTheSameCatalogGeneration_data();
+    void renameReconnectsWithTheSameCatalogGeneration();
+    void renameRollsBack_data();
+    void renameRollsBack();
+    void renameNeverUsesTheNameAsBackupConsent();
 
 private:
     // One connection: a new worker plans and, for Prepare, imports.
@@ -461,6 +497,321 @@ Result LogicTest::connectOnce(ImportFixture &ipod, WorkResult &out, const std::a
         work.planMountedDevice({ipod.operation}, out, cancel, true, backup,
                                [&](const Progress &p) { ipod.progress.append(p); });
     return planned.ok() && then ? then(work) : planned;
+}
+
+void LogicTest::publicationInvalidatesSameGenerationCatalog_data() {
+    QTest::addColumn<bool>("rollback");
+    QTest::newRow("publication-second-plan") << false;
+    QTest::newRow("rollback-reconnect") << true;
+}
+
+void LogicTest::publicationInvalidatesSameGenerationCatalog() {
+    QFETCH(bool, rollback);
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const SyntheticMountRoot mountRoot(ipod.mount.path());
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    bool observed = false;
+    const auto result = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) -> Result {
+        work.m_mountId = mountId(ipod.mount.path());
+        QFile raw(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+        if (!raw.open(QIODevice::ReadOnly))
+            return {u"Failed"_s, u"Cannot read identity fixture"_s};
+        work.m_raw = raw.readAll();
+        work.m_identity = parseIdentity(work.m_raw, ipod.guid);
+        const auto cached = work.m_staging->readDeviceCatalog(ipod.mount.path());
+        if (!cached)
+            return {u"Failed"_s, u"Missing original catalog"_s};
+        const auto path = classicDatabasePath(ipod.mount.path());
+        const auto before = FileGeneration::read(path);
+        if (!before)
+            return {u"Failed"_s, u"Missing original database"_s};
+        const MountHandle mount(ipod.mount.path(), work.m_mountId);
+        QString id;
+        if (const auto backed = work.backupPublication({Operation::Sync}, mount, cancel, {}, id);
+            !backed.ok())
+            return backed;
+        GpodDatabase db;
+        if (const auto error = db.open(mount.path(), DatabaseMode::ReadWrite, ipod.guid);
+            !error.isEmpty())
+            return {u"Failed"_s, error};
+        auto track = db.tracks().first();
+        track.tags.title = u"Other 0"_s; // Same encoded length as "Track 0".
+        if (const auto changed = db.updateTrack(track.dbid, {track.tags, 1000});
+            !changed.error.isEmpty())
+            return {u"Failed"_s, changed.error};
+        if (const auto error = db.write(); !error.isEmpty())
+            return {u"Failed"_s, error};
+        db.close();
+        const timespec times[]{{0, UTIME_OMIT}, {before->mtimeSeconds, before->mtimeNs}};
+        if (::utimensat(AT_FDCWD, QFile::encodeName(path).constData(), times, 0) != 0 ||
+            QFileInfo(path).size() != before->size ||
+            deviceCatalogGeneration(ipod.mount.path()) != cached->generation)
+            return {u"Failed"_s, u"Fixture did not preserve the catalog generation"_s};
+        if (rollback) {
+            // Remember the now-written catalog, then roll back to different bytes with
+            // the same size and mtime. The restore boundary must forget this one too.
+            auto changed = *cached;
+            changed.dirty = true;
+            changed.tracks.first().tags.title = track.tags.title;
+            work.m_staging->saveDeviceCatalog(ipod.mount.path(), changed);
+            const auto remembered = work.m_staging->readDeviceCatalog(ipod.mount.path());
+            if (!remembered || remembered->tracks.first().tags.title != track.tags.title)
+                return {u"Failed"_s, u"Rollback fixture did not remember the written catalog"_s};
+            if (const auto restored = work.recoverPublication({Operation::Sync}, out, {});
+                !restored.ok())
+                return restored;
+            if (::utimensat(AT_FDCWD, QFile::encodeName(path).constData(), times, 0) != 0 ||
+                deviceCatalogGeneration(ipod.mount.path()) != cached->generation)
+                return {u"Failed"_s, u"Rollback fixture changed the catalog generation"_s};
+        }
+        const auto planned = work.planMountedDevice({Operation::Sync}, out, cancel, false, {}, {});
+        const auto refreshed = work.m_staging->readDeviceCatalog(ipod.mount.path());
+        observed = refreshed &&
+                   refreshed->tracks.first().tags.title == (rollback ? u"Track 0"_s : u"Other 0"_s);
+        return planned;
+    });
+    QVERIFY2(result.ok(), qPrintable(result.message));
+    QVERIFY2(observed, "The next plan reused the catalog from before the database replacement");
+}
+
+void LogicTest::renameReconnectsWithTheSameCatalogGeneration_data() {
+    QTest::addColumn<bool>("rollback");
+    QTest::newRow("rename") << false;
+    QTest::newRow("rollback") << true;
+}
+
+void LogicTest::renameReconnectsWithTheSameCatalogGeneration() {
+    QFETCH(bool, rollback);
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const SyntheticMountRoot mountRoot(ipod.mount.path());
+    GpodDatabase db;
+    QCOMPARE(db.open(ipod.mount.path(), DatabaseMode::ReadWrite, ipod.guid), QString());
+    QCOMPARE(db.setDeviceName(u"Blue iPod"_s), QString());
+    QCOMPARE(db.write(), QString());
+    db.close();
+    const auto path = classicDatabasePath(ipod.mount.path());
+    const auto before = FileGeneration::read(path);
+    QVERIFY(before);
+    const auto generation = deviceCatalogGeneration(ipod.mount.path());
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    bool injected = false;
+    const auto renamed = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
+        work.m_mountId = mountId(ipod.mount.path());
+        QFile raw(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+        if (!raw.open(QIODevice::ReadOnly))
+            return Result{u"Failed"_s, u"Cannot read identity fixture"_s};
+        work.m_raw = raw.readAll();
+        work.m_identity = parseIdentity(work.m_raw, ipod.guid);
+        DeviceRequest request{Operation::RenameIpod};
+        request.argument = u"Pink iPod"_s;
+        request.settings = {{u"backupPolicy"_s, u"off"_s}};
+        return work.renameIpod(request, out, cancel, [&](const Progress &progress) {
+            if (!rollback || injected || progress.phase != BackgroundPhase::VerifyDevice)
+                return;
+            // Cache the just-written name before forcing rollback; restore must forget it.
+            GpodDatabase written;
+            QCOMPARE(written.open(ipod.mount.path()), QString());
+            DeviceCatalog catalog{deviceCatalogGeneration(ipod.mount.path()), written.tracks(),
+                                  written.playlists()};
+            work.m_staging->saveDeviceCatalog(ipod.mount.path(), catalog);
+            QVERIFY(work.m_staging->readDeviceCatalog(ipod.mount.path()));
+            injected = true;
+            QVERIFY(writeBytes(path, "broken published database"));
+        });
+    });
+    QCOMPARE(renamed.ok(), !rollback);
+    QCOMPARE(injected, rollback);
+    QCOMPARE(QFileInfo(path).size(), before->size);
+    const timespec times[]{{0, UTIME_OMIT}, {before->mtimeSeconds, before->mtimeNs}};
+    QCOMPARE(::utimensat(AT_FDCWD, QFile::encodeName(path).constData(), times, 0), 0);
+    QCOMPARE(deviceCatalogGeneration(ipod.mount.path()), generation);
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(out.properties.value(u"IpodName"_s).toString(),
+             rollback ? u"Blue iPod"_s : u"Pink iPod"_s);
+}
+
+void LogicTest::renameNeverUsesTheNameAsBackupConsent() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    const auto before = sha256File(classicDatabasePath(ipod.mount.path()));
+    const auto result = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
+        DeviceRequest request{Operation::RenameIpod};
+        request.argument = u"sync-now"_s;
+        request.settings = {{u"backupPolicy"_s, u"connect"_s}};
+        return work.renameIpod(request, out, cancel, [](const Progress &) {});
+    });
+    QCOMPARE(result.code, u"NeedsFirstSyncChoice"_s);
+    QCOMPARE(sha256File(classicDatabasePath(ipod.mount.path())), before);
+    Settings state(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
+    QVERIFY(state.load().ok());
+    QVERIFY(!state.value.contains(u"FirstSyncDecision"_s));
+    QVERIFY(!state.value.contains(u"PendingPublication"_s));
+}
+
+void LogicTest::renamePreservesPendingChangesAndPlays() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track", "another test track"}));
+    const SyntheticMountRoot mountRoot(ipod.mount.path());
+    QVERIFY(mountId(ipod.mount.path()));
+    const std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    GpodDatabase original;
+    QCOMPARE(original.open(ipod.mount.path()), QString());
+    // Play Counts entries follow database order, not sorted (random) track IDs.
+    const auto dbid = original.tracks().first().dbid;
+    original.close();
+    StagingFolder staging(ipod.staging.path());
+    const LastSyncRecord record{{ipod.stagedFiles().first(), {dbid, "old fingerprint"}}};
+    QVERIFY(staging.writeLastSync(record));
+    QVERIFY(writeBytes(ipod.staging.filePath(u"Music/Pending.mp3"_s), "pending track"));
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{3, 2, 1700000000, 1699999990, 60}}));
+    std::optional<LastSyncRecord> beforeRename;
+    bool hadPendingChanges = false;
+    const auto renamed = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
+        work.m_mountId = mountId(ipod.mount.path());
+        QFile raw(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+        if (!raw.open(QIODevice::ReadOnly))
+            return Result{u"Failed"_s, u"Cannot read identity fixture"_s};
+        work.m_raw = raw.readAll();
+        work.m_identity = parseIdentity(work.m_raw, ipod.guid);
+        auto state = work.m_state.value;
+        state.insert(u"LastSync"_s, u"12345"_s);
+        if (const auto saved = work.m_state.save(state); !saved.ok())
+            return saved;
+        // Connection planning may import another device-only song. Compare the record
+        // at the rename boundary, not the seed from before that normal import.
+        beforeRename = work.m_staging->readLastSync();
+        if (!beforeRename)
+            return Result{u"Failed"_s, u"Cannot read the pre-rename record"_s};
+        const auto before = work.m_plan;
+        hadPendingChanges =
+            !before.adds.isEmpty() || !before.updates.isEmpty() || !before.removes.isEmpty();
+        DeviceRequest request{Operation::RenameIpod};
+        request.argument = u" Blue iPod "_s;
+        request.settings = {{u"backupPolicy"_s, u"off"_s}};
+        const auto result = work.renameIpod(request, out, cancel, [](const Progress &) {});
+        if (work.m_plan.adds != before.adds || work.m_plan.updates != before.updates ||
+            work.m_plan.removes != before.removes ||
+            work.m_state.value.value(u"LastSync"_s).toString() != u"12345")
+            return Result{u"Failed"_s, u"Rename changed the pending sync"_s};
+        if (!result.ok())
+            return result;
+        const auto hash = sha256File(classicDatabasePath(ipod.mount.path()));
+        const auto backups = QDir(ipod.paths.backups(ipod.guid)).entryList(QDir::Dirs);
+        const auto again = work.renameIpod(request, out, cancel, [](const Progress &) {});
+        if (sha256File(classicDatabasePath(ipod.mount.path())) != hash ||
+            QDir(ipod.paths.backups(ipod.guid)).entryList(QDir::Dirs) != backups)
+            return Result{u"Failed"_s, u"Matching name wrote the iPod or made another backup"_s};
+        return again;
+    });
+    QVERIFY2(renamed.ok(), qPrintable(renamed.message));
+    QVERIFY(hadPendingChanges);
+    const auto after = staging.readLastSync();
+    QVERIFY(after && beforeRename);
+    QCOMPARE(after->keys(), beforeRename->keys());
+    for (auto it = beforeRename->cbegin(); it != beforeRename->cend(); ++it) {
+        QCOMPARE(after->value(it.key()).dbid, it->dbid);
+        QCOMPARE(after->value(it.key()).fingerprint, it->fingerprint);
+    }
+    QVERIFY(QFileInfo::exists(ipod.staging.filePath(u"Music/Pending.mp3"_s)));
+    GpodDatabase db;
+    QCOMPARE(db.open(ipod.mount.path()), QString());
+    QCOMPARE(deviceName(db.playlists()), u"Blue iPod"_s);
+    QCOMPARE(db.tracks().size(), ipod.media.size());
+    for (const auto &track : db.tracks())
+        QCOMPARE(sha256File(track.mediaPath), ipod.hashes.value(track.dbid));
+    db.close();
+    const auto history = QDir(ipod.paths.data).filePath(u"plays.db"_s);
+    QCOMPARE(iput::test::playValue(history, ipod.guid, dbid), 3);
+    QCOMPARE(iput::test::playValue(history, ipod.guid, dbid, "skips"), 2);
+    out = {};
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(out.properties.value(u"IpodName"_s).toString(), u"Blue iPod"_s);
+    QCOMPARE(iput::test::playValue(history, ipod.guid, dbid), 3);
+    Settings state(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
+    QVERIFY(state.load().ok());
+    QCOMPARE(state.value.value(u"IpodName"_s).toString(), u"Blue iPod"_s);
+    QCOMPARE(state.value.value(u"LastSync"_s).toString(), u"12345"_s);
+    QVERIFY(!state.value.contains(u"PendingPublication"_s));
+}
+
+void LogicTest::renameRollsBack_data() {
+    QTest::addColumn<QString>("boundary");
+    QTest::newRow("after-journal") << u"identity"_s;
+    QTest::newRow("after-write") << u"verify"_s;
+    QTest::newRow("journal-flush") << u"journal-flush"_s;
+    QTest::newRow("finish-flush") << u"finish-flush"_s;
+}
+
+void LogicTest::renameRollsBack() {
+    QFETCH(QString, boundary);
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const SyntheticMountRoot mountRoot(ipod.mount.path());
+    QVERIFY(mountId(ipod.mount.path()));
+    std::atomic_bool cancel{false};
+    WorkResult out;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    const auto dbPath = classicDatabasePath(ipod.mount.path());
+    const auto before = sha256File(dbPath);
+    QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{3}}));
+    bool injected = false;
+    const auto result = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
+        work.m_state = Settings(
+            ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState, [&](const QString &) {
+                Settings stored(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
+                if (!stored.load().ok())
+                    return Result{u"Failed"_s, u"Cannot inspect state"_s};
+                const bool journal = stored.value.contains(u"PendingPublication"_s);
+                if (!injected && ((boundary == u"journal-flush" && journal) ||
+                                  (boundary == u"finish-flush" && !journal))) {
+                    injected = true;
+                    return Result{u"Failed"_s, u"Injected directory flush failure"_s};
+                }
+                return Result{};
+            });
+        if (const auto loaded = work.m_state.load(); !loaded.ok())
+            return loaded;
+        work.m_mountId = mountId(ipod.mount.path());
+        QFile raw(QFINDTESTDATA("../fixtures/SysInfoExtended"));
+        if (!raw.open(QIODevice::ReadOnly))
+            return Result{u"Failed"_s, u"Cannot read identity fixture"_s};
+        work.m_raw = raw.readAll();
+        work.m_identity = parseIdentity(work.m_raw, ipod.guid);
+        DeviceRequest request{Operation::RenameIpod};
+        request.argument = u"New iPod"_s;
+        request.settings = {{u"backupPolicy"_s, u"off"_s}};
+        return work.renameIpod(request, out, cancel, [&](const Progress &progress) {
+            if (injected || !work.m_state.value.contains(u"PendingPublication"_s))
+                return;
+            if (boundary == u"identity" && progress.phase == BackgroundPhase::PrepareSync) {
+                injected = true;
+                cancel = true;
+            } else if (boundary == u"verify" && progress.phase == BackgroundPhase::VerifyDevice) {
+                injected = true;
+                QVERIFY(writeBytes(dbPath, "broken published database"));
+            }
+        });
+    });
+    QVERIFY(injected);
+    QVERIFY(!result.ok());
+    QCOMPARE(sha256File(dbPath), before);
+    Settings state(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
+    QVERIFY(state.load().ok());
+    QVERIFY(!state.value.contains(u"PendingPublication"_s));
+    cancel = false;
+    QVERIFY(connectOnce(ipod, out, cancel).ok());
+    QCOMPARE(iput::test::playValue(QDir(ipod.paths.data).filePath(u"plays.db"_s), ipod.guid,
+                                   ipod.media.firstKey()),
+             3);
 }
 
 void LogicTest::playCountsInvalidateCatalogAndFailedSaveRetries() {

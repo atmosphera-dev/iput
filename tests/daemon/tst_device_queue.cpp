@@ -80,6 +80,7 @@ private slots:
     void activityFencesIdleExit_data();
     void activityFencesIdleExit();
     void ejectRejectedDuringSync();
+    void renameAdmissionAndRetainedName();
     void ejectCancelsPrepare_data();
     void ejectCancelsPrepare();
     void cancelsWaitingFolderSelection_data();
@@ -1683,6 +1684,63 @@ void DeviceQueueTest::makeReady(DeviceObject &device, JobObject &prepareJob) {
     prepare.databaseReadable = true;
     prepare.explicitPrepare = true;
     device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+}
+
+void DeviceQueueTest::renameAdmissionAndRetainedName() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"staging"_s)};
+    const auto bus = QDBusConnection::sessionBus();
+    const auto guid = u"000A27000000F00D"_s;
+    saveCompletedSetup(paths, guid);
+    QVERIFY(Settings(paths.deviceState(guid), SettingsFile::DeviceState)
+                .save({{u"IpodName"_s, u"Old iPod"_s}})
+                .ok());
+    JobLog log;
+    auto callbacks = log.callbacks(bus);
+    QSemaphore finish;
+    std::atomic_bool entered = false;
+    QString argument;
+    callbacks.runWork = [&](const DeviceRequest &request, const auto &, const auto &) {
+        argument = request.argument;
+        entered = true;
+        finish.acquire();
+        WorkResult out;
+        if (request.operation == Operation::RenameIpod)
+            out.properties.insert(u"IpodName"_s, request.argument);
+        return out;
+    };
+    DeviceObject device(bus, paths, guid, callbacks, nullptr);
+    const auto unblock = qScopeGuard([&] { finish.release(3); });
+    QCOMPARE(device.property("IpodName").toString(), u"Old iPod"_s);
+    QVERIFY(!device.property("CanRenameIpod").toBool());
+    JobObject prepare(bus, 100, u"backup"_s, device.path(), [] {}, nullptr);
+    makeReady(device, prepare);
+    QVERIFY(device.property("CanRenameIpod").toBool());
+    QVERIFY(device.RenameIpod(u" \t "_s) == noObject());
+    QVERIFY(device.RenameIpod(QString::fromUtf16(u"Bad\0name", 8)) == noObject());
+    QVERIFY(log.jobs.isEmpty());
+    QVERIFY(device.RenameIpod(u" Blue iPod "_s) != noObject());
+    QTRY_VERIFY(entered.load());
+    QCOMPARE(argument, u"Blue iPod"_s);
+    QCOMPARE(log.jobs.last()->property("Kind").toString(), u"rename-ipod"_s);
+    QVERIFY(!device.property("CanRenameIpod").toBool());
+    QVERIFY(device.Sync() == noObject());
+    QVERIFY(device.RenameIpod(u"Another"_s) == noObject());
+    finish.release();
+    QTRY_COMPARE(log.jobs.last()->property("State").toString(), u"done"_s);
+    QCOMPARE(device.property("IpodName").toString(), u"Blue iPod"_s);
+    QVERIFY(device.property("CanRenameIpod").toBool());
+    entered = false;
+    QVERIFY(device.Sync() != noObject());
+    QTRY_VERIFY(entered.load());
+    QVERIFY(device.RenameIpod(u"Another"_s) == noObject());
+    QCOMPARE(log.jobs.size(), 2);
+    finish.release();
+    QTRY_COMPARE(log.jobs.last()->property("State").toString(), u"done"_s);
+    device.detach();
+    QVERIFY(!device.property("CanRenameIpod").toBool());
+    QCOMPARE(device.property("IpodName").toString(), u"Blue iPod"_s);
 }
 
 // Real files: whatever waits behind a Fix that renames its song still finds that song.

@@ -11,6 +11,7 @@ Item {
     id: root
     property string text
     property int delay: Theme.toolTipDelay
+    property bool rightOfTarget: false
 
     function restartStillness() {
         intent.settled = false
@@ -55,6 +56,8 @@ Item {
         id: tip
         objectName: "appToolTip"
         parent: root.parent
+        Binding { target: tip; property: "x"; when: root.rightOfTarget; value: tip.parent.width + Theme.gap }
+        Binding { target: tip; property: "y"; when: root.rightOfTarget; value: (tip.parent.height - tip.height) / 2 }
         visible: root.visible && intent.settled
         delay: 0
         text: root.text

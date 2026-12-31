@@ -63,6 +63,7 @@ public:
     void UndoUnstage(const QString &token);
     QDBusObjectPath SaveToLibrary(const QStringList &ids, const QString &folder);
     QDBusObjectPath Sync();
+    QDBusObjectPath RenameIpod(const QString &name);
     QDBusObjectPath SyncAndEject();
     QDBusObjectPath ChooseFirstSync(const QString &choice);
     void SetBackupPolicy(const QString &policy);

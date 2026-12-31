@@ -129,6 +129,9 @@ private slots:
     void artworkExpectations_data();
     void artworkExpectations();
     void playlistRoundtrip();
+    void deviceNameRoundtrip();
+    void invalidDeviceNames_data();
+    void invalidDeviceNames();
     void refusesWritesWithoutMatchingExtendedGuid();
     void refusesWritesWithoutNativeArtwork();
     void refusesUnsafeArtworkPath();
@@ -138,6 +141,72 @@ private slots:
     void databaseBackupRequiresItsMedia();
     void descriptorPathSurvivesMountNameReplacement();
 };
+
+void GpodRoundtripTest::deviceNameRoundtrip() {
+    const QTemporaryDir mount, source;
+    QCOMPARE(seedFakeIPod(QDir(mount.path()), QFINDTESTDATA("fixtures/SysInfoExtended")),
+             QString());
+    GpodDatabase db;
+    QVERIFY(!db.setDeviceName(u"Closed"_s).isEmpty());
+    QCOMPARE(db.open(mount.path(), DatabaseMode::CreateNew, guid), QString());
+    const auto input =
+        trackInput(QDir(source.path()), u"Song"_s, u"song.mp3"_s, u"art.png"_s, MediaKind::Music);
+    QVERIFY(putFile(input.mediaFile, "track bytes"));
+    QVERIFY(makeCover(input.artworkFile, 72));
+    const auto id = db.addTrack(input).dbid;
+    QVERIFY(id);
+    const auto ordinary = db.setPlaylist(0, u"Keep this list"_s, {id, id}).id;
+    QVERIFY(ordinary);
+    const auto before = db.playlists();
+    const auto master =
+        std::find_if(before.cbegin(), before.cend(), [](const auto &list) { return list.master; });
+    QVERIFY(master != before.cend());
+    const auto masterId = master->id;
+    QVERIFY(!db.setPlaylist(masterId, u"Wrong path"_s, {}).error.isEmpty());
+    QCOMPARE(db.setDeviceName(u"  Blue iPod  "_s), QString());
+    QCOMPARE(db.write(), QString());
+    db.close();
+    QCOMPARE(db.open(mount.path()), QString());
+    const auto tracks = db.tracks();
+    QCOMPARE(tracks.size(), 1);
+    QCOMPARE(tracks.first().dbid, id);
+    QVERIFY(tracks.first().hasArtwork);
+    QCOMPARE(readFile(tracks.first().mediaPath), QByteArray("track bytes"));
+    const auto lists = db.playlists();
+    QCOMPARE(lists.size(), before.size());
+    for (const auto &list : lists) {
+        if (list.master) {
+            QCOMPARE(list.id, masterId);
+            QCOMPARE(list.name, u"Blue iPod"_s);
+            QCOMPARE(list.trackIds, QList<quint64>{id});
+        } else {
+            QCOMPARE(list.id, ordinary);
+            QCOMPARE(list.name, u"Keep this list"_s);
+            QCOMPARE(list.trackIds, (QList<quint64>{id, id}));
+        }
+    }
+    QVERIFY(!db.setDeviceName(u"Read only"_s).isEmpty());
+}
+
+void GpodRoundtripTest::invalidDeviceNames_data() {
+    QTest::addColumn<QString>("name");
+    QTest::newRow("empty") << QString();
+    QTest::newRow("blank") << u" \t\n "_s;
+    QTest::newRow("nul") << QString::fromUtf16(u"Bad\0name", 8);
+    QTest::newRow("invalid-utf16") << QString(QChar(0xd800));
+}
+
+void GpodRoundtripTest::invalidDeviceNames() {
+    QFETCH(QString, name);
+    const QTemporaryDir mount;
+    QCOMPARE(seedFakeIPod(QDir(mount.path()), QFINDTESTDATA("fixtures/SysInfoExtended")),
+             QString());
+    GpodDatabase db;
+    QCOMPARE(db.open(mount.path(), DatabaseMode::CreateNew, guid), QString());
+    const auto before = db.playlists().first().name;
+    QCOMPARE(db.setDeviceName(name), deviceFailureKey(DeviceFailure::InvalidRequest));
+    QCOMPARE(db.playlists().first().name, before);
+}
 
 void GpodRoundtripTest::databaseBackupRequiresItsMedia() {
     const QTemporaryDir mount, work;

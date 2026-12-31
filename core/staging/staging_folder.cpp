@@ -1553,6 +1553,15 @@ std::optional<DeviceCatalog> StagingFolder::readDeviceCatalog(const QString &mou
                : std::nullopt;
 }
 
+void StagingFolder::forgetDeviceCatalog() const {
+    const auto path = statePath(m_root);
+    if (!QFileInfo::exists(path))
+        return;
+    const SqliteStore db(path);
+    if (!db.exec("DELETE FROM media_scan_v1 WHERE scope='itunes' AND path='catalog'"))
+        qWarning().noquote() << "Cannot forget the cached iPod catalog:" << db.error();
+}
+
 void StagingFolder::saveDeviceCatalog(const QString &mount, const DeviceCatalog &catalog) const {
     if (!catalog.dirty)
         return;
