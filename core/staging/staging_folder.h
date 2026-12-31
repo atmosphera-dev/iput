@@ -238,6 +238,7 @@ public:
     void removeUnfinishedImports() const;
     std::optional<DeviceCatalog> readDeviceCatalog(const QString &mount) const;
     void saveDeviceCatalog(const QString &mount, const DeviceCatalog &catalog) const;
+    void forgetDeviceCatalog() const;
     QString deviceTrackThumbnail(const QString &mount, const QString &path, MediaKind kind,
                                  const MediaProcess &process) const;
     std::optional<QList<LibraryPlaylist>>

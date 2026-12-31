@@ -75,14 +75,19 @@ class SettingsPanel : public QObject {
     QML_ELEMENT
     Q_PROPERTY(DeviceHandle *device READ device NOTIFY deviceChanged)
     Q_PROPERTY(QString nameText READ nameText NOTIFY changed)
+    Q_PROPERTY(bool nameDiffers READ nameDiffers NOTIFY changed)
+    Q_PROPERTY(QString renameText READ renameText NOTIFY changed)
 
 public:
     explicit SettingsPanel(QObject *parent = nullptr);
     DeviceHandle *device() const { return m_device; }
     QString nameText() const;
+    bool nameDiffers() const;
+    QString renameText() const;
     Q_INVOKABLE void selectDevice(DeviceHandle *device);
     Q_INVOKABLE void editName(const QString &text);
     Q_INVOKABLE void commitName();
+    Q_INVOKABLE void renameIpod();
     Q_INVOKABLE void discardName();
 
 signals:
@@ -97,6 +102,7 @@ private:
     IPut::Client::RenameDraft m_rename;
     QString m_selection;
     bool m_explicitSelection = false;
+    std::optional<QString> m_submittedName;
 };
 
 class ColorSelection : public QObject {

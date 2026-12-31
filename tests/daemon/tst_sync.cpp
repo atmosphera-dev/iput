@@ -32,6 +32,8 @@ public:
     QString open(const QString &, DatabaseMode mode, const QString &) override {
         writable = mode == DatabaseMode::ReadWrite;
         calls.append(writable ? u"open-write"_s : u"open-read"_s);
+        if (failOpen == calls.last())
+            return u"open failed"_s;
         return {};
     }
     QList<DatabaseTrack> tracks() const override {
@@ -51,6 +53,13 @@ public:
     QString removePlaylist(quint64 id) override {
         lists.remove(id);
         calls.append(u"remove-playlist"_s);
+        return {};
+    }
+    QString setDeviceName(const QString &name) override {
+        calls.append(u"rename"_s);
+        if (renameFails)
+            return u"rename failed"_s;
+        lists[10] = {10, name, {1, 2}, true};
         return {};
     }
     TrackChange addTrack(const TrackInput &) override {
@@ -75,6 +84,8 @@ public:
             return u"write failed"_s;
         published = rows;
         publishedLists = lists;
+        if (wrongName && publishedLists.contains(10))
+            publishedLists[10].name = u"Wrong name"_s;
         if (wrongPlaylistOrder && publishedLists.contains(100))
             publishedLists[100].trackIds = {1, 3};
         if (missingPublishedMedia)
@@ -99,6 +110,9 @@ public:
     bool writeFails = false;
     bool missingPublishedMedia = false;
     bool wrongPlaylistOrder = false;
+    bool renameFails = false;
+    bool wrongName = false;
+    QString failOpen;
 };
 
 class Fixture {
@@ -168,6 +182,10 @@ public:
 class SyncTest : public QObject {
     Q_OBJECT
 private slots:
+    void renameOrder();
+    void renameFailures_data();
+    void renameFailures();
+    void renameSameNameDoesNotWrite();
     void exactOrdering();
     void backupFailure();
     void writeFailure();
@@ -192,6 +210,61 @@ private slots:
     void preservesPlaylistOrderAcrossUncertainRegionAndOrdinaryRemoval();
     void stagesOnlyNewIncompletePlaylists();
 };
+
+void SyncTest::renameOrder() {
+    Fixture f;
+    f.db.lists[10] = {10, u"Old iPod"_s, {1, 2}, true};
+    f.db.publishedLists = f.db.lists;
+    f.ops.publishing = [&] {
+        f.calls.append(u"publishing"_s);
+        return true;
+    };
+    QVERIFY(executeRenameIpod(f.db, u"/mount"_s, u"guid"_s, u"Blue iPod"_s, f.ops).ok());
+    QCOMPARE(f.calls, (QStringList{u"open-read"_s, u"backup"_s, u"identity"_s, u"open-write"_s,
+                                   u"rename"_s, u"publishing"_s, u"write"_s, u"open-read"_s,
+                                   u"commit-publication"_s, u"verify"_s}));
+    QCOMPARE(f.expectedCount, 2);
+    QCOMPARE(f.db.published.size(), 2);
+    QCOMPARE(f.db.publishedLists.value(10).name, u"Blue iPod"_s);
+    QVERIFY(f.saved.isEmpty());
+    QVERIFY(f.deleted.isEmpty());
+}
+
+void SyncTest::renameFailures_data() {
+    QTest::addColumn<QString>("boundary");
+    for (const auto *key : {"guard", "open-read", "backup", "identity", "open-write", "rename",
+                            "publishing", "write", "readback", "commit", "verify"})
+        QTest::newRow(key) << QString::fromLatin1(key);
+}
+
+void SyncTest::renameFailures() {
+    QFETCH(QString, boundary);
+    Fixture f;
+    f.db.lists[10] = {10, u"Old iPod"_s, {1, 2}, true};
+    f.db.publishedLists = f.db.lists;
+    const Result failure{u"Injected"_s, u"Stop here"_s};
+    f.ops.guard = [&] { return boundary == u"guard" ? failure : Result{}; };
+    f.ops.backup = [&] { return boundary == u"backup" ? failure : Result{}; };
+    f.ops.identity = [&] { return boundary == u"identity" ? failure : Result{}; };
+    f.ops.publishing = [&] { return boundary != u"publishing"; };
+    f.ops.commitPublication = [&] { return boundary == u"commit" ? failure : Result{}; };
+    f.ops.verify = [&](qsizetype) { return boundary == u"verify" ? failure : Result{}; };
+    f.db.failOpen = boundary.startsWith(u"open-") ? boundary : QString{};
+    f.db.renameFails = boundary == u"rename";
+    f.db.writeFails = boundary == u"write";
+    f.db.wrongName = boundary == u"readback";
+    QVERIFY(!executeRenameIpod(f.db, u"/mount"_s, u"guid"_s, u"Blue iPod"_s, f.ops).ok());
+    QVERIFY(!f.db.writable);
+    QVERIFY(f.saved.isEmpty());
+    QVERIFY(f.deleted.isEmpty());
+}
+
+void SyncTest::renameSameNameDoesNotWrite() {
+    Fixture f;
+    f.db.publishedLists[10] = {10, u"Blue iPod"_s, {1, 2}, true};
+    QVERIFY(executeRenameIpod(f.db, u"/mount"_s, u"guid"_s, u"Blue iPod"_s, f.ops).ok());
+    QCOMPARE(f.calls, QStringList{u"open-read"_s});
+}
 
 void SyncTest::stagesOnlyNewIncompletePlaylists() {
     QCOMPARE(playlistStageDecision(false, false, false), PlaylistStageDecision::Write);

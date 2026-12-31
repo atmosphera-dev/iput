@@ -430,7 +430,8 @@ private slots:
         QVERIFY(formatBackgroundProgress({}).isEmpty());
         QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::CleanUp)),
                  u"Fixing metadata"_s);
-        for (const auto operation : {Operation::Edit, Operation::SavePlaylist})
+        for (const auto operation :
+             {Operation::Edit, Operation::SavePlaylist, Operation::RenameIpod})
             QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(operation)),
                      u"Saving changes"_s);
         QCOMPARE(formatBackgroundProgress(initialBackgroundProgress(Operation::Save)),
@@ -441,7 +442,8 @@ private slots:
     }
 
     void separateUnplugWarning() {
-        for (const auto kind : {u"backup"_s, u"prepare"_s, u"sync"_s, u"restore"_s}) {
+        for (const auto kind :
+             {u"backup"_s, u"prepare"_s, u"sync"_s, u"restore"_s, u"rename-ipod"_s}) {
             QCOMPARE(unplugWarning(kind, true), u"Do not unplug"_s);
             // A disconnected or ejected iPod can't be harmed by unplugging it.
             QVERIFY(unplugWarning(kind, false).isEmpty());

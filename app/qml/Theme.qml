@@ -196,6 +196,7 @@ QtObject {
     readonly property int settingsPreviewWidth: 200 // .sbody
     readonly property int settingsGap: 40 // .sbody
     readonly property int nameWidth: 320 // .input
+    readonly property int settingsRecordWidth: 184 // Name and dated readings in the comparison grid
     readonly property int frameWidth: 120 // .fopt svg
     readonly property int frameHeight: 90 // .fopt svg
     readonly property int frameCardInset: mediumGap // Framing preview leading inset

@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
+#include <QScopeGuard>
 #include <algorithm>
 
 namespace iput::daemon {
@@ -280,6 +281,48 @@ bool verifyPlaylists(const QList<DatabasePlaylist> &published,
     });
 }
 } // namespace
+
+Result executeRenameIpod(DeviceDatabase &db, const QString &mount, const QString &guid,
+                         const QString &name, const SyncOperations &ops) {
+    const auto close = qScopeGuard([&] { db.close(); });
+    if (const auto guarded = ops.guard(); !guarded.ok())
+        return guarded;
+    if (const auto error = db.open(mount); !error.isEmpty())
+        return deviceFailureResult(error, DeviceFailure::DatabaseUnreadable, mount);
+    if (deviceName(db.playlists()) == name)
+        return {};
+    const auto count = db.tracks().size();
+    db.close();
+    if (const auto result = ops.backup(); !result.ok())
+        return result;
+    if (const auto result = ops.guard(); !result.ok())
+        return result;
+    if (const auto result = ops.identity(); !result.ok())
+        return result;
+    if (const auto result = ops.guard(); !result.ok())
+        return result;
+    if (const auto error = db.open(mount, DatabaseMode::ReadWrite, guid); !error.isEmpty())
+        return deviceFailureResult(error, DeviceFailure::DatabaseUnreadable, mount);
+    if (const auto error = db.setDeviceName(name); !error.isEmpty())
+        return deviceFailureResult(error, DeviceFailure::InvalidRequest, mount);
+    if (const auto result = ops.guard(); !result.ok())
+        return result;
+    if (ops.publishing && !ops.publishing())
+        return {u"Cancelled"_s, u"Cancelled"_s};
+    if (const auto error = db.write(); !error.isEmpty())
+        return deviceFailureResult(error, DeviceFailure::WriteFailed, mount);
+    db.close();
+    if (const auto guarded = ops.mountGuard ? ops.mountGuard() : Result{}; !guarded.ok())
+        return guarded;
+    if (const auto error = db.open(mount); !error.isEmpty())
+        return deviceFailureResult(error, DeviceFailure::DatabaseUnreadable, mount);
+    if (deviceName(db.playlists()) != name || db.tracks().size() != count)
+        return {u"VerifyFailed"_s, u"The published iPod name or track count differs"_s};
+    db.close();
+    if (const auto result = ops.commitPublication(); !result.ok())
+        return result;
+    return ops.verify(count);
+}
 
 Result executeSync(DeviceDatabase &db, const QString &mount, const QString &guid,
                    const SyncPlan &plan, const StagingSnapshot &staging,

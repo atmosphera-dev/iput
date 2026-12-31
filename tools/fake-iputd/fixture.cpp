@@ -448,6 +448,7 @@ void FakeDevice::updateDisplay() {
          {u"FirstImportChoice"_s, firstImportChoice()},
          {u"ActiveJob"_s, QVariant::fromValue(active)},
          {u"CanSync"_s, actions.canSync},
+         {u"CanRenameIpod"_s, actions.canSync && !m_active},
          {u"RecoveryAction"_s, actions.recoveryAction},
          {u"NeedsInfoCount"_s, uint(needsInfo)},
          {u"FixAllLabel"_s, fixAllLabel(uint(needsInfo))},
@@ -678,6 +679,48 @@ Rows FakeDevice::libraryRows(Rows rows) const {
     target.removeIf([](const auto &row) { return row.value(u"state"_s) == u"will-be-removed"_s; });
     target.append(stagingPlaylists(m_tracks));
     return withLibraryTarget(std::move(rows), target, property("Name").toString());
+}
+
+void FakeDevice::setIpodName(const QString &name, bool connected) {
+    publish({{u"IpodName"_s, name},
+             {u"CanRenameIpod"_s, connected && property("CanSync").toBool() && !m_active}});
+}
+
+void FakeDevice::holdRename(bool hold) {
+    m_holdRename = hold;
+    if (!hold && m_active && m_active->property("Kind") == u"rename-ipod"_s)
+        finishRename();
+}
+
+QDBusObjectPath FakeDevice::RenameIpod(const QString &name) {
+    if (!property("CanRenameIpod").toBool() || m_active) {
+        sendError({u"Busy"_s, u"The iPod is not ready."_s});
+        return noObject();
+    }
+    renameRequests.append(name);
+    m_renameName = name;
+    m_active = m_service->startJob(u"rename-ipod"_s, path());
+    m_active->start();
+    updateDisplay();
+    const auto result = m_active->path();
+    QTimer::singleShot(0, this, [this] {
+        if (!m_holdRename)
+            finishRename();
+    });
+    return result;
+}
+
+void FakeDevice::finishRename() {
+    if (!m_active)
+        return;
+    auto *job = std::exchange(m_active, nullptr);
+    if (renameFailure.isEmpty())
+        publish({{u"IpodName"_s, m_renameName}});
+    updateDisplay();
+    // Match DeviceObject::jobFinished: publish the device before its terminal job result.
+    flushProperties();
+    m_service->finishJob(job,
+                         renameFailure.isEmpty() ? Result{} : Result{u"Failed"_s, renameFailure});
 }
 
 QDBusObjectPath FakeDevice::mutation(const QString &kind, std::function<Result(JobObject *)> run) {
@@ -1367,6 +1410,10 @@ QString FakeDevice::GetSettings(QString &revision) {
 }
 
 QString FakeDevice::UpdateSettings(const QString &expected, const QString &patch) {
+    if (!settingsWriteFailure.isEmpty()) {
+        sendError({u"DeviceRecordsWriteFailed"_s, settingsWriteFailure});
+        return {};
+    }
     if (QJsonDocument::fromJson(patch.toUtf8()).object().value(u"setupCompleted"_s).toBool() &&
         !property("SetupBlockedReason").toString().isEmpty()) {
         sendError({u"Busy"_s, property("SetupBlockedReason").toString()});

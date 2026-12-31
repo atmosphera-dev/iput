@@ -69,6 +69,7 @@ public:
     quint64 saveToLibrary(const QString &device, const QStringList &stagingIds,
                           const QString &folder);
     quint64 sync(const QString &device);
+    quint64 renameIpod(const QString &device, const QString &name);
     quint64 syncAndEject(const QString &device);
     quint64 chooseFirstSync(const QString &device, const QString &choice);
     quint64 readFirstSyncChoice(const QString &device);

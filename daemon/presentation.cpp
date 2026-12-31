@@ -592,7 +592,8 @@ QString unplugWarning(const QString &runningJobKind, bool onMountedIpod) {
     if (!onMountedIpod)
         return {};
     if (runningJobKind == u"backup"_s || runningJobKind == u"prepare"_s ||
-        runningJobKind == u"sync"_s || runningJobKind == u"restore"_s)
+        runningJobKind == u"sync"_s || runningJobKind == u"restore"_s ||
+        runningJobKind == u"rename-ipod"_s)
         return u"Do not unplug"_s;
     return {};
 }

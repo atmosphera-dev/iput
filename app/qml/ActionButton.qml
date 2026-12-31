@@ -21,6 +21,7 @@ T.Button {
     property color edge: quiet ? Theme.quietLine : Theme.buttonLine
     display: T.AbstractButton.IconOnly
     property string tooltip: display === T.AbstractButton.IconOnly ? text : ""
+    property bool tooltipRight: false
     readonly property bool usesNormalFaceColors: enabled || busy || dimAccentWhenDisabled
     readonly property real faceOpacity: !enabled && !busy && dimAccentWhenDisabled ? Theme.disabledAccentOpacity : 1
     readonly property color displayInk: usesNormalFaceColors ? foreground : Theme.disabledInk
@@ -113,6 +114,7 @@ T.Button {
     AppToolTip {
         visible: control.visible && (tooltipHover.hovered || control.visualFocus) && text !== ""
         text: control.tooltip
+        rightOfTarget: control.tooltipRight
     }
 
     Keys.onReturnPressed: control.click()
