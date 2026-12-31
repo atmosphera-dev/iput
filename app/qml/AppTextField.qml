@@ -9,6 +9,7 @@ TextField {
     leftPadding: Theme.rowPadding
     rightPadding: leftPadding
     selectByMouse: true
+    autoScroll: activeFocus
     font.family: Theme.fontFamily
     font.pixelSize: Theme.bodySize
     color: enabled ? Theme.ink : Theme.disabledInk
