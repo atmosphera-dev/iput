@@ -106,11 +106,14 @@ Exit sendCommand(int fd, const core::IpodClockCommand &command, System &system) 
     io.dxfer_len = payload.size();
     io.dxferp = payload.data();
     io.timeout = 5000;
-    if (system.sendClock(fd, SG_IO, io) < 0 || io.host_status || io.driver_status || io.resid)
+    constexpr unsigned short driverSense = 0x08; // Linux DRIVER_SENSE.
+    if (system.sendClock(fd, SG_IO, io) < 0 || io.host_status || (io.driver_status & ~driverSense))
         return Exit::Failed;
     if (io.status || io.masked_status || io.msg_status || io.sb_len_wr ||
-        (io.info & SG_INFO_OK_MASK) != SG_INFO_OK)
+        (io.info & SG_INFO_OK_MASK) != SG_INFO_OK || (io.driver_status & driverSense))
         return Exit::Refused;
+    if (io.resid)
+        return Exit::Failed;
     return Exit::Success;
 }
 
@@ -135,15 +138,22 @@ Exit setIpodClock(const char *device, const char *expectedGuid, System &system,
     const auto guid = normalizedGuid(expectedGuid);
     if (!guid || !node.is_absolute() || node.lexically_normal() != node || node.filename().empty())
         return Exit::NotAllowed;
-    const int fd = system.openDevice(device, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0)
+    // O_PATH inspects the node without invoking a device driver's open handler.
+    const int pathFd = system.openDevice(device, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (pathFd < 0)
         return Exit::Failed;
-    const DeviceFd owner(system, fd);
+    const DeviceFd pathOwner(system, pathFd);
     struct stat info{};
-    if (!system.deviceStat(fd, info))
+    if (!system.deviceStat(pathFd, info))
         return Exit::Failed;
     if (!S_ISBLK(info.st_mode) || !checkedDisk(info.st_rdev, sysfsRoot, *guid))
         return Exit::NotThisIpod;
+    // Reopen this checked object, not the caller's potentially replaced path.
+    const auto checkedPath = "/proc/self/fd/" + std::to_string(pathFd);
+    const int fd = system.openDevice(checkedPath.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        return Exit::Failed;
+    const DeviceFd owner(system, fd);
     std::tm local{};
     if (!system.localTime(local))
         return Exit::Failed;
@@ -152,7 +162,8 @@ Exit setIpodClock(const char *device, const char *expectedGuid, System &system,
         return Exit::Failed;
     struct stat current{};
     if (!system.deviceStat(fd, current) || !S_ISBLK(current.st_mode) ||
-        current.st_rdev != info.st_rdev || !checkedDisk(current.st_rdev, sysfsRoot, *guid))
+        current.st_rdev != info.st_rdev || current.st_dev != info.st_dev ||
+        current.st_ino != info.st_ino || !checkedDisk(current.st_rdev, sysfsRoot, *guid))
         return Exit::NotThisIpod;
     return sendCommand(fd, *command, system);
 }

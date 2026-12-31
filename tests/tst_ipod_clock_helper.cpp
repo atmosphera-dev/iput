@@ -22,6 +22,10 @@ class FakeSystem final : public System {
 public:
     uid_t uid = 0;
     int opened = 42, flags = 0, opens = 0, closes = 0, calls = 0, stats = 0;
+    QList<int> openFlags;
+    QStringList paths;
+    bool reopenOk = true, changedIdentity = false, changedNumber = false, changedType = false;
+    QString removeOnReopen;
     bool statOk = true, clockOk = true, removed = false;
     mode_t mode = S_IFBLK;
     dev_t number = makedev(8, 16);
@@ -29,17 +33,31 @@ public:
     sg_io_hdr_t reply{};
     QByteArray cdb, payload;
     uid_t effectiveUid() override { return uid; }
-    int openDevice(const char *, int value) override {
+    int openDevice(const char *path, int value) override {
         ++opens;
         flags = value;
-        return opened;
+        openFlags.append(value);
+        paths.append(QString::fromLocal8Bit(path));
+        if (opens > 1 && !removeOnReopen.isEmpty())
+            QFile::remove(removeOnReopen);
+        return opened < 0 || (opens > 1 && !reopenOk) ? -1 : opened + opens - 1;
     }
     bool deviceStat(int fd, struct stat &out) override {
         ++stats;
-        if (!statOk || (removed && stats > 1) || fd != opened)
+        if (!statOk || (removed && stats > 1) || fd != opened + stats - 1)
             return false;
         out.st_mode = mode;
         out.st_rdev = number;
+        out.st_dev = 17;
+        out.st_ino = 23;
+        if (stats > 1) {
+            if (changedIdentity)
+                ++out.st_ino;
+            if (changedNumber)
+                out.st_rdev = makedev(8, 32);
+            if (changedType)
+                out.st_mode = S_IFCHR;
+        }
         return true;
     }
     bool localTime(std::tm &out) override {
@@ -50,7 +68,7 @@ public:
     }
     int sendClock(int fd, unsigned long request, sg_io_hdr_t &io) override {
         ++calls;
-        if (fd != opened || request != SG_IO || io.interface_id != 'S' ||
+        if (fd != opened + 1 || request != SG_IO || io.interface_id != 'S' ||
             io.dxfer_direction != SG_DXFER_TO_DEV || io.cmd_len != 10 || io.dxfer_len != 12 ||
             io.timeout != 5000 || !io.sbp || io.mx_sb_len != 32)
             return -1;
@@ -67,7 +85,7 @@ public:
         return ioctlResult;
     }
     void closeDevice(int fd) override {
-        if (fd == opened)
+        if (fd == opened || fd == opened + 1)
             ++closes;
     }
 };
@@ -110,9 +128,11 @@ private slots:
         QVERIFY(tree.create());
         FakeSystem system;
         QCOMPARE(tree.run(system), Exit::Success);
-        QCOMPARE(system.opens, 1);
-        QCOMPARE(system.flags, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-        QCOMPARE(system.closes, 1);
+        QCOMPARE(system.opens, 2);
+        QCOMPARE(system.openFlags,
+                 QList<int>({O_PATH | O_NOFOLLOW | O_CLOEXEC, O_RDONLY | O_CLOEXEC | O_NONBLOCK}));
+        QCOMPARE(system.paths, QStringList({u"/dev/sdb"_s, u"/proc/self/fd/42"_s}));
+        QCOMPARE(system.closes, 2);
         QCOMPARE(system.calls, 1);
         QVERIFY(system.stats >= 2);
         QCOMPARE(system.cdb, QByteArray::fromHex("3b01000c000000000c00"));
@@ -143,12 +163,13 @@ private slots:
         failed.opened = -1;
         QCOMPARE(tree.run(failed), Exit::Failed);
         QCOMPARE(failed.closes, 0);
-        for (const auto mode : {S_IFREG, S_IFDIR, S_IFCHR, S_IFIFO}) {
+        for (const auto mode : {S_IFREG, S_IFDIR, S_IFCHR, S_IFIFO, S_IFLNK}) {
             FakeSystem system;
             system.mode = mode;
             QCOMPARE(tree.run(system), Exit::NotThisIpod);
             QCOMPARE(system.calls, 0);
             QCOMPARE(system.closes, 1);
+            QCOMPARE(system.openFlags, QList<int>({O_PATH | O_NOFOLLOW | O_CLOEXEC}));
         }
         FakeSystem other;
         other.number = makedev(8, 32);
@@ -160,6 +181,24 @@ private slots:
         removed.removed = true;
         QCOMPARE(tree.run(removed), Exit::NotThisIpod);
         QCOMPARE(removed.calls, 0);
+    }
+
+    void reopenChecksTheSameObject() {
+        for (int fault = 0; fault < 5; ++fault) {
+            FakeSysfs tree;
+            QVERIFY(tree.create());
+            FakeSystem system;
+            system.reopenOk = fault != 0; // Also covers an unavailable /proc.
+            system.changedIdentity = fault == 1;
+            system.changedNumber = fault == 2;
+            system.changedType = fault == 3;
+            if (fault == 4)
+                system.removeOnReopen = tree.usb + u"/serial"_s;
+            QCOMPARE(tree.run(system), fault == 0 ? Exit::Failed : Exit::NotThisIpod);
+            QCOMPARE(system.opens, 2);
+            QCOMPARE(system.calls, 0);
+            QCOMPARE(system.closes, fault == 0 ? 1 : 2);
+        }
     }
 
     void rejectsWrongSysfs_data() {
@@ -188,6 +227,7 @@ private slots:
         FakeSystem system;
         QCOMPARE(tree.run(system), Exit::NotThisIpod);
         QCOMPARE(system.calls, 0);
+        QCOMPARE(system.openFlags, QList<int>({O_PATH | O_NOFOLLOW | O_CLOEXEC}));
     }
 
     void missingAndLinkedAttributes() {
@@ -356,7 +396,34 @@ private slots:
                 field == 0 || field == 4 || field == 5 || field >= 8 ? Exit::Failed : Exit::Refused;
             QCOMPARE(tree.run(system), expected);
             QCOMPARE(system.calls, 1);
-            QCOMPARE(system.closes, 1);
+            QCOMPARE(system.closes, 2);
+        }
+    }
+
+    void senseRefusalBeforeResidual() {
+        FakeSysfs tree;
+        QVERIFY(tree.create());
+        for (const auto residual : {0, 12}) {
+            FakeSystem system;
+            system.reply.status = 2;
+            system.reply.driver_status = 0x08; // Linux DRIVER_SENSE.
+            system.reply.sb_len_wr = 18;
+            system.reply.resid = residual;
+            QCOMPARE(tree.run(system), Exit::Refused);
+            QCOMPARE(system.calls, 1);
+        }
+        for (int fault = 0; fault < 3; ++fault) {
+            FakeSystem system;
+            system.reply.status = 2;
+            system.reply.driver_status = 0x08;
+            system.reply.sb_len_wr = 18;
+            if (fault == 0)
+                system.ioctlResult = -1;
+            else if (fault == 1)
+                system.reply.host_status = 1;
+            else
+                system.reply.driver_status |= 1;
+            QCOMPARE(tree.run(system), Exit::Failed);
         }
     }
 };
