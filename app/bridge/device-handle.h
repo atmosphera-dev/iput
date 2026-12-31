@@ -255,7 +255,11 @@ private:
     bool m_current = true;
     bool m_firstSyncRequested = false;
     IPut::Client::FirstImportPrompt m_firstImportPrompt;
-    std::optional<QString> m_pendingRename;
+    struct PendingRename {
+        QString name;
+        bool waitsForSettings;
+    };
+    std::optional<PendingRename> m_pendingRename;
     quint64 m_renameIntent = 0;
     quint64 m_clockIntent = 0;
 };

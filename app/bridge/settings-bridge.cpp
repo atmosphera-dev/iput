@@ -263,7 +263,8 @@ void SettingsPanel::editName(const QString &text) {
 
 void SettingsPanel::commitName() {
     if (m_device) {
-        const auto patch = m_rename.commit(settingsContext(m_device), m_device->name());
+        const auto patch =
+            m_rename.commit(settingsContext(m_device), m_submittedName.value_or(m_device->name()));
         if (!patch.isEmpty()) {
             m_submittedName = patch.value(u"name"_s).toString();
             m_device->writeSettings(patch);
