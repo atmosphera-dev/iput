@@ -23,6 +23,12 @@ class DeviceHandle final : public QObject {
     IPUT_DEVICE_ROLE(QString, ipodName)
     IPUT_DEVICE_ROLE(bool, canRenameIpod)
     IPUT_DEVICE_ROLE(bool, renamingIpod)
+    IPUT_DEVICE_ROLE(bool, hasClock)
+    IPUT_DEVICE_ROLE(QString, clockState)
+    IPUT_DEVICE_ROLE(QString, clockText)
+    IPUT_DEVICE_ROLE(QString, clockSeenText)
+    IPUT_DEVICE_ROLE(bool, canSetClock)
+    IPUT_DEVICE_ROLE(bool, settingClock)
     IPUT_DEVICE_ROLE(QString, suggestedName)
     IPUT_DEVICE_ROLE(QString, modelName)
     IPUT_DEVICE_ROLE(QString, connectionState)
@@ -137,6 +143,9 @@ public:
     IPUT_DEVICE_STRING(guid, "Guid")
     IPUT_DEVICE_STRING(name, "Name")
     IPUT_DEVICE_STRING(ipodName, "IpodName")
+    IPUT_DEVICE_STRING(clockState, "ClockState")
+    IPUT_DEVICE_STRING(clockText, "ClockText")
+    IPUT_DEVICE_STRING(clockSeenText, "ClockSeenText")
     IPUT_DEVICE_STRING(modelName, "ModelName")
     IPUT_DEVICE_STRING(statusText, "StatusText")
     IPUT_DEVICE_STRING(shortStatus, "ShortStatusText")
@@ -178,6 +187,9 @@ public:
     bool canSync() const { return m_device.value("CanSync").toBool(); }
     bool canRenameIpod() const { return ready() && m_device.value("CanRenameIpod").toBool(); }
     bool renamingIpod() const;
+    bool hasClock() const { return ready() && !clockState().isEmpty(); }
+    bool canSetClock() const { return ready() && m_device.value("CanSetClock").toBool(); }
+    bool settingClock() const;
     bool canSyncAndEject() const { return IPut::Client::canSyncAndEject(m_device); }
     bool syncing() const { return IPut::Client::deviceSyncing(m_device, m_job); }
     bool canStopSync() const { return m_device.value("CanStopSync").toBool(); }
@@ -198,6 +210,7 @@ public:
 
     Q_INVOKABLE void sync();
     void renameIpod(const QString &name);
+    Q_INVOKABLE void setClock();
     Q_INVOKABLE void syncAndEject();
     Q_INVOKABLE void stopSync();
     Q_INVOKABLE void eject();
@@ -248,4 +261,5 @@ private:
     };
     std::optional<PendingRename> m_pendingRename;
     quint64 m_renameIntent = 0;
+    quint64 m_clockIntent = 0;
 };

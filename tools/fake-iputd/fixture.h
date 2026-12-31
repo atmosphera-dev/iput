@@ -51,6 +51,11 @@ public:
     void holdRename(bool hold);
     QList<QString> renameRequests;
     QString renameFailure;
+    QDBusObjectPath SetClock();
+    void setClockReading(const QString &state, const QString &seen);
+    void holdClock(bool hold);
+    int clockRequests = 0;
+    QString clockFailure;
     QString settingsWriteFailure;
     QDBusObjectPath SyncAndEject();
     QDBusObjectPath ChooseFirstSync(const QString &choice);
@@ -96,6 +101,7 @@ private:
     void syncTick(JobObject *job, const QStringList &paths, uint done, bool ejectAfter);
     void finishSync(JobObject *job, const Result &result, bool ejectAfter);
     void finishRename();
+    void finishClock();
     void backupPreviewTick(quint64 bytes);
     QDBusObjectPath startBackup();
     bool offerFirstSyncChoice();
@@ -136,6 +142,7 @@ private:
     bool m_holdFirstImport = false;
     bool m_holdStagingReads = false;
     bool m_holdRename = false;
+    bool m_holdClock = false;
     QString m_renameName;
     QList<HeldRead> m_heldReads;
     QString m_backupPolicy = QStringLiteral("connect");

@@ -110,7 +110,8 @@ void NoticeModel::updateTimers() {
 }
 
 QVariantMap NoticeModel::describe(const Notice &entry) const {
-    const QString icon = entry.severity == Notice::Error     ? u"alert-circle"_s
+    const QString icon = entry.action == u"set-clock"        ? u"clock"_s
+                         : entry.severity == Notice::Error   ? u"alert-circle"_s
                          : entry.severity == Notice::Partial ? u"notice-alert-triangle"_s
                          : entry.severity == Notice::Info    ? u"info-circle"_s
                                                              : u"notice-circle-check"_s;
@@ -121,7 +122,8 @@ QVariantMap NoticeModel::describe(const Notice &entry) const {
             {"severity", int(entry.severity)},
             {"icon", icon},
             {"action", entry.action},
-            {"actionText", entry.action == u"show-device" ? u"Show iPod"_s
+            {"actionText", entry.action == u"set-clock"     ? u"Set to this computer's time"_s
+                           : entry.action == u"show-device" ? u"Show iPod"_s
                            : entry.skippedCount == 1
                                ? u"Show 1 skipped file"_s
                                : u"Show %1 skipped files"_s.arg(entry.skippedCount)},
@@ -256,6 +258,8 @@ void NoticeModel::requestAction(quint64 id) {
         return;
     if (entry->action == u"show-device")
         emit deviceRequested(id);
+    else if (entry->action == u"set-clock")
+        emit clockRequested(id);
     else
         requestFiles(id);
 }
@@ -614,6 +618,7 @@ AppSession::AppSession(ServiceConnection &service, QDBusConnection portalBus)
     connect(&m_notices, &NoticeModel::filesRequested, this,
             [this](quint64 id) { m_notices.openFiles(id, noticeFiles(id)); });
     connect(&m_notices, &NoticeModel::deviceRequested, this, &AppSession::showNoticeDevice);
+    connect(&m_notices, &NoticeModel::clockRequested, this, &AppSession::setNoticeClock);
     update();
 }
 
@@ -696,6 +701,13 @@ void AppSession::showNoticeDevice(quint64 noticeId) {
         notice && notice->action == u"show-device") {
         if (const auto *device = deviceAt(notice->subject))
             m_chooser->requestDevice(device->guid());
+    }
+}
+
+void AppSession::setNoticeClock(quint64 noticeId) {
+    if (const auto *notice = m_notices.notice(noticeId); notice && notice->action == u"set-clock") {
+        if (auto *device = m_devices.deviceAt(notice->subject))
+            device->setClock();
     }
 }
 

@@ -162,7 +162,7 @@ void NoticeCenter::collectSettingsProblem(const QString &text) {
 }
 
 QList<quint64> NoticeCenter::observeDeviceStates(const QMap<QString, QVariantMap> &devices) {
-    QList<quint64> added;
+    QList<quint64> added = observeClockStates(devices);
     auto remaining = m_deviceNoticeStates.keys();
     for (auto it = devices.cbegin(); it != devices.cend(); ++it) {
         const auto state = it.value().value("State").toString();
@@ -193,6 +193,40 @@ QList<quint64> NoticeCenter::observeDeviceStates(const QMap<QString, QVariantMap
     for (const auto &path : remaining) {
         dismiss(m_deviceNoticeIds.take(path));
         m_deviceNoticeStates.remove(path);
+    }
+    return added;
+}
+
+QList<quint64> NoticeCenter::observeClockStates(const QMap<QString, QVariantMap> &devices) {
+    QList<quint64> added;
+    QSet<QString> connected;
+    for (auto it = devices.cbegin(); it != devices.cend(); ++it) {
+        const auto state = it.value().value("State").toString();
+        if (state.isEmpty() || state == "disconnected")
+            continue;
+        connected.insert(it.key());
+        const auto clock = it.value().value("ClockState").toString();
+        if (clock != "different") {
+            dismiss(m_clockNoticeIds.take(it.key()));
+            continue;
+        }
+        if (m_clockNoticed.contains(it.key()))
+            continue;
+        m_clockNoticed.insert(it.key());
+        Notice notice{++m_nextId, QStringLiteral("iPod clock"),
+                      it.value().value("Name").toString() +
+                          QStringLiteral(" has a different date and time"),
+                      it.key()};
+        notice.action = QStringLiteral("set-clock");
+        notice.severity = Notice::Info;
+        m_clockNoticeIds.insert(it.key(), notice.id);
+        added.append(notice.id);
+        m_notices.append(std::move(notice));
+        emit changed();
+    }
+    for (const auto &path : m_clockNoticed - connected) {
+        dismiss(m_clockNoticeIds.take(path));
+        m_clockNoticed.remove(path);
     }
     return added;
 }

@@ -1717,6 +1717,7 @@ void DeviceQueueTest::renameAdmissionAndRetainedName() {
     JobObject prepare(bus, 100, u"backup"_s, device.path(), [] {}, nullptr);
     makeReady(device, prepare);
     QVERIFY(device.property("CanRenameIpod").toBool());
+    QVERIFY(device.property("CanSetClock").toBool());
     QVERIFY(device.RenameIpod(u" \t "_s) == noObject());
     QVERIFY(device.RenameIpod(QString::fromUtf16(u"Bad\0name", 8)) == noObject());
     QVERIFY(log.jobs.isEmpty());
@@ -1727,6 +1728,7 @@ void DeviceQueueTest::renameAdmissionAndRetainedName() {
     QVERIFY(!device.property("CanRenameIpod").toBool());
     QVERIFY(device.Sync() == noObject());
     QVERIFY(device.RenameIpod(u"Another"_s) == noObject());
+    QVERIFY(device.SetClock() == noObject());
     finish.release();
     QTRY_COMPARE(log.jobs.last()->property("State").toString(), u"done"_s);
     QCOMPARE(device.property("IpodName").toString(), u"Blue iPod"_s);
@@ -1735,10 +1737,20 @@ void DeviceQueueTest::renameAdmissionAndRetainedName() {
     QVERIFY(device.Sync() != noObject());
     QTRY_VERIFY(entered.load());
     QVERIFY(device.RenameIpod(u"Another"_s) == noObject());
+    QVERIFY(device.SetClock() == noObject());
     QCOMPARE(log.jobs.size(), 2);
     finish.release();
     QTRY_COMPARE(log.jobs.last()->property("State").toString(), u"done"_s);
+    entered = false;
+    QVERIFY(device.SetClock() != noObject());
+    QTRY_VERIFY(entered.load());
+    QCOMPARE(log.jobs.last()->property("Kind").toString(), u"set-clock"_s);
+    QVERIFY(!device.property("CanSetClock").toBool());
+    QVERIFY(device.SetClock() == noObject());
+    finish.release();
+    QTRY_COMPARE(log.jobs.last()->property("State").toString(), u"done"_s);
     device.detach();
+    QVERIFY(!device.property("CanSetClock").toBool());
     QVERIFY(!device.property("CanRenameIpod").toBool());
     QCOMPARE(device.property("IpodName").toString(), u"Blue iPod"_s);
 }

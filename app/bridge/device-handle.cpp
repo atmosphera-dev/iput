@@ -20,6 +20,10 @@ DeviceHandle::DeviceHandle(AppSession &session, const QString &path, quint64 inc
                     m_renameIntent = 0;
                     emit changed();
                 }
+                if (id && id == m_clockIntent) {
+                    m_clockIntent = 0;
+                    emit changed();
+                }
             });
 }
 
@@ -38,6 +42,7 @@ void DeviceHandle::retire() {
     m_current = false;
     m_pendingRename.reset();
     m_renameIntent = 0;
+    m_clockIntent = 0;
     emit changed();
 }
 
@@ -128,6 +133,20 @@ bool DeviceHandle::renamingIpod() const {
     return m_pendingRename.has_value() || m_renameIntent ||
            (m_job.value("Kind") == u"rename-ipod"_s &&
             (m_job.value("State") == u"running"_s || m_job.value("State") == u"queued"_s));
+}
+
+bool DeviceHandle::settingClock() const {
+    return m_clockIntent ||
+           (m_job.value("Kind") == u"set-clock"_s &&
+            (m_job.value("State") == u"running"_s || m_job.value("State") == u"queued"_s));
+}
+
+void DeviceHandle::setClock() {
+    if (!canSetClock() || settingClock())
+        return;
+    m_clockIntent = m_session.connection().setClock(m_path);
+    m_session.watchIntent(m_clockIntent, u"Set iPod clock"_s, m_path);
+    emit changed();
 }
 
 void DeviceHandle::renameIpod(const QString &name) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fixture.h"
+#include "clock.h"
 #include "fake_device_adaptor.h"
 #include "fake_root_adaptor.h"
 #include "device/battery.h"
@@ -18,6 +19,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QTimer>
 #include <algorithm>
 #include <utility>
@@ -449,6 +451,7 @@ void FakeDevice::updateDisplay() {
          {u"ActiveJob"_s, QVariant::fromValue(active)},
          {u"CanSync"_s, actions.canSync},
          {u"CanRenameIpod"_s, actions.canSync && !m_active},
+         {u"CanSetClock"_s, actions.canSync && !m_active},
          {u"RecoveryAction"_s, actions.recoveryAction},
          {u"NeedsInfoCount"_s, uint(needsInfo)},
          {u"FixAllLabel"_s, fixAllLabel(uint(needsInfo))},
@@ -684,6 +687,62 @@ Rows FakeDevice::libraryRows(Rows rows) const {
 void FakeDevice::setIpodName(const QString &name, bool connected) {
     publish({{u"IpodName"_s, name},
              {u"CanRenameIpod"_s, connected && property("CanSync").toBool() && !m_active}});
+}
+
+void FakeDevice::setClockReading(const QString &state, const QString &seen) {
+    const auto now = QDateTime::currentDateTime();
+    using iput::core::IpodClockState;
+    const auto kind = state == u"set"_s         ? IpodClockState::Set
+                      : state == u"matches"_s   ? IpodClockState::Matches
+                      : state == u"different"_s ? IpodClockState::Different
+                                                : IpodClockState::Unknown;
+    auto values = iput::daemon::clockProperties({kind, {}, now}, now);
+    if (state.isEmpty()) {
+        values.insert(u"ClockState"_s, QString{});
+        values.insert(u"ClockText"_s, QString{});
+    }
+    values.insert(u"ClockSeenText"_s, seen);
+    values.insert(u"CanSetClock"_s, property("State") != u"disconnected"_s &&
+                                        property("CanSync").toBool() && !m_active);
+    publish(values);
+}
+
+void FakeDevice::holdClock(bool hold) {
+    m_holdClock = hold;
+    if (!hold && m_active && m_active->property("Kind") == u"set-clock"_s)
+        finishClock();
+}
+
+QDBusObjectPath FakeDevice::SetClock() {
+    if (!property("CanSetClock").toBool() || m_active) {
+        sendError({u"Busy"_s, u"The iPod is not ready."_s});
+        return noObject();
+    }
+    ++clockRequests;
+    m_active = m_service->startJob(u"set-clock"_s, path());
+    m_active->start();
+    updateDisplay();
+    const auto result = m_active->path();
+    QTimer::singleShot(0, this, [this, job = QPointer<JobObject>(m_active)] {
+        if (job && m_active == job && !m_holdClock)
+            finishClock();
+    });
+    return result;
+}
+
+void FakeDevice::finishClock() {
+    if (!m_active)
+        return;
+    auto *job = std::exchange(m_active, nullptr);
+    if (clockFailure.isEmpty()) {
+        const auto now = QDateTime::currentDateTime();
+        publish(iput::daemon::clockProperties({iput::core::IpodClockState::Set, {}, now}, now));
+    }
+    updateDisplay();
+    flushProperties();
+    m_service->finishJob(job, clockFailure.isEmpty() ? Result{}
+                                                     : Result{u"ClockFailed"_s, clockFailure});
+    drainQueue();
 }
 
 void FakeDevice::holdRename(bool hold) {

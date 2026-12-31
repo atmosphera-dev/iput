@@ -40,6 +40,8 @@ QString jobKind(Operation op) {
         return u"sync"_s;
     case RenameIpod:
         return u"rename-ipod"_s;
+    case SetClock:
+        return u"set-clock"_s;
     case Eject:
         return u"eject"_s;
     case Restore:
@@ -53,7 +55,7 @@ QString jobKind(Operation op) {
 
 bool mountedOperation(Operation op) {
     return op == Operation::Sync || op == Operation::Restore || op == Operation::Backup ||
-           op == Operation::FinishSetup || op == Operation::RenameIpod;
+           op == Operation::FinishSetup || op == Operation::RenameIpod || op == Operation::SetClock;
 }
 
 std::optional<ProblemJob> problemJob(Operation op) {
@@ -119,8 +121,8 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
                        {u"NeedsInfoCount"_s, 0u},
                        {u"CanCleanUp"_s, false},
                        {u"Problems"_s, QVariant::fromValue(m_problems.rows())}};
-    for (const auto &key :
-         {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s, u"IpodName"_s})
+    for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s,
+                            u"IpodName"_s, u"ClockState"_s, u"ClockText"_s, u"ClockSeenText"_s})
         values.insert(key, state.value.value(key).toString());
     for (const auto &key : {u"CapacityBytes"_s, u"FreeBytes"_s, u"MusicBytes"_s, u"VideoBytes"_s})
         values.insert(key, state.value.value(key).toString().toULongLong());
@@ -219,6 +221,7 @@ void DeviceObject::publishActions(QVariantMap values) {
         actions(backup == values.cend() ? std::nullopt : std::optional(backup->toBool()));
     values.insert(u"CanSync"_s, current.canSync);
     values.insert(u"CanRenameIpod"_s, current.canSync && !m_busy);
+    values.insert(u"CanSetClock"_s, current.canSync && !m_busy);
     values.insert(u"CanEject"_s, current.canEject);
     values.insert(u"CanBackup"_s, current.canBackup);
     values.insert(u"CanStopSync"_s, current.canStopSync);
@@ -812,7 +815,8 @@ Result DeviceObject::available(Operation op) const {
         return {u"Busy"_s, u"This iPod already has work in progress"_s};
     if ((mountedOperation(op) || op == Operation::Eject) && (!m_live || m_ejected))
         return {u"NotConnected"_s, u"The iPod is not connected"_s};
-    if (((op == Operation::Sync || op == Operation::RenameIpod) && !actions().canSync) ||
+    if (((op == Operation::Sync || op == Operation::RenameIpod || op == Operation::SetClock) &&
+         !actions().canSync) ||
         (op == Operation::Eject && !actions().canEject))
         return {u"NotConnected"_s, u"The iPod is not ready"_s};
     if ((op == Operation::Backup && !actions().canBackup) ||
@@ -1400,6 +1404,10 @@ QDBusObjectPath DeviceObject::RenameIpod(const QString &name) {
         return noObject();
     }
     return job(Operation::RenameIpod, {}, trimmed);
+}
+
+QDBusObjectPath DeviceObject::SetClock() {
+    return job(Operation::SetClock);
 }
 
 QDBusObjectPath DeviceObject::Sync() {

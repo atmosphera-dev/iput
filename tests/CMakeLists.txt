@@ -85,7 +85,20 @@ add_iput_core_test(new_ipod)
 add_iput_core_test(play_history)
 target_link_libraries(tst_play_history PRIVATE PkgConfig::SQLITE3)
 add_iput_core_test(play_counts)
+add_iput_core_test(ipod_clock)
 target_link_libraries(tst_play_counts PRIVATE PkgConfig::GPOD PkgConfig::SQLITE3)
+
+foreach(unit IN ITEMS ipod_clock_command ipod_clock_helper)
+    add_executable(tst_${unit} tst_${unit}.cpp)
+    set_target_properties(tst_${unit} PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_${unit} PRIVATE iput-clock-helper Qt6::Test)
+    iput_add_isolated_test(NAME iput-${unit} COMMAND $<TARGET_FILE:tst_${unit}>)
+endforeach()
+add_dependencies(tst_ipod_clock_helper iput-set-ipod-clock)
+target_compile_definitions(tst_ipod_clock_helper PRIVATE
+    IPUT_CLOCK_HELPER_BINARY="$<TARGET_FILE:iput-set-ipod-clock>"
+    IPUT_CLOCK_HELPER_POLICY="${PROJECT_BINARY_DIR}/data/io.github.alexindigo.iput.set-ipod-clock.policy"
+    IPUT_CLOCK_HELPER_INSTALL="${CMAKE_INSTALL_FULL_LIBEXECDIR}/iput/iput-set-ipod-clock")
 
 add_executable(tst_accent_colors colors/tst_accent_colors.cpp)
 set_target_properties(tst_accent_colors PROPERTIES AUTOMOC ON)
