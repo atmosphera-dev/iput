@@ -25,6 +25,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QFile>
 #include <QQmlAbstractUrlInterceptor>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -33,6 +34,8 @@
 #include <QQuickWindow>
 #include <QtQuickTest/quicktest.h>
 #include <QScopeGuard>
+#include <QStyleHints>
+#include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
 #include <map>
@@ -49,8 +52,14 @@ const auto BlueName = u"Плеер Александры (iPod Classic 160 ГБ)"
 const auto TestName = u"健二の真っ黒な iPod Classic"_s;
 
 class AppFiles : public QQmlAbstractUrlInterceptor {
+public:
+    QString themeFile;
+
+private:
     QUrl intercept(const QUrl &url, DataType) override {
         constexpr QLatin1StringView modulePath("/qt/qml/IPut/App/");
+        if (url.fileName() == u"Theme.qml"_s && !themeFile.isEmpty())
+            return QUrl::fromLocalFile(themeFile);
         if (url.scheme() == u"qrc" && url.path().startsWith(modulePath))
             return QUrl::fromLocalFile(
                 u"%1/IPut/App/%2"_s.arg(IPUT_QML_BUILD, url.path().mid(modulePath.size())));
@@ -472,15 +481,46 @@ struct App {
         window->requestActivate();
     }
 
+    void forceColorScheme(bool dark) {
+        // Like the playlist-editor fixture: offscreen QPA ignores platform scheme requests.
+        // Substitute that one platform input, keeping every production palette expression.
+        QVERIFY(theme.isValid());
+        QFile source(u"%1/IPut/App/Theme.qml"_s.arg(IPUT_QML_BUILD));
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        auto contents = source.readAll();
+        const QByteArray binding = "Application.styleHints.colorScheme === Qt.ColorScheme.Dark";
+        QCOMPARE(contents.count(binding), 1);
+        contents.replace(binding, dark ? "true" : "false");
+        files.themeFile = theme.filePath(u"Theme.qml"_s);
+        QFile destination(files.themeFile);
+        QVERIFY(destination.open(QIODevice::WriteOnly));
+        QCOMPARE(destination.write(contents), contents.size());
+    }
+
     QDBusConnection bus;
     FakeService daemon;
     QStringList longIds;
     IPut::Client::ServiceConnection connection{QDBusConnection::sessionBus()};
     AppSession session{connection};
     AppFiles files;
+    QTemporaryDir theme;
     QQmlEngine engine;
     std::unique_ptr<QQuickWindow> window;
     QString m_state;
+};
+
+class RenamePublicationObserver : public QObject {
+    Q_OBJECT
+public:
+    QStringList events;
+public slots:
+    void propertiesChanged(const QString &, const QVariantMap &properties, const QStringList &) {
+        if (properties.contains(u"IpodName"_s))
+            events.append(u"name:"_s + properties.value(u"IpodName"_s).toString());
+    }
+    void finished(const QString &, const QString &, const QString &) {
+        events.append(u"finished"_s);
+    }
 };
 
 void click(QQuickWindow &window, QQuickItem *target) {
@@ -975,6 +1015,209 @@ private:
 
 private slots:
     void ignoreUrl(const QUrl &) {}
+
+    void ipodNameSettings_data() {
+        QTest::addColumn<QSize>("size");
+        QTest::addColumn<bool>("dark");
+        for (const auto size : {QSize(1280, 800), QSize(1100, 600)})
+            for (const bool dark : {false, true})
+                QTest::newRow(qPrintable(u"%1x%2-%3"_s.arg(size.width())
+                                             .arg(size.height())
+                                             .arg(dark ? u"dark"_s : u"light"_s)))
+                    << size << dark;
+    }
+
+    void renamePublishesBeforeFinishing() {
+        App app(u"idle"_s);
+        QVERIFY(app.start(u"idle"_s));
+        FakeDevice *fake = nullptr;
+        for (auto *candidate : app.daemon.findChildren<FakeDevice *>())
+            if (candidate->property("Guid") == BlueGuid)
+                fake = candidate;
+        QVERIFY(fake);
+        RenamePublicationObserver observed;
+        auto client = QDBusConnection::sessionBus();
+        QVERIFY(client.connect(app.bus.baseService(), fake->path().path(),
+                               u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
+                               &observed,
+                               SLOT(propertiesChanged(QString, QVariantMap, QStringList))));
+        fake->holdRename(true);
+        const auto job = fake->RenameIpod(u"New iPod"_s);
+        QVERIFY(job != iput::daemon::noObject());
+        QVERIFY(client.connect(app.bus.baseService(), job.path(),
+                               QString::fromLatin1(iput::dbus::JobInterface), u"Finished"_s,
+                               &observed, SLOT(finished(QString, QString, QString))));
+        fake->holdRename(false);
+        // A subsequent action must not coalesce away the name belonging to the finished job.
+        fake->setIpodName({});
+        QTRY_VERIFY(observed.events.contains(u"finished"_s));
+        const auto name = observed.events.indexOf(u"name:New iPod"_s);
+        QVERIFY2(name >= 0, qPrintable(observed.events.join(u", "_s)));
+        QVERIFY(name < observed.events.indexOf(u"finished"_s));
+    }
+
+    void ipodNameSettings() {
+        QFETCH(QSize, size);
+        QFETCH(bool, dark);
+        QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark
+                                                           : Qt::ColorScheme::Light);
+        const auto restoreScheme =
+            qScopeGuard([] { QGuiApplication::styleHints()->unsetColorScheme(); });
+        App app(u"idle"_s);
+        QVERIFY(app.start(u"idle"_s));
+        app.forceColorScheme(dark);
+        QVERIFY(!QTest::currentTestFailed());
+        FakeDevice *fake = nullptr;
+        for (auto *candidate : app.daemon.findChildren<FakeDevice *>())
+            if (candidate->property("Guid") == BlueGuid)
+                fake = candidate;
+        QVERIFY(fake);
+        QString revision;
+        fake->GetSettings(revision);
+        QVERIFY(!fake->UpdateSettings(revision, uR"({"name":"Blue iPod"})"_s).isEmpty());
+        fake->setIpodName(u"Blue iPod"_s);
+        app.load();
+        auto &window = *app.window;
+        auto *theme = app.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(theme);
+        QCOMPARE(theme->property("dark").toBool(), dark);
+        QCOMPARE(theme->property("page").value<QColor>(),
+                 QColor(dark ? u"#14161C"_s : u"#F7F8FA"_s));
+        window.resize(size);
+        window.setProperty("page", 2);
+        auto *panel = window.findChild<SettingsPanel *>();
+        QVERIFY(panel);
+        auto *device = app.session.selectedDevice(BlueGuid);
+        QVERIFY(device);
+        panel->selectDevice(device);
+        QTRY_VERIFY(device->settingsReady());
+        auto *field = window.findChild<QQuickItem *>(u"settingsNameField"_s);
+        auto *button = window.findChild<QQuickItem *>(u"renameIpodButton"_s);
+        auto *comparison = window.findChild<QQuickItem *>(u"ipodNameComparison"_s);
+        QVERIFY(field && button && comparison);
+        const auto capture = [&](const QString &frame) {
+            const auto directory = qEnvironmentVariable("IPUT_NAME_CAPTURE_DIR");
+            if (directory.isEmpty())
+                return;
+            QVERIFY(QQuickTest::qWaitForPolish(&window));
+            QVERIFY(QDir().mkpath(directory));
+            QTest::qWait(250);
+            const auto name = u"%1-%2x%3-%4.png"_s.arg(frame)
+                                  .arg(size.width())
+                                  .arg(size.height())
+                                  .arg(dark ? u"dark"_s : u"light"_s);
+            const auto image = window.grabWindow();
+            QCOMPARE(image.size(), size);
+            QVERIFY(image.save(QDir(directory).filePath(name)));
+        };
+        QTRY_VERIFY(!comparison->isVisible());
+        QVERIFY(!button->isVisible());
+        QTest::mouseMove(&window, QPoint(5, 5));
+        capture(u"frame-3-matching"_s);
+        fake->setIpodName(u"Alex's iPod"_s);
+        QTRY_VERIFY(comparison->isVisible());
+        QVERIFY(button->isVisible());
+        QCOMPARE(button->property("text").toString(), u"Rename the iPod to \"Blue iPod\""_s);
+        capture(u"frame-1-different"_s);
+        if (size.width() == 1100)
+            capture(u"frame-6-minimum"_s);
+        if (dark)
+            capture(u"frame-7-dark"_s);
+        const auto center = button->mapRectToScene(button->boundingRect()).center().x();
+        int palettes = 0;
+        walk(window.contentItem(), [&](QQuickItem *item) {
+            if (item->objectName() != u"settingsPaletteButton"_s)
+                return;
+            ++palettes;
+            const auto paletteCenter = item->mapRectToScene(item->boundingRect()).center().x();
+            QVERIFY2(qAbs(paletteCenter - center) < 0.5,
+                     qPrintable(
+                         u"palette center %1, rename center %2"_s.arg(paletteCenter).arg(center)));
+        });
+        QCOMPARE(palettes, 2);
+        QVERIFY(QRectF(QPointF(), window.size())
+                    .contains(button->mapRectToScene(button->boundingRect())));
+        QTest::mouseMove(&window, QPoint(5, 5));
+        QTest::mouseMove(&window, button->mapToScene(button->boundingRect().center()).toPoint());
+        auto *timer = button->findChild<QObject *>(u"toolTipStillness"_s);
+        auto *tip = button->findChild<QObject *>(u"appToolTip"_s);
+        QVERIFY(timer && tip);
+        QVERIFY(QMetaObject::invokeMethod(timer, "triggered"));
+        QTRY_VERIFY(tip->property("visible").toBool());
+        QVERIFY(tip->property("x").toReal() >= button->width());
+        QVERIFY(qAbs(tip->property("y").toReal() + tip->property("height").toReal() / 2 -
+                     button->height() / 2) < 0.5);
+        capture(u"frame-2-pencil-tooltip"_s);
+        field->forceActiveFocus();
+        QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
+        for (const char key : QByteArray("New iPod"))
+            QTest::keyClick(&window, key);
+        QTRY_COMPARE(button->property("text").toString(), u"Rename the iPod to \"New iPod\""_s);
+        QCOMPARE(fake->property("IpodName").toString(), u"Alex's iPod"_s);
+        fake->holdRename(true);
+        click(window, button);
+        QTRY_VERIFY(device->renamingIpod());
+        QTRY_VERIFY(!device->hasPendingSettings());
+        QTRY_COMPARE(fake->renameRequests.size(), 1);
+        QCOMPARE(fake->renameRequests.first(), u"New iPod"_s);
+        QCOMPARE(fake->property("Name").toString(), u"New iPod"_s); // Saved before the method.
+        QVERIFY(button->property("busy").toBool());
+        click(window, button);
+        QCOMPARE(fake->renameRequests.size(), 1); // Ignore another click while busy.
+        capture(u"name-busy"_s);
+        fake->holdRename(false);
+        QTRY_VERIFY(!device->renamingIpod());
+        QTRY_VERIFY(!comparison->isVisible());
+        fake->setIpodName(u"Alex's iPod"_s);
+        QTRY_COMPARE(device->ipodName(), u"Alex's iPod"_s);
+        QCOMPARE(panel->nameText(), u"New iPod"_s);
+        QTRY_VERIFY(comparison->isVisible());
+        fake->renameFailure = u"Could not rename the iPod."_s;
+        click(window, button);
+        QTRY_COMPARE(fake->renameRequests.size(), 2);
+        QTRY_VERIFY(!device->renamingIpod());
+        QTRY_VERIFY(app.session.notices()->current().value("text").toString().contains(
+            u"Could not rename"));
+        QVERIFY(!device->ipodName().isEmpty());
+        capture(u"name-failed"_s);
+        fake->settingsWriteFailure = u"Could not save the name."_s;
+        panel->editName(u"Unsaved iPod"_s);
+        panel->renameIpod();
+        QTRY_VERIFY(!device->settingsError().isEmpty());
+        QTRY_VERIFY(!device->hasPendingSettings());
+        QVERIFY(!device->renamingIpod());
+        QCOMPARE(fake->renameRequests.size(), 2);
+        QCOMPARE(fake->property("IpodName").toString(), u"Alex's iPod"_s);
+        fake->settingsWriteFailure.clear();
+        panel->editName(u"Blue iPod"_s);
+        panel->commitName();
+        QTRY_COMPARE(device->name(), u"Blue iPod"_s);
+        QTRY_VERIFY(!device->hasPendingSettings());
+        QVERIFY(device->settingsError().isEmpty());
+        while (app.session.notices()->count())
+            app.session.notices()->dismiss(
+                app.session.notices()->current().value("noticeId").toULongLong());
+        fake->setIpodName(u"Alex's iPod with a very long name that needs more than one line"_s);
+        QTRY_VERIFY(device->ipodName().contains(u"very long"));
+        QVERIFY(QQuickTest::qWaitForPolish(&window));
+        auto *value = window.findChild<QQuickItem *>(u"ipodNameValue"_s);
+        QVERIFY(value);
+        QCOMPARE(value->property("font").value<QFont>().pixelSize(), 14);
+        QVERIFY(!value->property("truncated").toBool());
+        QVERIFY(value->property("contentHeight").toReal() <= value->height() + 1);
+        QCOMPARE(button->mapRectToScene(button->boundingRect()).center().x(), center);
+        capture(u"name-long"_s);
+        fake->setIpodName(u"Alex's iPod"_s);
+        QTRY_COMPARE(device->ipodName(), u"Alex's iPod"_s);
+        fake->setNoticeState(u"disconnected"_s, {});
+        fake->setIpodName(device->ipodName(), false);
+        QTRY_VERIFY(!button->isEnabled());
+        QVERIFY(comparison->isVisible());
+        QTest::mouseMove(&window, QPoint(5, 5));
+        capture(u"frame-4b-disconnected"_s);
+        fake->setIpodName({});
+        QTRY_VERIFY(!comparison->isVisible()); // An old service has no name reading.
+    }
 
     void newIpodInfoToast() {
         App app(u"idle"_s);

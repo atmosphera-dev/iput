@@ -220,6 +220,7 @@ void SettingsPanel::syncTarget() {
         return;
     if (m_device)
         disconnect(m_device, nullptr, this, nullptr);
+    m_submittedName.reset();
     m_device = device;
     if (device)
         connect(device, &DeviceHandle::changed, this, &SettingsPanel::syncDraft);
@@ -229,11 +230,30 @@ void SettingsPanel::syncTarget() {
 
 void SettingsPanel::syncDraft() {
     m_rename.revalidate(settingsContext(m_device));
+    if (!m_device || !m_device->hasPendingSettings())
+        m_submittedName.reset();
     emit changed();
 }
 
 QString SettingsPanel::nameText() const {
-    return m_rename.text(m_device ? m_device->name() : QString());
+    return m_rename.text(m_submittedName.value_or(m_device ? m_device->name() : QString()));
+}
+
+bool SettingsPanel::nameDiffers() const {
+    return m_device && !m_device->ipodName().isEmpty() &&
+           nameText().trimmed() != m_device->ipodName();
+}
+
+QString SettingsPanel::renameText() const {
+    return u"Rename the iPod to \"%1\""_s.arg(nameText().trimmed());
+}
+
+void SettingsPanel::renameIpod() {
+    if (!m_device || m_device->renamingIpod())
+        return;
+    const auto name = nameText();
+    commitName();
+    m_device->renameIpod(name);
 }
 
 void SettingsPanel::editName(const QString &text) {
@@ -242,13 +262,19 @@ void SettingsPanel::editName(const QString &text) {
 }
 
 void SettingsPanel::commitName() {
-    if (m_device)
-        m_device->writeSettings(m_rename.commit(settingsContext(m_device), m_device->name()));
+    if (m_device) {
+        const auto patch = m_rename.commit(settingsContext(m_device), m_device->name());
+        if (!patch.isEmpty()) {
+            m_submittedName = patch.value(u"name"_s).toString();
+            m_device->writeSettings(patch);
+        }
+    }
     emit changed();
 }
 
 void SettingsPanel::discardName() {
     m_rename.discard();
+    m_submittedName.reset();
     emit changed();
 }
 

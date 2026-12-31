@@ -750,6 +750,20 @@ PlaylistChange GpodDatabase::setPlaylist(quint64 id, const QString &name,
     return {list->id, {}};
 }
 
+QString GpodDatabase::setDeviceName(const QString &name) {
+    if (const auto error = mutationError(); !error.isEmpty())
+        return error;
+    const auto trimmed = name.trimmed();
+    auto *master = itdb_playlist_mpl(m_state->db.get());
+    if (trimmed.isEmpty() || name.contains(u'\0') || !name.isValidUtf16() || !master)
+        return deviceFailure(DeviceFailure::InvalidRequest,
+                             u"Invalid iPod name or missing master playlist"_s);
+    const auto utf8 = trimmed.toUtf8();
+    g_free(master->name);
+    master->name = g_strdup(utf8.constData());
+    return {};
+}
+
 QString GpodDatabase::removePlaylist(quint64 id) {
     if (const auto error = mutationError(); !error.isEmpty())
         return error;

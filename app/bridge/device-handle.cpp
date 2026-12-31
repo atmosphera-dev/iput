@@ -12,6 +12,15 @@ DeviceHandle::DeviceHandle(AppSession &session, const QString &path, quint64 inc
     connect(&m_settings, &IPut::Client::SettingsWriter::changed, this, &DeviceHandle::changed);
     connect(&m_settings, &IPut::Client::SettingsWriter::notice, this,
             [this](const QString &message) { m_session.notify(u"Settings"_s, message); });
+    connect(&m_settings, &IPut::Client::SettingsWriter::changed, this,
+            &DeviceHandle::submitRenameIpod, Qt::QueuedConnection);
+    connect(&session.connection(), &IPut::Client::ServiceConnection::operationFinished, this,
+            [this](quint64 id, const IPut::Client::OperationOutcome &, const QString &) {
+                if (id && id == m_renameIntent) {
+                    m_renameIntent = 0;
+                    emit changed();
+                }
+            });
 }
 
 void DeviceHandle::update(const QVariantMap &device, const QVariantMap &job) {
@@ -27,6 +36,8 @@ void DeviceHandle::update(const QVariantMap &device, const QVariantMap &job) {
 
 void DeviceHandle::retire() {
     m_current = false;
+    m_pendingRename.reset();
+    m_renameIntent = 0;
     emit changed();
 }
 
@@ -111,6 +122,34 @@ QString DeviceHandle::restoreHint() const {
 
 bool DeviceHandle::canRetry() const {
     return ready() && recoveryAction() == u"retry-prepare"_s;
+}
+
+bool DeviceHandle::renamingIpod() const {
+    return m_pendingRename.has_value() || m_renameIntent ||
+           (m_job.value("Kind") == u"rename-ipod"_s &&
+            (m_job.value("State") == u"running"_s || m_job.value("State") == u"queued"_s));
+}
+
+void DeviceHandle::renameIpod(const QString &name) {
+    const auto target = name.trimmed();
+    if (!canRenameIpod() || renamingIpod() || target.isEmpty() || target.contains(u'\0'))
+        return;
+    m_pendingRename = target;
+    submitRenameIpod();
+    emit changed();
+}
+
+void DeviceHandle::submitRenameIpod() {
+    if (!m_pendingRename || m_settings.pending())
+        return;
+    const auto target = *std::exchange(m_pendingRename, std::nullopt);
+    // Never write to the iPod if saving the field failed or its owner changed.
+    if (canRenameIpod() && settingsReady() && m_settings.error().isEmpty() &&
+        name().trimmed() == target) {
+        m_renameIntent = m_session.connection().renameIpod(m_path, target);
+        m_session.watchIntent(m_renameIntent, u"Rename iPod"_s, m_path);
+    }
+    emit changed();
 }
 
 void DeviceHandle::sync() {

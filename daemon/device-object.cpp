@@ -38,6 +38,8 @@ QString jobKind(Operation op) {
         return u"edit"_s;
     case Sync:
         return u"sync"_s;
+    case RenameIpod:
+        return u"rename-ipod"_s;
     case Eject:
         return u"eject"_s;
     case Restore:
@@ -51,7 +53,7 @@ QString jobKind(Operation op) {
 
 bool mountedOperation(Operation op) {
     return op == Operation::Sync || op == Operation::Restore || op == Operation::Backup ||
-           op == Operation::FinishSetup;
+           op == Operation::FinishSetup || op == Operation::RenameIpod;
 }
 
 std::optional<ProblemJob> problemJob(Operation op) {
@@ -117,7 +119,8 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
                        {u"NeedsInfoCount"_s, 0u},
                        {u"CanCleanUp"_s, false},
                        {u"Problems"_s, QVariant::fromValue(m_problems.rows())}};
-    for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s})
+    for (const auto &key :
+         {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s, u"IpodName"_s})
         values.insert(key, state.value.value(key).toString());
     for (const auto &key : {u"CapacityBytes"_s, u"FreeBytes"_s, u"MusicBytes"_s, u"VideoBytes"_s})
         values.insert(key, state.value.value(key).toString().toULongLong());
@@ -215,6 +218,7 @@ void DeviceObject::publishActions(QVariantMap values) {
     const auto current =
         actions(backup == values.cend() ? std::nullopt : std::optional(backup->toBool()));
     values.insert(u"CanSync"_s, current.canSync);
+    values.insert(u"CanRenameIpod"_s, current.canSync && !m_busy);
     values.insert(u"CanEject"_s, current.canEject);
     values.insert(u"CanBackup"_s, current.canBackup);
     values.insert(u"CanStopSync"_s, current.canStopSync);
@@ -808,7 +812,7 @@ Result DeviceObject::available(Operation op) const {
         return {u"Busy"_s, u"This iPod already has work in progress"_s};
     if ((mountedOperation(op) || op == Operation::Eject) && (!m_live || m_ejected))
         return {u"NotConnected"_s, u"The iPod is not connected"_s};
-    if ((op == Operation::Sync && !actions().canSync) ||
+    if (((op == Operation::Sync || op == Operation::RenameIpod) && !actions().canSync) ||
         (op == Operation::Eject && !actions().canEject))
         return {u"NotConnected"_s, u"The iPod is not ready"_s};
     if ((op == Operation::Backup && !actions().canBackup) ||
@@ -880,7 +884,7 @@ QString DeviceObject::removalTitle(const QStringList &ids) const {
 
 void DeviceObject::startJob(QueuedJob queued) {
     const auto &[op, ids, argument, object, automatic, edit, combined] = queued;
-    // Only a sync writes to the iPod; combined backups and ejects are not writing syncs.
+    // Combined backups and ejects are not writing syncs; rename has its own publication gate.
     m_syncRunning = op == Operation::Sync;
     m_ejectRunning = op == Operation::Eject;
     m_backupRunning = op == Operation::Backup && !combined;
@@ -896,7 +900,8 @@ void DeviceObject::startJob(QueuedJob queued) {
         publishActions();
     m_job = object;
     m_jobAttachment = m_live;
-    if (op == Operation::Sync || op == Operation::Restore || op == Operation::SavePlaylist)
+    if (op == Operation::Sync || op == Operation::Restore || op == Operation::SavePlaylist ||
+        op == Operation::RenameIpod)
         object->enableSyncCancellation();
     if (op == Operation::Sync) {
         connect(object, &JobObject::cancelRequested, this, [this] { publishActions(); });
@@ -912,7 +917,7 @@ void DeviceObject::startJob(QueuedJob queued) {
     }
     auto req = request(op, ids, argument);
     req.edit = edit;
-    if (op == Operation::Sync || op == Operation::SavePlaylist)
+    if (op == Operation::Sync || op == Operation::SavePlaylist || op == Operation::RenameIpod)
         req.beginSyncPublication = [object] { return object->beginSyncPublication(); };
     else if (op == Operation::Restore)
         req.beginRestorePublication = [object] { return object->beginSyncPublication(); };
@@ -1093,7 +1098,8 @@ void DeviceObject::jobFinished(Operation op, WorkResult out, JobObject *object, 
             out.result = result;
     }
     if (current) {
-        if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore)
+        if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Restore ||
+            op == Operation::RenameIpod)
             m_readiness.requiresRestore = out.requiresRestore;
         if (op == Operation::Prepare || op == Operation::Restore)
             m_readiness.recoveredStateCheckFailed = out.recoveredStateCheckFailed;
@@ -1384,6 +1390,16 @@ QDBusObjectPath DeviceObject::SaveToLibrary(const QStringList &ids, const QStrin
         return noObject();
     }
     return job(Operation::Save, ids, QDir::cleanPath(folder));
+}
+
+QDBusObjectPath DeviceObject::RenameIpod(const QString &name) {
+    m_callbacks.activity();
+    const auto trimmed = name.trimmed();
+    if (trimmed.isEmpty() || name.contains(u'\0') || !name.isValidUtf16()) {
+        sendError({u"DeviceInvalidRequest"_s, u"Enter a name for the iPod."_s});
+        return noObject();
+    }
+    return job(Operation::RenameIpod, {}, trimmed);
 }
 
 QDBusObjectPath DeviceObject::Sync() {

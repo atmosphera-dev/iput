@@ -92,6 +92,7 @@ RowLayout {
         }
         App.ActionButton {
             id: paletteButton
+            objectName: "settingsPaletteButton"
             readonly property bool selected: selection.paletteEntry.selected
             Layout.leftMargin: Theme.rowPadding
             text: selection.paletteEntry.label

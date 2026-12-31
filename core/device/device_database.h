@@ -37,6 +37,13 @@ struct DatabasePlaylist {
     bool special = false; // Smart or podcasts; never owned by staging.
 };
 
+inline QString deviceName(const QList<DatabasePlaylist> &playlists) {
+    for (const auto &playlist : playlists)
+        if (playlist.master)
+            return playlist.name;
+    return {};
+}
+
 struct PlaylistChange {
     quint64 id = 0;
     QString error;
@@ -83,6 +90,7 @@ public:
     virtual PlaylistChange setPlaylist(quint64 id, const QString &name,
                                        const QList<quint64> &trackIds) = 0;
     virtual QString removePlaylist(quint64 id) = 0;
+    virtual QString setDeviceName(const QString &name) = 0;
     // The caller creates the backup before any device changes, and verifies after write.
     // Delete retired media only after verification and only if no live row refers to it.
     virtual QString write() = 0;

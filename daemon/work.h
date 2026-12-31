@@ -194,6 +194,7 @@ enum class Operation {
     Undo,
     Save,
     Sync,
+    RenameIpod,
     Eject,
     Backup,
     Restore,
@@ -336,10 +337,14 @@ private:
                      core::PlayObservationMode mode = core::PlayObservationMode::RestoreBaseline);
     Result sync(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                 const Report &report);
+    Result renameIpod(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
+                      const Report &report);
+    Result rememberIpodName(const QList<core::DatabasePlaylist> &playlists, WorkResult &out);
     Result backupPublication(const DeviceRequest &request, const MountHandle &mount,
                              const std::atomic_bool &cancel, const Report &report, QString &id);
     Result preparePublicationIdentity(const DeviceRequest &request, const MountHandle &mount,
                                       const std::atomic_bool &cancel, const Report &report);
+    // Keep the journal until rename's final verification succeeds.
     Result commitPublication(const DeviceRequest &request, const MountHandle &mount,
                              bool finish = true);
     Result finishPublication();

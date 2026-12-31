@@ -205,6 +205,24 @@ private slots:
         f.target->setFocus(false);
         QVERIFY(!f.tipShown());
     }
+
+    void rightPlacementKeepsTheTargetCenterline() {
+        Fixture f(*m_engine);
+        QVERIFY(f.ready);
+        auto *controller = f.target->findChild<QObject *>();
+        for (auto *candidate : f.target->findChildren<QObject *>())
+            if (candidate->metaObject()->indexOfProperty("rightOfTarget") >= 0)
+                controller = candidate;
+        QVERIFY(controller);
+        QVERIFY(controller->setProperty("rightOfTarget", true));
+        f.target->forceActiveFocus(Qt::TabFocusReason);
+        f.advance(f.delay());
+        QVERIFY(f.tipShown());
+        QTRY_VERIFY(f.tip->property("x").toReal() >= f.target->width());
+        const auto y = f.tip->property("y").toReal();
+        const auto height = f.tip->property("height").toReal();
+        QVERIFY(qAbs(y + height / 2 - f.target->height() / 2) < 0.5);
+    }
 };
 
 QTEST_MAIN(AppToolTipTest)

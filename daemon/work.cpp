@@ -2452,6 +2452,8 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                                     knownPlayDevice(m_paths, m_guid));
     if (!catalog)
         return failed(error);
+    if (const auto saved = rememberIpodName(catalog->playlists, out); !saved.ok())
+        return saved;
     out.databaseReadable = true;
     if (report)
         report(Progress{.phase = BackgroundPhase::ReadDevice,
@@ -2640,6 +2642,8 @@ Result DeviceWork::planMountedDevice(const DeviceRequest &request, WorkResult &o
                                     error, read, knownPlays);
     if (!catalog)
         return failed(error);
+    if (const auto saved = rememberIpodName(catalog->playlists, out); !saved.ok())
+        return saved;
     out.databaseState = classifyDeviceDatabase(m_mount);
     out.databaseReadable = *out.databaseState == DeviceDatabaseState::Ok;
     auto &tracked = catalog->tracks;
@@ -4067,6 +4071,18 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, WorkResult &
     return saved.ok() ? Result{} : failure(saved.message);
 }
 
+Result DeviceWork::rememberIpodName(const QList<DatabasePlaylist> &playlists, WorkResult &out) {
+    const auto name = deviceName(playlists);
+    if (name.isEmpty())
+        return {};
+    out.properties.insert(u"IpodName"_s, name);
+    if (m_state.value.value(u"IpodName"_s).toString() == name)
+        return {};
+    auto state = m_state.value;
+    state.insert(u"IpodName"_s, name);
+    return m_state.save(state);
+}
+
 Result DeviceWork::backupPublication(const DeviceRequest &request, const MountHandle &mount,
                                      const std::atomic_bool &cancel, const Report &report,
                                      QString &id) {
@@ -4149,6 +4165,74 @@ Result DeviceWork::verifyPublication(const DeviceRequest &request, const MountHa
                            .arg(issue.dbid)
                            .arg(issue.path, issue.detail));
     return {u"VerifyFailed"_s, details.join(u"; "_s)};
+}
+
+Result DeviceWork::renameIpod(const DeviceRequest &request, WorkResult &out,
+                              const std::atomic_bool &cancel, const Report &report) {
+    const auto name = request.argument.trimmed();
+    if (name.isEmpty() || name.contains(u'\0') || !name.isValidUtf16())
+        return deviceFailureResult(deviceFailureKey(DeviceFailure::InvalidRequest),
+                                   DeviceFailure::InvalidRequest);
+    if (const auto recovered = recoverPublication(request, out, report); !recovered.ok())
+        return recovered;
+    // A name is never a first-sync policy decision, even if it happens to say "sync-now".
+    auto publicationRequest = request;
+    publicationRequest.argument.clear();
+    if (const auto backedUp = requireSyncBackup(publicationRequest, out, cancel, report);
+        !backedUp.ok())
+        return backedUp;
+    if (const auto guarded = checkMount(request, true); !guarded.ok())
+        return guarded;
+    if (!m_identity.hasFireWireGuid())
+        return {u"DeviceIdentityMissing"_s, u"Missing or mismatched FireWire GUID"_s};
+    const MountHandle mount(m_mount, m_mountId);
+    if (mount.path().isEmpty())
+        return {u"NotConnected"_s, u"Cannot bind rename to the iPod mount"_s};
+    observeMountedPlays(out);
+    GpodDatabase db;
+    SyncOperations ops;
+    ops.guard = [&] { return cancel.load() ? cancelled() : checkMount(request, true); };
+    ops.mountGuard = [&] { return checkMount(request, true); };
+    ops.backup = [&] {
+        QString id;
+        return backupPublication(request, mount, cancel, report, id);
+    };
+    ops.identity = [&] {
+        return preparePublicationIdentity(publicationRequest, mount, cancel, report);
+    };
+    ops.publishing = [&] {
+        return !request.beginSyncPublication || request.beginSyncPublication();
+    };
+    ops.commitPublication = [&] { return commitPublication(request, mount, false); };
+    ops.verify = [&](qsizetype count) {
+        if (report)
+            report({.phase = BackgroundPhase::VerifyDevice});
+        return verifyPublication(request, mount, count);
+    };
+    auto result = executeRenameIpod(db, mount.path(), m_guid, name, ops);
+    if (result.ok()) {
+        if (const auto error = db.open(mount.path()); !error.isEmpty())
+            result = deviceFailureResult(error, DeviceFailure::DatabaseUnreadable, m_mount);
+        else
+            result = rememberIpodName(db.playlists(), out);
+        db.close();
+    }
+    if (result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
+        const auto journal = m_state.value.value(u"PendingPublication"_s);
+        result = finishPublication();
+        // A failed directory flush can leave Settings' in-memory value replaced.
+        // Keep the rollback source until both replacement and durability succeeded.
+        if (!result.ok())
+            m_state.value.insert(u"PendingPublication"_s, journal);
+    }
+    if (!result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
+        if (const auto rolledBack = recoverPublication(request, out, report); !rolledBack.ok())
+            return rolledBack;
+    }
+    // Refresh the reading after a failed write/rollback, without changing the pending sync plan.
+    if (!result.ok() && checkMount(request).ok() && db.open(mount.path()).isEmpty())
+        rememberIpodName(db.playlists(), out);
+    return result;
 }
 
 Result DeviceWork::sync(const DeviceRequest &request, WorkResult &out,
@@ -4688,7 +4772,8 @@ Progress initialBackgroundProgress(Operation operation) {
         result.phase = BackgroundPhase::ScanStaging;
     else if (operation == Operation::CleanUp)
         result.phase = BackgroundPhase::FixMetadata;
-    else if (operation == Operation::Edit || operation == Operation::SavePlaylist)
+    else if (operation == Operation::Edit || operation == Operation::SavePlaylist ||
+             operation == Operation::RenameIpod)
         result.phase = BackgroundPhase::SaveChanges;
     else if (operation == Operation::Save)
         result.phase = BackgroundPhase::SaveToLibrary;
@@ -4799,7 +4884,8 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
     if (cancel.load())
         out.result = cancelled();
     else if (stateRecovered(m_state.value) &&
-             (op == Operation::Sync || (op == Operation::Restore && !recoveryCheckFailed())))
+             (op == Operation::Sync || op == Operation::RenameIpod ||
+              (op == Operation::Restore && !recoveryCheckFailed())))
         out.result = failed(u"Prepare must check the iPod after its records were recovered"_s);
     else if (op == Operation::Prepare) {
         ConnectTiming timing(m_guid);
@@ -4835,6 +4921,8 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         }
     } else if (op == Operation::Sync)
         out.result = sync(request, out, cancel, report);
+    else if (op == Operation::RenameIpod)
+        out.result = renameIpod(request, out, cancel, report);
     else if (op == Operation::GetPlaylist) {
         out.result = ensureStaging(request);
         if (out.result.ok()) {
@@ -4852,7 +4940,8 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         }
     } else if (op != Operation::Backups)
         out.result = local(request, out, cancel, report);
-    for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s})
+    for (const auto &key :
+         {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s, u"IpodName"_s})
         out.properties.insert(key, m_state.value.value(key).toString());
     for (const auto &key : {u"CapacityBytes"_s, u"FreeBytes"_s, u"MusicBytes"_s, u"VideoBytes"_s})
         out.properties.insert(key, m_state.value.value(key).toString().toULongLong());
@@ -4864,8 +4953,8 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         out.initialBackupSkipped || m_state.value.value(u"InitialBackupSkipped"_s).toBool();
     out.rememberedFirstSync =
         parseFirstSyncDecision(m_state.value.value(u"FirstSyncDecision"_s).toString());
-    if (op == Operation::Prepare || op == Operation::Sync || op == Operation::Backup ||
-        op == Operation::FinishSetup) {
+    if (op == Operation::Prepare || op == Operation::Sync || op == Operation::RenameIpod ||
+        op == Operation::Backup || op == Operation::FinishSetup) {
         out.properties.insert(u"HasInitialBackup"_s,
                               hasVerifiedInitialBackup(initial, m_verifiedInitial));
     }
