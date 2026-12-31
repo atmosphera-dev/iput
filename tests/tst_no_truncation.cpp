@@ -1161,12 +1161,13 @@ private slots:
         QTRY_COMPARE(fake->renameRequests.size(), 1);
         QCOMPARE(fake->renameRequests.first(), u"New iPod"_s);
         QCOMPARE(fake->property("Name").toString(), u"New iPod"_s); // Saved before the method.
-        QVERIFY(button->property("busy").toBool());
+        QTRY_VERIFY(button->property("busy").toBool());
         click(window, button);
         QCOMPARE(fake->renameRequests.size(), 1); // Ignore another click while busy.
         capture(u"name-busy"_s);
         fake->holdRename(false);
         QTRY_VERIFY(!device->renamingIpod());
+        QCOMPARE(fake->renameRequests.size(), 1);
         QTRY_VERIFY(!comparison->isVisible());
         fake->setIpodName(u"Alex's iPod"_s);
         QTRY_COMPARE(device->ipodName(), u"Alex's iPod"_s);
@@ -1176,6 +1177,7 @@ private slots:
         click(window, button);
         QTRY_COMPARE(fake->renameRequests.size(), 2);
         QTRY_VERIFY(!device->renamingIpod());
+        QCOMPARE(fake->renameRequests.size(), 2);
         QTRY_VERIFY(app.session.notices()->current().value("text").toString().contains(
             u"Could not rename"));
         QVERIFY(!device->ipodName().isEmpty());
@@ -1183,9 +1185,10 @@ private slots:
         fake->settingsWriteFailure = u"Could not save the name."_s;
         panel->editName(u"Unsaved iPod"_s);
         panel->renameIpod();
-        QTRY_VERIFY(!device->settingsError().isEmpty());
-        QTRY_VERIFY(!device->hasPendingSettings());
-        QVERIFY(!device->renamingIpod());
+        QVERIFY(device->renamingIpod());
+        QTRY_VERIFY(!device->renamingIpod());
+        QVERIFY(!device->hasPendingSettings());
+        QVERIFY(!device->settingsError().isEmpty());
         QCOMPARE(fake->renameRequests.size(), 2);
         QCOMPARE(fake->property("IpodName").toString(), u"Alex's iPod"_s);
         fake->settingsWriteFailure.clear();

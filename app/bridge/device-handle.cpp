@@ -134,7 +134,7 @@ void DeviceHandle::renameIpod(const QString &name) {
     const auto target = name.trimmed();
     if (!canRenameIpod() || renamingIpod() || target.isEmpty() || target.contains(u'\0'))
         return;
-    m_pendingRename = target;
+    m_pendingRename = PendingRename{target, m_settings.pending()};
     submitRenameIpod();
     emit changed();
 }
@@ -142,11 +142,12 @@ void DeviceHandle::renameIpod(const QString &name) {
 void DeviceHandle::submitRenameIpod() {
     if (!m_pendingRename || m_settings.pending())
         return;
-    const auto target = *std::exchange(m_pendingRename, std::nullopt);
+    const auto pending = *std::exchange(m_pendingRename, std::nullopt);
     // Never write to the iPod if saving the field failed or its owner changed.
-    if (canRenameIpod() && settingsReady() && m_settings.error().isEmpty() &&
-        name().trimmed() == target) {
-        m_renameIntent = m_session.connection().renameIpod(m_path, target);
+    if (canRenameIpod() && settingsReady() &&
+        (!pending.waitsForSettings || m_settings.error().isEmpty()) &&
+        name().trimmed() == pending.name) {
+        m_renameIntent = m_session.connection().renameIpod(m_path, pending.name);
         m_session.watchIntent(m_renameIntent, u"Rename iPod"_s, m_path);
     }
     emit changed();

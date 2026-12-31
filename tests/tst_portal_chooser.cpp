@@ -171,6 +171,9 @@ private slots:
     void folderContextLoss();
     void coverContextAndNotices();
     void settingsWriterReadback();
+    void renameAfterFailedColorSave();
+    void renameReversesPendingNameSave();
+    void renameWaitsForFailedNameSave();
     void syncAndEjectIntents();
     void stopSyncIntent();
     void libraryFixCountsFollowEmptyViews();
@@ -628,6 +631,89 @@ void PortalChooserTest::settingsWriterReadback() {
     QTRY_COMPARE(device->videoFraming(), u"whole"_s);
     QTRY_COMPARE(test.app.appIconStyle(), u"drawing"_s);
     QCOMPARE(test.app.notices()->count(), 0);
+}
+
+void PortalChooserTest::renameAfterFailedColorSave() {
+    AppFixture test;
+    QVERIFY(test.start(u"idle"_s));
+    DeviceHandle *device = nullptr;
+    QTRY_VERIFY((device = test.app.selectedDevice(u"000A270021000001"_s)) &&
+                device->settingsReady());
+    FakeDevice *fake = nullptr;
+    for (auto *candidate : test.daemon.findChildren<FakeDevice *>())
+        if (candidate->property("Guid") == device->guid())
+            fake = candidate;
+    QVERIFY(fake);
+    fake->setIpodName(u"Other iPod"_s);
+    QTRY_VERIFY(device->canRenameIpod());
+    const auto savedName = device->name();
+    fake->settingsWriteFailure = u"Could not save the color."_s;
+    device->writeSettings({{u"bodyColor"_s, u"#123456"_s}});
+    QTRY_VERIFY(!device->hasPendingSettings());
+    QVERIFY(!device->settingsError().isEmpty());
+    fake->settingsWriteFailure.clear();
+    SettingsPanel panel;
+    panel.selectDevice(device);
+    panel.renameIpod();
+    QTRY_COMPARE(fake->renameRequests, QList<QString>{savedName});
+    QTRY_COMPARE(device->ipodName(), savedName);
+    QCOMPARE(device->name(), savedName);
+}
+
+void PortalChooserTest::renameReversesPendingNameSave() {
+    AppFixture test;
+    QVERIFY(test.start(u"idle"_s));
+    DeviceHandle *device = nullptr;
+    QTRY_VERIFY((device = test.app.selectedDevice(u"000A270021000001"_s)) &&
+                device->settingsReady());
+    FakeDevice *fake = nullptr;
+    for (auto *candidate : test.daemon.findChildren<FakeDevice *>())
+        if (candidate->property("Guid") == device->guid())
+            fake = candidate;
+    QVERIFY(fake);
+    fake->setIpodName(u"Other iPod"_s);
+    QTRY_VERIFY(device->canRenameIpod());
+    SettingsPanel panel;
+    panel.selectDevice(device);
+    const auto savedName = device->name();
+    panel.editName(u"Pending name"_s);
+    panel.commitName();
+    QVERIFY(device->hasPendingSettings());
+    QCOMPARE(device->name(), savedName);
+    panel.editName(savedName);
+    panel.renameIpod();
+    QTRY_COMPARE(fake->renameRequests, QList<QString>{savedName});
+    QTRY_VERIFY(!device->hasPendingSettings());
+    QCOMPARE(device->name(), savedName);
+    QTRY_COMPARE(device->ipodName(), savedName);
+}
+
+void PortalChooserTest::renameWaitsForFailedNameSave() {
+    AppFixture test;
+    QVERIFY(test.start(u"idle"_s));
+    DeviceHandle *device = nullptr;
+    QTRY_VERIFY((device = test.app.selectedDevice(u"000A270021000001"_s)) &&
+                device->settingsReady());
+    FakeDevice *fake = nullptr;
+    for (auto *candidate : test.daemon.findChildren<FakeDevice *>())
+        if (candidate->property("Guid") == device->guid())
+            fake = candidate;
+    QVERIFY(fake);
+    fake->setIpodName(u"Other iPod"_s);
+    QTRY_VERIFY(device->canRenameIpod());
+    fake->settingsWriteFailure = u"Could not save the name."_s;
+    SettingsPanel panel;
+    panel.selectDevice(device);
+    const auto savedName = device->name();
+    panel.editName(u"Unsaved name"_s);
+    panel.renameIpod();
+    QVERIFY(device->renamingIpod());
+    QTRY_VERIFY(!device->renamingIpod());
+    QVERIFY(!device->settingsError().isEmpty());
+    QVERIFY(!device->hasPendingSettings());
+    QVERIFY(fake->renameRequests.isEmpty());
+    QCOMPARE(device->name(), savedName);
+    QCOMPARE(device->ipodName(), u"Other iPod"_s);
 }
 
 void PortalChooserTest::syncAndEjectIntents() {

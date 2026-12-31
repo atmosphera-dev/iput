@@ -648,6 +648,7 @@ void LogicTest::renameNeverUsesTheNameAsBackupConsent() {
         return work.renameIpod(request, out, cancel, [](const Progress &) {});
     });
     QCOMPARE(result.code, u"NeedsFirstSyncChoice"_s);
+    QCOMPARE(result.message, u"Back up this iPod first, then rename it."_s);
     QCOMPARE(sha256File(classicDatabasePath(ipod.mount.path())), before);
     Settings state(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
     QVERIFY(state.load().ok());
@@ -748,6 +749,7 @@ void LogicTest::renameRollsBack_data() {
     QTest::newRow("after-journal") << u"identity"_s;
     QTest::newRow("after-write") << u"verify"_s;
     QTest::newRow("journal-flush") << u"journal-flush"_s;
+    QTest::newRow("finish-replace") << u"finish-replace"_s;
     QTest::newRow("finish-flush") << u"finish-flush"_s;
 }
 
@@ -764,6 +766,7 @@ void LogicTest::renameRollsBack() {
     const auto before = sha256File(dbPath);
     QVERIFY(iput::test::writePlayCounts(ipod.mount.path(), {{3}}));
     bool injected = false;
+    bool rollbackWithDurableJournal = false;
     const auto result = connectOnce(ipod, out, cancel, {}, {}, [&](DeviceWork &work) {
         work.m_state = Settings(
             ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState, [&](const QString &) {
@@ -780,6 +783,18 @@ void LogicTest::renameRollsBack() {
             });
         if (const auto loaded = work.m_state.load(); !loaded.ok())
             return loaded;
+        const auto stateDirectory = QFileInfo(ipod.paths.deviceState(ipod.guid)).absolutePath();
+        const auto permissions = QFile::permissions(stateDirectory);
+        const auto restorePermissions =
+            qScopeGuard([&] { QFile::setPermissions(stateDirectory, permissions); });
+        if (boundary == u"finish-replace") {
+            // Avoid an earlier name save: the replacement failure belongs to finishing
+            // publication, after the database has already been written and verified.
+            auto state = work.m_state.value;
+            state.insert(u"IpodName"_s, u"New iPod"_s);
+            if (const auto saved = work.m_state.save(state); !saved.ok())
+                return saved;
+        }
         work.m_mountId = mountId(ipod.mount.path());
         QFile raw(QFINDTESTDATA("../fixtures/SysInfoExtended"));
         if (!raw.open(QIODevice::ReadOnly))
@@ -790,6 +805,15 @@ void LogicTest::renameRollsBack() {
         request.argument = u"New iPod"_s;
         request.settings = {{u"backupPolicy"_s, u"off"_s}};
         return work.renameIpod(request, out, cancel, [&](const Progress &progress) {
+            if (injected && boundary == u"finish-replace" &&
+                progress.phase != BackgroundPhase::VerifyDevice) {
+                QVERIFY(QFile::setPermissions(stateDirectory, permissions));
+                Settings stored(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
+                QVERIFY(stored.load().ok());
+                QVERIFY(stored.value.contains(u"PendingPublication"_s));
+                QVERIFY(work.m_state.value.contains(u"PendingPublication"_s));
+                rollbackWithDurableJournal = true;
+            }
             if (injected || !work.m_state.value.contains(u"PendingPublication"_s))
                 return;
             if (boundary == u"identity" && progress.phase == BackgroundPhase::PrepareSync) {
@@ -798,17 +822,35 @@ void LogicTest::renameRollsBack() {
             } else if (boundary == u"verify" && progress.phase == BackgroundPhase::VerifyDevice) {
                 injected = true;
                 QVERIFY(writeBytes(dbPath, "broken published database"));
+            } else if (boundary == u"finish-replace" &&
+                       progress.phase == BackgroundPhase::VerifyDevice) {
+                injected = true;
+                QVERIFY(QFile::setPermissions(stateDirectory,
+                                              QFileDevice::ReadOwner | QFileDevice::ExeOwner));
             }
         });
     });
     QVERIFY(injected);
     QVERIFY(!result.ok());
-    QCOMPARE(sha256File(dbPath), before);
+    if (boundary.endsWith(u"-flush"))
+        QCOMPARE(result.message, u"Injected directory flush failure"_s);
+    QCOMPARE(rollbackWithDurableJournal, boundary == u"finish-replace");
+    const bool keptPublication = boundary == u"finish-flush";
+    QCOMPARE(sha256File(dbPath) == before, !keptPublication);
     Settings state(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
     QVERIFY(state.load().ok());
     QVERIFY(!state.value.contains(u"PendingPublication"_s));
+    if (keptPublication) {
+        QCOMPARE(out.properties.value(u"IpodName"_s).toString(), u"New iPod"_s);
+        QCOMPARE(state.value.value(u"IpodName"_s).toString(), u"New iPod"_s);
+        GpodDatabase db;
+        QCOMPARE(db.open(ipod.mount.path()), QString());
+        QCOMPARE(deviceName(db.playlists()), u"New iPod"_s);
+    }
     cancel = false;
     QVERIFY(connectOnce(ipod, out, cancel).ok());
+    if (keptPublication)
+        QCOMPARE(out.properties.value(u"IpodName"_s).toString(), u"New iPod"_s);
     QCOMPARE(iput::test::playValue(QDir(ipod.paths.data).filePath(u"plays.db"_s), ipod.guid,
                                    ipod.media.firstKey()),
              3);

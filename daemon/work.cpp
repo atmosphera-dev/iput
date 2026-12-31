@@ -4180,7 +4180,9 @@ Result DeviceWork::renameIpod(const DeviceRequest &request, WorkResult &out,
     publicationRequest.argument.clear();
     if (const auto backedUp = requireSyncBackup(publicationRequest, out, cancel, report);
         !backedUp.ok())
-        return backedUp;
+        return backedUp.code == u"NeedsFirstSyncChoice"
+                   ? Result{backedUp.code, u"Back up this iPod first, then rename it."_s}
+                   : backedUp;
     if (const auto guarded = checkMount(request, true); !guarded.ok())
         return guarded;
     if (!m_identity.hasFireWireGuid())
@@ -4217,14 +4219,10 @@ Result DeviceWork::renameIpod(const DeviceRequest &request, WorkResult &out,
             result = rememberIpodName(db.playlists(), out);
         db.close();
     }
-    if (result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
-        const auto journal = m_state.value.value(u"PendingPublication"_s);
+    if (result.ok() && m_state.value.contains(u"PendingPublication"_s))
         result = finishPublication();
-        // A failed directory flush can leave Settings' in-memory value replaced.
-        // Keep the rollback source until both replacement and durability succeeded.
-        if (!result.ok())
-            m_state.value.insert(u"PendingPublication"_s, journal);
-    }
+    // A failed replacement retains the durable journal and can roll back. A failed
+    // directory flush after replacement does not: keep the verified publication.
     if (!result.ok() && m_state.value.contains(u"PendingPublication"_s)) {
         if (const auto rolledBack = recoverPublication(request, out, report); !rolledBack.ok())
             return rolledBack;
