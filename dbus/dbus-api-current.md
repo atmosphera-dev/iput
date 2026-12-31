@@ -115,6 +115,8 @@ can turn a placeholder into an available artwork patch through LibraryChanged.
 | Property | `Guid` | `s` | - | FireWire GUID |
 | Property | `Name` | `s` | - | Display name |
 | Property | `IpodName` | `s` | - | Last known master playlist name on the iPod; empty when unknown, retained while disconnected |
+| Property | `IpodTimeZone` | `s` | - | Selected city on the iPod, read once per connection; empty when unknown, retained while disconnected |
+| Property | `IpodLanguage` | `s` | - | Known language on the iPod, read once per connection; empty when unknown, retained while disconnected |
 | Property | `CanRenameIpod` | `b` | - | Same readiness as Sync, but false while any device work runs |
 | Method | `RenameIpod` | `s` | `o` | Trimmed, nonblank name without NUL -> rename-ipod job. Explicitly changes only the master playlist name, never the staging plan or LastSync. Uses the sync backup policy and publication rollback. Missing on older services. |
 | Property | `NeedsSetup` | `b` | - | Device onboarding has not been completed |

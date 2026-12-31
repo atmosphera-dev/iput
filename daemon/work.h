@@ -340,6 +340,7 @@ private:
     Result renameIpod(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                       const Report &report);
     Result rememberIpodName(const QList<core::DatabasePlaylist> &playlists, WorkResult &out);
+    void rememberIpodPreferences(const DeviceRequest &request);
     Result backupPublication(const DeviceRequest &request, const MountHandle &mount,
                              const std::atomic_bool &cancel, const Report &report, QString &id);
     Result preparePublicationIdentity(const DeviceRequest &request, const MountHandle &mount,
@@ -432,6 +433,8 @@ private:
     QString m_mount;
     quint64 m_mountId = 0;
     std::weak_ptr<std::atomic_bool> m_failedRecoveryAttachment;
+    std::weak_ptr<std::atomic_bool> m_preferencesAttachment;
+    QVariantMap m_ipodPreferences;
     QString m_verifiedInitial;
     core::BackupSizes m_backupSizes;
     core::DeviceIdentity m_identity;

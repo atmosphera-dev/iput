@@ -48,6 +48,7 @@ public:
     QDBusObjectPath Sync();
     QDBusObjectPath RenameIpod(const QString &name);
     void setIpodName(const QString &name, bool connected = true);
+    void setIpodPreferences(const QString &timeZone, const QString &language);
     void holdRename(bool hold);
     QList<QString> renameRequests;
     QString renameFailure;

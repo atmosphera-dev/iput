@@ -464,6 +464,8 @@ private slots:
     void renameRollsBack_data();
     void renameRollsBack();
     void renameNeverUsesTheNameAsBackupConsent();
+    void ipodPreferencesReadOncePerConnection();
+    void ipodPreferencesFailuresAreOptional();
 
 private:
     // One connection: a new worker plans and, for Prepare, imports.
@@ -574,6 +576,76 @@ void LogicTest::publicationInvalidatesSameGenerationCatalog() {
     });
     QVERIFY2(result.ok(), qPrintable(result.message));
     QVERIFY2(observed, "The next plan reused the catalog from before the database replacement");
+}
+
+void LogicTest::ipodPreferencesReadOncePerConnection() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const auto path = ipod.mount.filePath(u"iPod_Control/Device/Preferences"_s);
+    QByteArray bytes(2952, '\0');
+    bytes[0xB70] = 6;
+    QVERIFY(writeBytes(path, bytes));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    DeviceRequest request{Operation::Backups};
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    const std::atomic_bool cancel{false};
+    auto out = work.run(request, cancel, {});
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), u"English"_s);
+    QCOMPARE(QFileInfo(path).size(), bytes.size());
+    QCOMPARE(sha256File(path), QCryptographicHash::hash(bytes, QCryptographicHash::Sha256));
+    Settings state(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
+    QVERIFY(state.load().ok());
+    QCOMPARE(state.value.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(state.value.value(u"IpodLanguage"_s).toString(), u"English"_s);
+
+    bytes[0xB70] = 1;
+    bytes[0xAF8] = 99;
+    QVERIFY(writeBytes(path, bytes));
+    work.rememberIpodPreferences(request);
+    out = work.run(request, cancel, {});
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), u"English"_s);
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    out = work.run(request, cancel, {});
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"California"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), QString());
+    QVERIFY(QFile::remove(path));
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    out = work.run(request, cancel, {});
+    QVERIFY(out.result.ok());
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), QString());
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), QString());
+    QVERIFY(state.load().ok());
+    QCOMPARE(state.value.value(u"IpodTimeZone"_s).toString(), QString());
+    QCOMPARE(state.value.value(u"IpodLanguage"_s).toString(), QString());
+}
+
+void LogicTest::ipodPreferencesFailuresAreOptional() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const auto preferences = ipod.mount.filePath(u"iPod_Control/Device/Preferences"_s);
+    QByteArray bytes(2952, '\0');
+    bytes[0xB70] = 6;
+    QVERIFY(writeBytes(preferences, bytes));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    const auto statePath = ipod.paths.deviceState(ipod.guid);
+    QVERIFY(QDir().mkpath(QFileInfo(statePath).absolutePath()));
+    QVERIFY(QDir().mkdir(statePath)); // Make the optional persistence fail.
+    DeviceRequest request{Operation::Backups};
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    QVERIFY(QDir().rmdir(statePath));
+    const auto out = work.run(request, std::atomic_bool{false}, {});
+    QVERIFY2(out.result.ok(), qPrintable(out.result.message));
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), u"English"_s);
+    QCOMPARE(sha256File(preferences), QCryptographicHash::hash(bytes, QCryptographicHash::Sha256));
 }
 
 void LogicTest::renameReconnectsWithTheSameCatalogGeneration_data() {

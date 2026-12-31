@@ -681,6 +681,10 @@ Rows FakeDevice::libraryRows(Rows rows) const {
     return withLibraryTarget(std::move(rows), target, property("Name").toString());
 }
 
+void FakeDevice::setIpodPreferences(const QString &timeZone, const QString &language) {
+    publish({{u"IpodTimeZone"_s, timeZone}, {u"IpodLanguage"_s, language}});
+}
+
 void FakeDevice::setIpodName(const QString &name, bool connected) {
     publish({{u"IpodName"_s, name},
              {u"CanRenameIpod"_s, connected && property("CanSync").toBool() && !m_active}});
