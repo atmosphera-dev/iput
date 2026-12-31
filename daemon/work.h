@@ -299,6 +299,9 @@ private:
     Result readScsiIdentity(const DeviceRequest &request, QString &identityError);
     Result prepare(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,
                    const Report &report);
+    Result prepareMountedDevice(const DeviceRequest &request, WorkResult &out,
+                                const std::atomic_bool &cancel, const Report &report,
+                                const QString &identityError);
     Result finishSetup(const DeviceRequest &request, WorkResult &out,
                        const std::atomic_bool &cancel, const Report &report);
     Result local(const DeviceRequest &request, WorkResult &out, const std::atomic_bool &cancel,

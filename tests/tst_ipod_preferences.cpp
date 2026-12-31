@@ -128,8 +128,9 @@ private slots:
         QVERIFY(file.setPermissions(QFileDevice::ReadOwner));
         const auto modified = QFileInfo(path).lastModified();
         const auto facts = readIpodPreferences(temp.path());
-        QCOMPARE(facts.timeZone, u"Los Angeles"_s);
-        QCOMPARE(facts.language, u"English"_s);
+        QVERIFY(facts);
+        QCOMPARE(facts->timeZone, u"Los Angeles"_s);
+        QCOMPARE(facts->language, u"English"_s);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), bytes);
         QCOMPARE(QFileInfo(path).lastModified(), modified);
@@ -139,18 +140,32 @@ private slots:
     void readerOmitsMissingInvalidAndOversizedFiles() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
-        QVERIFY(readIpodPreferences(temp.path()).timeZone.isEmpty());
+        const auto absent = readIpodPreferences(temp.path());
+        QVERIFY(absent);
+        QVERIFY(absent->timeZone.isEmpty() && absent->language.isEmpty());
+        QVERIFY(QDir(temp.path()).mkpath(u"iPod_Control"_s));
+        QVERIFY(readIpodPreferences(temp.path()));
+        QVERIFY(QDir(temp.path()).mkpath(u"iPod_Control/Device"_s));
+        const auto absentFile = readIpodPreferences(temp.path());
+        QVERIFY(absentFile);
+        QVERIFY(absentFile->timeZone.isEmpty() && absentFile->language.isEmpty());
         QVERIFY(writePreferences(temp.path(), preferencesBytes(2953)));
-        QVERIFY(readIpodPreferences(temp.path()).language.isEmpty());
+        const auto unsupported = readIpodPreferences(temp.path());
+        QVERIFY(unsupported);
+        QVERIFY(unsupported->timeZone.isEmpty() && unsupported->language.isEmpty());
         QVERIFY(writePreferences(temp.path(), preferencesBytes(64 * 1024)));
-        QVERIFY(readIpodPreferences(temp.path()).timeZone.isEmpty());
+        const auto oversized = readIpodPreferences(temp.path());
+        QVERIFY(oversized);
+        QVERIFY(oversized->timeZone.isEmpty() && oversized->language.isEmpty());
         QVERIFY(writePreferences(temp.path(), preferencesBytes(2956, 0xffff, 0xff)));
         const auto unknown = readIpodPreferences(temp.path());
-        QVERIFY(unknown.timeZone.isEmpty());
-        QVERIFY(unknown.language.isEmpty());
-        QVERIFY(readIpodPreferences(u""_s).timeZone.isEmpty());
-        QVERIFY(readIpodPreferences(u"relative"_s).timeZone.isEmpty());
-        QVERIFY(readIpodPreferences(temp.path() + QChar(u'\0') + u"tail").timeZone.isEmpty());
+        QVERIFY(unknown);
+        QVERIFY(unknown->timeZone.isEmpty());
+        QVERIFY(unknown->language.isEmpty());
+        QVERIFY(!readIpodPreferences(u""_s));
+        QVERIFY(!readIpodPreferences(u"relative"_s));
+        QVERIFY(!readIpodPreferences(temp.path() + QChar(u'\0') + u"tail"));
+        QVERIFY(!readIpodPreferences(temp.filePath(u"missing-mount"_s)));
     }
 
     void readerRejectsLinks_data() {
@@ -172,10 +187,9 @@ private slots:
         QVERIFY(QDir().rename(original, moved));
         QVERIFY(QFile::link(moved, original));
         const auto facts = readIpodPreferences(mount);
-        QVERIFY(facts.timeZone.isEmpty());
-        QVERIFY(facts.language.isEmpty());
+        QVERIFY(!facts);
         // A trailing slash must not turn a mount symlink into a followed directory.
-        QVERIFY(readIpodPreferences(mount + u'/').language.isEmpty());
+        QVERIFY(!readIpodPreferences(mount + u'/'));
     }
 
     void readerRejectsNonRegularFiles() {
@@ -183,12 +197,20 @@ private slots:
         QVERIFY(temp.isValid());
         const auto path = temp.filePath(u"iPod_Control/Device/Preferences"_s);
         QVERIFY(QDir().mkpath(path));
-        QVERIFY(readIpodPreferences(temp.path()).language.isEmpty());
+        QVERIFY(!readIpodPreferences(temp.path()));
         QVERIFY(QDir().rmdir(path));
         QVERIFY(::mkfifo(QFile::encodeName(path).constData(), 0600) == 0);
         const auto facts = readIpodPreferences(temp.path());
-        QVERIFY(facts.timeZone.isEmpty());
-        QVERIFY(facts.language.isEmpty());
+        QVERIFY(!facts);
+    }
+
+    void readerReportsPermissionFailure() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QVERIFY(writePreferences(temp.path(), preferencesBytes()));
+        const auto path = temp.filePath(u"iPod_Control/Device/Preferences"_s);
+        QVERIFY(QFile::setPermissions(path, {}));
+        QVERIFY(!readIpodPreferences(temp.path()));
     }
 };
 

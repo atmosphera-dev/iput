@@ -2326,6 +2326,15 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     m_mountId = mountId(m_mount);
     if (const auto result = checkMount(request); !result.ok())
         return result;
+    return prepareMountedDevice(request, out, cancel, report, identityError);
+}
+
+Result DeviceWork::prepareMountedDevice(const DeviceRequest &request, WorkResult &out,
+                                        const std::atomic_bool &cancel, const Report &report,
+                                        const QString &identityError) {
+    rememberIpodPreferences(request);
+    const bool fromFiles = request.disk.identitySource == IdentitySource::DeviceFiles;
+    QString error;
     if (report)
         report(Progress{.phase = BackgroundPhase::Mount,
                         .observedProperties = storageFacts(QStorageInfo(m_mount))});
@@ -2453,7 +2462,6 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
                                     knownPlayDevice(m_paths, m_guid));
     if (!catalog)
         return failed(error);
-    rememberIpodPreferences(request);
     if (const auto saved = rememberIpodName(catalog->playlists, out); !saved.ok())
         return saved;
     out.databaseReadable = true;
@@ -4076,9 +4084,12 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, WorkResult &
 void DeviceWork::rememberIpodPreferences(const DeviceRequest &request) {
     if (!m_ipodPreferences.isEmpty() && m_preferencesAttachment.lock() == request.live)
         return;
-    m_preferencesAttachment = request.live;
     const auto facts = readIpodPreferences(m_mount);
-    m_ipodPreferences = {{u"IpodTimeZone"_s, facts.timeZone}, {u"IpodLanguage"_s, facts.language}};
+    if (!facts || !checkMount(request).ok())
+        return;
+    m_preferencesAttachment = request.live;
+    m_ipodPreferences = {{u"IpodTimeZone"_s, facts->timeZone},
+                         {u"IpodLanguage"_s, facts->language}};
     auto state = m_state.value;
     for (auto it = m_ipodPreferences.cbegin(); it != m_ipodPreferences.cend(); ++it)
         state.insert(it.key(), it.value().toString());

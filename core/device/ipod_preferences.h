@@ -3,6 +3,7 @@
 
 #include <QByteArrayView>
 #include <QString>
+#include <optional>
 
 namespace iput::core {
 
@@ -13,6 +14,7 @@ struct IpodPreferences {
 
 // Unsupported layouts or unknown values leave the corresponding strings empty.
 IpodPreferences parseIpodPreferences(QByteArrayView bytes);
-IpodPreferences readIpodPreferences(const QString &mountPoint);
+// No value means a read failure; a present empty value means certainly absent or unknown.
+std::optional<IpodPreferences> readIpodPreferences(const QString &mountPoint);
 
 } // namespace iput::core

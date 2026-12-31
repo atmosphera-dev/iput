@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QtEndian>
+#include <cerrno>
 #include <iterator>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -254,35 +255,38 @@ IpodPreferences parseIpodPreferences(QByteArrayView bytes) {
     return {preferenceCityName(city), bytes[0xaf8] == 0 ? u"English"_s : QString{}};
 }
 
-IpodPreferences readIpodPreferences(const QString &mountPoint) {
+std::optional<IpodPreferences> readIpodPreferences(const QString &mountPoint) {
     if (!QDir::isAbsolutePath(mountPoint) || mountPoint.contains(u'\0'))
-        return {};
+        return std::nullopt;
     const auto path = QFile::encodeName(QDir::cleanPath(mountPoint));
     const PreferencesFd mount(
         ::open(path.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
     if (mount.value < 0)
-        return {};
+        return std::nullopt;
     const PreferencesFd control(
         ::openat(mount.value, "iPod_Control", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
     if (control.value < 0)
-        return {};
+        return errno == ENOENT ? std::optional(IpodPreferences{}) : std::nullopt;
     const PreferencesFd device(
         ::openat(control.value, "Device", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
     if (device.value < 0)
-        return {};
+        return errno == ENOENT ? std::optional(IpodPreferences{}) : std::nullopt;
     const PreferencesFd preferences(
         ::openat(device.value, "Preferences", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
     struct stat info{};
-    if (preferences.value < 0 || ::fstat(preferences.value, &info) != 0 || !S_ISREG(info.st_mode) ||
-        !knownPreferencesSize(info.st_size))
-        return {};
+    if (preferences.value < 0)
+        return errno == ENOENT ? std::optional(IpodPreferences{}) : std::nullopt;
+    if (::fstat(preferences.value, &info) != 0 || !S_ISREG(info.st_mode))
+        return std::nullopt;
+    if (!knownPreferencesSize(info.st_size))
+        return IpodPreferences{};
     QFile file;
     if (!file.open(preferences.value, QIODevice::ReadOnly | QIODevice::Unbuffered,
                    QFileDevice::DontCloseHandle))
-        return {};
+        return std::nullopt;
     const auto input = readBounded(file, preferencesLimit);
     if (!input || input.bytes.size() != info.st_size)
-        return {};
+        return std::nullopt;
     return parseIpodPreferences(input.bytes);
 }
 
