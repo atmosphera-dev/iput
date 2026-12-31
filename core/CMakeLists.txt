@@ -1,6 +1,13 @@
 # Arch's libgpod-1.0.pc lists these as private, but the adapter calls GLib directly.
 pkg_check_modules(GOBJECT REQUIRED IMPORTED_TARGET gobject-2.0)
 
+add_library(iput-clock-command STATIC device/ipod_clock_command.cpp)
+target_include_directories(iput-clock-command PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_library(iput-clock-helper STATIC device/ipod_clock_helper.cpp device/ipod_clock_linux.cpp)
+target_include_directories(iput-clock-helper PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(iput-clock-helper PUBLIC iput-clock-command)
+
 add_library(iput-core STATIC
     backup/backup.cpp
     device/battery.cpp
