@@ -236,6 +236,66 @@ private slots:
                  IpodClockState::Unknown);
     }
 
+    void observedReadingsSurviveUnknown_data() {
+        QTest::addColumn<IpodClockState>("initial");
+        QTest::newRow("matches") << IpodClockState::Matches;
+        QTest::newRow("different") << IpodClockState::Different;
+        QTest::newRow("set") << IpodClockState::Set;
+    }
+
+    void observedReadingsSurviveUnknown() {
+        QFETCH(IpodClockState, initial);
+        const auto now = instant("2026-12-31T12:00:00Z");
+        const auto old = instant("2000-01-30T02:07:00Z");
+        IpodClockEvidence evidence{
+            now.addDays(-1), {initial == IpodClockState::Matches ? now : old}, {old}};
+        auto memory = initial == IpodClockState::Set ? rememberIpodClockSet(evidence, now)
+                                                     : observeIpodClock(evidence, now);
+        const auto saved = memory.reading;
+        QCOMPARE(saved.state, initial);
+        QCOMPARE(saved.newest, evidence.plays[0]);
+        QCOMPARE(saved.setAt, initial == IpodClockState::Set ? now : QDateTime{});
+        evidence.plays.clear();
+        evidence.database = now;
+        memory = observeIpodClock(evidence, now, memory);
+        QCOMPARE(memory.reading.state, saved.state);
+        QCOMPARE(memory.reading.newest, saved.newest);
+        QCOMPARE(memory.reading.setAt, saved.setAt);
+        memory = observeIpodClock({}, now, memory);
+        QCOMPARE(memory.reading.state, saved.state);
+        QCOMPARE(memory.reading.newest, saved.newest);
+        QCOMPARE(memory.reading.setAt, saved.setAt);
+        evidence.plays = {old.addSecs(60)};
+        memory = observeIpodClock(evidence, now, memory);
+        QCOMPARE(memory.origin, IpodClockMemory::Origin::None);
+        QCOMPARE(memory.reading.state, IpodClockState::Different);
+        QCOMPARE(memory.reading.newest, old.addSecs(60));
+        QVERIFY(!memory.reading.setAt.isValid());
+        evidence.plays.clear();
+        memory = observeIpodClock(evidence, now, memory);
+        QCOMPARE(memory.reading.state, IpodClockState::Different);
+        QCOMPARE(memory.reading.newest, old.addSecs(60));
+        const auto clicked = rememberIpodClockSet(evidence, now.addSecs(60));
+        QCOMPARE(clicked.reading.state, IpodClockState::Set);
+        QCOMPARE(clicked.reading.setAt, now.addSecs(60));
+    }
+
+    void restoreClearsTheSavedReading() {
+        const auto now = instant("2026-12-31T12:00:00Z");
+        IpodClockEvidence evidence{now.addDays(-1), {now}, {}};
+        auto memory = observeIpodClock(evidence, now);
+        QCOMPARE(memory.reading.state, IpodClockState::Matches);
+        memory = rememberIpodClockRestore(evidence);
+        QCOMPARE(memory.reading.state, IpodClockState::Unknown);
+        QVERIFY(!memory.reading.newest.isValid());
+        memory = observeIpodClock(evidence, now, memory);
+        QCOMPARE(memory.reading.state, IpodClockState::Unknown);
+        evidence.plays[0] = now.addSecs(1);
+        memory = observeIpodClock(evidence, now, memory);
+        QCOMPARE(memory.reading.state, IpodClockState::Matches);
+        QCOMPARE(memory.origin, IpodClockMemory::Origin::None);
+    }
+
     void readerUsesOnlyRegularFilesAndDoesNotWrite() {
         QTemporaryDir temp;
         const auto db = instant("2026-12-10T17:25:38Z").toSecsSinceEpoch();

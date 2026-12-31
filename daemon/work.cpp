@@ -4106,11 +4106,12 @@ Result DeviceWork::rememberClock(const IpodClockEvidence &evidence, const IpodCl
 
 void DeviceWork::refreshClock(WorkResult &out) {
     const auto now = QDateTime::currentDateTime();
-    const auto values = clockProperties(
-        judgeIpodClock(m_clockRead(m_mount), now,
-                       clockMemory(m_state.value.value(u"IpodClockMemory"_s).toObject())),
-        now);
+    const auto memory =
+        observeIpodClock(m_clockRead(m_mount), now,
+                         clockMemory(m_state.value.value(u"IpodClockMemory"_s).toObject()));
+    const auto values = clockProperties(memory.reading, now);
     auto state = m_state.value;
+    state.insert(u"IpodClockMemory"_s, clockMemoryJson(memory));
     for (auto it = values.cbegin(); it != values.cend(); ++it)
         state.insert(it.key(), QJsonValue::fromVariant(it.value()));
     // A read never blocks preparation because saving its last-known display failed.
@@ -4132,7 +4133,10 @@ Result DeviceWork::setClock(const DeviceRequest &request, WorkResult &out,
     if (!result.ok())
         return result;
     const auto evidence = m_clockRead(m_mount);
-    return rememberClock(evidence, rememberIpodClockSet(evidence, clickedAt), out);
+    auto saved = rememberClock(evidence, rememberIpodClockSet(evidence, clickedAt), out);
+    if (!saved.ok())
+        saved.message = u"The clock was set, but iPut couldn't save that."_s;
+    return saved;
 }
 
 Result DeviceWork::backupPublication(const DeviceRequest &request, const MountHandle &mount,

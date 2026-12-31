@@ -20,39 +20,68 @@ QString clockDateText(const QDateTime &date, const QDateTime &now) {
                              ? u"MMM d, HH:mm"_s
                              : u"MMM d, yyyy, HH:mm"_s);
 }
+
+QString clockStateName(IpodClockState state) {
+    switch (state) {
+    case IpodClockState::Unknown:
+        return u"unknown"_s;
+    case IpodClockState::Matches:
+        return u"matches"_s;
+    case IpodClockState::Different:
+        return u"different"_s;
+    case IpodClockState::Set:
+        return u"set"_s;
+    }
+    return u"unknown"_s;
+}
+
+IpodClockState clockState(const QJsonValue &value) {
+    const auto state = value.toString();
+    if (state == u"matches"_s)
+        return IpodClockState::Matches;
+    if (state == u"different"_s)
+        return IpodClockState::Different;
+    if (state == u"set"_s)
+        return IpodClockState::Set;
+    return IpodClockState::Unknown;
+}
 } // namespace
 
 IpodClockMemory clockMemory(const QJsonObject &object) {
     const auto origin = object.value(u"origin"_s).toString();
+    const auto reading = object.value(u"reading"_s).toObject();
     return {origin == u"set"_s       ? IpodClockMemory::Origin::Set
             : origin == u"restore"_s ? IpodClockMemory::Origin::Restore
                                      : IpodClockMemory::Origin::None,
-            clockDate(object.value(u"newest"_s)), clockDate(object.value(u"setAt"_s))};
+            clockDate(object.value(u"newest"_s)),
+            {clockState(reading.value(u"state"_s)), clockDate(reading.value(u"newest"_s)),
+             clockDate(reading.value(u"setAt"_s))}};
 }
 
 QJsonObject clockMemoryJson(const IpodClockMemory &memory) {
+    const QJsonObject reading{{u"state"_s, clockStateName(memory.reading.state)},
+                              {u"newest"_s, memory.reading.newest.toString(Qt::ISODateWithMs)},
+                              {u"setAt"_s, memory.reading.setAt.toString(Qt::ISODateWithMs)}};
     return {{u"origin"_s, memory.origin == IpodClockMemory::Origin::Set       ? u"set"_s
                           : memory.origin == IpodClockMemory::Origin::Restore ? u"restore"_s
                                                                               : u"none"_s},
             {u"newest"_s, memory.newest.toString(Qt::ISODateWithMs)},
-            {u"setAt"_s, memory.setAt.toString(Qt::ISODateWithMs)}};
+            {u"reading"_s, reading}};
 }
 
 QVariantMap clockProperties(const IpodClockReading &reading, const QDateTime &now) {
-    QString state = u"unknown"_s, text = u"Set it to this computer's time?"_s, seen;
+    const auto state = clockStateName(reading.state);
+    QString text = u"Set it to this computer's time?"_s, seen;
     switch (reading.state) {
     case IpodClockState::Unknown:
         break;
     case IpodClockState::Matches:
-        state = u"matches"_s;
         text = u"Matches this computer's time"_s;
         break;
     case IpodClockState::Different:
-        state = u"different"_s;
         text = u"Different from this computer's time"_s;
         break;
     case IpodClockState::Set:
-        state = u"set"_s;
         text = u"Set to this computer's time"_s;
         break;
     }
@@ -76,7 +105,8 @@ Result runClockHelper(const QString &program, const QString &node, const QString
     if (!process.waitForFinished(30000)) {
         process.kill();
         process.waitForFinished();
-        return {u"ClockFailed"_s, u"Setting the iPod's clock timed out."_s};
+        return {u"ClockFailed"_s,
+                u"The iPod didn't answer in time. Reconnect it and check its clock."_s};
     }
     if (process.exitStatus() == QProcess::NormalExit) {
         switch (process.exitCode()) {

@@ -271,20 +271,37 @@ IpodClockReading judgeIpodClock(const IpodClockEvidence &evidence, const QDateTi
     IpodClockReading reading{clockEvidenceState(evidence, now, newest), newest, {}};
     const bool remembered = memory.newest == newest;
     if (memory.origin == IpodClockMemory::Origin::Restore && remembered)
-        reading.state = IpodClockState::Unknown;
-    else if (memory.origin == IpodClockMemory::Origin::Set && memory.setAt.isValid() &&
-             (remembered || reading.state == IpodClockState::Unknown)) {
-        reading.state = IpodClockState::Set;
-        reading.setAt = memory.setAt;
-    }
+        return {};
+    if (memory.origin == IpodClockMemory::Origin::Set && memory.reading.setAt.isValid() &&
+        remembered)
+        return memory.reading;
+    if (reading.state != IpodClockState::Unknown)
+        return reading;
+    if (memory.reading.state != IpodClockState::Unknown)
+        return memory.reading;
     return reading;
+}
+
+IpodClockMemory observeIpodClock(const IpodClockEvidence &evidence, const QDateTime &now,
+                                 const IpodClockMemory &memory) {
+    auto updated = memory;
+    updated.reading = judgeIpodClock(evidence, now, memory);
+    const auto newest = newestClockEvidence(evidence);
+    const auto state = clockEvidenceState(evidence, now, newest);
+    // A new decisive observation retires the click/restore barrier permanently.
+    if (state != IpodClockState::Unknown && memory.newest != newest) {
+        updated.origin = IpodClockMemory::Origin::None;
+        updated.newest = {};
+    }
+    return updated;
 }
 
 IpodClockMemory rememberIpodClockSet(const IpodClockEvidence &evidence,
                                      const QDateTime &clickedAt) {
-    return clickedAt.isValid() ? IpodClockMemory{IpodClockMemory::Origin::Set,
-                                                 newestClockEvidence(evidence), clickedAt}
-                               : IpodClockMemory{};
+    const auto newest = newestClockEvidence(evidence);
+    if (!clickedAt.isValid())
+        return {};
+    return {IpodClockMemory::Origin::Set, newest, {IpodClockState::Set, newest, clickedAt}};
 }
 
 IpodClockMemory rememberIpodClockRestore(const IpodClockEvidence &evidence) {

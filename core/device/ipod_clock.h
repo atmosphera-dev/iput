@@ -18,17 +18,19 @@ struct IpodClockEvidence {
     QList<QDateTime> other; // Preferences, clock and alarms mtimes.
 };
 
-struct IpodClockMemory {
-    enum class Origin { None, Set, Restore };
-    Origin origin = Origin::None;
-    QDateTime newest;
-    QDateTime setAt;
-};
-
 struct IpodClockReading {
     IpodClockState state = IpodClockState::Unknown;
     QDateTime newest;
     QDateTime setAt;
+};
+
+struct IpodClockMemory {
+    enum class Origin { None, Set, Restore };
+    Origin origin = Origin::None;
+    // Evidence remembered by a click or restore, not the last reading.
+    QDateTime newest;
+    // Retained when a subsequent observation is unknown.
+    IpodClockReading reading;
 };
 
 struct IpodClockFileTimes {
@@ -50,6 +52,8 @@ readIpodClockEvidence(const QString &mountPoint,
                       const std::optional<IpodClockFileTimes> &times = std::nullopt);
 IpodClockReading judgeIpodClock(const IpodClockEvidence &evidence, const QDateTime &now,
                                 const IpodClockMemory &memory = {});
+IpodClockMemory observeIpodClock(const IpodClockEvidence &evidence, const QDateTime &now,
+                                 const IpodClockMemory &memory = {});
 IpodClockMemory rememberIpodClockSet(const IpodClockEvidence &evidence, const QDateTime &clickedAt);
 IpodClockMemory rememberIpodClockRestore(const IpodClockEvidence &evidence);
 

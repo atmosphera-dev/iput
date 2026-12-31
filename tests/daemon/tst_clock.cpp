@@ -2,6 +2,7 @@
 #include "clock.h"
 #include "work.h"
 
+#include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QScopeGuard>
@@ -17,17 +18,49 @@ using namespace iput::daemon;
 
 class ClockTest : public QObject {
     Q_OBJECT
+    void refreshAfterRestart(const Paths &paths, const IpodClockEvidence &evidence,
+                             const QVariantMap &expected) {
+        DeviceWork restarted(paths, u"1234567890ABCDEF"_s);
+        QVERIFY(restarted.m_state.load().ok());
+        restarted.m_clockRead = [evidence](const QString &) { return evidence; };
+        WorkResult out;
+        restarted.refreshClock(out);
+        QCOMPARE(out.properties, expected);
+    }
+
 private slots:
     void memoryRoundTrip() {
         const auto now = QDateTime::currentDateTime();
-        const IpodClockMemory memory{IpodClockMemory::Origin::Set, now.addDays(-2), now};
+        const IpodClockMemory memory{IpodClockMemory::Origin::Set,
+                                     now.addDays(-2),
+                                     {IpodClockState::Set, now.addDays(-2), now}};
         const auto decoded = clockMemory(clockMemoryJson(memory));
         QCOMPARE(decoded.origin, memory.origin);
         QCOMPARE(decoded.newest, memory.newest);
-        QCOMPARE(decoded.setAt, memory.setAt);
+        QCOMPARE(decoded.reading.setAt, memory.reading.setAt);
         QCOMPARE(clockMemory({}).origin, IpodClockMemory::Origin::None);
         const IpodClockMemory restore{IpodClockMemory::Origin::Restore, {}, {}};
         QCOMPARE(clockMemory(clockMemoryJson(restore)).origin, restore.origin);
+    }
+    void readingRoundTrip_data() {
+        QTest::addColumn<IpodClockState>("state");
+        QTest::newRow("unknown") << IpodClockState::Unknown;
+        QTest::newRow("matches") << IpodClockState::Matches;
+        QTest::newRow("different") << IpodClockState::Different;
+        QTest::newRow("set") << IpodClockState::Set;
+    }
+    void readingRoundTrip() {
+        QFETCH(IpodClockState, state);
+        const auto now = QDateTime::currentDateTime();
+        IpodClockMemory memory{IpodClockMemory::Origin::None, {}, {state, now.addDays(-2), now}};
+        const auto decoded = clockMemory(clockMemoryJson(memory));
+        QCOMPARE(decoded.reading.state, state);
+        QCOMPARE(decoded.reading.newest, memory.reading.newest);
+        QCOMPARE(decoded.reading.setAt, now);
+        QCOMPARE(clockMemory({}).reading.state, IpodClockState::Unknown);
+        QCOMPARE(
+            clockMemory({{u"reading"_s, QJsonObject{{u"state"_s, u"bad-state"_s}}}}).reading.state,
+            IpodClockState::Unknown);
     }
     void presentation_data() {
         QTest::addColumn<IpodClockState>("state");
@@ -101,6 +134,149 @@ private slots:
         const auto result = runClockHelper(u"/no-such-iput-pkexec"_s, {}, {});
         QVERIFY(!result.ok());
         QVERIFY(result.message.contains(u"pkexec"_s));
+    }
+    void readingSurvivesSyncAndRestart_data() {
+        QTest::addColumn<QString>("scenario");
+        for (const auto *scenario : {"matches", "different", "set", "set-contradicted", "restore"})
+            QTest::newRow(scenario) << QString::fromLatin1(scenario);
+    }
+    void readingSurvivesSyncAndRestart() {
+        QFETCH(QString, scenario);
+        QTemporaryDir dir;
+        const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s),
+                          dir.filePath(u"cache"_s), dir.filePath(u"staging"_s)};
+        const auto program = dir.filePath(u"fake-pkexec"_s);
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("#!/bin/sh\nexit 0\n");
+        file.close();
+        QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const auto now = QDateTime::currentDateTime();
+        const QDateTime old(QDate(2000, 1, 30), QTime(2, 7));
+        IpodClockEvidence evidence{
+            now.addDays(-1), {scenario == u"different"_s ? old : now.addSecs(-60)}, {old}};
+        QVariantMap expected;
+        {
+            DeviceWork work(paths, u"1234567890ABCDEF"_s, {}, {}, {}, program);
+            QVERIFY(work.m_state.load().ok());
+            work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+            work.m_identity.guid = work.m_identity.fireWireGuid = u"1234567890ABCDEF"_s;
+            work.m_clockRead = [&evidence](const QString &) { return evidence; };
+            WorkResult out;
+            work.refreshClock(out);
+            QCOMPARE(out.properties.value(u"ClockState"_s).toString(),
+                     scenario == u"different"_s ? u"different"_s : u"matches"_s);
+            if (scenario.startsWith(u"set")) {
+                out = {};
+                std::atomic_bool cancel{false};
+                QVERIFY(work.setClock({Operation::SetClock}, out, cancel).ok());
+                QCOMPARE(out.properties.value(u"ClockState"_s).toString(), u"set"_s);
+                refreshAfterRestart(paths, evidence, out.properties);
+                if (scenario == u"set-contradicted"_s) {
+                    evidence.plays = {old.addSecs(60)};
+                    out = {};
+                    work.refreshClock(out);
+                    QCOMPARE(out.properties.value(u"ClockState"_s).toString(), u"different"_s);
+                    QCOMPARE(clockMemory(work.m_state.value.value(u"IpodClockMemory"_s).toObject())
+                                 .origin,
+                             IpodClockMemory::Origin::None);
+                }
+            } else if (scenario == u"restore"_s) {
+                out = {};
+                QVERIFY(work.restoreWithPlays(out, [] { return QString{}; }).isEmpty());
+                QCOMPARE(out.properties.value(u"ClockState"_s).toString(), u"unknown"_s);
+                QVERIFY(out.properties.value(u"ClockSeenText"_s).toString().isEmpty());
+            }
+            expected = out.properties;
+        }
+        refreshAfterRestart(paths, evidence, expected);
+        // Publication consumes Play Counts and supplies a computer-written database time.
+        evidence.database = now;
+        evidence.plays.clear();
+        refreshAfterRestart(paths, evidence, expected);
+        refreshAfterRestart(paths, evidence, expected);
+        if (scenario == u"set-contradicted"_s || scenario == u"restore"_s) {
+            DeviceWork work(paths, u"1234567890ABCDEF"_s, {}, {}, {}, program);
+            QVERIFY(work.m_state.load().ok());
+            work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+            work.m_identity.guid = work.m_identity.fireWireGuid = u"1234567890ABCDEF"_s;
+            work.m_clockRead = [evidence](const QString &) { return evidence; };
+            WorkResult out;
+            if (scenario == u"set-contradicted"_s) {
+                std::atomic_bool cancel{false};
+                QVERIFY(work.setClock({Operation::SetClock}, out, cancel).ok());
+                QCOMPARE(out.properties.value(u"ClockState"_s).toString(), u"set"_s);
+            } else {
+                evidence.plays = {now};
+                work.m_clockRead = [evidence](const QString &) { return evidence; };
+                work.refreshClock(out);
+                QCOMPARE(out.properties.value(u"ClockState"_s).toString(), u"matches"_s);
+            }
+            refreshAfterRestart(paths, evidence, out.properties);
+        }
+    }
+    void timeoutKeepsSavedReading() {
+        QTemporaryDir dir;
+        const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s),
+                          dir.filePath(u"cache"_s), dir.filePath(u"staging"_s)};
+        const auto fifo = dir.filePath(u"finish"_s);
+        QCOMPARE(::mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+        const auto program = dir.filePath(u"fake-pkexec"_s);
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(("#!/bin/sh\nread answer < '" + fifo + "'\n").toUtf8());
+        file.close();
+        QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        DeviceWork work(paths, u"1234567890ABCDEF"_s, {}, {}, {}, program);
+        QVERIFY(work.m_state.load().ok());
+        work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+        work.m_identity.guid = work.m_identity.fireWireGuid = u"1234567890ABCDEF"_s;
+        const auto now = QDateTime::currentDateTime();
+        const IpodClockEvidence evidence{now.addDays(-1), {now.addYears(-26)}, {}};
+        work.m_clockRead = [evidence](const QString &) { return evidence; };
+        WorkResult before;
+        work.refreshClock(before);
+        const auto state = work.m_state.value;
+        WorkResult out;
+        std::atomic_bool cancel{false};
+        const auto result = work.setClock({Operation::SetClock}, out, cancel);
+        QVERIFY(!result.ok());
+        QCOMPARE(result.message,
+                 u"The iPod didn't answer in time. Reconnect it and check its clock."_s);
+        QCOMPARE(work.m_state.value, state);
+        QVERIFY(!out.properties.contains(u"ClockState"_s));
+        refreshAfterRestart(paths, evidence, before.properties);
+    }
+    void successfulSetReportsSaveFailure_data() {
+        QTest::addColumn<bool>("replaceFailure");
+        QTest::newRow("replace") << true;
+        QTest::newRow("flush") << false;
+    }
+    void successfulSetReportsSaveFailure() {
+        QFETCH(bool, replaceFailure);
+        QTemporaryDir dir;
+        const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s),
+                          dir.filePath(u"cache"_s), dir.filePath(u"staging"_s)};
+        const auto program = dir.filePath(u"fake-pkexec"_s);
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("#!/bin/sh\nexit 0\n");
+        file.close();
+        QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        DeviceWork work(
+            paths, u"1234567890ABCDEF"_s, {}, {},
+            [](const QString &) { return Result{u"Failed"_s, u"flush failed"_s}; }, program);
+        QVERIFY(work.m_state.load().ok());
+        if (replaceFailure)
+            QVERIFY(QDir().mkpath(paths.deviceState(u"1234567890ABCDEF"_s)));
+        work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+        work.m_identity.guid = work.m_identity.fireWireGuid = u"1234567890ABCDEF"_s;
+        WorkResult out;
+        std::atomic_bool cancel{false};
+        const auto result = work.setClock({Operation::SetClock}, out, cancel);
+        QCOMPARE(result.code, replaceFailure ? u"DeviceRecordsWriteFailed"_s : u"Failed"_s);
+        QCOMPARE(result.message, u"The clock was set, but iPut couldn't save that."_s);
+        QVERIFY(!out.properties.contains(u"ClockState"_s));
     }
     void remembersOnlySuccessfulClick() {
         QTemporaryDir dir;
