@@ -119,8 +119,8 @@ DeviceObject::DeviceObject(const QDBusConnection &bus, const Paths &paths, const
                        {u"NeedsInfoCount"_s, 0u},
                        {u"CanCleanUp"_s, false},
                        {u"Problems"_s, QVariant::fromValue(m_problems.rows())}};
-    for (const auto &key :
-         {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s, u"IpodName"_s})
+    for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s,
+                            u"IpodName"_s, u"IpodTimeZone"_s, u"IpodLanguage"_s})
         values.insert(key, state.value.value(key).toString());
     for (const auto &key : {u"CapacityBytes"_s, u"FreeBytes"_s, u"MusicBytes"_s, u"VideoBytes"_s})
         values.insert(key, state.value.value(key).toString().toULongLong());

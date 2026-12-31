@@ -464,6 +464,11 @@ private slots:
     void renameRollsBack_data();
     void renameRollsBack();
     void renameNeverUsesTheNameAsBackupConsent();
+    void ipodPreferencesReadOncePerConnection();
+    void ipodPreferencesFailuresAreOptional();
+    void ipodPreferencesKeepLastKnownAndRetry_data();
+    void ipodPreferencesKeepLastKnownAndRetry();
+    void newIpodHasPreferencesWithoutACatalog();
 
 private:
     // One connection: a new worker plans and, for Prepare, imports.
@@ -574,6 +579,182 @@ void LogicTest::publicationInvalidatesSameGenerationCatalog() {
     });
     QVERIFY2(result.ok(), qPrintable(result.message));
     QVERIFY2(observed, "The next plan reused the catalog from before the database replacement");
+}
+
+void LogicTest::ipodPreferencesReadOncePerConnection() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const auto path = ipod.mount.filePath(u"iPod_Control/Device/Preferences"_s);
+    QByteArray bytes(2952, '\0');
+    bytes[0xB70] = 6;
+    QVERIFY(writeBytes(path, bytes));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+    DeviceRequest request{Operation::Backups};
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    const std::atomic_bool cancel{false};
+    auto out = work.run(request, cancel, {});
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), u"English"_s);
+    QCOMPARE(QFileInfo(path).size(), bytes.size());
+    QCOMPARE(sha256File(path), QCryptographicHash::hash(bytes, QCryptographicHash::Sha256));
+    Settings state(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
+    QVERIFY(state.load().ok());
+    QCOMPARE(state.value.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(state.value.value(u"IpodLanguage"_s).toString(), u"English"_s);
+
+    bytes[0xB70] = 1;
+    bytes[0xAF8] = 99;
+    QVERIFY(writeBytes(path, bytes));
+    work.rememberIpodPreferences(request);
+    out = work.run(request, cancel, {});
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), u"English"_s);
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    out = work.run(request, cancel, {});
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"California"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), QString());
+    QVERIFY(QFile::remove(path));
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    out = work.run(request, cancel, {});
+    QVERIFY(out.result.ok());
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), QString());
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), QString());
+    QVERIFY(state.load().ok());
+    QCOMPARE(state.value.value(u"IpodTimeZone"_s).toString(), QString());
+    QCOMPARE(state.value.value(u"IpodLanguage"_s).toString(), QString());
+}
+
+void LogicTest::ipodPreferencesFailuresAreOptional() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({"a test track"}));
+    const auto preferences = ipod.mount.filePath(u"iPod_Control/Device/Preferences"_s);
+    QByteArray bytes(2952, '\0');
+    bytes[0xB70] = 6;
+    QVERIFY(writeBytes(preferences, bytes));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+    const auto statePath = ipod.paths.deviceState(ipod.guid);
+    QVERIFY(QDir().mkpath(QFileInfo(statePath).absolutePath()));
+    QVERIFY(QDir().mkdir(statePath)); // Make the optional persistence fail.
+    DeviceRequest request{Operation::Backups};
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    QVERIFY(QDir().rmdir(statePath));
+    const auto out = work.run(request, std::atomic_bool{false}, {});
+    QVERIFY2(out.result.ok(), qPrintable(out.result.message));
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), u"English"_s);
+    QCOMPARE(sha256File(preferences), QCryptographicHash::hash(bytes, QCryptographicHash::Sha256));
+}
+
+void LogicTest::ipodPreferencesKeepLastKnownAndRetry_data() {
+    QTest::addColumn<QString>("fault");
+    QTest::newRow("unreadable") << u"unreadable"_s;
+    QTest::newRow("link") << u"link"_s;
+    QTest::newRow("directory") << u"directory"_s;
+    QTest::newRow("post-read-unmounted") << u"mount"_s;
+    QTest::newRow("absent") << u"absent"_s;
+    QTest::newRow("unsupported") << u"unsupported"_s;
+    QTest::newRow("unknown") << u"unknown"_s;
+}
+
+void LogicTest::ipodPreferencesKeepLastKnownAndRetry() {
+    QFETCH(QString, fault);
+    ImportFixture ipod;
+    QVERIFY(ipod.create({}));
+    const auto path = ipod.mount.filePath(u"iPod_Control/Device/Preferences"_s);
+    QByteArray bytes(2952, '\0');
+    bytes[0xB70] = 6;
+    QVERIFY(writeBytes(path, bytes));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    bool mounted = true;
+    work.m_mountCheck = [&](const DeviceRequest &) {
+        return mounted ? Result{} : Result{u"NotConnected"_s, u"Unmounted after read"_s};
+    };
+    DeviceRequest request{Operation::Backups};
+    request.live = std::make_shared<std::atomic_bool>(true);
+    work.rememberIpodPreferences(request);
+    request.live = std::make_shared<std::atomic_bool>(true);
+    const bool empty = fault == u"absent" || fault == u"unsupported" || fault == u"unknown";
+    if (fault == u"mount") {
+        mounted = false;
+        bytes[0xB70] = 1;
+        QVERIFY(writeBytes(path, bytes));
+    } else if (fault == u"unreadable")
+        QVERIFY(QFile::setPermissions(path, {}));
+    else if (fault == u"link") {
+        QVERIFY(QFile::rename(path, path + u".saved"_s));
+        QVERIFY(QFile::link(path + u".saved"_s, path));
+    } else if (fault == u"directory" || fault == u"absent") {
+        QVERIFY(QFile::remove(path));
+        if (fault == u"directory")
+            QVERIFY(QDir().mkdir(path));
+    } else if (fault == u"unsupported")
+        QVERIFY(writeBytes(path, "unsupported layout"));
+    else {
+        bytes[0xB70] = 0;
+        bytes[0xAF8] = 99;
+        QVERIFY(writeBytes(path, bytes));
+    }
+    work.rememberIpodPreferences(request);
+    auto out = work.run(request, std::atomic_bool{false}, {});
+    QVERIFY(out.result.ok());
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(),
+             empty ? QString() : u"Los Angeles"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), empty ? QString() : u"English"_s);
+    Settings state(ipod.paths.deviceState(ipod.guid), SettingsFile::DeviceState);
+    QVERIFY(state.load().ok());
+    QCOMPARE(state.value.value(u"IpodTimeZone"_s).toString(),
+             out.properties.value(u"IpodTimeZone"_s).toString());
+    QCOMPARE(state.value.value(u"IpodLanguage"_s).toString(),
+             out.properties.value(u"IpodLanguage"_s).toString());
+    if (fault == u"directory")
+        QVERIFY(QDir().rmdir(path));
+    else if (fault != u"absent")
+        QVERIFY(QFile::remove(path));
+    mounted = true;
+    bytes[0xB70] = 1;
+    bytes[0xAF8] = 0;
+    QVERIFY(writeBytes(path, bytes));
+    work.rememberIpodPreferences(request); // Same connection retries a failure, not empty facts.
+    out = work.run(request, std::atomic_bool{false}, {});
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(),
+             empty ? QString() : u"California"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), empty ? QString() : u"English"_s);
+}
+
+void LogicTest::newIpodHasPreferencesWithoutACatalog() {
+    ImportFixture ipod;
+    QVERIFY(ipod.create({}));
+    QVERIFY(QFile::remove(classicDatabasePath(ipod.mount.path())));
+    const auto path = ipod.mount.filePath(u"iPod_Control/Device/Preferences"_s);
+    QByteArray bytes(2952, '\0');
+    bytes[0xB70] = 6;
+    QVERIFY(writeBytes(path, bytes));
+    DeviceWork work(ipod.paths, ipod.guid);
+    work.m_mount = ipod.mount.path();
+    work.m_mountCheck = [](const DeviceRequest &) { return Result{}; };
+    DeviceRequest request{Operation::Prepare};
+    request.live = std::make_shared<std::atomic_bool>(true);
+    request.settings = {{u"setupCompleted"_s, false}};
+    WorkResult prepared;
+    const auto result = work.prepareMountedDevice(request, prepared, std::atomic_bool{false},
+                                                  [](const Progress &) {}, {});
+    QVERIFY2(result.ok(), qPrintable(result.message));
+    QCOMPARE(prepared.databaseState, DeviceDatabaseState::New);
+    QVERIFY(prepared.waitingForSetup);
+    request.operation = Operation::Backups;
+    const auto out = work.run(request, std::atomic_bool{false}, {});
+    QCOMPARE(out.properties.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(out.properties.value(u"IpodLanguage"_s).toString(), u"English"_s);
+    QVERIFY(!QFileInfo::exists(classicDatabasePath(ipod.mount.path())));
 }
 
 void LogicTest::renameReconnectsWithTheSameCatalogGeneration_data() {

@@ -11,6 +11,7 @@
 #include "sync.h"
 #include "backup/backup.h"
 #include "device/gpod_database.h"
+#include "device/ipod_preferences.h"
 #include "device/scsi_sysinfo.h"
 #include "device/verify_device.h"
 #include "media/artwork.h"
@@ -2325,6 +2326,15 @@ Result DeviceWork::prepare(const DeviceRequest &request, WorkResult &out,
     m_mountId = mountId(m_mount);
     if (const auto result = checkMount(request); !result.ok())
         return result;
+    return prepareMountedDevice(request, out, cancel, report, identityError);
+}
+
+Result DeviceWork::prepareMountedDevice(const DeviceRequest &request, WorkResult &out,
+                                        const std::atomic_bool &cancel, const Report &report,
+                                        const QString &identityError) {
+    rememberIpodPreferences(request);
+    const bool fromFiles = request.disk.identitySource == IdentitySource::DeviceFiles;
+    QString error;
     if (report)
         report(Progress{.phase = BackgroundPhase::Mount,
                         .observedProperties = storageFacts(QStorageInfo(m_mount))});
@@ -4071,6 +4081,25 @@ Result DeviceWork::recoverPublication(const DeviceRequest &request, WorkResult &
     return saved.ok() ? Result{} : failure(saved.message);
 }
 
+void DeviceWork::rememberIpodPreferences(const DeviceRequest &request) {
+    if (!m_ipodPreferences.isEmpty() && m_preferencesAttachment.lock() == request.live)
+        return;
+    const auto facts = readIpodPreferences(m_mount);
+    if (!facts || !checkMount(request).ok())
+        return;
+    m_preferencesAttachment = request.live;
+    m_ipodPreferences = {{u"IpodTimeZone"_s, facts->timeZone},
+                         {u"IpodLanguage"_s, facts->language}};
+    auto state = m_state.value;
+    for (auto it = m_ipodPreferences.cbegin(); it != m_ipodPreferences.cend(); ++it)
+        state.insert(it.key(), it.value().toString());
+    if (state != m_state.value) {
+        // Optional observations must never prevent connection or other work.
+        if (const auto saved = m_state.save(state); !saved.ok())
+            qWarning().noquote() << "Cannot remember iPod preferences:" << saved.message;
+    }
+}
+
 Result DeviceWork::rememberIpodName(const QList<DatabasePlaylist> &playlists, WorkResult &out) {
     const auto name = deviceName(playlists);
     if (name.isEmpty())
@@ -4938,9 +4967,10 @@ WorkResult DeviceWork::run(const DeviceRequest &request, const std::atomic_bool 
         }
     } else if (op != Operation::Backups)
         out.result = local(request, out, cancel, report);
-    for (const auto &key :
-         {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s, u"IpodName"_s})
+    for (const auto &key : {u"ModelNumber"_s, u"ModelName"_s, u"Serial"_s, u"StagingPath"_s,
+                            u"IpodName"_s, u"IpodTimeZone"_s, u"IpodLanguage"_s})
         out.properties.insert(key, m_state.value.value(key).toString());
+    out.properties.insert(m_ipodPreferences);
     for (const auto &key : {u"CapacityBytes"_s, u"FreeBytes"_s, u"MusicBytes"_s, u"VideoBytes"_s})
         out.properties.insert(key, m_state.value.value(key).toString().toULongLong());
     out.properties.insert(u"LastSync"_s,

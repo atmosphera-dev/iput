@@ -1016,6 +1016,104 @@ private:
 private slots:
     void ignoreUrl(const QUrl &) {}
 
+    void ipodFactsSettings_data() { ipodNameSettings_data(); }
+
+    void ipodFactsSettings() {
+        QFETCH(QSize, size);
+        QFETCH(bool, dark);
+        App app(u"idle"_s);
+        QVERIFY(app.start(u"idle"_s));
+        app.forceColorScheme(dark);
+        QVERIFY(!QTest::currentTestFailed());
+        FakeDevice *fake = nullptr;
+        for (auto *candidate : app.daemon.findChildren<FakeDevice *>())
+            if (candidate->property("Guid") == BlueGuid)
+                fake = candidate;
+        QVERIFY(fake);
+        fake->setIpodName(u"Alex's iPod"_s);
+        app.load();
+        auto &window = *app.window;
+        window.resize(size);
+        window.setProperty("page", 2);
+        auto *panel = window.findChild<SettingsPanel *>();
+        auto *device = app.session.selectedDevice(BlueGuid);
+        QVERIFY(panel && device);
+        panel->selectDevice(device);
+        QTRY_VERIFY(device->settingsReady());
+        auto *facts = window.findChild<QQuickItem *>(u"ipodFacts"_s);
+        auto *zone = window.findChild<QQuickItem *>(u"ipodTimeZoneFact"_s);
+        auto *language = window.findChild<QQuickItem *>(u"ipodLanguageFact"_s);
+        QVERIFY(facts && zone && language);
+        QVERIFY(!facts->isVisible()); // An older service has neither property.
+        fake->setIpodPreferences(u"Los Angeles"_s, u"English"_s);
+        QTRY_VERIFY(facts->isVisible() && zone->isVisible() && language->isVisible());
+        auto *heading = window.findChild<QQuickItem *>(u"ipodFactsHeading"_s);
+        auto *theme = app.engine.singletonInstance<QObject *>(u"IPut.App"_s, u"Theme"_s);
+        QVERIFY(heading && theme);
+        QCOMPARE(heading->property("text").toString(), u"On this iPod"_s);
+        QCOMPARE(heading->property("font").value<QFont>().pixelSize(), 14);
+        QCOMPARE(heading->property("color"), theme->property("muted"));
+        QVERIFY(heading->property("font").value<QFont>().bold());
+        const auto capture = [&](const QString &frame) {
+            QVERIFY(QQuickTest::qWaitForPolish(&window));
+            for (auto *row : {zone, language}) {
+                if (!row->isVisible())
+                    continue;
+                QVERIFY(QRectF(QPointF(), window.size())
+                            .contains(row->mapRectToScene(row->boundingRect())));
+                auto *text = row->findChild<QQuickItem *>(u"ipodFactValue"_s);
+                QVERIFY(text);
+                QCOMPARE(text->property("text").toString(),
+                         row == zone ? device->ipodTimeZone() : device->ipodLanguage());
+                QVERIFY(!text->property("truncated").toBool());
+                QVERIFY(text->property("contentWidth").toReal() <= text->width() + 1);
+                QCOMPARE(text->property("font").value<QFont>().pixelSize(), 14);
+            }
+            auto *artwork = window.findChild<QQuickItem *>(u"settingsPreviewArtwork"_s);
+            QVERIFY(artwork);
+            QVERIFY(qAbs(facts->mapToScene(QPointF()).x() - artwork->mapToScene(QPointF()).x()) <
+                    0.5);
+            const auto directory = qEnvironmentVariable("IPUT_FACTS_CAPTURE_DIR");
+            if (directory.isEmpty())
+                return;
+            QVERIFY(QDir().mkpath(directory));
+            QTest::qWait(250);
+            const auto image = window.grabWindow();
+            QCOMPARE(image.size(), size);
+            QVERIFY(image.save(QDir(directory).filePath(u"%1-%2x%3-%4.png"_s.arg(frame)
+                                                            .arg(size.width())
+                                                            .arg(size.height())
+                                                            .arg(dark ? u"dark"_s : u"light"_s))));
+        };
+        QCOMPARE(device->ipodTimeZone(), u"Los Angeles"_s);
+        QCOMPARE(device->ipodLanguage(), u"English"_s);
+        capture(u"frame-1-different"_s);
+        if (size.width() == 1100)
+            capture(u"frame-6-minimum"_s);
+        if (dark)
+            capture(u"frame-7-dark"_s);
+        const auto fullHeight = facts->height();
+        fake->setIpodPreferences({}, u"English"_s);
+        QTRY_VERIFY(!zone->isVisible() && language->isVisible());
+        QVERIFY(QQuickTest::qWaitForPolish(&window));
+        QVERIFY(facts->height() < fullHeight);
+        capture(u"frame-4a-one-value"_s);
+        fake->setIpodPreferences(u"Los Angeles"_s, {});
+        QTRY_VERIFY(zone->isVisible() && !language->isVisible());
+        capture(u"only-time-zone"_s);
+        fake->setIpodPreferences(u"Los Angeles"_s, u"English"_s);
+        QTRY_VERIFY(zone->isVisible() && language->isVisible());
+        fake->setNoticeState(u"disconnected"_s, {});
+        fake->setIpodName(u"Alex's iPod"_s, false);
+        QTRY_VERIFY(!device->connected());
+        QVERIFY(zone->isVisible() && language->isVisible());
+        QCOMPARE(device->ipodTimeZone(), u"Los Angeles"_s);
+        QCOMPARE(device->ipodLanguage(), u"English"_s);
+        capture(u"frame-4b-disconnected"_s);
+        fake->setIpodPreferences({}, {});
+        QTRY_VERIFY(!facts->isVisible()); // Also the default for an older service.
+    }
+
     void ipodNameSettings_data() {
         QTest::addColumn<QSize>("size");
         QTest::addColumn<bool>("dark");

@@ -73,6 +73,7 @@ add_iput_core_test(staging_playlist)
 add_iput_core_test(planner)
 add_iput_core_test(plug_action)
 add_iput_core_test(device_look)
+add_iput_core_test(ipod_preferences)
 add_iput_core_test(battery)
 add_iput_core_test(m3u8)
 add_iput_core_test(bounded_read)
@@ -488,6 +489,7 @@ if(IPUT_BUILD_APP)
         iput-dbus-contract Qt6::QmlPrivate Qt6::QuickTest Qt6::Test)
     add_dependencies(tst_no_truncation iput-app)
     iput_add_split_test(NAME iput-no-truncation COMMAND $<TARGET_FILE:tst_no_truncation>
+        PART ipod-facts ipodFactsSettings
         PART device-and-settings deviceIdleAndSettings
         PART syncing syncing wizard
         PART needs-attention needsAttention

@@ -355,6 +355,8 @@ ColumnLayout {
             DevicePreviewColumn {
                 Layout.topMargin: Theme.largeGap
                 Layout.rightMargin: Theme.contentInset
+                ipodTimeZone: screen.device?.ipodTimeZone ?? ""
+                ipodLanguage: screen.device?.ipodLanguage ?? ""
                 bodyColor: screen.bodyColor
                 wheelColor: screen.wheelColor
                 accentColor: screen.device?.accentColor || screen.bodyColor

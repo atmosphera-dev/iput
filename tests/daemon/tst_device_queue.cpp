@@ -81,6 +81,7 @@ private slots:
     void activityFencesIdleExit();
     void ejectRejectedDuringSync();
     void renameAdmissionAndRetainedName();
+    void retainsIpodPreferences();
     void ejectCancelsPrepare_data();
     void ejectCancelsPrepare();
     void cancelsWaitingFolderSelection_data();
@@ -1684,6 +1685,44 @@ void DeviceQueueTest::makeReady(DeviceObject &device, JobObject &prepareJob) {
     prepare.databaseReadable = true;
     prepare.explicitPrepare = true;
     device.jobFinished(Operation::Prepare, prepare, &prepareJob, true, false);
+}
+
+void DeviceQueueTest::retainsIpodPreferences() {
+    const QTemporaryDir dir;
+    const Paths paths{dir.filePath(u"config"_s), dir.filePath(u"data"_s), dir.filePath(u"cache"_s),
+                      dir.filePath(u"staging"_s)};
+    const auto bus = QDBusConnection::sessionBus();
+    const auto guid = u"000A27000000F00D"_s;
+    QVERIFY(Settings(paths.deviceState(guid), SettingsFile::DeviceState)
+                .save({{u"IpodTimeZone"_s, u"Los Angeles"_s}, {u"IpodLanguage"_s, u"English"_s}})
+                .ok());
+    JobLog log;
+    DeviceObject device(bus, paths, guid, log.callbacks(bus), nullptr);
+    QVERIFY(device.exportObject());
+    QCOMPARE(device.property("IpodTimeZone").toString(), u"Los Angeles"_s);
+    QCOMPARE(device.property("IpodLanguage").toString(), u"English"_s);
+    const auto clientName = u"ipod-facts-client"_s;
+    const auto client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, clientName);
+    const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(clientName); });
+    auto call = QDBusMessage::createMethodCall(bus.baseService(), device.path().path(),
+                                               u"org.freedesktop.DBus.Properties"_s, u"GetAll"_s);
+    call.setArguments({QString::fromLatin1(dbus::DeviceInterface)});
+    QDBusPendingCallWatcher reply(client.asyncCall(call));
+    QTRY_VERIFY(reply.isFinished());
+    QVERIFY2(!reply.isError(), qPrintable(reply.error().message()));
+    const auto properties = qdbus_cast<QVariantMap>(reply.reply().arguments().first());
+    QCOMPARE(properties.value(u"IpodTimeZone"_s).toString(), u"Los Angeles"_s);
+    QCOMPARE(properties.value(u"IpodLanguage"_s).toString(), u"English"_s);
+    JobObject prepare(bus, 100, u"prepare"_s, device.path(), [] {}, nullptr);
+    WorkResult out;
+    out.properties = {{u"IpodTimeZone"_s, u"California"_s}, {u"IpodLanguage"_s, QString()}};
+    out.explicitPrepare = true;
+    device.jobFinished(Operation::Prepare, out, &prepare, true, false);
+    QCOMPARE(device.property("IpodTimeZone").toString(), u"California"_s);
+    QCOMPARE(device.property("IpodLanguage").toString(), QString());
+    device.detach();
+    QCOMPARE(device.property("IpodTimeZone").toString(), u"California"_s);
+    QCOMPARE(device.property("IpodLanguage").toString(), QString());
 }
 
 void DeviceQueueTest::renameAdmissionAndRetainedName() {
